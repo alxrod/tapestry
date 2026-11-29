@@ -1,0 +1,13 @@
+post_install() {
+  echo "omarchy-canvas: run 'omarchy-canvas enable' as your user to turn on the canvas layout."
+  echo "  Then SUPER+L cycles a workspace onto canvas, and SUPER+E opens its Map."
+}
+
+post_upgrade() {
+  echo "omarchy-canvas: reload Hyprland (or log out and in) to load the new plugin."
+}
+
+pre_remove() {
+  echo "omarchy-canvas: run 'omarchy-canvas disable' as each user first to remove the toggle and menu row."
+  echo "  If you forget, canvas workspaces simply tile like dwindle once the plugin is gone."
+}

@@ -1,0 +1,44 @@
+pkgname=omarchy-canvas
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Infinite canvas workspace layout for Omarchy: a scrolling Map over native dwindle tiling"
+arch=('x86_64' 'aarch64')
+url='https://github.com/alxrod/omarchy-canvas'
+# Placeholder until a license is chosen; canvas-core comes from HoloDesk, which ships no license file.
+license=('LicenseRef-unchosen')
+# A Hyprland plugin only loads into the exact Hyprland build it was compiled against.
+# rebuild_on in .omarchy/package.json rebuilds it alongside every Hyprland update.
+depends=('bash' 'glibc' 'libgcc' 'libstdc++' 'cairo' 'pixman' 'hyprutils' 'jq')
+install=omarchy-canvas.install
+makedepends=('cmake' 'ninja' 'pkgconf' 'binutils' 'hyprland')
+options=('!lto' '!debug')
+source=()
+sha256sums=()
+
+build() {
+  local build_id
+  build_id=$(readelf -n /usr/bin/Hyprland | sed -n 's/.*Build ID: //p')
+  [[ $build_id =~ ^[0-9a-f]+$ ]] || return 1
+
+  local src_root="${OMARCHY_CANVAS_SRC_DIR:-$startdir/..}"
+  cmake -S "$src_root" -B "$srcdir/build" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DBUILD_TESTING=ON \
+    -DOMARCHY_CANVAS_BUILD_PLUGIN=ON \
+    -DOMARCHY_CANVAS_HYPRLAND_BUILD_ID="$build_id"
+  cmake --build "$srcdir/build"
+}
+
+check() {
+  ctest --test-dir "$srcdir/build" --output-on-failure --no-tests=error
+}
+
+package() {
+  local hypr_ver
+  hypr_ver=$(pacman -Q hyprland | awk '{print $2}') || return 1
+  [[ -n $hypr_ver ]] || return 1
+  depends+=("hyprland=$hypr_ver")
+
+  DESTDIR="$pkgdir" cmake --install "$srcdir/build"
+}

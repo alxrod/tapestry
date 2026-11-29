@@ -1,0 +1,195 @@
+#!/bin/bash
+
+# omarchy-canvas: turn the canvas layout on or off for the current user.
+#
+#   omarchy-canvas enable          Load the canvas plugin, bind SUPER+E / SUPER+L, add the menu row
+#   omarchy-canvas disable         Undo enable; canvas workspaces fall back to tiling
+#   omarchy-canvas status          Show what is installed, enabled, and loaded
+#   omarchy-canvas default MODE    Default layout for workspaces without their own (adds "canvas")
+#
+# Nothing under /usr/share/omarchy is touched. enable writes one stub file that Omarchy already
+# loads (~/.local/state/omarchy/toggles/hypr/) and one row in the user's own menu extension file.
+
+set -euo pipefail
+
+PLUGIN=${OMARCHY_CANVAS_PLUGIN:-/usr/lib/omarchy-canvas/omarchy-canvas.so}
+CANVAS_LUA=${OMARCHY_CANVAS_LUA:-/usr/share/omarchy-canvas/canvas.lua}
+STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
+STUB="$STATE_HOME/omarchy/toggles/hypr/omarchy-canvas.lua"
+MENU_FILE="$HOME/.config/omarchy/extensions/omarchy-menu.jsonc"
+MENU_ID='"appearance.workspace-layout.canvas"'
+# Literal text written into the menu file; nothing here should expand.
+# shellcheck disable=SC2016
+MENU_MARK='  // omarchy-canvas: added by `omarchy-canvas enable`, removed by `omarchy-canvas disable`'
+# shellcheck disable=SC2016
+MENU_ROW='  "appearance.workspace-layout.canvas": {"icon":"󰹑","label":"Canvas","when":"[[ -f /usr/lib/omarchy-canvas/omarchy-canvas.so ]]","checked":"[[ $(omarchy-hyprland-workspace-layout-default) == \"canvas\" ]]","action":"omarchy-canvas default canvas"},'
+MODES_DIR="$STATE_HOME/omarchy/workspace-layouts"
+
+usage() {
+  sed -n '3,8p' "$0" | sed 's/^# \{0,1\}//'
+  exit "${1:-0}"
+}
+
+reload() {
+  if command -v omarchy-restart-hyprctl >/dev/null 2>&1; then
+    omarchy-restart-hyprctl
+  else
+    hyprctl reload >/dev/null
+  fi
+}
+
+refresh_shell() {
+  omarchy-shell -q omarchy.workspaces refresh 2>/dev/null || true
+  omarchy-shell -q omarchy.dock refresh 2>/dev/null || true
+}
+
+menu_remove() {
+  [[ -f $MENU_FILE ]] || return 0
+  local tmp
+  tmp=$(mktemp "$MENU_FILE.XXXXXX")
+  grep -vF -e "$MENU_ID" -e 'omarchy-canvas: added by' "$MENU_FILE" >"$tmp" || true
+  cat "$tmp" >"$MENU_FILE"
+  rm -f "$tmp"
+}
+
+menu_add() {
+  mkdir -p "$(dirname "$MENU_FILE")"
+  if [[ ! -s $MENU_FILE ]]; then
+    printf '{\n%s\n%s\n}\n' "$MENU_MARK" "$MENU_ROW" >"$MENU_FILE"
+    return
+  fi
+  menu_remove
+  # Insert right after the opening brace: the parser drops trailing commas, so the row can
+  # carry one whatever follows it, and whole-line // comments are ignored.
+  local tmp
+  tmp=$(mktemp "$MENU_FILE.XXXXXX")
+  # Passed through the environment: awk -v would turn the row's \" escapes into bare quotes.
+  MARK="$MENU_MARK" ROW="$MENU_ROW" awk '
+    !done && /^[[:space:]]*\{/ { print; print ENVIRON["MARK"]; print ENVIRON["ROW"]; done = 1; next }
+    { print }
+    END { if (!done) exit 1 }
+  ' "$MENU_FILE" >"$tmp" || { rm -f "$tmp"; echo "omarchy-canvas: $MENU_FILE has no opening '{'; menu row not added" >&2; return 0; }
+  cat "$tmp" >"$MENU_FILE"
+  rm -f "$tmp"
+}
+
+require_installed() {
+  if [[ ! -f $PLUGIN || ! -f $CANVAS_LUA ]]; then
+    echo "omarchy-canvas: the package is not fully installed ($PLUGIN, $CANVAS_LUA)" >&2
+    exit 1
+  fi
+}
+
+cmd_enable() {
+  require_installed
+  mkdir -p "$(dirname "$STUB")"
+  printf 'dofile("%s")\n' "$CANVAS_LUA" >"$STUB"
+  menu_add
+  reload
+  refresh_shell
+  echo "Canvas enabled. Press SUPER+L until the workspace shows canvas, then SUPER+E for the Map."
+}
+
+cmd_disable() {
+  rm -f "$STUB"
+  menu_remove
+  # A canvas default would otherwise stay saved for a layout that no longer loads.
+  if [[ -f $MODES_DIR/default.lua ]] && grep -q 'default = "canvas"' "$MODES_DIR/default.lua"; then
+    rm -f "$MODES_DIR/default.lua"
+  fi
+  reload
+  refresh_shell
+  echo "Canvas disabled. Workspaces saved as canvas tile like dwindle until you enable it again."
+}
+
+cmd_status() {
+  local installed=no enabled=no loaded=no
+  [[ -f $PLUGIN && -f $CANVAS_LUA ]] && installed=yes
+  [[ -f $STUB ]] && enabled=yes
+  if hyprctl plugin list -j 2>/dev/null | jq -e 'any(.[]?; .name == "omarchy-canvas")' >/dev/null 2>&1; then
+    loaded=yes
+  fi
+  echo "installed: $installed"
+  echo "enabled:   $enabled"
+  echo "loaded:    $loaded"
+  echo "default:   $(omarchy-hyprland-workspace-layout-default 2>/dev/null || echo unknown)"
+  local saved=()
+  if [[ -d $MODES_DIR ]]; then
+    for f in "$MODES_DIR"/[0-9]*.lua; do
+      [[ -f $f ]] && grep -q 'mode = "canvas"' "$f" && saved+=("$(basename "$f" .lua)")
+    done
+  fi
+  echo "canvas workspaces: ${saved[*]:-none}"
+  if [[ $loaded == yes ]]; then
+    echo "plugin: $(hyprctl canvas-status 2>/dev/null)"
+  fi
+}
+
+# Omarchy's own omarchy-hyprland-workspace-layout-default only accepts dwindle, scrolling, and
+# floating. Those still go to it; "canvas" is handled here the same way it handles the others.
+cmd_default() {
+  local mode=${1:-}
+  case $mode in
+    "") exec omarchy-hyprland-workspace-layout-default ;;
+    dwindle | scrolling | floating) exec omarchy-hyprland-workspace-layout-default "$mode" ;;
+    canvas) require_installed ;;
+    *) usage 1 ;;
+  esac
+
+  mkdir -p "$MODES_DIR"
+
+  # Like the stock command: a workspace with windows keeps its current layout, saved as its
+  # own, so changing the default never rearranges work in progress.
+  local busy
+  busy=$(
+    printf '%s\n%s\n' "$(hyprctl workspaces -j)" "$(hyprctl clients -j)" | jq -rs '
+      .[0] as $workspaces | .[1] as $clients |
+      if ($workspaces | type == "array") and ($clients | type == "array") then
+        (
+          [$workspaces[] | select(.id >= 1 and (.windows // 0) > 0) | .id] +
+          [$clients[]
+            | select(.workspace.name == "special:minimized")
+            | (.tags // [])[]
+            | select(test("^omarchy-minimized-from-[1-9][0-9]*$"))
+            | sub("^omarchy-minimized-from-"; "")
+            | tonumber]
+        ) | unique | .[]
+      else
+        error("not a workspace list")
+      end
+    '
+  ) || {
+    echo "omarchy-canvas: could not read the workspaces or the minimized windows, so nothing was changed" >&2
+    exit 1
+  }
+
+  local workspace current mode_file
+  while read -r workspace; do
+    [[ -n $workspace && ! -f $MODES_DIR/$workspace.lua ]] || continue
+    current=$(omarchy-hyprland-workspace-layout-current "$workspace")
+    if [[ $current != "$mode" ]]; then
+      printf 'o.workspace_mode({ workspace = "%s", mode = "%s" })\n' "$workspace" "$current" >"$MODES_DIR/$workspace.lua"
+    fi
+  done <<<"$busy"
+
+  for mode_file in "$MODES_DIR"/[0-9]*.lua; do
+    [[ -f $mode_file ]] || continue
+    workspace=$(basename "$mode_file" .lua)
+    grep -qx -- "$workspace" <<<"$busy" || rm -f "$mode_file"
+  done
+
+  printf 'o.workspace_mode({ default = "%s" })\n' "$mode" >"$MODES_DIR/default.lua"
+
+  reload
+  refresh_shell
+  omarchy-notification-send -g 󱂬 "Default layout set to canvas" >/dev/null 2>&1 || true
+}
+
+case ${1:-} in
+  enable) cmd_enable ;;
+  disable) cmd_disable ;;
+  status) cmd_status ;;
+  default) shift; cmd_default "$@" ;;
+  -h | --help | help) usage 0 ;;
+  *) usage 1 ;;
+esac

@@ -1,0 +1,293 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Zero-hook Event::bus() Map input router (R10'', R11).
+// 100% pass-through when Map is closed; zero function hooks; leaves stock dwindle binds untouched.
+
+#include "input.hpp"
+#include "chrome_layout.hpp"
+#include "session.hpp"
+
+#include <hyprland/src/desktop/state/FocusState.hpp>
+#include <hyprland/src/desktop/state/ViewState.hpp>
+#include <hyprland/src/desktop/view/window/Window.hpp>
+#include <hyprland/src/event/EventBus.hpp>
+#include <hyprland/src/managers/SeatManager.hpp>
+#include <hyprland/src/managers/SessionLockManager.hpp>
+#include <hyprland/src/managers/input/InputManager.hpp>
+#include <hyprland/src/pointer/PointerManager.hpp>
+#include <hyprland/src/protocols/core/DataDevice.hpp>
+#include <hyprland/src/state/MonitorState.hpp>
+
+#include <linux/input-event-codes.h>
+#include <wayland-server-protocol.h>
+
+#include <cmath>
+#include <vector>
+
+namespace omarchy::canvas {
+
+namespace {
+
+std::vector<CHyprSignalListener> g_input_listeners;
+
+struct DoubleClickTracker {
+  double last_ms = -1e9;
+  holodesk::canvas::Point last_pos{};
+  int count = 0;
+
+  int onPress(holodesk::canvas::Point p, double now_ms) noexcept {
+    constexpr double kDoubleClickMs = 400.0;
+    constexpr double kDoubleClickDist = 5.0;
+    const double dx = p.x - last_pos.x;
+    const double dy = p.y - last_pos.y;
+    if (now_ms - last_ms <= kDoubleClickMs && (dx * dx + dy * dy) <= kDoubleClickDist * kDoubleClickDist) {
+      ++count;
+    } else {
+      count = 1;
+    }
+    last_ms = now_ms;
+    last_pos = p;
+    return count;
+  }
+
+  void reset() noexcept {
+    last_ms = -1e9;
+    count = 0;
+  }
+};
+
+DoubleClickTracker g_clicks;
+
+bool shellAt(Vector2D pos, PHLMONITOR mon) noexcept {
+  if (!mon || !Desktop::viewState()) return false;
+  Vector2D local;
+  PHLLS layer;
+  if (Desktop::viewState()->hitTest().layerPopupSurfaceAt(pos, mon, &local, &layer)) return true;
+  for (int i : {2, 3}) {
+    if (Desktop::viewState()->hitTest().layerSurfaceAt(pos, &mon->m_layerSurfaceLayers[i], &local,
+                                                       &layer))
+      return true;
+  }
+  return false;
+}
+
+bool stockOverlayWindowAt(Vector2D pos, PHLMONITOR mon) noexcept {
+  if (!mon || !Desktop::viewState()) return false;
+  if (mon->m_activeSpecialWorkspace) return true;
+  const auto w = Desktop::viewState()->hitTest().windowAt(
+      pos, Desktop::View::ALLOW_FLOATING | Desktop::View::RESERVED_EXTENTS | Desktop::View::INPUT_EXTENTS);
+  if (!w || !w->mapped()) return false;
+  return !g_session.isWindowManagedInMap(w, mon);
+}
+
+int linuxButtonToCanvas(uint32_t btn) noexcept {
+  if (btn == BTN_LEFT) return 1;
+  if (btn == BTN_MIDDLE) return 2;
+  if (btn == BTN_RIGHT) return 3;
+  return 0;
+}
+
+holodesk::canvas::Point toMonitorLocal(Vector2D global_pos, PHLMONITOR mon) noexcept {
+  return {global_pos.x - mon->m_position.x, global_pos.y - mon->m_position.y};
+}
+
+bool shouldYieldPointer(Vector2D pos, PHLMONITOR& out_mon) noexcept {
+  if (!State::monitorState()) return true;
+  out_mon = State::monitorState()->query().vec(pos).run();
+  if (!out_mon || !g_session.isMapOpenOn(out_mon)) return true;  // yields on non-Map monitors too
+  if (g_pSeatManager && g_pSeatManager->m_seatGrab) return true;
+  if (PROTO::data && PROTO::data->dndActive()) return true;
+  if (shellAt(pos, out_mon) || stockOverlayWindowAt(pos, out_mon)) return true;
+  return false;
+}
+
+void onMouseMove(Vector2D pos, Event::SCallbackInfo& info) {
+  if (!g_session.anyMapOpen()) return;
+  PHLMONITOR mon;
+  if (shouldYieldPointer(pos, mon)) return;
+
+  auto* st = g_session.activeMapStateForMonitor(mon);
+  if (!st || !st->mapOpen()) return;
+
+  const double now = g_session.nowMs();
+  // Unplug / lost-release safety guard using public hasHeldButtons() (0 hooks).
+  if (st->engine().gesture().kind != holodesk::canvas::GestureKind::kIdle && g_pInputManager &&
+      !g_pInputManager->hasHeldButtons()) {
+    st->engine().Cancel(now);
+  }
+
+  st->engine().PointerMove(toMonitorLocal(pos, mon), now);
+  g_session.onMapInputMutated(mon, *st, now);
+  info.cancelled = true;
+}
+
+void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
+  if (!g_session.anyMapOpen() || !g_pInputManager) return;
+  const Vector2D pos = g_pInputManager->getMouseCoordsInternal();
+  PHLMONITOR mon;
+  if (shouldYieldPointer(pos, mon)) return;
+
+  auto* st = g_session.activeMapStateForMonitor(mon);
+  if (!st || !st->mapOpen()) return;
+
+  const int btn = linuxButtonToCanvas(event.button);
+  if (btn == 0) {
+    info.cancelled = true;
+    return;
+  }
+
+  const double now = g_session.nowMs();
+  const auto local = toMonitorLocal(pos, mon);
+
+  // Zero-hook cached-entry-pixel mitigation (InputManager.cpp:259): synthesize PointerMove at
+  // the exact current pointer coordinate on every press and release before PointerDown/Up.
+  st->engine().PointerMove(local, now);
+
+  const bool pressed = event.state == WL_POINTER_BUTTON_STATE_PRESSED;
+  if (pressed) {
+    // Intercept host-drawn Omarchy x close and [N] stack badges / layered edges (Policy::control_size=0)
+    // before CanvasEngine::PointerDown so spread cascade never opens.
+    if (btn == 1) {
+      const auto view = st->engine().Project(now);
+      for (auto it = view.cards.rbegin(); it != view.cards.rend(); ++it) {
+        if (!it->bounds.contains(local) && !it->stack_cue.footprint.contains(local)) continue;
+        const auto hit = hitCardControl(*it, local);
+        if (hit == CardControlHit::kClose) {
+          st->engine().PerformForWindow(it->window, holodesk::canvas::Action::kClose, now);
+          g_session.onMapInputMutated(mon, *st, now);
+          info.cancelled = true;
+          return;
+        }
+        if (hit == CardControlHit::kNextStack) {
+          const WindowId old_top = it->window;
+          if (st->engine().PerformForWindow(old_top, holodesk::canvas::Action::kNextStack, now)) {
+            if (const auto* card = holodesk::canvas::FindCard(st->engine().layout(), it->card)) {
+              const WindowId new_top = holodesk::canvas::Top(*card);
+              const auto promo = st->promoteStackTop(old_top, new_top);
+              if (promo.selection_committed && mon->m_activeWorkspace) {
+                if (const auto ws_id = mon->m_activeWorkspace->numberedID()) {
+                  g_session.applyWorkingSetDiff(*ws_id, mon, promo);
+                }
+              }
+            }
+          }
+          g_session.onMapInputMutated(mon, *st, now);
+          info.cancelled = true;
+          return;
+        }
+        break;  // topmost card matched
+      }
+    }
+
+    const int clicks = (btn == 1) ? g_clicks.onPress(local, now) : 1;
+    st->engine().PointerDown(local, btn, clicks, now);
+  } else {
+    st->engine().PointerUp(local, btn, now);
+  }
+
+  g_session.onMapInputMutated(mon, *st, now);
+  info.cancelled = true;
+}
+
+void onMouseAxis(IPointer::SAxisEvent event, Event::SCallbackInfo& info) {
+  if (!g_session.anyMapOpen() || !g_pInputManager) return;
+  const Vector2D pos = g_pInputManager->getMouseCoordsInternal();
+  PHLMONITOR mon;
+  if (shouldYieldPointer(pos, mon)) return;
+
+  auto* st = g_session.activeMapStateForMonitor(mon);
+  if (!st || !st->mapOpen()) return;
+
+  const double now = g_session.nowMs();
+  const bool is_finger = event.source == WL_POINTER_AXIS_SOURCE_FINGER;
+  if (is_finger && event.delta == 0.0) {
+    st->engine().ScrollLifted(now);
+  } else {
+    // Hyprland's InputManager applies natural_scroll directly inside libinput (InputManager.cpp:1448).
+    // Consume e.delta directly; normalize ~15.0 libinput pixels per notch for precise touchpad deltas.
+    constexpr double kPixelsPerNotch = 15.0;
+    const double notches = is_finger ? (event.delta / kPixelsPerNotch)
+                                     : (event.deltaDiscrete != 0
+                                            ? static_cast<double>(event.deltaDiscrete)
+                                            : (event.delta / kPixelsPerNotch));
+    const double dx = (event.axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL) ? -notches : 0.0;
+    const double dy = (event.axis == WL_POINTER_AXIS_VERTICAL_SCROLL) ? -notches : 0.0;
+    st->engine().Wheel(
+        dx, dy, now,
+        is_finger ? holodesk::canvas::WheelSource::kPrecise
+                  : holodesk::canvas::WheelSource::kNotched);
+  }
+
+  g_session.onMapInputMutated(mon, *st, now);
+  info.cancelled = true;
+}
+
+void onKeyboardKey(IKeyboard::SKeyEvent event, Event::SCallbackInfo& info) {
+  if (!g_session.anyMapOpen() || !g_pInputManager || !Desktop::focusState()) return;
+  if (event.state != WL_KEYBOARD_KEY_STATE_PRESSED) return;
+  if (g_pSessionLockManager && g_pSessionLockManager->isSessionLocked()) return;
+  if (!g_pInputManager->m_exclusiveKeyboardLSes.empty()) return;
+
+  const auto mon = Desktop::focusState()->monitor();
+  if (!mon || mon->m_activeSpecialWorkspace || !g_session.isMapOpenOn(mon)) return;
+  if (auto focused = Desktop::focusState()->window();
+      focused && !g_session.isWindowManagedInMap(focused, mon)) {
+    return;  // never intercept keys aimed at floating/modal dialogs above Map
+  }
+
+  auto* st = g_session.activeMapStateForMonitor(mon);
+  if (!st || !st->mapOpen()) return;
+
+  const Input::ModifierMask mods = g_pInputManager->getModsFromAllKBs();
+  const bool no_mods = !mods;
+  const bool super_held = static_cast<bool>(mods & Input::HL_MODIFIER_META);
+  const bool shift_held = static_cast<bool>(mods & Input::HL_MODIFIER_SHIFT);
+  const bool other_mods =
+      static_cast<bool>(mods & (Input::ModifierMask(Input::HL_MODIFIER_CTRL) | Input::HL_MODIFIER_ALT));
+
+  if (event.keycode == KEY_ESC && no_mods) {
+    if (st->engine().gesture().kind != holodesk::canvas::GestureKind::kIdle) {
+      const double now = g_session.nowMs();
+      st->engine().Cancel(now);
+      g_session.onMapInputMutated(mon, *st, now);
+    } else {
+      g_session.closeMap(mon);
+    }
+    info.cancelled = true;
+    return;
+  }
+
+  if (super_held && !other_mods && event.keycode == KEY_Z) {
+    g_session.performAction(shift_held ? "redo" : "undo", mon);
+    info.cancelled = true;
+    return;
+  }
+
+  if (super_held && !other_mods && !shift_held &&
+      (event.keycode == KEY_W || event.keycode == KEY_Q)) {
+    g_session.performAction("close", mon);
+    info.cancelled = true;
+    return;
+  }
+
+  if (no_mods && event.keycode == KEY_TAB) {
+    g_session.performAction("next-stack", mon);
+    info.cancelled = true;
+  }
+}
+
+}  // namespace
+
+void installMapInput(HANDLE /*handle*/) {
+  auto& input = Event::bus()->m_events.input;
+  g_input_listeners.push_back(input.mouse.move.listen(onMouseMove));
+  g_input_listeners.push_back(input.mouse.button.listen(onMouseButton));
+  g_input_listeners.push_back(input.mouse.axis.listen(onMouseAxis));
+  g_input_listeners.push_back(input.keyboard.key.listen(onKeyboardKey));
+}
+
+void removeMapInput() {
+  g_input_listeners.clear();
+  g_clicks.reset();
+}
+
+}  // namespace omarchy::canvas

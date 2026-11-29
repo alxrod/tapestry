@@ -1,0 +1,94 @@
+cmake_minimum_required(VERSION 3.20)
+project(omarchy_canvas LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+include(CTest)
+
+option(OMARCHY_CANVAS_BUILD_PLUGIN "Build Hyprland >=0.57.1 plugin shared library (Linux only)" OFF)
+set(OMARCHY_CANVAS_HYPRLAND_BUILD_ID "" CACHE STRING "Compiled-in /usr/bin/Hyprland ELF GNU Build ID")
+
+add_subdirectory(canvas-core)
+
+if(BUILD_TESTING)
+  add_executable(omarchy_canvas_plugin_core_tests tests/plugin_core_tests.cc)
+  target_include_directories(omarchy_canvas_plugin_core_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  target_link_libraries(omarchy_canvas_plugin_core_tests PRIVATE omarchy_canvas_core)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(omarchy_canvas_plugin_core_tests PRIVATE
+      -Wall -Wextra -Wpedantic -Werror -ffp-contract=off)
+  endif()
+  add_test(NAME omarchy_canvas_plugin_core_contract COMMAND omarchy_canvas_plugin_core_tests)
+endif()
+
+if(OMARCHY_CANVAS_BUILD_PLUGIN)
+  if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    message(FATAL_ERROR "OMARCHY_CANVAS_BUILD_PLUGIN requires Linux with Hyprland >=0.57.1 headers")
+  endif()
+
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(HYPRLAND REQUIRED IMPORTED_TARGET hyprland>=0.57.1)
+  pkg_check_modules(CAIRO REQUIRED IMPORTED_TARGET cairo)  # dotted-ground tile
+  pkg_check_modules(PIXMAN REQUIRED IMPORTED_TARGET pixman-1)
+
+  if(OMARCHY_CANVAS_HYPRLAND_BUILD_ID STREQUAL "")
+    find_program(HYPRLAND_BIN Hyprland)
+    find_program(READELF_BIN readelf)
+    if(HYPRLAND_BIN AND READELF_BIN)
+      execute_process(
+        COMMAND "${READELF_BIN}" -n "${HYPRLAND_BIN}"
+        OUTPUT_VARIABLE _readelf_out
+        RESULT_VARIABLE _readelf_rc
+      )
+      if(_readelf_rc EQUAL 0 AND _readelf_out MATCHES "Build ID: ([0-9a-f]+)")
+        set(OMARCHY_CANVAS_HYPRLAND_BUILD_ID "${CMAKE_MATCH_1}")
+      endif()
+    endif()
+  endif()
+
+  add_library(omarchy-canvas SHARED
+    src/runtime.cpp
+    src/session.cpp
+    src/dispatch.cpp
+    src/input.cpp
+    src/render_native.cpp
+    src/render_chrome.cpp
+  )
+  set_target_properties(omarchy-canvas PROPERTIES
+    PREFIX ""
+    OUTPUT_NAME "omarchy-canvas"
+    CXX_STANDARD 26
+    CXX_STANDARD_REQUIRED ON
+  )
+  target_include_directories(omarchy-canvas PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  target_link_libraries(omarchy-canvas PRIVATE
+    omarchy_canvas_core
+    PkgConfig::HYPRLAND
+    PkgConfig::CAIRO
+    PkgConfig::PIXMAN
+  )
+  target_compile_definitions(omarchy-canvas PRIVATE
+    OMARCHY_CANVAS_HYPRLAND_BUILD_ID="${OMARCHY_CANVAS_HYPRLAND_BUILD_ID}"
+  )
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU")
+    # Required so dlclose() unloads omarchy-canvas.so cleanly on plugin disable/uninstall.
+    target_compile_options(omarchy-canvas PRIVATE -fno-gnu-unique)
+  endif()
+  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(omarchy-canvas PRIVATE
+      -Wall -Wextra -Werror -Wno-unused-parameter -ffp-contract=off)
+  endif()
+
+  include(GNUInstallDirs)
+  # Paths are fixed because canvas.lua and the scripts refer to them:
+  #   /usr/lib/omarchy-canvas/omarchy-canvas.so, /usr/share/omarchy-canvas/canvas.lua, /usr/bin/*
+  install(TARGETS omarchy-canvas
+    LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}/omarchy-canvas"
+  )
+  install(FILES lua/canvas.lua DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-canvas")
+  install(PROGRAMS bin/omarchy-canvas bin/omarchy-canvas-layout-toggle
+    DESTINATION "${CMAKE_INSTALL_BINDIR}")
+endif()

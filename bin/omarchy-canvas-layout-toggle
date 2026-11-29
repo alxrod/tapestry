@@ -1,0 +1,103 @@
+#!/bin/bash
+
+# Cycle the active workspace through dwindle, scrolling, floating, and canvas.
+# Usage: omarchy-canvas-layout-toggle [back]
+#
+# Stock Omarchy's omarchy-hyprland-workspace-layout-toggle cycles three layouts. This is the
+# same command with canvas added: it applies the mode through Omarchy's own o.workspace_mode
+# and saves it in Omarchy's own format under ~/.local/state/omarchy/workspace-layouts, so
+# Omarchy restores it on every reload. Bound to SUPER+L by /usr/share/omarchy-canvas/canvas.lua.
+
+PLUGIN=${OMARCHY_CANVAS_PLUGIN:-/usr/lib/omarchy-canvas/omarchy-canvas.so}
+
+# Without the package's plugin there is no canvas layout to cycle onto.
+if [[ ! -f $PLUGIN ]]; then
+  exec omarchy-hyprland-workspace-layout-toggle "$@"
+fi
+
+notify_layout() {
+  local state="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/workspace-layout-notification"
+  local last id
+  [[ -r $state ]] && read -r last <"$state"
+  if id=$(omarchy-notification-send -p -r "${last:-0}" -g 󱂬 "$1") && [[ $id =~ ^[0-9]+$ ]]; then
+    mkdir -p "$(dirname "$state")" && printf '%s\n' "$id" >"$state"
+  fi
+}
+
+DIRECTION=${1:-next}
+if [[ $DIRECTION != "next" && $DIRECTION != "back" ]]; then
+  echo "Usage: omarchy-canvas-layout-toggle [back]" >&2
+  exit 1
+fi
+
+ACTIVE_WORKSPACE=$(hyprctl activeworkspace -j | jq -r '.id')
+# Named workspaces report a negative id; Hyprland would read "-N" as a relative selector.
+[[ $ACTIVE_WORKSPACE =~ ^[0-9]+$ ]] || exit 1
+MODES_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/workspace-layouts"
+MODE_FILE="$MODES_DIR/$ACTIVE_WORKSPACE.lua"
+
+CURRENT_MODE=$(omarchy-hyprland-workspace-layout-current)
+
+if [[ $DIRECTION == "back" ]]; then
+  case "$CURRENT_MODE" in
+    dwindle) NEW_MODE=canvas ;;
+    canvas) NEW_MODE=floating ;;
+    floating) NEW_MODE=scrolling ;;
+    *) NEW_MODE=dwindle ;;
+  esac
+else
+  case "$CURRENT_MODE" in
+    dwindle) NEW_MODE=scrolling ;;
+    scrolling) NEW_MODE=floating ;;
+    floating) NEW_MODE=canvas ;;
+    *) NEW_MODE=dwindle ;;
+  esac
+fi
+
+APPLY="o.workspace_mode({ workspace = \"$ACTIVE_WORKSPACE\", mode = \"$NEW_MODE\" })"
+
+case $NEW_MODE in
+  dwindle)
+    SET_MESSAGE=$(omarchy-i18n layout.workspaceTiling)
+    UNSAVED_MESSAGE=$(omarchy-i18n layout.workspaceTilingUnsaved)
+    ;;
+  scrolling)
+    SET_MESSAGE=$(omarchy-i18n layout.workspaceScrolling)
+    UNSAVED_MESSAGE=$(omarchy-i18n layout.workspaceScrollingUnsaved)
+    ;;
+  floating)
+    SET_MESSAGE=$(omarchy-i18n layout.workspaceFloating)
+    UNSAVED_MESSAGE=$(omarchy-i18n layout.workspaceFloatingUnsaved)
+    ;;
+  canvas)
+    SET_MESSAGE="Workspace layout set to canvas (SUPER+E opens the Map)"
+    UNSAVED_MESSAGE="Workspace layout set to canvas but could not be saved"
+    ;;
+esac
+
+# Save only a mode that applied, so the file never names a layout the screen isn't showing.
+APPLIED=0
+if hyprctl eval "$APPLY" >/dev/null 2>&1; then
+  APPLIED=1
+fi
+
+if (( ! APPLIED )); then
+  notify_layout "$(omarchy-i18n layout.needsReload)"
+elif [[ $NEW_MODE == "$(omarchy-hyprland-workspace-layout-default)" ]] && rm -f "$MODE_FILE"; then
+  # Cycled onto the default: the workspace follows the default again.
+  notify_layout "$SET_MESSAGE"
+elif mkdir -p "$MODES_DIR" && printf '%s\n' "$APPLY" >"$MODE_FILE"; then
+  notify_layout "$SET_MESSAGE"
+else
+  notify_layout "$UNSAVED_MESSAGE"
+fi
+
+if (( APPLIED )); then
+  omarchy-shell -q omarchy.workspaces refresh
+  omarchy-shell -q omarchy.dock refresh
+fi
+
+# Floating's titlebar plugin only loads with the config, as in the stock toggle.
+if (( APPLIED )) && [[ $NEW_MODE == "floating" ]] && ! hyprctl plugin list -j 2>/dev/null | jq -e 'any(.[]?; .name == "hyprbars")' >/dev/null 2>&1; then
+  omarchy-restart-hyprctl
+fi

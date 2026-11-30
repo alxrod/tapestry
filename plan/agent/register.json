@@ -1,5 +1,5 @@
 {
-  "title": "omnibar agent — converged + implemented",
+  "title": "omnibar agent — converged + implemented + live-checked",
   "subtitle": "One Jev call per typing pause carries destination + full-catalog picks; search/ask are injected rows; stock Enter executes; pickers resolved by literal match.",
   "architecture_components": [
     "keybind",
@@ -150,12 +150,13 @@
           "id": "R9",
           "story": "Jev picks the right row from many options",
           "short": "Jev choice quality",
-          "text": "Catalog = all visible root.items (menu + apps.*) as \"Menu > Item\" paths with descriptions, visible and enabled only, split into choice questions of <=250 labels (2 today) plus \"none\" in one call (API rejects >255 labels with 422). Suggestions = non-none picks across chunks by probability.",
-          "backing": "r1: 422 too_long at 566 labels; lock -> System > Lock 0.97; night light -> Nightlight On 0.82; picker cataca 0.98",
+          "text": "Catalog = all visible root.items (menu + apps.*) as \"Menu > Item\" paths with descriptions, visible and enabled only, split into choice questions of <=250 labels (2 today) plus \"none\" in one call (API rejects >255 labels with 422). Suggestions = non-none picks across chunks by probability. Each chunk contributes its best real row when its probability is >= pickMin (0.15), even if \"none\" wins the chunk.",
+          "backing": "r1: 422 too_long at 566 labels; lock -> System > Lock 0.97; night light -> Nightlight On 0.82; picker cataca 0.98; implementation: argmax alone missed Remote 2/3 live-catalog calls; best-row probabilities Remote 0.34-0.41, HEY 0.17-0.20, noise <= 0.08 (6 calls)",
           "states": "jev",
           "category": "quality",
           "status": "validated",
-          "kind": "assumption"
+          "kind": "assumption",
+          "change": "changed"
         },
         {
           "id": "R10",
@@ -266,8 +267,7 @@
             },
             "basis": "Suggester in Omnibar.qml.",
             "risk": "Token cost per pause (R28)."
-          },
-          "change": "changed"
+          }
         }
       ]
     },
@@ -305,8 +305,7 @@
             },
             "basis": "URL row.",
             "risk": "Low."
-          },
-          "change": "changed"
+          }
         },
         {
           "id": "R15",
@@ -339,8 +338,7 @@
             },
             "basis": "Ordering + deferred Enter.",
             "risk": "Low."
-          },
-          "change": "changed"
+          }
         },
         {
           "id": "R16",
@@ -371,8 +369,7 @@
             },
             "basis": "Search row.",
             "risk": "Low."
-          },
-          "change": "changed"
+          }
         },
         {
           "id": "R17",
@@ -403,8 +400,7 @@
             },
             "basis": "Ask row.",
             "risk": "Low."
-          },
-          "change": "changed"
+          }
         },
         {
           "id": "R18",
@@ -448,8 +444,7 @@
             },
             "basis": "Guard.",
             "risk": "Missed risky ids (+5)."
-          },
-          "change": "changed"
+          }
         }
       ]
     },
@@ -487,8 +482,7 @@
             },
             "basis": "Picker follow-up.",
             "risk": "Picker timing (+5)."
-          },
-          "change": "changed"
+          }
         },
         {
           "id": "R20",
@@ -528,8 +522,7 @@
           "states": "rows",
           "category": "data",
           "status": "validated",
-          "kind": "assumption",
-          "change": "changed"
+          "kind": "assumption"
         }
       ]
     },
@@ -561,10 +554,10 @@
           "story": "Changes are checked before they reach my menu",
           "short": "verification",
           "text": "Offscreen probes set Jev results directly (no fake server): merge order, injected search/ask/URL rows, deferred Enter, guard, picker follow-up; live smoke with 7 inputs. Probes override runAction to log and never run real actions.",
-          "backing": "r4-r8 probe kit",
+          "backing": "r4-r8 probe kit; live smoke (typed, no Enter): screenshare cataca -> Remote on top; show me my inbox -> HEY on top; capital of peru -> Search on top; cover letter -> Ask on top; journal clean. Enter end-to-end left to the engineer (human gate).",
           "states": "cross",
           "category": "verify",
-          "status": "unconfirmed",
+          "status": "validated",
           "kind": "implementation",
           "scope": {
             "first_pass_min": 20,
@@ -593,7 +586,8 @@
             },
             "basis": "Probes.",
             "risk": "Low."
-          }
+          },
+          "change": "changed"
         }
       ]
     }

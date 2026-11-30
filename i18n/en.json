@@ -1,3 +1,6 @@
 {
-  "shiftHint": "shift for options"
+  "shiftHint": "shift for options",
+  "open": "Open %1",
+  "search": "Search Google for %1",
+  "ask": "Ask agent: %1"
 }

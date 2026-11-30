@@ -343,9 +343,11 @@ Stock.Menu {
   // (com.superwhisper.ShellOverlay Frame: output, x, y, w, h in output-local logical px),
   // so its dictation glow runs along the card instead of the window behind. Closing ends
   // the bridge, which releases the name and the glow returns to the window.
+  // Superwhisper glows over the bottom 20% of the frame it is given, so the frame is five
+  // search lines tall and ends at the card's bottom: the glow covers the whole search line.
   readonly property string glowFrame: {
-    var p = bar.ui.panel, c = bar.ui.card
-    return p && c && p.contentRevealed && p.screen ? [p.screen.name, c.x, c.y, c.width, c.height].join(" ") : ""
+    var p = bar.ui.panel, c = bar.ui.card, line = bar.headerHeight + bar.contentMargin * 2
+    return p && c && p.contentRevealed && p.screen ? [p.screen.name, c.x, c.y + c.height - line * 5, c.width, line * 5].join(" ") : ""
   }
   onGlowFrameChanged: if (glowFrame && glowBridge.running) glowBridge.write(glowFrame + "\n")
   Process {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Plugin entrypoints & 4 Map-only render hooks (R7'), plus one layout-safety hook.
+// Plugin entrypoints & 4 Map-only render hooks (R7'), one layout-safety hook, and one that keeps
+// tagged windows at their shape in fullscreen (aspect_lock.cpp).
 // 0 configure hooks, 0 input hooks, 0 draw hooks; working mode is Hyprland's own dwindle.
 
 #include "runtime.hpp"
@@ -17,6 +18,7 @@
 #include <hyprland/src/desktop/view/WLSurface.hpp>
 #include <hyprland/src/layout/LayoutManager.hpp>
 #include <hyprland/src/layout/space/Space.hpp>
+#include <hyprland/src/layout/target/WindowTarget.hpp>
 #include <hyprland/src/managers/SessionLockManager.hpp>
 #include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
 #include <hyprland/src/render/Context.hpp>
@@ -39,6 +41,7 @@ CFunctionHook* g_damageSurfaceHook = nullptr;
 CFunctionHook* g_damageWindowHook = nullptr;
 CFunctionHook* g_solitaryHook = nullptr;
 CFunctionHook* g_invalidateGeometriesHook = nullptr;
+CFunctionHook* g_setWindowPositionHook = nullptr;
 
 
 using RenderWindowFn = void (*)(Render::IHyprRenderer*, Render::CRenderContext&, PHLWINDOW,
@@ -48,6 +51,7 @@ using DamageSurfaceFn = void (*)(Render::IHyprRenderer*, SP<CWLSurfaceResource>,
                                  double);
 using DamageWindowFn = void (*)(Render::IHyprRenderer*, PHLWINDOW, bool);
 using RecheckSolitaryFn = void (*)(Monitor::CMonitor*);
+using SetWindowPositionFn = void (*)(Layout::CWindowTarget*, const Layout::STargetBox&, uint8_t);
 
 bool shouldSuppressForMap(PHLWINDOW w, PHLMONITOR mon, bool standalone) noexcept {
   if (standalone || !w || !mon) return false;
@@ -104,6 +108,24 @@ void hookInvalidateMonitorGeometries(Layout::CLayoutManager* /*self*/, PHLMONITO
   }
 }
 
+// Hyprland's CWindowTarget::setPositionGlobal, which also places fullscreen and maximized windows:
+// one with a shape to keep gets the box of that shape inside the given area (aspect_lock.cpp).
+void hookSetWindowPosition(Layout::CWindowTarget* self, const Layout::STargetBox& box,
+                           uint8_t flags) noexcept {
+  const auto original = reinterpret_cast<SetWindowPositionFn>(g_setWindowPositionHook->m_original);
+  if (self) {
+    if (const auto kept = keptFullscreenBox(self->window(), box.logicalBox)) {
+      Layout::STargetBox fitted{.logicalBox = *kept, .visualBox = {}};
+      if (!box.visualBox.empty()) {
+        fitted.visualBox = keptFullscreenBox(self->window(), box.visualBox).value_or(*kept);
+      }
+      original(self, fitted, flags);
+      return;
+    }
+  }
+  original(self, box, flags);
+}
+
 void hookRecheckSolitary(Monitor::CMonitor* mon) noexcept {
   reinterpret_cast<RecheckSolitaryFn>(g_solitaryHook->m_original)(mon);
   if (!mon) return;
@@ -155,6 +177,9 @@ void PluginRuntime::install(HANDLE h) {
   g_invalidateGeometriesHook =
       hook("Layout::CLayoutManager::invalidateMonitorGeometries",
            reinterpret_cast<void*>(hookInvalidateMonitorGeometries));
+  g_setWindowPositionHook = hook("Layout::CWindowTarget::setPositionGlobal",
+                                 reinterpret_cast<void*>(hookSetWindowPosition),
+                                 "Layout::STargetBox const&");
 
 
   g_session.install(handle);

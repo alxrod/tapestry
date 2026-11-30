@@ -187,6 +187,20 @@ void TestAspectTags() {
   CHECK(std::abs(wide.w / wide.h - 1512.0 / 982.0) < 1e-9 && wide.h > 10000);
   const auto tall = omarchy::canvas::aspect::fillSize(0.5);
   CHECK(std::abs(tall.w / tall.h - 0.5) < 1e-9 && tall.w > 10000);
+
+  // Fullscreen: the largest box of the shape inside the monitor, centered, never wider or taller.
+  using omarchy::canvas::aspect::fitInside;
+  using omarchy::canvas::aspect::Rect;
+  const auto same = [](const Rect& a, const Rect& b) {
+    return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+  };
+  // A Mac (1512x982) on a 16:9 monitor: full height, bars left and right.
+  CHECK(same(fitInside({0, 0, 1920, 1080}, 1512.0 / 982.0), {129, 0, 1663, 1080}));
+  // On a monitor taller than the Mac: full width, bars top and bottom.
+  CHECK(same(fitInside({0, 0, 1280, 1024}, 1512.0 / 982.0), {0, 97, 1280, 831}));
+  // The same shape fills it exactly; the area's offset carries over (a second monitor).
+  CHECK(same(fitInside({1920, 30, 1600, 1000}, 16.0 / 10.0), {1920, 30, 1600, 1000}));
+  CHECK(same(fitInside({0, 0, 0, 0}, 1.5), {0, 0, 0, 0}));
 }
 
 void TestMapCardsDontStack() {

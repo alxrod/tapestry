@@ -4,6 +4,7 @@
 // frame loop, and polite Wayland/X11 close (R8'').
 
 #include "session.hpp"
+#include "aspect_lock.hpp"
 #include "canvas_algorithm.hpp"
 #include "dot_ground.hpp"
 #include "render_chrome.hpp"
@@ -506,19 +507,25 @@ bool MapSession::mapDrawsWindow(PHLWINDOW w, PHLMONITOR mon) const noexcept {
 }
 
 // A canvas workspace in working mode keeps the Map's dotted ground behind its tiles instead of
-// the wallpaper, at the Map's camera so the dots don't jump when the Map opens or closes.
+// the wallpaper, at the Map's camera so the dots don't jump when the Map opens or closes. So does
+// the area a fullscreen or maximized window leaves uncovered because it keeps its shape (an aspect
+// tag, aspect_lock.cpp), on any workspace: all of the monitor when fullscreen.
 void MapSession::drawWorkingGround(Render::CRenderContext& ctx, PHLMONITOR mon) {
   if (!mon || monitorYieldsMap(mon)) return;
   const auto ws_id = activeNumberedWorkspaceId(mon);
-  if (!ws_id || !isCanvasWorkspace(*ws_id)) return;
+  const bool canvas = ws_id && isCanvasWorkspace(*ws_id);
+  const auto kept = keptFullscreenGround(mon);
+  if (!canvas && !kept) return;
   auto& frame = frames_[mon.get()];
   if (frame.drawn_this_frame) return;
   frame.drawn_this_frame = true;
   MonitorMapFrame ground;
   ground.draw_box = workingAreaLocal(mon);
+  // The dots stay where working mode has them; only the area they cover grows.
   ground.map_viewport =
       holodesk::canvas::AllocateCanvasViewport(ground.draw_box, holodesk::canvas::Mode::kMap).bounds;
-  if (const auto* st = manager_.findState(*ws_id)) {
+  if (kept) ground.draw_box = {kept->x, kept->y, kept->w, kept->h};
+  if (const auto* st = ws_id ? manager_.findState(*ws_id) : nullptr) {
     ground.camera_x = st->engine().layout().camera_x;
     ground.camera_y = st->engine().layout().camera_y;
   } else {

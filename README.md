@@ -135,14 +135,18 @@ For an app that doesn't tag itself, a window rule that adds the tag works the sa
 
 - **Every tiled layout**: the window is pseudo-tiled at its shape: as large as fits its tile,
   centered, with the rest of the tile left empty. Resizing it, or toggling pseudo-tiling off, is
-  undone. Fullscreen still fills the screen.
+  undone.
+- **Fullscreen and maximized**: the window is as large as its shape allows on the monitor (or in
+  the work area, maximized), centered. It is never stretched wider or taller than its shape, and
+  it is still a fullscreen window: keys, focus and the bar behave as usual. The rest of the
+  monitor (or work area) shows the Map's dotted ground, not the wallpaper, on any workspace.
 - **Working mode on the glasses**: the window's column is as wide as its shape needs at the row's
   full height.
 - **The Map**: cards are drawn at their window's size, so the card keeps the shape too.
 
-Removing the tag (`-aspect:…`) tiles the window as usual again. `omarchy-canvas disable` first
-runs `hyprctl canvas-aspect release`, which does that for every window while the plugin is still
-running, so unloading the plugin touches no window.
+Removing the tag (`-aspect:…`) tiles the window as usual again, and lets it fill the screen in
+fullscreen. `omarchy-canvas disable` first runs `hyprctl canvas-aspect release`, which does that
+for every window while the plugin is still running, so unloading the plugin touches no window.
 
 ## When Hyprland crashes
 

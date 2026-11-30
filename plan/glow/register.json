@@ -42,13 +42,13 @@
       "requirements": [
         {
           "id": "R1",
-          "story": "When I dictate with the omnibar open, the glow wraps the omnibar",
-          "short": "band, not a ring",
-          "text": "The hook draws Superwhisper's normal glow: a band over the bottom 20% of the frame (>= 2 px), inside it, corners matching Hyprland rounding — not a ring around the card. With frame = card it sits behind the search line at the bottom of the omnibar.",
-          "backing": "objdump 0x74020: glow = (x, y+h-max(2, round(0.2h)), w, band); isolated sway + private bus + fake Hyprland IPC, r1 shots in /tmp/claude-1000/glow-spikes-r1/shots shot 31",
+          "story": "When I dictate with the omnibar open, the glow runs along the bottom of the omnibar",
+          "short": "band on the card",
+          "text": "Frame = the omnibar card itself, so Superwhisper draws its normal glow band across the bottom 20% of the card, behind the search line (inside the card, corners matching Hyprland rounding).",
+          "backing": "objdump 0x74020: glow = (x, y+h-max(2, round(0.2h)), w, band); isolated sway + private bus + fake Hyprland IPC, r1 shots in /tmp/claude-1000/glow-spikes-r1/shots shot 31; USER chose \"across the bottom of the card, behind the search line\" (2026-11-30) over a band below the card or an omnibar-drawn ring",
           "states": "omnibar, indicator",
           "category": "intent",
-          "status": "needs-you",
+          "status": "user-specified",
           "kind": "assumption",
           "change": "changed"
         },

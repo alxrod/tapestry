@@ -1,0 +1,127 @@
+{
+  "title": "omarchy-omnibar — round 1 (unconstrained)",
+  "subtitle": "Every requirement an unconstrained rebuild of the super menu as a bottom text box would carry, before questioning.",
+  "architecture_components": ["keybind", "host", "omnibar", "model", "menu_data", "skin", "actions"],
+  "scope_model": {
+    "failure_multiplier": 1.3,
+    "reference": "Greenfield repo, no merged-PR history to measure. Nearest reference: Omarchy built-in menu plugin (Menu.qml 1907 LOC, MenuModel.js 785 LOC).",
+    "confidence": "LOW_DATA_CONFIDENCE ±50%",
+    "human_gates": ["Engineer picks result layout and skin surface (R5, R6)", "Engineer looks at the live menu and approves the look"],
+    "rates": [
+      {"name": "QML authoring", "value": "10 LOC/min", "evidence": "ASSUMED; calibrate on R13 actuals"},
+      {"name": "Plugin reload + look cycle", "value": "1.5 min", "evidence": "ASSUMED: save reloads plugin; `omarchy agent look plugin` renders a screenshot. Calibrate on first cycle."},
+      {"name": "Live parity check", "value": "1 min per submenu", "evidence": "ASSUMED; root menu has ~10 top-level submenus"}
+    ]
+  },
+  "sections": [
+    {
+      "id": "intent",
+      "name": "Intent",
+      "summary": "What the engineer asked for, and the decisions only they can make.",
+      "requirements": [
+        {"id": "R1", "story": "SUPER+SPACE shows a wide text box just above the screen bottom", "short": "bottom text box", "text": "The super menu opens as a horizontal text input anchored to the bottom edge of the focused monitor with a small gap (lifted off the bottom), instead of the centered card.", "backing": "USER", "states": "omnibar", "category": "intent", "status": "user-specified", "kind": "assumption"},
+        {"id": "R2", "story": "Every option in today's super menu is still reachable", "short": "same options", "text": "All items, submenus, toggles' checked state, conditional visibility, and actions of the current omarchy.menu root menu remain available.", "backing": "USER", "states": "model, menu_data", "category": "intent", "status": "user-specified", "kind": "assumption"},
+        {"id": "R3", "story": "I can restyle it to look the way I like", "short": "restylable", "text": "Colors, font, corner shape, spacing, width, and bottom offset are under the engineer's control, independent of how upstream styles its menu.", "backing": "USER", "states": "skin", "category": "intent", "status": "user-specified", "kind": "assumption"},
+        {"id": "R4", "story": "It is the lightest possible change, shipped as an Omarchy plugin", "short": "minimal plugin", "text": "Smallest owned code footprint; delivered as an Omarchy shell plugin in a repo named omarchy-omnibar.", "backing": "USER", "states": "—", "category": "intent", "status": "user-specified", "kind": "assumption"},
+        {"id": "R5", "story": "Matching options appear somewhere sensible as I type", "short": "result layout?", "text": "Undecided: results as a vertical list growing upward from the box, or as a horizontal strip of chips inside/above the box.", "backing": "Not stated in the request", "states": "omnibar", "category": "intent", "status": "needs-you", "kind": "assumption"},
+        {"id": "R6", "story": "I restyle by editing a skin, not by learning the internals", "short": "skin surface?", "text": "Undecided: is editing the plugin's own QML an acceptable restyle surface, or must styling live in a separate tokens file?", "backing": "Not stated in the request", "states": "skin", "category": "intent", "status": "needs-you", "kind": "assumption"},
+        {"id": "R7", "story": "Later versions change how the menu works, not just how it looks", "short": "v2 direction?", "text": "The request calls this the most initial version. Which behavior changes come later decides whether we must own the menu model now.", "backing": "Request says 'most initial version'; no future plan stated", "states": "model", "category": "intent", "status": "needs-you", "kind": "assumption"}
+      ]
+    },
+    {
+      "id": "keybind",
+      "name": "Keybinding",
+      "summary": "How SUPER+SPACE reaches the omnibar.",
+      "requirements": [
+        {"id": "R8", "story": "Pressing SUPER+SPACE opens the omnibar instead of the old menu", "short": "rebind", "text": "o.rebind(\"SUPER + SPACE\", \"Omarchy menu\", { panel = \"alex.omnibar\" }) in ~/.config/hypr/bindings.lua.", "backing": "default/hypr/bindings/utilities.lua:3; helpers.lua shell_dispatcher", "states": "keybind, host", "category": "arch", "status": "unconfirmed", "kind": "implementation",
+          "scope": {"first_pass_min": 8, "depends_on": ["R12"], "breakdown": {"edit": {"min": 3, "why": "One o.rebind line plus a comment."}, "build_test": {"min": 2, "why": "hyprctl reload, press the key once."}, "verify": {"min": 3, "why": "Confirm SUPER+ESCAPE etc. still open the stock menu."}}, "basis": "1 line of Lua.", "risk": "Panel shortcut path may not toggle a menu-kind plugin (+10 min)."}},
+        {"id": "R9", "story": "A user plugin can be summoned like the built-in menu", "short": "toggle user plugin", "text": "`omarchy-shell shell toggle alex.omnibar` loads and opens a third-party plugin on demand.", "backing": "shell.qml:1230 loaderKinds include menu/panel/overlay", "states": "host", "category": "arch", "status": "unconfirmed", "kind": "assumption"}
+      ]
+    },
+    {
+      "id": "host",
+      "name": "Shell plugin host",
+      "summary": "How the plugin is installed and loaded by omarchy-shell.",
+      "requirements": [
+        {"id": "R10", "story": "My plugin gets the same powers the built-in menu has", "short": "menu kind for 3rd party", "text": "A third-party manifest may declare kind `menu` and receive appLibrary and payload open/close like omarchy.menu.", "backing": "shell.qml:572, 645 (capability profile keyed on menu kind)", "states": "host", "category": "arch", "status": "unconfirmed", "kind": "assumption"},
+        {"id": "R11", "story": "Scripts that pop prompts keep using the stock menu", "short": "omarchy.menu hardcoded", "text": "omarchy-menu, shell.qml runShortcut, and dmenu-mode callers address `omarchy.menu` by id; only SUPER+SPACE is ours to redirect.", "backing": "bin/omarchy-menu:21-27; shell.qml:1733", "states": "host, actions", "category": "arch", "status": "validated", "kind": "assumption"},
+        {"id": "R12", "story": "Cloning the repo and linking it installs the plugin", "short": "scaffold", "text": "manifest.json (id alex.omnibar), entry QML, i18n/en.json; repo symlinked to ~/.config/omarchy/plugins/alex.omnibar.", "backing": "omarchy-make-plugin skill", "states": "host", "category": "arch", "status": "unconfirmed", "kind": "implementation",
+          "scope": {"first_pass_min": 10, "depends_on": [], "breakdown": {"edit": {"min": 5, "why": "~30 LOC manifest + stub at 10 LOC/min, plus symlink."}, "build_test": {"min": 3, "why": "2 cycles of omarchy plugin validate at 1.5 min."}, "verify": {"min": 2, "why": "Plugin appears in shell plugin list."}}, "basis": "manifest + stub QML.", "risk": "Symlinked plugin dir not followed by watcher (+5 min)."}}
+      ]
+    },
+    {
+      "id": "omnibar",
+      "name": "Omnibar view",
+      "summary": "The bottom text box and what it draws.",
+      "requirements": [
+        {"id": "R13", "story": "A wide text box floats just above the bottom edge", "short": "bottom window", "text": "Layer-shell OverlayWindow with the card anchored to bottom center, lifted by Style.gapsOut, filter input full width.", "backing": "Menu.qml:1462-1520 (centered card)", "states": "omnibar", "category": "ui", "status": "unconfirmed", "kind": "implementation",
+          "scope": {"first_pass_min": 25, "depends_on": ["R12"], "breakdown": {"edit": {"min": 12, "why": "~120 LOC window + card + input at 10 LOC/min."}, "build_test": {"min": 8, "why": "~5 reload cycles at 1.5 min for anchoring/focus."}, "verify": {"min": 5, "why": "agent look screenshot on each monitor size."}}, "basis": "New view QML.", "risk": "Keyboard focus on layer surface (+15 min)."}},
+        {"id": "R14", "story": "Matching options show with the selected one highlighted", "short": "result rows", "text": "ListView of display rows with icon, label, trailing checked/submenu glyph, selection highlight.", "backing": "Menu.qml:1600-1907", "states": "omnibar", "category": "ui", "status": "unconfirmed", "kind": "implementation",
+          "scope": {"first_pass_min": 35, "depends_on": ["R13", "R21"], "breakdown": {"edit": {"min": 20, "why": "~200 LOC rows/delegates at 10 LOC/min."}, "build_test": {"min": 9, "why": "6 cycles at 1.5 min."}, "verify": {"min": 6, "why": "Screens for root, submenu, search."}}, "basis": "Row delegate + list.", "risk": "Layout choice R5 unresolved (could double)."}},
+        {"id": "R15", "story": "I drive it entirely from the keyboard", "short": "keys", "text": "Type to filter, Up/Down/PageUp/PageDown, Enter/Right to activate, Esc clears then closes, Backspace/Left goes back, Alt variants, Delete-to-uninstall.", "backing": "Menu.qml:1525-1575", "states": "omnibar", "category": "ui", "status": "unconfirmed", "kind": "implementation",
+          "scope": {"first_pass_min": 20, "depends_on": ["R13"], "breakdown": {"edit": {"min": 10, "why": "~100 LOC handler at 10 LOC/min."}, "build_test": {"min": 6, "why": "4 cycles."}, "verify": {"min": 4, "why": "Walk every key."}}, "basis": "Key handler.", "risk": "Alt-variant and delete-confirm subtleties (+15 min)."}},
+        {"id": "R16", "story": "The placeholder reads in my language", "short": "i18n", "text": "Plugin-owned strings via Commons.Translations i18n/en.json.", "backing": "omarchy-make-plugin skill", "states": "omnibar", "category": "i18n", "status": "unconfirmed", "kind": "implementation",
+          "scope": {"first_pass_min": 5, "depends_on": ["R12"], "breakdown": {"edit": {"min": 3, "why": "1 JSON file, 1 binding."}, "build_test": {"min": 1, "why": "1 reload."}, "verify": {"min": 1, "why": "Look at placeholder."}}, "basis": "en.json.", "risk": "None."}},
+        {"id": "R17", "story": "It keeps the blur and instant-open the stock menu has", "short": "layer namespace", "text": "Hyprland layer rules (no_anim, glassy blur) match namespace `omarchy-menu`; a different namespace loses them.", "backing": "default/hypr/apps/omarchy-shell.lua:12; toggles/window-glassy.lua:12", "states": "omnibar", "category": "ui", "status": "validated", "kind": "assumption"}
+      ]
+    },
+    {
+      "id": "model",
+      "name": "Menu model",
+      "summary": "Everything that turns JSONC into the rows the view shows.",
+      "requirements": [
+        {"id": "R18", "story": "The omnibar reads the same menu files as the stock menu", "short": "parse+merge", "text": "Parse and merge default + user JSONC, aliases, translations (MenuModel.parseMenuJsonc/mergeMenuSources/applyTranslations).", "backing": "MenuModel.js:47-135, 717", "states": "model, menu_data", "category": "arch", "status": "unconfirmed", "kind": "implementation",
+          "scope": {"first_pass_min": 30, "depends_on": ["R12"], "breakdown": {"edit": {"min": 18, "why": "~180 LOC FileViews + merge glue at 10 LOC/min."}, "build_test": {"min": 8, "why": "5 cycles."}, "verify": {"min": 4, "why": "Diff root item ids vs stock."}}, "basis": "Model glue.", "risk": "Language/catalog wiring (+15)."}},
+        {"id": "R19", "story": "Toggles show their current on/off state", "short": "guards", "text": "Batched bash guard script for when/checked/disabled with package snapshot.", "backing": "MenuModel.js:512-656; Menu.qml:1420-1460", "states": "model, actions", "category": "arch", "status": "unconfirmed", "kind": "implementation",
+          "scope": {"first_pass_min": 40, "depends_on": ["R18"], "breakdown": {"edit": {"min": 25, "why": "~250 LOC Process + parse + serial handling."}, "build_test": {"min": 9, "why": "6 cycles."}, "verify": {"min": 6, "why": "Check toggles submenu states."}}, "basis": "Guard runner.", "risk": "Race/serial bugs (+30)."}},
+        {"id": "R20", "story": "Dynamic lists like installed apps still appear", "short": "providers", "text": "Provider rows (apps library, background/theme lists) loaded lazily and swapped in.", "backing": "MenuModel.js:135-193; Menu.qml providerQueue", "states": "model", "category": "arch", "status": "unconfirmed", "kind": "implementation",
+          "scope": {"first_pass_min": 45, "depends_on": ["R18"], "breakdown": {"edit": {"min": 28, "why": "~280 LOC provider queue at 10 LOC/min."}, "build_test": {"min": 11, "why": "7 cycles."}, "verify": {"min": 6, "why": "Every provider submenu."}}, "basis": "Provider runner.", "risk": "Undocumented provider contracts (+45)."}},
+        {"id": "R21", "story": "Typing finds options across all submenus", "short": "search", "text": "Scored search with sections, descriptions, alias tokens (MenuModel.matchesQuery/searchScore/displayRow).", "backing": "MenuModel.js:345-510", "states": "model", "category": "arch", "status": "unconfirmed", "kind": "implementation",
+          "scope": {"first_pass_min": 25, "depends_on": ["R18"], "breakdown": {"edit": {"min": 14, "why": "~140 LOC glue at 10 LOC/min."}, "build_test": {"min": 6, "why": "4 cycles."}, "verify": {"min": 5, "why": "Compare results for 5 queries vs stock."}}, "basis": "Search glue.", "risk": "Divergent ranking (+15)."}},
+        {"id": "R22", "story": "I can step into submenus and back out", "short": "nav", "text": "Route resolution, nav stack, back, freeze-on-first-move behavior.", "backing": "MenuModel.js:204-272; Menu.qml navStack", "states": "model", "category": "arch", "status": "unconfirmed", "kind": "implementation",
+          "scope": {"first_pass_min": 20, "depends_on": ["R18"], "breakdown": {"edit": {"min": 10, "why": "~100 LOC at 10 LOC/min."}, "build_test": {"min": 6, "why": "4 cycles."}, "verify": {"min": 4, "why": "Walk 3 levels deep."}}, "basis": "Nav glue.", "risk": "Low."}},
+        {"id": "R23", "story": "Most of the stock menu is logic, not looks", "short": "logic vs view split", "text": "Menu.qml is 1907 lines: ~1460 lines of model/controller before the window at line 1462, ~445 lines of view; MenuModel.js is 785 lines of pure functions.", "backing": "wc -l; Menu.qml:1462 OverlayWindow", "states": "model, omnibar", "category": "arch", "status": "validated", "kind": "assumption"},
+        {"id": "R24", "story": "Omarchy updates don't silently break the omnibar", "short": "upstream drift", "text": "Any reuse of Menu.qml/MenuModel.js internals (copy, import, or subclass) must survive Omarchy updates (currently 4.6.0rc1).", "backing": "omarchy version 4.6.0rc1-2", "states": "model", "category": "risk", "status": "unconfirmed", "kind": "assumption"}
+      ]
+    },
+    {
+      "id": "menu_data",
+      "name": "Menu data",
+      "summary": "Where menu items are defined.",
+      "requirements": [
+        {"id": "R25", "story": "Menu items I add in extensions show up in the omnibar too", "short": "JSONC sources", "text": "Items come from $OMARCHY_PATH/default/omarchy/omarchy-menu.jsonc and ~/.config/omarchy/extensions/omarchy-menu.jsonc, watched for changes.", "backing": "plugins/README.md 'Omarchy menu'; Menu.qml defaultMenuPath/userMenuPath", "states": "menu_data", "category": "arch", "status": "validated", "kind": "assumption"}
+      ]
+    },
+    {
+      "id": "skin",
+      "name": "Skin",
+      "summary": "Where the look the engineer controls lives.",
+      "requirements": [
+        {"id": "R26", "story": "I change one file to restyle the omnibar", "short": "skin.json", "text": "skin.json tokens (colors, font, radius, width, bottom offset, padding, row height) read by the view with live reload.", "backing": "Derived from R3", "states": "skin, omnibar", "category": "ui", "status": "unconfirmed", "kind": "implementation",
+          "scope": {"first_pass_min": 25, "depends_on": ["R13"], "breakdown": {"edit": {"min": 12, "why": "~120 LOC FileView + token bindings at 10 LOC/min."}, "build_test": {"min": 8, "why": "5 cycles."}, "verify": {"min": 5, "why": "Change each token, look."}}, "basis": "Token file + bindings.", "risk": "Token set grows with each look idea."}},
+        {"id": "R27", "story": "The theme can already recolor the menu", "short": "theme menu.* keys", "text": "colors.toml keys menu.background, menu.text, menu.border, menu.scrim(-alpha), menu.selected-* feed Commons.Color.menu, used by Menu.qml.", "backing": "shell/Commons/Color.qml:102-109; Menu.qml:126-133", "states": "skin", "category": "ui", "status": "validated", "kind": "assumption"}
+      ]
+    },
+    {
+      "id": "actions",
+      "name": "Actions",
+      "summary": "What runs when an option is chosen.",
+      "requirements": [
+        {"id": "R28", "story": "Choosing an option does exactly what the stock menu does", "short": "activate", "text": "execDetached the item's action, close, honor summon actions that open another route.", "backing": "MenuModel.summonAction; plugins/README.md", "states": "actions, model", "category": "arch", "status": "unconfirmed", "kind": "implementation",
+          "scope": {"first_pass_min": 15, "depends_on": ["R22"], "breakdown": {"edit": {"min": 8, "why": "~80 LOC at 10 LOC/min."}, "build_test": {"min": 4, "why": "3 cycles."}, "verify": {"min": 3, "why": "Run 3 actions."}}, "basis": "Activate glue.", "risk": "Delete/uninstall confirm path (+10)."}},
+        {"id": "R29", "story": "Prompts from menu actions still work", "short": "dmenu modes", "text": "select/input/keybindings modes that menu actions trigger through omarchy-menu.", "backing": "Menu.qml open(): mode select/input/keybindings", "states": "actions", "category": "arch", "status": "unconfirmed", "kind": "implementation",
+          "scope": {"first_pass_min": 50, "depends_on": ["R14"], "breakdown": {"edit": {"min": 30, "why": "~300 LOC dmenu + selection files at 10 LOC/min."}, "build_test": {"min": 12, "why": "8 cycles."}, "verify": {"min": 8, "why": "Font picker, input prompt, keybindings."}}, "basis": "dmenu port.", "risk": "File-handshake contract (+30)."}}
+      ]
+    },
+    {
+      "id": "cross",
+      "name": "Cross-cutting",
+      "summary": "Verification and parity over time.",
+      "requirements": [
+        {"id": "R30", "story": "I can see it works before switching my keybind", "short": "verify", "text": "omarchy plugin validate, omarchy agent look plugin screenshot, and a live walk of every root submenu vs stock.", "backing": "omarchy-make-plugin skill", "states": "—", "category": "verify", "status": "unconfirmed", "kind": "implementation",
+          "scope": {"first_pass_min": 20, "depends_on": ["R14", "R15", "R26", "R28"], "breakdown": {"edit": {"min": 2, "why": "check script."}, "build_test": {"min": 6, "why": "validate + look x4."}, "verify": {"min": 12, "why": "~12 submenus at 1 min."}}, "basis": "Checks.", "risk": "Parity gaps found late."}},
+        {"id": "R31", "story": "New menu items from Omarchy updates appear without my help", "short": "parity over time", "text": "Upstream additions to the menu data or model (new providers, guard helpers) reach the omnibar without porting.", "backing": "Follows from R2 over time", "states": "model, menu_data", "category": "risk", "status": "unconfirmed", "kind": "assumption"}
+      ]
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // The canvas layout's row mode: Working mode on XREAL glasses as a scrolling row of columns (working_row.hpp has the geometry, glasses_row.cpp decides when).
 #include "canvas_algorithm.hpp"
+#include "aspect_lock.hpp"
 #include "glasses_row.hpp"
 
 #include <hyprland/src/layout/algorithm/Algorithm.hpp>
@@ -74,9 +75,19 @@ std::optional<CBox> CCanvasAlgorithm::rowArea() const {
 }
 
 std::vector<double> CCanvasAlgorithm::rowWidths(double view_w) const {
+  const auto area = rowArea();
   std::vector<std::optional<double>> sized;
   sized.reserve(m_columns.size());
-  for (const auto& c : m_columns) sized.push_back(c.width);
+  for (const auto& c : m_columns) {
+    std::optional<double> width = c.width;
+    // A window alone in its column that keeps a fixed shape (an aspect tag) gets a column of that
+    // shape, as tall as the row, unless it was sized by hand.
+    if (!width && c.windows.size() == 1 && area && view_w > 0) {
+      const auto t = c.windows.front().lock();
+      if (const auto ratio = t ? windowAspect(t->window()) : std::nullopt) width = area->h * *ratio / view_w;
+    }
+    sized.push_back(width);
+  }
   return row::columnWidths(sized, glassesRowSettings(), view_w);
 }
 

@@ -12,6 +12,11 @@ option(OMARCHY_CANVAS_BUILD_PLUGIN "Build Hyprland >=0.57.1 plugin shared librar
 set(OMARCHY_CANVAS_HYPRLAND_BUILD_ID "" CACHE STRING "Compiled-in /usr/bin/Hyprland ELF GNU Build ID")
 
 add_subdirectory(canvas-core)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU")
+  # canvas-core is linked into the plugin: no unique symbols from it either, or glibc keeps the
+  # plugin loaded after dlclose() (an unoptimized build keeps a few of its inline constants).
+  target_compile_options(omarchy_canvas_core PRIVATE -fno-gnu-unique)
+endif()
 
 if(BUILD_TESTING)
   add_executable(omarchy_canvas_plugin_core_tests tests/plugin_core_tests.cc)
@@ -66,6 +71,8 @@ if(OMARCHY_CANVAS_BUILD_PLUGIN)
     src/xreal.cpp
     src/canvas_algorithm.cpp
     src/glasses_row.cpp
+    src/aspect_lock.cpp
+    src/load_log.cpp
   )
   set_target_properties(omarchy-canvas PROPERTIES
     PREFIX ""

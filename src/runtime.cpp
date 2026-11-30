@@ -9,7 +9,9 @@
 #include "canvas_algorithm.hpp"
 #include "render_chrome.hpp"
 #include "session.hpp"
+#include "aspect_lock.hpp"
 #include "glasses_row.hpp"
+#include "load_log.hpp"
 #include "xreal.hpp"
 
 #include <hyprland/src/desktop/view/WLSurface.hpp>
@@ -160,9 +162,11 @@ void PluginRuntime::install(HANDLE h) {
   installMapInput(handle);
   installXreal(handle);
   installGlassesRow(handle);
+  installAspectLock(handle);
 }
 
 void PluginRuntime::uninstall() {
+  removeAspectLock(handle);
   removeGlassesRow();
   removeXreal(handle);
   removeMapInput();
@@ -220,9 +224,14 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     omarchy::canvas::g_runtime.uninstall();
     throw;
   }
+  omarchy::canvas::logPluginEvent("load");
 
   return {"omarchy-canvas", "Infinite scrolling canvas Map mode backed by native Hyprland dwindle",
           "Omarchy", "0.1.0"};
 }
 
-APICALL EXPORT void PLUGIN_EXIT() { omarchy::canvas::g_runtime.uninstall(); }
+APICALL EXPORT void PLUGIN_EXIT() {
+  omarchy::canvas::logPluginEvent("unload-start");
+  omarchy::canvas::g_runtime.uninstall();
+  omarchy::canvas::logPluginEvent("unload-done");
+}

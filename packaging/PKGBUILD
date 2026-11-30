@@ -12,7 +12,10 @@ license=('LicenseRef-unchosen')
 depends=('bash' 'glibc' 'libgcc' 'libstdc++' 'cairo' 'pixman' 'hyprutils' 'jq' 'python' 'systemd')
 install=omarchy-canvas.install
 makedepends=('cmake' 'ninja' 'pkgconf' 'binutils' 'hyprland')
-options=('!lto' '!debug')
+# Kept unstripped, with line info: a crash address from coredumpctl plus the load address in
+# ~/.local/state/omarchy-canvas/loads.log names the line of plugin code (README). The debug
+# sections aren't loaded into memory.
+options=('!lto' '!debug' '!strip')
 source=()
 sha256sums=()
 
@@ -24,6 +27,7 @@ build() {
   local src_root="${OMARCHY_CANVAS_SRC_DIR:-$startdir/..}"
   cmake -S "$src_root" -B "$srcdir/build" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -g" \
     -DCMAKE_INSTALL_PREFIX=/usr \
     -DBUILD_TESTING=ON \
     -DOMARCHY_CANVAS_BUILD_PLUGIN=ON \

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // Portable unit tests for dot_ground, chrome_layout, working_set, and build_identity.
 
+#include "aspect.hpp"
 #include "build_identity.hpp"
 #include "chrome_layout.hpp"
 #include "dot_ground.hpp"
@@ -162,6 +163,60 @@ void TestWorkingSetLifecycle() {
   const auto shown = mgr.eraseWorkspace(11);
   CHECK(shown == std::vector<WindowId>{1003});
   CHECK(mgr.findState(11) == nullptr);
+}
+
+void TestAspectTags() {
+  using omarchy::canvas::aspect::fromTag;
+  using omarchy::canvas::aspect::fromTags;
+  // `aspect:<width>x<height>`, from an app (as set) or a window rule (ending in `*`).
+  CHECK(fromTag("aspect:1512x982") && std::abs(*fromTag("aspect:1512x982") - 1512.0 / 982.0) < 1e-9);
+  CHECK(fromTag("aspect:16x9*") && std::abs(*fromTag("aspect:16x9*") - 16.0 / 9.0) < 1e-9);
+  CHECK(fromTag("aspect:2.39x1") && std::abs(*fromTag("aspect:2.39x1") - 2.39) < 1e-9);
+  CHECK(!fromTag("aspect:16:9"));
+  CHECK(!fromTag("aspect:0x9"));
+  CHECK(!fromTag("aspect:16x"));
+  CHECK(!fromTag("aspect:16x9px"));
+  CHECK(!fromTag("aspect:100x1"));  // not a screen
+  CHECK(!fromTag("ratio:16x9"));
+  const std::set<std::string> tags{"chat", "aspect:4x3", "remote*"};
+  CHECK(fromTags(tags) && std::abs(*fromTags(tags) - 4.0 / 3.0) < 1e-9);
+  CHECK(!fromTags(std::set<std::string>{"chat"}));
+
+  // Hyprland pseudo-tiles to this size: always larger than a tile, of the window's shape.
+  const auto wide = omarchy::canvas::aspect::fillSize(1512.0 / 982.0);
+  CHECK(std::abs(wide.w / wide.h - 1512.0 / 982.0) < 1e-9 && wide.h > 10000);
+  const auto tall = omarchy::canvas::aspect::fillSize(0.5);
+  CHECK(std::abs(tall.w / tall.h - 0.5) < 1e-9 && tall.w > 10000);
+}
+
+void TestMapCardsDontStack() {
+  WorkspaceCanvasManager mgr;
+  auto* ws = &mgr.ensureState(1, {0, 32, 1920, 1048});
+  CHECK(ws->admitWindow(3001, true, 10));
+  CHECK(ws->admitWindow(3002, true, 20));
+  ws->setMapOpen(true);
+  const auto view = ws->engine().Project(100);
+  const PresentedCard* a = nullptr;
+  const PresentedCard* b = nullptr;
+  for (const auto& c : view.cards) {
+    if (c.window == 3001) a = &c;
+    if (c.window == 3002) b = &c;
+  }
+  CHECK(a && b);
+  if (!a || !b) return;
+  // Drag one card's title bar onto the other's, which would stack them.
+  const Point from{a->hits.title.x + 20, a->hits.title.y + 10};
+  const Point onto{b->hits.title.x + 20, b->hits.title.y + 10};
+  CHECK(ws->engine().PointerDown(from, 1, 1, 110));
+  double t = 120;
+  for (int i = 1; i <= 10; ++i, t += 16) {
+    ws->engine().PointerMove({from.x + (onto.x - from.x) * i / 10, from.y + (onto.y - from.y) * i / 10}, t);
+  }
+  ws->engine().PointerUp(onto, 1, t);
+  ws->engine().Project(t + 1000);
+  const auto& cards = ws->engine().layout().cards;
+  CHECK(cards.size() == 2);
+  for (const auto& c : cards) CHECK(c.windows.size() == 1);
 }
 
 void TestMarqueeKeepsMapArrangement() {
@@ -871,6 +926,8 @@ void TestWorkingRowFromTheMap() {
 int main() {
   TestWorkingRowWidths();
   TestWorkingRowScrolls();
+  TestMapCardsDontStack();
+  TestAspectTags();
   TestWorkingRowOpensWhereTheMapHadIt();
   TestWorkingRowPlacesNewWindows();
   TestWorkingRowFromTheMap();

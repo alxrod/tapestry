@@ -4,8 +4,9 @@ An infinite canvas workspace layout for stock [Omarchy](https://omarchy.org), pa
 Hyprland plugin. No Omarchy files are modified.
 
 - **Map** (`SUPER+E`): every window on the workspace as a card on a scrolling, world-locked dotted
-  canvas. Pan (three-finger swipe or a mouse wheel), drag, resize, stack, and marquee-select
-  windows. Leave it with a three-finger swipe straight down, `SUPER+E`, Esc, or by picking a card.
+  canvas. Pan (three-finger swipe or a mouse wheel), drag, resize, and marquee-select windows.
+  Every window keeps a card of its own: dropping one card on another doesn't stack them. Leave
+  it with a three-finger swipe straight down, `SUPER+E`, Esc, or by picking a card.
 - **Working mode**: the windows you select in Map are tiled by Hyprland's own dwindle; the rest stay
   on the workspace, hidden, until you pick them in Map again.
 - **Fourth layout**: `SUPER+L` cycles dwindle → scrolling → floating → canvas per workspace, saved
@@ -119,6 +120,45 @@ Working mode on the laptop are unchanged.
 Every setting is in `~/.config/hypr/canvas-glasses.lua`, which `omarchy-canvas enable` copies from
 `/usr/share/omarchy-canvas/canvas-glasses.lua` when you don't have one. Hyprland reloads it on
 save. `hyprctl canvas-status` shows each row's columns and scroll offset.
+
+## Windows that keep their shape
+
+A window tagged `aspect:<width>x<height>` keeps that shape when tiled, so a remote screen or a
+video is never stretched. The app can tag its own window when it learns the size, and again when
+the size changes:
+
+```sh
+hyprctl dispatch 'hl.dsp.window.tag({ tag = "+aspect:1512x982", window = "pid:12345" })'
+```
+
+For an app that doesn't tag itself, a window rule that adds the tag works the same way.
+
+- **Every tiled layout**: the window is pseudo-tiled at its shape: as large as fits its tile,
+  centered, with the rest of the tile left empty. Resizing it, or toggling pseudo-tiling off, is
+  undone. Fullscreen still fills the screen.
+- **Working mode on the glasses**: the window's column is as wide as its shape needs at the row's
+  full height.
+- **The Map**: cards are drawn at their window's size, so the card keeps the shape too.
+
+Removing the tag (`-aspect:…`) tiles the window as usual again. `omarchy-canvas disable` first
+runs `hyprctl canvas-aspect release`, which does that for every window while the plugin is still
+running, so unloading the plugin touches no window.
+
+## When Hyprland crashes
+
+Every load and unload of the plugin adds a line to `~/.local/state/omarchy-canvas/loads.log`,
+which a crash can't erase: Hyprland's process ID, the plugin's build ID, and the address range its
+code was loaded at. The plugin is installed with its debug information, so a crash address names a
+line of code:
+
+1. `coredumpctl info Hyprland` shows the crashed Hyprland's PID and its stack. A plugin frame is
+   either named `omarchy-canvas.so + 0x…` (that offset is the answer), or, if the plugin had
+   already been unloaded, shown as a bare `0x7f…` address with `n/a`.
+2. For a bare address, find the last `load` line for that PID in `loads.log` and subtract its
+   `base` from the address.
+3. `addr2line -Cfipe /usr/lib/omarchy-canvas/omarchy-canvas.so <offset>` prints the function and
+   line. Check that `readelf -n` on that file shows the logged `build_id`: an update since the
+   crash replaced it.
 
 ## Layout
 

@@ -1,6 +1,6 @@
 {
-  "title": "omarchy-omnibar — round 5 (live-verified candidate)",
-  "subtitle": "147-line Omnibar.qml (Stock.Menu subclass) proven live on 4.6.0rc1 across every menu route; fixes for plain text, unstable sort, PageUp/Down.",
+  "title": "omarchy-omnibar — round 6",
+  "subtitle": "138-line Omnibar.qml: theme colors by default, structural check owns all overrides, named monitor proven live.",
   "architecture_components": [
     "keybind",
     "host",
@@ -28,8 +28,8 @@
       },
       {
         "name": "Offscreen probe run",
-        "value": "2.4 s",
-        "evidence": "MEASURED round 5: real 0m2.399s"
+        "value": "0.6 s + 0.4 s/step",
+        "evidence": "MEASURED round 6: 2.36 s for 3 steps, 4.29 s for 8"
       },
       {
         "name": "Live code check (omarchy restart shell + reopen)",
@@ -103,7 +103,7 @@
           "id": "R34",
           "story": "I can put the omnibar anywhere on any screen",
           "short": "full placement control",
-          "text": "Placement is fully configurable: anchor edge/corner, offsets, width/height (absolute or % of screen), which monitor (focused or named), layer, whether the screen behind dims, results direction relative to the input. Named-monitor pick is split out as R51 (unproven).",
+          "text": "Placement: alignX/alignY + offsets, widthSpec (px or fraction), monitor (R51), scrim dims or not, resultsUp. Height cap via availableRowsHeight() override; layer stays stock Overlay (reachable as ui.panel.shownLayer).",
           "backing": "USER (round 4: \"full placement control\")",
           "states": "window",
           "category": "intent",
@@ -140,22 +140,24 @@
           "story": "My plugin gets the same powers the built-in menu has",
           "short": "menu kind for 3rd party",
           "text": "A third-party manifest may declare kind `menu` and receive appLibrary and payload open/close like omarchy.menu.",
-          "backing": "shell.qml:572,645; live clone loaded with kinds menu,bar-widget (round 3)",
+          "backing": "DELETED round 6: covered by R11 (clone with kind menu routed live in rounds 3, 5, 6)",
           "states": "host",
           "category": "arch",
           "status": "validated",
-          "kind": "assumption"
+          "kind": "assumption",
+          "change": "deleted"
         },
         {
           "id": "R11",
           "story": "The system treats the omnibar as the Omarchy menu everywhere",
           "short": "is the Omarchy menu",
           "text": "Manifest omarchy.clonedFrom = omarchy.menu: SUPER+SPACE, SUPER+ESCAPE, bar button, omarchy-menu, and dmenu prompts all open the omnibar.",
-          "backing": "USER (\"i want the system to treat it like the omnibar\"); live-proven round 3 (PluginRegistry.qml:175-186)",
+          "backing": "USER (\"i want the system to treat it like the omnibar\"); live-proven round 3 (PluginRegistry.qml:175-186); menu-kind capabilities shell.qml:572,645 (was R10); routed live rounds 3, 5, 6",
           "states": "host, actions",
           "category": "arch",
           "status": "user-specified",
-          "kind": "assumption"
+          "kind": "assumption",
+          "change": "changed"
         },
         {
           "id": "R12",
@@ -168,7 +170,7 @@
           "status": "validated",
           "kind": "implementation",
           "scope": {
-            "first_pass_min": 6,
+            "first_pass_min": 5,
             "depends_on": [],
             "breakdown": {
               "edit": {
@@ -180,12 +182,12 @@
                 "why": "validate."
               },
               "verify": {
-                "min": 2,
-                "why": "enable, plugin list, disable."
+                "min": 1,
+                "why": "enable + plugin list (disable is in R30)."
               }
             },
             "basis": "manifest.json, BarWidget.qml.",
-            "risk": "Stale component cache confuses live iteration unless the shell is restarted (+5)."
+            "risk": "Stale component cache unless shell restarted (+5)."
           },
           "change": "changed"
         },
@@ -212,31 +214,29 @@
           "story": "I put the omnibar anywhere on screen",
           "short": "place stock card",
           "text": "Placement inside the stock fullscreen OverlayWindow: alignX/alignY (0..1) + offsetX/offsetY + widthSpec (px or fraction) bind card.x/y/width/height; scrim dims or not; optional named monitor via panel.targetScreen after stock onShownChanged; resultsUp moves the search line under the rows with BottomToTop list + Up/Down swap; optional height cap via availableRowsHeight() override. resultsUp also swaps PageUp/PageDown. The cardWidth override ignores omarchy-menu-select --width and stock wide menus.",
-          "backing": "Round 5 live 1280x800: bottom-centre 260,312 gap 10; top-left 20,20; top-right x=500; centre y=140; index 0 nearest input; PageUp 0->6",
+          "backing": "Round 5 live 1280x800: bottom-centre 260,312 gap 10; top-left 20,20; top-right x=500; centre y=140; index 0 nearest input; PageUp 0->6; stock window namespace omarchy-menu keeps blur/no_anim (was R17); card.height override removed as dead (Menu.qml:155-157)",
           "states": "window",
           "category": "arch",
           "status": "validated",
           "kind": "implementation",
           "scope": {
-            "first_pass_min": 4,
-            "depends_on": [
-              "R45"
-            ],
+            "first_pass_min": 1,
+            "depends_on": [],
             "breakdown": {
               "edit": {
                 "min": 1,
-                "why": "Copy verified block."
+                "why": "One cp of the verified Omnibar.final.qml (round 6)."
               },
               "build_test": {
-                "min": 1,
-                "why": "Probe."
+                "min": 0,
+                "why": "Covered by R30 walk and round 6 offscreen probes."
               },
               "verify": {
-                "min": 2,
-                "why": "2 placements live."
+                "min": 0,
+                "why": "Covered by R30 and the look gate."
               }
             },
-            "basis": "Placement block.",
+            "basis": "Block in Omnibar.qml.",
             "risk": "Low."
           },
           "change": "changed"
@@ -246,23 +246,24 @@
           "story": "It keeps the blur and instant-open the stock menu has",
           "short": "layer namespace",
           "text": "Hyprland layer rules (no_anim, glassy blur) match namespace `omarchy-menu`; a different namespace loses them.",
-          "backing": "default/hypr/apps/omarchy-shell.lua:12; toggles/window-glassy.lua:12",
+          "backing": "DELETED round 6: design inherits the stock window whose namespace is omarchy-menu (Menu.qml:1464); round 6 hyprctl layers confirms",
           "states": "omnibar",
           "category": "ui",
           "status": "validated",
-          "kind": "assumption"
+          "kind": "assumption",
+          "change": "deleted"
         },
         {
           "id": "R51",
           "story": "I can pin the omnibar to a specific monitor",
           "short": "named monitor",
-          "text": "monitor property sets panel.targetScreen after stock onShownChanged picks the focused output; may map on the focused output first then move. Bogus name falls back silently.",
-          "backing": "BLOCKED round 5: only eDP-1 connected; OverlayWindow.qml:54-57",
+          "text": "monitor sets panel.targetScreen in a shownChanged handler connected after stock's; the menu maps on the named output; an unknown name falls back to the focused output. The overlay stays transparent until content is ready, so no flash.",
+          "backing": "Round 6 live: hyprctl output create headless; layer omarchy-menu on HEADLESS-1; journal eDP-1 -> HEADLESS-1 in one event-loop turn; OverlayWindow.qml:30-41,85-89",
           "states": "window",
           "category": "ui",
-          "status": "unconfirmed",
+          "status": "validated",
           "kind": "assumption",
-          "change": "added"
+          "change": "changed"
         }
       ]
     },
@@ -275,31 +276,31 @@
           "id": "R48",
           "story": "A few lines of JS decide what shows and in what order",
           "short": "shape(rows, ctx)",
-          "text": "function shape(rows, ctx) in Omnibar.qml (plain JS, no rule language/config file): hide, pin, re-rank, cap, regroup, rename, inject rows via row({...}). ctx = {mode, menu, filter}. Applied by a 5-line onDisplayRowsChanged hook that rewrites displayRows in place before stock appends it. Fixed extra entries can also go in ~/.config/omarchy/extensions/omarchy-menu.jsonc. Re-rank with an index tiebreak or splice (QV4 Array.sort is unstable). row({...}) fills the 16 model roles for injected rows.",
-          "backing": "Spike p4/Hook: hide learn, pin system, cap search 5, inject top/bottom rows; 6.45 vs 6.71 ms per rebuild (noise) over 600 rebuilds; round 5 live: hide, pin, cap 5, injected action ran + closed, injected link opened system; unstable sort scrambled pin without tiebreak",
+          "text": "function shape(rows, ctx) in Omnibar.qml (plain JS): hide/cap with filter/slice, pin with splice or index-tiebreak sort (QV4 sort unstable), rename on a copy, inject {itemId,label,icon,action} or {kind:\"link\",target} (the list model fills missing roles). ctx = {mode, menu, filter}; don't inject when mode is input (Menu.qml:676 never appends). Applied by a 5-line onDisplayRowsChanged hook rewriting displayRows in place before stock appends.",
+          "backing": "Spike p4/Hook: hide learn, pin system, cap search 5, inject top/bottom rows; 6.45 vs 6.71 ms per rebuild (noise) over 600 rebuilds; round 5 live: hide, pin, cap 5, injected action ran + closed, injected link opened system; unstable sort scrambled pin without tiebreak; round 6: row() helper deleted, injected action ran with partial fields (0 warnings), injection into empty search works (count=1)",
           "states": "results",
           "category": "arch",
           "status": "validated",
           "kind": "implementation",
           "scope": {
-            "first_pass_min": 5,
+            "first_pass_min": 1,
             "depends_on": [],
             "breakdown": {
               "edit": {
-                "min": 2,
-                "why": "~30 LOC hook + row() helper."
+                "min": 1,
+                "why": "One cp of the verified Omnibar.final.qml (round 6)."
               },
               "build_test": {
-                "min": 1,
-                "why": "Offscreen probe."
+                "min": 0,
+                "why": "Covered by R30 walk and round 6 offscreen probes."
               },
               "verify": {
-                "min": 2,
-                "why": "Rules live."
+                "min": 0,
+                "why": "Covered by R30 and the look gate."
               }
             },
-            "basis": "Results block.",
-            "risk": "In-place var write drop (R24)."
+            "basis": "Block in Omnibar.qml.",
+            "risk": "Low."
           },
           "change": "changed"
         }
@@ -314,30 +315,30 @@
           "id": "R45",
           "story": "If an Omarchy update reshapes the menu, I get the stock look and a log line",
           "short": "structural check",
-          "text": "Adapter = Component.onCompleted in the subclass: structural lookup (panel, card, column, header, input, list) + typeof check of 6 stock functions; on miss console.warn and return (stock look).",
-          "backing": "Every round 4 probe used the found path; fallback is a single return",
+          "text": "Structural check in onCompleted: child() lookup (panel, card, column, header, input, list) + typeof check of 6 stock functions; on miss console.warn and return. All overrides incl. cardWidth are applied inside onCompleted, so a miss gives the true stock look.",
+          "backing": "Round 6 forced miss: cardWidth=300 (stock) vs 760 before the fix",
           "states": "adapter, model",
           "category": "arch",
           "status": "validated",
           "kind": "implementation",
           "scope": {
-            "first_pass_min": 3,
+            "first_pass_min": 1,
             "depends_on": [],
             "breakdown": {
               "edit": {
                 "min": 1,
-                "why": "Copy verified block."
+                "why": "One cp of the verified Omnibar.final.qml (round 6)."
               },
               "build_test": {
-                "min": 1,
-                "why": "Probe."
+                "min": 0,
+                "why": "Covered by R30 walk and round 6 offscreen probes."
               },
               "verify": {
-                "min": 1,
-                "why": "Force fallback once offscreen."
+                "min": 0,
+                "why": "Covered by R30 and the look gate."
               }
             },
-            "basis": "onCompleted check.",
+            "basis": "Block in Omnibar.qml.",
             "risk": "Low."
           },
           "change": "changed"
@@ -360,24 +361,24 @@
           "status": "validated",
           "kind": "implementation",
           "scope": {
-            "first_pass_min": 8,
+            "first_pass_min": 1,
             "depends_on": [],
             "breakdown": {
               "edit": {
-                "min": 2,
-                "why": "Copy the verified delegate (~75 LOC)."
+                "min": 1,
+                "why": "One cp of the verified Omnibar.final.qml (round 6)."
               },
               "build_test": {
-                "min": 2,
-                "why": "Offscreen probe + restart."
+                "min": 0,
+                "why": "Covered by R30."
               },
               "verify": {
-                "min": 4,
-                "why": "Root, app search, dmenu markup check, pointer."
+                "min": 0,
+                "why": "Covered by R30 and the look gate."
               }
             },
             "basis": "Delegate in Omnibar.qml.",
-            "risk": "Pointer resting over the card on open selected a row once (+5)."
+            "risk": "Pointer-on-open selection is stock behavior (same selectFromPointer)."
           },
           "change": "changed"
         }
@@ -392,12 +393,13 @@
           "id": "R24",
           "story": "An Omarchy update that renames menu internals is caught, not silent",
           "short": "adapter drift",
-          "text": "Coupling: structural lookups (panel, card, column, header, input, list), 6 stock functions, and the order contract \"displayRows assigned before displayModel.append\" (Menu.qml:819-820, 722-723). R45 check catches the first two; the order contract is caught only by seeing unshaped results. Menu.qml churns (69 commits 2026-05..11).",
+          "text": "Order contract: stock assigns displayRows before displayModel.append (Menu.qml:722-723, 819-820); the shape hook depends on it and no cheap check exists. Menu.qml churns (69 commits 2026-05..11).",
           "backing": "69 commits to Menu.qml 2026-05..11 (round 3)",
           "states": "model",
           "category": "risk",
           "status": "unconfirmed",
-          "kind": "assumption"
+          "kind": "assumption",
+          "change": "changed"
         }
       ]
     },
@@ -416,30 +418,30 @@
           "id": "R6",
           "story": "All my look settings sit at the top of one file",
           "short": "tokens in Omnibar.qml",
-          "text": "Tokens are properties at the top of Omnibar.qml: inherited writable ones (background, foreground, border, scrim, selected*, baseRowHeight, detailRowHeight, rowSpacing, contentMargin, headerHeight, fontFamily) plus own radius, inputPx, labelPx, detailPx, iconPx. Unset colors keep the theme's menu.* keys. No omnibar.json, no Skin.qml; changes apply after `omarchy restart shell`.",
-          "backing": "Menu.qml:126-148 writable; round 3 cornerRadius readonly -> bind card.radius",
+          "text": "Tokens at the top of Omnibar.qml. Colors are unset by default so the theme's menu.* keys apply (Color.qml:102-109); a comment lists overridable names (background, foreground, border, selectedBackground, selectedText, fontFamily). Explicit: baseRowHeight, detailRowHeight, rowSpacing, contentMargin, radius, inputPx, labelPx, detailPx, iconPx. No omnibar.json, no Skin.qml; changes apply after `omarchy restart shell`.",
+          "backing": "Round 6 offscreen: bg=#1a1b26 (tokyo-night) with colors unset vs #e01e1e2e hard-coded",
           "states": "skin",
           "category": "intent",
           "status": "validated",
           "kind": "implementation",
           "scope": {
-            "first_pass_min": 3,
+            "first_pass_min": 1,
             "depends_on": [],
             "breakdown": {
               "edit": {
                 "min": 1,
-                "why": "~20 LOC token block."
+                "why": "One cp of the verified Omnibar.final.qml (round 6)."
               },
               "build_test": {
                 "min": 0,
-                "why": "None."
+                "why": "Covered by R30 walk and round 6 offscreen probes."
               },
               "verify": {
-                "min": 2,
-                "why": "Change 3 tokens live."
+                "min": 0,
+                "why": "Covered by R30 and the look gate."
               }
             },
-            "basis": "Token block.",
+            "basis": "Block in Omnibar.qml.",
             "risk": "Low."
           },
           "change": "changed"
@@ -449,11 +451,12 @@
           "story": "The theme can already recolor the menu",
           "short": "theme menu.* keys",
           "text": "colors.toml keys menu.background, menu.text, menu.border, menu.scrim(-alpha), menu.selected-* feed Commons.Color.menu, used by Menu.qml.",
-          "backing": "shell/Commons/Color.qml:102-109; Menu.qml:126-133",
+          "backing": "DELETED round 6: same fact as R6 \"unset colors keep the theme menu.* keys\" (Color.qml:102-109)",
           "states": "skin",
           "category": "ui",
           "status": "validated",
-          "kind": "assumption"
+          "kind": "assumption",
+          "change": "deleted"
         }
       ]
     },
@@ -472,15 +475,16 @@
           "id": "R30",
           "story": "I can see it works before switching my keybind",
           "short": "verify",
-          "text": "omarchy plugin validate; optional offscreen probe; live walk: enable, SUPER+SPACE, 2 placements, search + app name, submenu route, font picker (dmenu), Delete confirm on an app, shape() rules + injected row, disable restores stock. Plus: a markup-shaped dmenu option renders as literal text; PageUp moves away from the input. Each live fix costs a shell restart.",
+          "text": "restart shell + enable; SUPER+SPACE default placement (bottom gap); app name + Enter; a dmenu route with a markup-shaped option renders literally; one shape() rule + injected row (edit + restart); disable restores stock. Second placement, submenu, Delete confirm, PageUp were live-proven in round 5 and are unchanged.",
           "backing": "Round 3 live commands and journal geometry logs",
           "states": "—",
           "category": "verify",
           "status": "unconfirmed",
           "kind": "implementation",
           "scope": {
-            "first_pass_min": 11,
+            "first_pass_min": 8,
             "depends_on": [
+              "R12",
               "R37",
               "R40",
               "R48"
@@ -492,15 +496,15 @@
               },
               "build_test": {
                 "min": 1,
-                "why": "validate + probe."
+                "why": "validate."
               },
               "verify": {
-                "min": 10,
-                "why": "10 live checks."
+                "min": 7,
+                "why": "6 live checks incl. restarts."
               }
             },
             "basis": "Live walk.",
-            "risk": "Multi-monitor BLOCKED (one output)."
+            "risk": "Multi-monitor testable with a headless output."
           },
           "change": "changed"
         }

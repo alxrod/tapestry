@@ -27,10 +27,10 @@ Stock.Menu {
   baseRowHeight: 40
   detailRowHeight: 52
   rowSpacing: 2
-  contentMargin: 10
+  contentMargin: 16
   property int radius: 14
-  property int inputPx: 22
-  property int labelPx: 15
+  property int inputPx: 19
+  property int labelPx: 14
   property int detailPx: 11
   property int iconPx: 18
 

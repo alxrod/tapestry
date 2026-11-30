@@ -22,8 +22,12 @@ linked from `~/git/rstack`. Its always-applied rules:
 - The plugin is the repo root: `Omnibar.qml` (placement, skin, `shape()` blocks at the
   top), `manifest.json` (`omarchy.clonedFrom: omarchy.menu` makes it the Omarchy menu),
   `BarWidget.qml`. `omarchy plugin validate .` before committing; no symlinks allowed.
-- Installed as a clone at `~/.config/omarchy/plugins/alex.omnibar`. To apply a change:
-  commit here, `git -C ~/.config/omarchy/plugins/alex.omnibar pull`, then
-  `omarchy restart shell` (Quickshell 0.3.2 never clears its QML cache, so hot reload
-  serves stale code).
+- Installed as a clone of https://github.com/alxrod/omarchy-omnibar at
+  `~/.config/omarchy/plugins/alex.omnibar`; never edit that copy (updates are
+  fast-forward only). To apply a change: commit and `git push` here, then
+  `omarchy plugin update alex.omnibar` (shows the diff, validates, rolls back on
+  failure), then `omarchy restart shell` (Quickshell 0.3.2 never clears its QML cache,
+  so the update's plugin reload serves stale code).
+- New machine: `omarchy plugin add https://github.com/alxrod/omarchy-omnibar`, then
+  `omarchy plugin enable alex.omnibar`.
 - `omarchy plugin disable alex.omnibar` restores the stock menu; `enable` swaps back.

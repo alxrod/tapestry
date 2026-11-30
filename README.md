@@ -4,7 +4,8 @@ An infinite canvas workspace layout for stock [Omarchy](https://omarchy.org), pa
 Hyprland plugin. No Omarchy files are modified.
 
 - **Map** (`SUPER+E`): every window on the workspace as a card on a scrolling, world-locked dotted
-  canvas. Pan, drag, resize, stack, and marquee-select windows.
+  canvas. Pan (three-finger swipe or a mouse wheel), drag, resize, stack, and marquee-select
+  windows. Leave it with a three-finger swipe straight down, `SUPER+E`, Esc, or by picking a card.
 - **Working mode**: the windows you select in Map are tiled by Hyprland's own dwindle; the rest stay
   on the workspace, hidden, until you pick them in Map again.
 - **Fourth layout**: `SUPER+L` cycles dwindle → scrolling → floating → canvas per workspace, saved
@@ -91,7 +92,7 @@ Working mode on the laptop are unchanged.
   its width.
 - **Scrolling**: once the row is 80% wide, a three-finger sideways swipe scrolls it, far enough to
   center the leftmost or rightmost window, and settles with the nearest window centered. Two-finger
-  scrolling stays with the apps, and three fingers up and down still open and leave the Map.
+  scrolling stays with the apps, and three fingers up still opens the Map.
   Focusing a window off screen scrolls to it.
 - **Stacking**: at most two windows share a column. New windows go like dwindle's: beside the
   focused one, or under it when that one is taller than wide. `hl.dsp.window.move({ direction = "l" })`

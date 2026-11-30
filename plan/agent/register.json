@@ -414,10 +414,10 @@
         },
         {
           "id": "R21",
-          "story": "Risky actions still run, after a 3-second countdown I can cancel",
+          "story": "Risky actions still run, after a 5-second countdown I can cancel",
           "short": "risky countdown",
-          "text": "A risky row (install.*, remove.*, update.*, setup.plugin.{remove,disable}, setup.network.dns.*, system.* except lock/screensaver/about) run from the typed main-menu bar (Enter, deferred Enter) or by the picker follow-up auto-runs after a 3 s countdown shown over the search line: Enter runs it now; Esc, a click on the bar (×), typing, or closing cancels. Browsing into a submenu and choosing a row stays immediate (stock).",
-          "backing": "USER (2026-11-30: auto-execute with a 3 s cancelable countdown, Esc or × cancels, Enter skips). Offscreen probe B/B2.qml (runAction stubbed): Esc cancelled with nothing run; Enter-Enter ran reboot at +383 ms; untouched shutdown ran at +3004 ms; safe row ran at +0 ms; typing/new text cancelled; risky picker follow-up counted down on its option. Mouse clicks cannot be delivered in the offscreen harness: the click-to-cancel bar is unverified until tried live.",
+          "text": "A risky row (install.*, remove.*, update.*, setup.plugin.{remove,disable}, setup.network.dns.*, system.* except lock/screensaver/about) run from the typed main-menu bar (Enter, deferred Enter) or by the picker follow-up auto-runs after a 5 s countdown shown over the search line: Enter runs it now; Esc, a click on the bar (×), typing, or closing cancels. Browsing into a submenu and choosing a row stays immediate (stock).",
+          "backing": "USER (2026-11-30: auto-execute with a 3 s cancelable countdown, Esc or × cancels, Enter skips). Offscreen probe B/B2.qml (runAction stubbed): Esc cancelled with nothing run; Enter-Enter ran reboot at +383 ms; untouched shutdown ran at +3004 ms; safe row ran at +0 ms; typing/new text cancelled; risky picker follow-up counted down on its option. Mouse clicks cannot be delivered in the offscreen harness: the click-to-cancel bar is unverified until tried live.; USER (2026-11-30): countdown 3 s -> 5 s",
           "states": "picker",
           "category": "security",
           "status": "user-specified",

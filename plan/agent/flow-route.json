@@ -14,7 +14,7 @@
     },
     {
       "id": "Guard",
-      "label": "Risky row: 3 s countdown",
+      "label": "Risky row: 5 s countdown",
       "group": "yellow",
       "highlight": "risk"
     },
@@ -91,7 +91,7 @@
     {
       "from": "Guard",
       "to": "Activate",
-      "event": "3 s elapse / Enter"
+      "event": "5 s elapse / Enter"
     },
     {
       "from": "Activate",

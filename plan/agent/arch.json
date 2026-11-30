@@ -61,7 +61,7 @@
       "group": "blue",
       "metrics": [
         "new",
-        "138 ms p50 / 305 ms p95 MEASURED"
+        "118 ms p50 MEASURED, ~$0.0003/call"
       ]
     },
     {
@@ -131,7 +131,7 @@
     },
     {
       "id": "picker",
-      "label": "Picker follow-up: literal match, else Jev preselect",
+      "label": "Picker follow-up: option named in the text",
       "boundary": "shell",
       "shape": "service",
       "group": "blue",
@@ -200,12 +200,6 @@
       "to": "rows",
       "protocol": "activateIndex",
       "label": "pick option"
-    },
-    {
-      "from": "picker",
-      "to": "jevclient",
-      "protocol": "in-process",
-      "label": "fallback choice"
     },
     {
       "from": "omnibar",

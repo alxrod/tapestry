@@ -1,5 +1,5 @@
 {
-  "title": "omnibar agent — round 1 (after question + delete)",
+  "title": "omnibar agent — round 2",
   "subtitle": "One Jev call per typing pause carries destination + full-catalog picks; search/ask are injected rows; stock Enter executes; pickers resolved by literal match.",
   "architecture_components": [
     "keybind",
@@ -34,9 +34,9 @@
         "evidence": "MEASURED r1: 4-step probe real 3.17 s"
       },
       {
-        "name": "Jev round trip (warm, route + full catalog)",
-        "value": "138 ms p50 / 305 ms p95",
-        "evidence": "MEASURED r1: 10 calls; route-only 92/127 ms over 20"
+        "name": "Jev round trip (warm, full visible catalog, 2 questions)",
+        "value": "118 ms p50, max 164 ms",
+        "evidence": "MEASURED r1-r2; first call per process 243-381 ms"
       },
       {
         "name": "Live cycle (restart shell + try)",
@@ -140,7 +140,7 @@
           "story": "Each Jev answer comes back fast enough to feel instant",
           "short": "Jev latency",
           "text": "One call with destination + full catalog (3 choice questions of <=250 labels) is <=150 ms p50 / <=300 ms p95 warm; first call after idle <=350 ms. Prewarm TLS on open with an unauthenticated GET /v1/models (403, no inference).",
-          "backing": "r1 bench: route-only 92/127 ms (n=20); route+50 labels 94/129 (n=20); route+565 labels in 3 questions 138/305 (n=10); QML XHR 231, 161, 87 ms",
+          "backing": "r1 bench: route-only 92/127 ms (n=20); route+50 labels 94/129 (n=20); route+565 labels in 3 questions 138/305 (n=10); QML XHR 231, 161, 87 ms; r2: warm p50 113-118 ms at 236-433 labels, max 164; first call per process 243-381 ms (keep prewarm)",
           "states": "jev",
           "category": "perf",
           "status": "validated",
@@ -151,7 +151,7 @@
           "id": "R9",
           "story": "Jev picks the right row from many options",
           "short": "Jev choice quality",
-          "text": "Catalog = all visible root.items (menu + apps.*) as \"Menu > Item\" paths with descriptions, split into choice questions of <=250 labels plus \"none\" in one call (API rejects >255 labels with 422). Suggestions = non-none picks across chunks by probability.",
+          "text": "Catalog = all visible root.items (menu + apps.*) as \"Menu > Item\" paths with descriptions, visible and enabled only, split into choice questions of <=250 labels (2 today) plus \"none\" in one call (API rejects >255 labels with 422). Suggestions = non-none picks across chunks by probability.",
           "backing": "r1: 422 too_long at 566 labels; lock -> System > Lock 0.97; night light -> Nightlight On 0.82; picker cataca 0.98",
           "states": "jev",
           "category": "quality",
@@ -168,20 +168,19 @@
           "states": "jev",
           "category": "quality",
           "status": "validated",
-          "kind": "assumption",
-          "change": "changed"
+          "kind": "assumption"
         },
         {
           "id": "R28",
           "story": "Running Jev on every typing pause stays affordable",
           "short": "token cost",
-          "text": "Each full-catalog call is ~7.4k input + ~7.3k output tokens. If too costly: send the catalog only from 2 words, or drop clock/font/theme leaves.",
-          "backing": "r1 usage fields; TypeSafe pricing not checked",
+          "text": "Full visible catalog every pause costs ~$0.0003 per call ($42/B input tokens; output price unpublished); worst case one call per keystroke ~ $1/day at 100 queries. No catalog shaping. Rate limits under per-keystroke calls untested.",
+          "backing": "r2: shapes A/B/C identical picks; A 6.84k in / 5.43k out tokens; typesafe.ai pricing; Dhakal et al. CHI 2018 mean IKI 239 ms",
           "states": "jev",
           "category": "cost",
-          "status": "unconfirmed",
+          "status": "validated",
           "kind": "assumption",
-          "change": "added"
+          "change": "changed"
         }
       ]
     },
@@ -199,8 +198,7 @@
           "states": "jevclient",
           "category": "arch",
           "status": "validated",
-          "kind": "assumption",
-          "change": "changed"
+          "kind": "assumption"
         },
         {
           "id": "R12",
@@ -231,8 +229,7 @@
             },
             "basis": "Jev client in Omnibar plugin.",
             "risk": "Low."
-          },
-          "change": "changed"
+          }
         }
       ]
     },
@@ -272,8 +269,7 @@
             },
             "basis": "Suggester in Omnibar.qml.",
             "risk": "Token cost per pause (R28)."
-          },
-          "change": "changed"
+          }
         }
       ]
     },
@@ -311,15 +307,14 @@
             },
             "basis": "URL row.",
             "risk": "Low."
-          },
-          "change": "changed"
+          }
         },
         {
           "id": "R15",
           "story": "Enter sends my text to the right place",
           "short": "rows, not a router",
-          "text": "No separate route call, no Enter interception except: Enter while the current text's call is in flight waits up to ~300 ms, then activates the top row. shape() always appends \"Search Google for X\" and \"Ask agent: X\"; when Jev answers, the Jev pick or the search/ask row is ordered on top by destination probability.",
-          "backing": "r1 J.qml: injected action rows run through stock activateIndex",
+          "text": "No separate route call, no Enter interception except: Enter when the current text has no Jev answer fires the call at once (skipping the debounce) and waits up to ~300 ms, then activates the top row. shape() always appends \"Search Google for X\" and \"Ask agent: X\"; when Jev answers, the Jev pick or the search/ask row is ordered on top by destination probability.",
+          "backing": "r1 J.qml: injected action rows run through stock activateIndex; r2: answer lands ~265 ms after the last key while mean inter-key interval is 239 ms (140 ms fast typists), so Enter usually precedes it",
           "states": "router, jev",
           "category": "arch",
           "status": "unconfirmed",
@@ -377,8 +372,7 @@
             },
             "basis": "Search row.",
             "risk": "Low."
-          },
-          "change": "changed"
+          }
         },
         {
           "id": "R17",
@@ -409,8 +403,7 @@
             },
             "basis": "Ask row.",
             "risk": "Low."
-          },
-          "change": "changed"
+          }
         },
         {
           "id": "R18",
@@ -421,8 +414,7 @@
           "states": "ask",
           "category": "arch",
           "status": "validated",
-          "kind": "assumption",
-          "change": "changed"
+          "kind": "assumption"
         }
       ]
     },
@@ -435,33 +427,31 @@
           "id": "R19",
           "story": "\"screenshare cataca\" lands on cataca in the Remote picker",
           "short": "picker follow-up (overrides your decision)",
-          "text": "overrides your decision: no model-driven multi-step loop. Menus are flattened so Jev picks the leaf directly; the only second step is a picker. On activation keep the typed text for 5 s; if the omnibar enters select mode and an option label appears as a word in the text, activate it (no model). Otherwise one Jev choice over the options + none, and preselect (not activate) the pick.",
+          "text": "overrides your decision: no model-driven loop. Menus are flattened so Jev picks the leaf; the only second step is a picker. Keep the typed text for 5 s after activation; if the omnibar enters select mode and an option label appears as a word in the text, activate it. Otherwise leave the picker open for one keystroke.",
           "backing": "overrides your decision (composite via a stepper loop): r1 Jev picked leaves directly (Lock 0.97, Nightlight On 0.82, Remote 0.73 with description); picker protocol proven offscreen (R20.qml)",
           "states": "stepper, rows",
           "category": "arch",
           "status": "needs-you",
           "kind": "implementation",
           "scope": {
-            "first_pass_min": 20,
-            "depends_on": [
-              "R12"
-            ],
+            "first_pass_min": 14,
+            "depends_on": [],
             "breakdown": {
               "edit": {
-                "min": 6,
-                "why": "~40 LOC."
+                "min": 4,
+                "why": "~25 LOC."
               },
               "build_test": {
-                "min": 8,
-                "why": "~4 offscreen picker probes + live."
+                "min": 6,
+                "why": "~3 offscreen picker probes."
               },
               "verify": {
-                "min": 6,
-                "why": "screenshare cataca live (Remote opens, cataca chosen)."
+                "min": 4,
+                "why": "screenshare cataca live."
               }
             },
             "basis": "Picker follow-up.",
-            "risk": "Picker timing (+10)."
+            "risk": "Picker timing (+5)."
           },
           "change": "changed"
         },
@@ -474,15 +464,14 @@
           "states": "stepper, rows",
           "category": "arch",
           "status": "validated",
-          "kind": "assumption",
-          "change": "changed"
+          "kind": "assumption"
         },
         {
           "id": "R21",
           "story": "Risky options never run without my Enter",
           "short": "risky guard",
-          "text": "Only a deferred Enter can run a row the user has not seen settle: if the top row then is install.*, remove.*, or system power (restart, shutdown, logout, suspend, hibernate), select it instead of activating. Explicit Enter on a visible row behaves as stock.",
-          "backing": "r1: \"open slack\" picked Install > Service > Slack (0.86) — would run an installer",
+          "text": "Only a deferred Enter can run a row the user has not seen settle: if the top row then is install.*, remove.*, update.*, or system.* other than lock/screensaver/about, select it instead of activating. Explicit Enter on a visible row behaves as stock.",
+          "backing": "r2: \"shut down the computer\" -> System > Shutdown 0.99-1.00; install pick for \"open slack\" unstable (0.86 / none / 0.39) and only visible while Slack is missing",
           "states": "stepper",
           "category": "security",
           "status": "unconfirmed",
@@ -517,20 +506,7 @@
       "id": "omnibar",
       "name": "Omnibar view",
       "summary": "Visible state while Jev works.",
-      "requirements": [
-        {
-          "id": "R22",
-          "story": "I can see when Jev is thinking",
-          "short": "pending indicator",
-          "text": "Small spinner/hint in the search line while a Jev call is in flight; route badge on the unclear choice rows.",
-          "backing": "DELETED round 1: at ~130 ms p50 a spinner would flicker; injected rows label themselves",
-          "states": "omnibar",
-          "category": "ui",
-          "status": "unconfirmed",
-          "kind": "assumption",
-          "change": "deleted"
-        }
-      ]
+      "requirements": []
     },
     {
       "id": "rows",
@@ -541,8 +517,8 @@
           "id": "R23",
           "story": "Every menu item and app is a possible action",
           "short": "rows are the catalog",
-          "text": "Every visible root.items entry is a possible action: 478 menu items (400 actions) + 87 apps as apps.*; activation is stock.",
-          "backing": "r1 cat/flat.json; Menu.qml:403-443",
+          "text": "Catalog = visible, enabled root.items (isVisible && !isDisabled): ~352 menu rows + 87 apps (apps.*), 2 choice questions. Activation is stock.",
+          "backing": "r2 D.qml: total=478 hidden=114 disabled=12 kept=352",
           "states": "rows",
           "category": "arch",
           "status": "validated",
@@ -553,13 +529,13 @@
           "id": "R27",
           "story": "Rows Jev must find have describing text",
           "short": "row descriptions",
-          "text": "Jev finds rows from labels + descriptions: Remote needs e.g. \"Screen share / remote desktop to a Mac (Folio, cataca)\" — a data edit to ~/.config/omarchy/extensions/omarchy-menu.jsonc (owned by mac-remote install.sh). HEY lacks a desktop-entry Comment.",
-          "backing": "r1: Remote none -> 0.39 -> 0.73 as the description improved; HEY 0.97 when described as Email",
+          "text": "The catalog uses each item's existing description and aliases (apps: GenericName + Keywords). Two one-line data edits: Remote description gains \"remote desktop, screen sharing\" (mac-remote install.sh; the picker then matches cataca literally), and HEY.desktop gets GenericName=Email.",
+          "backing": "r2: Remote none without edit (4/4), 0.44 generic, 0.58 with names; HEY 0.93 with GenericName=Email, none without (3/3); 76/87 desktop entries have a Comment",
           "states": "rows",
           "category": "data",
           "status": "needs-you",
           "kind": "assumption",
-          "change": "added"
+          "change": "changed"
         }
       ]
     },
@@ -587,18 +563,6 @@
       "summary": "Measurement and verification.",
       "requirements": [
         {
-          "id": "R25",
-          "story": "Latency is measured, not assumed",
-          "short": "latency bench",
-          "text": "Script timing 30 Jev round trips for suggestion-size and route-size requests; record p50/p95 JSON receipt.",
-          "backing": "DELETED round 1: r1 spike produced the measurements (55 receipts) — recorded as R8 backing",
-          "states": "jev",
-          "category": "perf",
-          "status": "unconfirmed",
-          "kind": "assumption",
-          "change": "deleted"
-        },
-        {
           "id": "R26",
           "story": "Changes are checked before they reach my menu",
           "short": "verification",
@@ -612,8 +576,12 @@
             "first_pass_min": 20,
             "depends_on": [
               "R13",
+              "R14",
               "R15",
-              "R19"
+              "R16",
+              "R17",
+              "R19",
+              "R21"
             ],
             "breakdown": {
               "edit": {

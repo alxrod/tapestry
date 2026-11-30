@@ -9,7 +9,7 @@
     },
     {
       "id": "Wait",
-      "label": "Call in flight: wait <=300 ms",
+      "label": "No answer yet: call now, wait <=300 ms",
       "group": "yellow"
     },
     {
@@ -34,14 +34,6 @@
       "group": "teal",
       "metrics": [
         "no model"
-      ]
-    },
-    {
-      "id": "JevPick",
-      "label": "Jev choice over options: preselect",
-      "group": "pink",
-      "metrics": [
-        "~78 ms warm MEASURED"
       ]
     },
     {
@@ -100,18 +92,14 @@
       "guard": "option label in typed text"
     },
     {
-      "from": "Picker",
-      "to": "JevPick",
-      "guard": "otherwise"
-    },
-    {
       "from": "Literal",
       "to": "Done"
     },
     {
-      "from": "JevPick",
+      "from": "Picker",
       "to": "Activate",
-      "event": "Enter"
+      "event": "user picks (one key)",
+      "guard": "no option named"
     },
     {
       "from": "Done",

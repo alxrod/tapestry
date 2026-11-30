@@ -75,8 +75,17 @@ local function unset(calls, dir)
 end
 check("pass 1 leaves gestures alone", #first.gestures == 0)
 check("swipe up is unset before rebinding", unset(second, "up") ~= nil)
--- Swipe down stays Omarchy's (the Omarchy menu); inside the Map the plugin pans with it instead.
-check("swipe down is left to Omarchy", unset(second, "down") == nil and gesture(second, "down") == nil)
+check("swipe down is unset before rebinding", unset(second, "down") ~= nil)
+local down = gesture(second, "down")
+check("swipe down is rebound", down ~= nil)
+if down then
+  local before = #second.dispatched
+  second.set_state("working"); down()
+  second.set_state("map"); down()
+  check("swipe down never opens the Omarchy menu on a canvas workspace", #second.dispatched == before)
+  second.set_state(nil); down()
+  check("swipe down off canvas opens the Omarchy menu", second.dispatched[#second.dispatched] == "global:omarchy:menu.root")
+end
 local up = gesture(second, "up")
 check("swipe up is rebound", up ~= nil)
 if up then

@@ -72,18 +72,20 @@ struct Swipe {
 RowConfig g_cfg;
 Swipe g_swipe;
 std::vector<CHyprSignalListener> g_listeners;
+// The scheduled syncGlassesRows(), so requests fold into one and an unload can cancel it.
+uint64_t g_syncSeq = 0;
 
-CCanvasAlgorithm* canvasOf(const PHLWORKSPACE& ws) {
-  if (!ws || ws->type() == Workspace::eWorkspaceType::SPECIAL) return nullptr;
+// The workspace's canvas layout, special workspaces included.
+CCanvasAlgorithm* anyCanvasOf(const PHLWORKSPACE& ws) {
+  if (!ws) return nullptr;
   const auto space = ws->space();
   if (!space || !space->algorithm()) return nullptr;
   return dynamic_cast<CCanvasAlgorithm*>(space->algorithm()->tiledAlgo().get());
 }
 
-// After the event that prompted it has finished: the glasses module has seen the monitor change,
-// and Hyprland has put the workspaces where they go.
-void syncSoon() {
-  if (g_pEventLoopManager) g_pEventLoopManager->doLater([] { syncGlassesRows(); });
+CCanvasAlgorithm* canvasOf(const PHLWORKSPACE& ws) {
+  if (!ws || ws->type() == Workspace::eWorkspaceType::SPECIAL) return nullptr;
+  return anyCanvasOf(ws);
 }
 
 CCanvasAlgorithm* swipeTarget() {
@@ -176,12 +178,22 @@ std::optional<bool> glassesRowWanted(const PHLWORKSPACE& ws) {
 void syncGlassesRows() {
   if (!State::workspaceState()) return;
   for (const auto& ws : State::workspaceState()->workspacesCopy()) {
-    auto* algo = canvasOf(ws);
+    auto* algo = anyCanvasOf(ws);
     if (!algo) continue;
     algo->syncRowMode();
     // New settings apply at once.
     if (algo->rowMode()) algo->recalculate();
   }
+}
+
+void syncGlassesRowsSoon() {
+  // After the event that prompted it has finished: the glasses module has seen the monitor
+  // change, Hyprland has put the workspaces where they go, and no Hyprland loop is mid-walk.
+  if (g_syncSeq != 0 || !g_pEventLoopManager) return;
+  g_syncSeq = g_pEventLoopManager->doLater([] {
+    g_syncSeq = 0;
+    syncGlassesRows();
+  });
 }
 
 void installGlassesRow(HANDLE handle) {
@@ -226,18 +238,20 @@ void installGlassesRow(HANDLE handle) {
   }
 
   auto& ev = Event::bus()->m_events;
-  g_listeners.push_back(ev.monitor.added.listen([](PHLMONITOR) { syncSoon(); }));
-  g_listeners.push_back(ev.monitor.removed.listen([](PHLMONITOR) { syncSoon(); }));
-  g_listeners.push_back(ev.workspace.moveToMonitor.listen([](PHLWORKSPACE, PHLMONITOR) { syncSoon(); }));
-  g_listeners.push_back(ev.config.reloaded.listen([]() { syncSoon(); }));
+  g_listeners.push_back(ev.monitor.added.listen([](PHLMONITOR) { syncGlassesRowsSoon(); }));
+  g_listeners.push_back(ev.monitor.removed.listen([](PHLMONITOR) { syncGlassesRowsSoon(); }));
+  g_listeners.push_back(ev.workspace.moveToMonitor.listen([](PHLWORKSPACE, PHLMONITOR) { syncGlassesRowsSoon(); }));
+  g_listeners.push_back(ev.config.reloaded.listen([]() { syncGlassesRowsSoon(); }));
   g_listeners.push_back(ev.window.active.listen([](PHLWINDOW w, Desktop::eFocusReason) { onWindowActive(w); }));
   g_listeners.push_back(ev.gesture.swipe.begin.listen(onSwipeBegin));
   g_listeners.push_back(ev.gesture.swipe.update.listen(onSwipeUpdate));
   g_listeners.push_back(ev.gesture.swipe.end.listen(onSwipeEnd));
-  syncSoon();
+  syncGlassesRowsSoon();
 }
 
 void removeGlassesRow() {
+  if (g_syncSeq != 0 && g_pEventLoopManager) g_pEventLoopManager->removeDoLater(g_syncSeq);
+  g_syncSeq = 0;
   g_listeners.clear();
   g_swipe = {};
   g_cfg = {};

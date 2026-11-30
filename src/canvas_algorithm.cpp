@@ -89,6 +89,12 @@ bool CCanvasAlgorithm::rowContains(const SP<Layout::ITarget>& target) const {
   return m_row && locate(m_columns, target).has_value();
 }
 
+bool CCanvasAlgorithm::rowModeStale() const {
+  if (m_syncing || m_frozen || !m_parent || !m_parent->space()) return false;
+  const auto wanted = glassesRowWanted(m_parent->space()->workspace());
+  return wanted && *wanted != m_row;
+}
+
 void CCanvasAlgorithm::syncRowMode() {
   // Not while the Map is open: it shows the windows where they are. Leaving it recalculates.
   if (m_syncing || m_frozen || !m_parent || !m_parent->space()) return;

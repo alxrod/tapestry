@@ -1,6 +1,6 @@
 {
-  "title": "omarchy-omnibar — round 2 (after question + delete)",
-  "subtitle": "Inherit the stock menu (Stock.Menu subclass) and take over omarchy.menu via manifest omarchy.clonedFrom; own only the card geometry and skin.",
+  "title": "omarchy-omnibar — round 3 (live-verified)",
+  "subtitle": "Stock.Menu subclass + omarchy.clonedFrom, enabled live end to end; cut to the rows that carry v1.",
   "architecture_components": [
     "keybind",
     "host",
@@ -12,27 +12,22 @@
   ],
   "scope_model": {
     "failure_multiplier": 1.3,
-    "reference": "Greenfield. Spike (round 2 question pass): subclass of stock Menu.qml rendered offscreen bottom-anchored with root, search, guard state, submenu, dmenu all working.",
+    "reference": "Greenfield. Round 3 enabled a clonedFrom subclass live on Omarchy 4.6.0rc1: SUPER+SPACE and IPC routes reached it, bottom gap held across 11 stock states, disable restored shell.json byte-identical.",
     "confidence": "LOW_DATA_CONFIDENCE ±50%",
     "human_gates": [
-      "Engineer picks result layout and skin surface (R5, R6)",
-      "Engineer looks at the live menu and approves the look"
+      "Engineer picks result layout (R5) and whether all menu routes get the new look (R11)",
+      "Engineer looks at the live omnibar and approves the look"
     ],
     "rates": [
       {
-        "name": "Offscreen menu harness render",
-        "value": "25 s",
-        "evidence": "MEASURED: spike harness run.sh, PREVIEW_SAVED each run (round 2 question pass)"
+        "name": "Offscreen 11-state probe run",
+        "value": "10 s",
+        "evidence": "MEASURED round 3: real 0m10.078s"
       },
       {
-        "name": "Live plugin reload cycle",
-        "value": "1.5 min",
-        "evidence": "ASSUMED; save reloads the plugin. Calibrate on R32."
-      },
-      {
-        "name": "Owned QML",
-        "value": "~45 LOC total",
-        "evidence": "MEASURED: spike Omnibar.qml 30 lines + manifest 13 + BarWidget 2"
+        "name": "Live reload cycle (save + omarchy-shell shell reloadPlugins)",
+        "value": "0.5 min",
+        "evidence": "MEASURED round 3: enable->component created same journal second; dispatch->geometry 1.5 s"
       }
     ]
   },
@@ -95,15 +90,14 @@
           "states": "omnibar",
           "category": "intent",
           "status": "needs-you",
-          "kind": "assumption",
-          "change": "changed"
+          "kind": "assumption"
         },
         {
           "id": "R6",
           "story": "I restyle by editing a skin, not by learning the internals",
           "short": "skin = property block",
-          "text": "The restyle surface is the property block at the top of Omnibar.qml (overrides of stock root properties: colors, cornerRadius, contentMargin, borderSpec, scrim, plus barWidth/bottomGap). Theme colors still flow via colors.toml menu.* (R27); font via OMARCHY_MENU_FONT. No separate tokens file.",
-          "backing": "Spike: background, selectedBackground, contentMargin and readonly cornerRadius overrides all took effect; Commons/Style.qml:318-325",
+          "text": "Restyle surface = property block of Omnibar.qml: writable stock properties (background, foreground, border, scrim, selected*, fontFamily, contentMargin, contentSpacing, borderSpec, cardWidth via barWidth) plus bottomGap and radius. cornerRadius is readonly and not overridable (redeclaring it leaves card.radius=0; assigning it is a hard error), so card corners come from one onCompleted line `card.radius = Qt.binding(() => bar.radius)`; selected rows keep Style.cornerRadius (Hyprland decoration:rounding). Row font sizes are not overridable.",
+          "backing": "Round 3 spike: SPIKE_SKIN bar.cornerRadius=12 card.radius=0; background #ff0000 applied; Menu.qml:56 fontFamily writable; Menu.qml:1712; Commons/Style.qml:13,33,394",
           "states": "skin",
           "category": "intent",
           "status": "validated",
@@ -115,12 +109,12 @@
           "story": "Later versions change how the menu works, not just how it looks",
           "short": "v2 direction?",
           "text": "Still open, but no longer blocks v1: if v2 needs behavior an override cannot reach, `omarchy plugin clone omarchy.menu` produces a full editable copy with the same clonedFrom routing. No need to own the model now.",
-          "backing": "/usr/share/omarchy/bin/omarchy-plugin-clone",
+          "backing": "DELETED round 3: adds no v1 work; the clone escape hatch is a note on R24",
           "states": "model",
           "category": "intent",
           "status": "needs-you",
           "kind": "assumption",
-          "change": "changed"
+          "change": "deleted"
         }
       ]
     },
@@ -128,32 +122,7 @@
       "id": "keybind",
       "name": "Keybinding",
       "summary": "How SUPER+SPACE reaches the omnibar.",
-      "requirements": [
-        {
-          "id": "R8",
-          "story": "Pressing SUPER+SPACE opens the omnibar instead of the old menu",
-          "short": "rebind",
-          "text": "o.rebind(\"SUPER + SPACE\", \"Omarchy menu\", { panel = \"alex.omnibar\" }) in ~/.config/hypr/bindings.lua.",
-          "backing": "DELETED round 2: SUPER+SPACE fires global shortcut omarchy:menu.root -> shell.toggle(\"omarchy.menu\") (shell.qml:1733), which resolveEnabledId routes to the enabled clone (PluginRegistry.qml:175-186). A {panel=...} rebind is not in the shortcuts file and would spawn a process per keypress (helpers.lua:113).",
-          "states": "keybind, host",
-          "category": "arch",
-          "status": "unconfirmed",
-          "kind": "assumption",
-          "change": "deleted"
-        },
-        {
-          "id": "R9",
-          "story": "A user plugin can be summoned like the built-in menu",
-          "short": "toggle user plugin",
-          "text": "`omarchy-shell shell toggle alex.omnibar` loads and opens a third-party plugin on demand.",
-          "backing": "DELETED round 2: No caller needs to address alex.omnibar; all address omarchy.menu and are routed by clonedFrom.",
-          "states": "host",
-          "category": "arch",
-          "status": "unconfirmed",
-          "kind": "assumption",
-          "change": "deleted"
-        }
-      ]
+      "requirements": []
     },
     {
       "id": "host",
@@ -165,18 +134,19 @@
           "story": "My plugin gets the same powers the built-in menu has",
           "short": "menu kind for 3rd party",
           "text": "A third-party manifest may declare kind `menu` and receive appLibrary and payload open/close like omarchy.menu.",
-          "backing": "shell.qml:572, 645 (capability profile keyed on menu kind)",
+          "backing": "shell.qml:572,645; live clone loaded with kinds menu,bar-widget (round 3)",
           "states": "host",
           "category": "arch",
-          "status": "unconfirmed",
-          "kind": "assumption"
+          "status": "validated",
+          "kind": "assumption",
+          "change": "changed"
         },
         {
           "id": "R11",
           "story": "Every menu route gets the omnibar look, not just SUPER+SPACE",
           "short": "all menu routes restyled",
           "text": "clonedFrom routes every omarchy.menu caller (SUPER+SPACE, SUPER+ESCAPE, SUPER+CTRL+SPACE, bar button, omarchy-menu, dmenu prompts like the font picker) to the omnibar. Restyling only SUPER+SPACE would mean dropping clonedFrom, rebinding (R8), and loading two menus.",
-          "backing": "Widens the request from \"super menu\" to all menu routes: PluginRegistry.qml:175-186; shell.qml:1237/1307/1733; bin/omarchy-menu:21-30",
+          "backing": "Widens the request from \"super menu\" to all menu routes: PluginRegistry.qml:175-186; shell.qml:1237/1307/1733; bin/omarchy-menu:21-30. Round 3 live: global omarchy:menu.root and IPC {\"menu\":\"system\"} both reached the clone with no rebind.",
           "states": "host, actions",
           "category": "arch",
           "status": "needs-you",
@@ -187,14 +157,14 @@
           "id": "R12",
           "story": "One command turns the omnibar on, one turns it off",
           "short": "manifest + enable",
-          "text": "manifest.json: id alex.omnibar, kinds [menu, bar-widget], keepLoaded, entryPoints {menu: Omnibar.qml, barWidget: BarWidget.qml}, omarchy.clonedFrom \"omarchy.menu\". BarWidget.qml = `Stock.BarWidget {}` so the bar menu button survives (enabling disables omarchy.menu and the shell skips disabled plugins' widgets, shell.qml:1515; bar entry is swapped in place, PluginRegistry.qml:565-570). Repo linked to ~/.config/omarchy/plugins/alex.omnibar (repo must contain no symlinks; validator prunes .git). `omarchy plugin enable alex.omnibar` / `disable` restores stock.",
-          "backing": "Spike: omarchy plugin validate exit 0 with clonedFrom + absolute import; live plugin list showed clonedFrom: omarchy.menu; PluginRegistry.qml:584-591 restoreCloneSource",
+          "text": "manifest.json: id alex.omnibar, kinds [menu, bar-widget], keepLoaded, entryPoints {menu: Omnibar.qml, barWidget: BarWidget.qml}, omarchy.clonedFrom \"omarchy.menu\". BarWidget.qml = `Stock.BarWidget {}` so the bar menu button survives (enabling disables omarchy.menu and the shell skips disabled plugins' widgets, shell.qml:1515; bar entry is swapped in place, PluginRegistry.qml:565-570). Repo linked to ~/.config/omarchy/plugins/alex.omnibar (repo must contain no symlinks; validator prunes .git). `omarchy plugin enable alex.omnibar` / `disable` restores stock. The shell watches plugins with inotifywait -r, which does not follow a symlinked plugin folder, so after each save run `omarchy-shell shell reloadPlugins`.",
+          "backing": "Round 3 live: enable swapped bar entry (canvasGlasses kept), added disabledPlugins+cloneSourceRestores; disable restored shell.json byte-identical (cmp). Repo tree validates exit 0. PluginRegistry.qml:738-753 inotify; shell.qml:1609-1627 reloadPlugins.",
           "states": "host",
           "category": "arch",
-          "status": "unconfirmed",
+          "status": "validated",
           "kind": "implementation",
           "scope": {
-            "first_pass_min": 12,
+            "first_pass_min": 8,
             "depends_on": [],
             "breakdown": {
               "edit": {
@@ -202,18 +172,30 @@
                 "why": "~15 LOC manifest + 2-line BarWidget, symlink."
               },
               "build_test": {
-                "min": 3,
-                "why": "validate, rescan, enable."
+                "min": 1,
+                "why": "validate + rescan + enable took under a minute live."
               },
               "verify": {
-                "min": 5,
-                "why": "plugin list shows clonedFrom; bar button present; disable restores stock menu."
+                "min": 3,
+                "why": "plugin list, bar button, disable + cmp shell.json."
               }
             },
             "basis": "manifest.json, BarWidget.qml.",
-            "risk": "Repo root is the plugin folder (omarchy plugin add clones it), so it must hold no symlinks; AGENTS.md symlink already deleted in round 2."
+            "risk": "Forgetting reloadPlugins after edits looks like 'my change did nothing' (+2 min)."
           },
           "change": "changed"
+        },
+        {
+          "id": "R33",
+          "story": "The omnibar loads the packaged menu it subclasses",
+          "short": "OMARCHY_PATH fixed",
+          "text": "Omnibar imports file:///usr/share/omarchy/shell/plugins/menu; assumes Omarchy is the packaged install (not omarchy dev link). No OMARCHY_PATH-following static import exists for user plugins (qs.plugins.menu only resolves inside the qs root).",
+          "backing": "Round 3: qs.plugins.menu import 'not installed' outside root; live omarchyPath=/usr/share/omarchy",
+          "states": "host, omnibar",
+          "category": "arch",
+          "status": "validated",
+          "kind": "assumption",
+          "change": "added"
         }
       ]
     },
@@ -226,83 +208,35 @@
           "id": "R32",
           "story": "The stock menu sits as a wide bar just above the bottom",
           "short": "Stock.Menu subclass",
-          "text": "Omnibar.qml = `Stock.Menu {}` imported from file:///usr/share/omarchy/shell/plugins/menu; overrides cardWidth (barWidth, default Style.space(760)), rebinds card.y/height to sit bottomGap above the bottom edge, and moves the search line below the rows. Skin properties live in the same block.",
-          "backing": "Round 2 spike: bottom-anchored renders for root, search, submenu, dmenu with all stock behavior",
+          "text": "Omnibar.qml = `Stock.Menu {}` imported from file:///usr/share/omarchy/shell/plugins/menu; overrides cardWidth (barWidth, default Style.space(760)), rebinds card.y/height to sit bottomGap above the bottom edge, and moves the search line below the rows. Skin properties live in the same block. Also sets card.radius (R6) and console.warn when the view-tree lookup finds nothing (R24).",
+          "backing": "Round 3: gapToBottom=10 in all 11 states (root, filter freezes cardTop, cleared, submenu, back, close/reopen, targetScreen change, resize, dmenu) on installed and upstream-HEAD Menu.qml; stock never writes card.y/height (Menu.qml:1113,1280,1479,1483-84).",
           "states": "omnibar, model",
           "category": "ui",
           "status": "validated",
           "kind": "implementation",
-          "change": "added",
           "scope": {
-            "first_pass_min": 20,
+            "first_pass_min": 12,
             "depends_on": [
               "R12"
             ],
             "breakdown": {
               "edit": {
                 "min": 5,
-                "why": "~30 LOC, already written in the spike."
+                "why": "~32 LOC incl. radius line and warn, spike code exists."
               },
               "build_test": {
-                "min": 8,
-                "why": "~5 live reload cycles at 1.5 min."
+                "min": 3,
+                "why": "~5 live reload cycles at 0.5 min + probe run 10 s."
               },
               "verify": {
-                "min": 7,
-                "why": "Harness renders + input/dmenu checks."
+                "min": 4,
+                "why": "Look at root, search, submenu, dmenu live."
               }
             },
             "basis": "Omnibar.qml.",
-            "risk": "Import path hard-coded to /usr/share/omarchy; a dev-linked Omarchy would still load the packaged menu (+5 if it matters)."
-          }
-        },
-        {
-          "id": "R13",
-          "story": "A wide text box floats just above the bottom edge",
-          "short": "bottom window",
-          "text": "Layer-shell OverlayWindow with the card anchored to bottom center, lifted by Style.gapsOut, filter input full width.",
-          "backing": "DELETED round 2: replaced by R32: window, input, focus inherited (OverlayWindow WlrKeyboardFocus.Exclusive, Ui/OverlayWindow.qml:15)",
-          "states": "omnibar",
-          "category": "ui",
-          "status": "unconfirmed",
-          "kind": "assumption",
-          "change": "deleted"
-        },
-        {
-          "id": "R14",
-          "story": "Matching options show with the selected one highlighted",
-          "short": "result rows",
-          "text": "ListView of display rows with icon, label, trailing checked/submenu glyph, selection highlight.",
-          "backing": "DELETED round 2: row delegates, glyphs, highlight inherited (Menu.qml:1679-1830)",
-          "states": "omnibar",
-          "category": "ui",
-          "status": "unconfirmed",
-          "kind": "assumption",
-          "change": "deleted"
-        },
-        {
-          "id": "R15",
-          "story": "I drive it entirely from the keyboard",
-          "short": "keys",
-          "text": "Type to filter, Up/Down/PageUp/PageDown, Enter/Right to activate, Esc clears then closes, Backspace/Left goes back, Alt variants, Delete-to-uninstall.",
-          "backing": "DELETED round 2: key handler inherited (Menu.qml:1525-1575)",
-          "states": "omnibar",
-          "category": "ui",
-          "status": "unconfirmed",
-          "kind": "assumption",
-          "change": "deleted"
-        },
-        {
-          "id": "R16",
-          "story": "The placeholder reads in my language",
-          "short": "i18n",
-          "text": "Plugin-owned strings via Commons.Translations i18n/en.json.",
-          "backing": "DELETED round 2: plugin adds no user-visible strings; placeholder/prompt inherited (Menu.qml:1612)",
-          "states": "omnibar",
-          "category": "i18n",
-          "status": "unconfirmed",
-          "kind": "assumption",
-          "change": "deleted"
+            "risk": "Low; layout-tree drift degrades to stock (R24)."
+          },
+          "change": "changed"
         },
         {
           "id": "R17",
@@ -323,82 +257,23 @@
       "summary": "Inherited unchanged from the stock menu.",
       "requirements": [
         {
-          "id": "R18",
-          "story": "The omnibar reads the same menu files as the stock menu",
-          "short": "parse+merge",
-          "text": "Parse and merge default + user JSONC, aliases, translations (MenuModel.parseMenuJsonc/mergeMenuSources/applyTranslations).",
-          "backing": "DELETED round 2: parse+merge inherited; spike root rows=10",
-          "states": "model, menu_data",
-          "category": "arch",
-          "status": "unconfirmed",
-          "kind": "assumption",
-          "change": "deleted"
-        },
-        {
-          "id": "R19",
-          "story": "Toggles show their current on/off state",
-          "short": "guards",
-          "text": "Batched bash guard script for when/checked/disabled with package snapshot.",
-          "backing": "DELETED round 2: guards inherited; spike shows Theme Corners checked",
-          "states": "model, actions",
-          "category": "arch",
-          "status": "unconfirmed",
-          "kind": "assumption",
-          "change": "deleted"
-        },
-        {
-          "id": "R20",
-          "story": "Dynamic lists like installed apps still appear",
-          "short": "providers",
-          "text": "Provider rows (apps library, background/theme lists) loaded lazily and swapped in.",
-          "backing": "DELETED round 2: providers inherited; appLibrary handed to any menu-kind manifest (shell.qml:645)",
-          "states": "model",
-          "category": "arch",
-          "status": "unconfirmed",
-          "kind": "assumption",
-          "change": "deleted"
-        },
-        {
-          "id": "R21",
-          "story": "Typing finds options across all submenus",
-          "short": "search",
-          "text": "Scored search with sections, descriptions, alias tokens (MenuModel.matchesQuery/searchScore/displayRow).",
-          "backing": "DELETED round 2: search inherited; spike \"theme\" -> 4 scored rows",
-          "states": "model",
-          "category": "arch",
-          "status": "unconfirmed",
-          "kind": "assumption",
-          "change": "deleted"
-        },
-        {
-          "id": "R22",
-          "story": "I can step into submenus and back out",
-          "short": "nav",
-          "text": "Route resolution, nav stack, back, freeze-on-first-move behavior.",
-          "backing": "DELETED round 2: route/nav inherited; spike route system -> 8 rows",
-          "states": "model",
-          "category": "arch",
-          "status": "unconfirmed",
-          "kind": "assumption",
-          "change": "deleted"
-        },
-        {
           "id": "R23",
           "story": "Most of the stock menu is logic, not looks",
           "short": "logic vs view split",
           "text": "Menu.qml is 1907 lines: ~1460 lines of model/controller before the window at line 1462, ~445 lines of view; MenuModel.js is 785 lines of pure functions.",
-          "backing": "wc -l; Menu.qml:1462 OverlayWindow",
+          "backing": "DELETED round 3: line count that justified an already-made decision; nothing depends on it",
           "states": "model, omnibar",
           "category": "arch",
           "status": "validated",
-          "kind": "assumption"
+          "kind": "assumption",
+          "change": "deleted"
         },
         {
           "id": "R24",
-          "story": "Omarchy updates fix my menu for free; a reshuffle falls back to stock",
+          "story": "Omarchy updates flow in; a reshuffle falls back to stock visibly",
           "short": "degrades, not breaks",
-          "text": "Inheritance means upstream model/view fixes arrive automatically. If upstream renames effectiveCardTop/contentTopInset or reorders the column, the override finds nothing and the stock centered card shows (guarded early return).",
-          "backing": "Guard in spiked Omnibar.qml Component.onCompleted",
+          "text": "Omnibar runs the upstream menu code (data from both watched JSONC files, providers, guards), so upstream items and fixes arrive with no porting. Menu.qml churns (69 commits 2026-05..11); if the view tree changes so the lookup fails, the stock centered card shows and a console.warn lands in journalctl --user -t omarchy-shell. If v2 needs behavior overrides cannot reach: `omarchy plugin clone omarchy.menu`.",
+          "backing": "Round 3: unchanged override passed all 11 states against upstream HEAD (adds back button, right-click MouseArea); gh api commits?path=shell/plugins/menu/Menu.qml",
           "states": "model",
           "category": "risk",
           "status": "validated",
@@ -417,11 +292,12 @@
           "story": "Menu items I add in extensions show up in the omnibar too",
           "short": "JSONC sources",
           "text": "Items come from $OMARCHY_PATH/default/omarchy/omarchy-menu.jsonc and ~/.config/omarchy/extensions/omarchy-menu.jsonc, watched for changes.",
-          "backing": "plugins/README.md 'Omarchy menu'; Menu.qml defaultMenuPath/userMenuPath",
+          "backing": "DELETED round 3: merged into R24 (watched JSONC sources are inherited)",
           "states": "menu_data",
           "category": "arch",
           "status": "validated",
-          "kind": "assumption"
+          "kind": "assumption",
+          "change": "deleted"
         }
       ]
     },
@@ -430,18 +306,6 @@
       "name": "Skin",
       "summary": "The Omnibar.qml property block plus theme colors.",
       "requirements": [
-        {
-          "id": "R26",
-          "story": "I change one file to restyle the omnibar",
-          "short": "skin.json",
-          "text": "skin.json tokens (colors, font, radius, width, bottom offset, padding, row height) read by the view with live reload.",
-          "backing": "DELETED round 2: skin is the Omnibar.qml property block (see R6); no token file or FileView",
-          "states": "skin, omnibar",
-          "category": "ui",
-          "status": "unconfirmed",
-          "kind": "assumption",
-          "change": "deleted"
-        },
         {
           "id": "R27",
           "story": "The theme can already recolor the menu",
@@ -459,32 +323,7 @@
       "id": "actions",
       "name": "Actions",
       "summary": "What runs when an option is chosen.",
-      "requirements": [
-        {
-          "id": "R28",
-          "story": "Choosing an option does exactly what the stock menu does",
-          "short": "activate",
-          "text": "execDetached the item's action, close, honor summon actions that open another route.",
-          "backing": "DELETED round 2: actions inherited; 6 cross-plugin summons fall back to execDetached, measured 20-24 ms (shell.qml:662-666, Menu.qml:186-189)",
-          "states": "actions, model",
-          "category": "arch",
-          "status": "unconfirmed",
-          "kind": "assumption",
-          "change": "deleted"
-        },
-        {
-          "id": "R29",
-          "story": "Prompts from menu actions still work",
-          "short": "dmenu modes",
-          "text": "select/input/keybindings modes that menu actions trigger through omarchy-menu.",
-          "backing": "DELETED round 2: dmenu select/input/keybindings inherited; spike select prompt rendered bottom-anchored",
-          "states": "actions",
-          "category": "arch",
-          "status": "unconfirmed",
-          "kind": "assumption",
-          "change": "deleted"
-        }
-      ]
+      "requirements": []
     },
     {
       "id": "cross",
@@ -495,34 +334,34 @@
           "id": "R30",
           "story": "I can see it works before switching my keybind",
           "short": "verify",
-          "text": "omarchy plugin validate; offscreen harness (stub OverlayWindow + copy of Menu.qml minus line 1464) rendering root, search, dmenu, submenu; then live: SUPER+SPACE, SUPER+CTRL+SPACE, font picker, Delete confirm dialog, Alt variants, second monitor. `omarchy agent look plugin` cannot render menus (only entryPoints.barWidget, omarchy-agent-look-plugin:24).",
-          "backing": "Round 2 spike harness",
+          "text": "Scripted live walk: omarchy plugin validate; omarchy plugin enable alex.omnibar; hyprctl dispatch global omarchy:menu.root + hyprctl -j layers (namespace omarchy-menu); one submenu route via omarchy-shell shell toggle omarchy.menu {\"menu\":\"system\"}; one typed search and an app name; one dmenu prompt (font picker); disable + check shell.json restored. Harness stays in /tmp for upgrades; Alt/Delete-confirm/second-monitor dropped (inherited untouched code; targetScreen reset covered by probe).",
+          "backing": "Round 3 live commands and journal geometry logs",
           "states": "—",
           "category": "verify",
           "status": "unconfirmed",
           "kind": "implementation",
           "scope": {
-            "first_pass_min": 12,
+            "first_pass_min": 6,
             "depends_on": [
               "R12",
               "R32"
             ],
             "breakdown": {
               "edit": {
-                "min": 2,
-                "why": "Commit harness script."
+                "min": 0,
+                "why": "No harness committed."
               },
               "build_test": {
-                "min": 4,
-                "why": "4 renders at 25 s plus review."
+                "min": 1,
+                "why": "validate + enable."
               },
               "verify": {
-                "min": 6,
-                "why": "Live checks listed in text, ~1 min each."
+                "min": 5,
+                "why": "~6 live checks at <1 min each."
               }
             },
-            "basis": "Harness + live walk.",
-            "risk": "Live-only issues (multi-monitor focus) (+10)."
+            "basis": "Live walk.",
+            "risk": "Multi-monitor untested (BLOCKED: one output)."
           },
           "change": "changed"
         },
@@ -531,12 +370,12 @@
           "story": "New menu items from Omarchy updates appear without my help",
           "short": "parity over time",
           "text": "Upstream additions to the menu data or model (new providers, guard helpers) reach the omnibar without porting.",
-          "backing": "Omnibar runs the upstream code itself (Stock.Menu subclass)",
+          "backing": "DELETED round 3: merged into R24",
           "states": "model, menu_data",
           "category": "risk",
           "status": "validated",
           "kind": "assumption",
-          "change": "changed"
+          "change": "deleted"
         }
       ]
     }

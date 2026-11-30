@@ -64,8 +64,6 @@ Stock.Menu {
     if (!Array.isArray(out)) { console.warn("omnibar: shape() must return an array"); return }
     rows.length = 0
     for (var i = 0; i < out.length; i++) rows.push(out[i])
-    var top = rows.length ? rows[0].itemId : ""
-    if (top !== bar.topId) { bar.topId = top; bar.topChangedAt = Date.now() }
     if (bar.mode === "select" && bar.followUp) Qt.callLater(bar.followPick)
   }
 
@@ -74,8 +72,8 @@ Stock.Menu {
   // (act / search / ask) and which existing rows do what it says. The answer's best row
   // goes on top, then the stock matches, then Jev's other picks, then Search and Ask.
   // Enter runs the top row; with no answer for this text yet it waits up to enterWaitMs.
-  // Risky rows (install, remove, update, power, DNS) are selected instead of run when
-  // they only just reached the top. A picker opened by the row that ran gets the option
+  // Risky rows (install, remove, update, power, DNS) run from the typed bar count down
+  // first (see countdown below). A picker opened by the row that ran gets the option
   // the text names ("screenshare cataca" -> Remote -> cataca).
   // Key: ~/.config/alex.omnibar/typesafe-key; model pin: ~/.config/alex.omnibar/jev-model.
   readonly property string jevUrl: "https://api.typesafe.ai"
@@ -86,8 +84,6 @@ Stock.Menu {
   property var jevCall: null           // { text, xhr } in flight
   property int callSerial: 0
   property bool enterPending: false
-  property real topChangedAt: 0
-  property string topId: ""
   property string lastFilter: ""
   property var followUp: null          // { text, risky, at } after a menu row ran
   FileView { id: jevKey; path: Quickshell.env("HOME") + "/.config/alex.omnibar/typesafe-key"; blockLoading: true; watchChanges: true; onFileChanged: reload() }
@@ -208,11 +204,8 @@ Stock.Menu {
     bar.enterPending = false; enterWait.stop()
     if (!bar.opened || bar.mode !== "menu" || !bar.displayRows.length) return
     var i = bar.cursorActive ? bar.selectedIndex : 0
-    if (bar.risky(bar.displayRows[i].itemId) && (deferred || Date.now() - bar.topChangedAt < 300)) {
-      bar.selectedIndex = i; bar.cursorActive = true; bar.topChangedAt = 0   // show it; the next Enter runs it
-      return
-    }
-    bar.activateIndex(i)
+    if (bar.risky(bar.displayRows[i].itemId)) bar.startCountdown(i)
+    else bar.activateIndex(i)
   }
   function onEnter(e) {               // from the key handler; true when handled here
     if (bar.mode !== "menu" || bar.deleteConfirmOpen || (e.modifiers & Qt.AltModifier)) return false
@@ -224,9 +217,9 @@ Stock.Menu {
       enterWait.restart()
       return true
     }
-    if (bar.displayRows.length && Date.now() - bar.topChangedAt < 300) {
+    if (bar.agentOn({ mode: bar.mode, menu: bar.activeMenu, filter: text }) && bar.displayRows.length) {
       var i = bar.cursorActive ? bar.selectedIndex : 0
-      if (bar.risky(bar.displayRows[i].itemId)) { bar.selectedIndex = i; bar.cursorActive = true; bar.topChangedAt = 0; return true }
+      if (bar.risky(bar.displayRows[i].itemId)) { bar.startCountdown(i); return true }
     }
     return false
   }
@@ -238,8 +231,73 @@ Stock.Menu {
     for (var i = 0; i < bar.displayRows.length; i++) {
       var label = String(bar.displayRows[i].label || "").toLowerCase().trim()
       if (!label || words.indexOf(" " + label + " ") < 0) continue
-      if (f.risky) { bar.selectedIndex = i; bar.cursorActive = true } else bar.activateIndex(i)
+      if (f.risky) bar.startCountdown(i)
+      else bar.activateIndex(i)
       return
+    }
+  }
+  // ---- countdown for risky rows -----------------------------------------
+  // A risky row run from the typed bar (Enter, or the follow-up in its picker) waits
+  // countdownMs over the search line: Enter runs it now; Esc, a click on the bar (×), typing or
+  // closing cancels.
+  property int countdownMs: 3000
+  property var countdown: null         // { itemId, label, endsAt }
+  property real countdownLeft: 0
+  function startCountdown(i) {
+    var r = bar.displayRows[i]
+    bar.selectedIndex = i; bar.cursorActive = true
+    bar.countdown = { itemId: r.itemId, label: r.label, endsAt: Date.now() + bar.countdownMs }
+    bar.countdownLeft = bar.countdownMs
+    countdownTick.restart()
+  }
+  function cancelCountdown() { bar.countdown = null; countdownTick.stop() }
+  function finishCountdown() {
+    var c = bar.countdown
+    bar.cancelCountdown()
+    if (!c || !bar.opened) return
+    var i = bar.displayRows.findIndex(function(r) { return r.itemId === c.itemId })
+    if (i >= 0) bar.activateIndex(i)
+  }
+  Timer { id: countdownTick; interval: 50; repeat: true; onTriggered: {
+    bar.countdownLeft = Math.max(0, bar.countdown ? bar.countdown.endsAt - Date.now() : 0)
+    if (bar.countdownLeft <= 0) bar.finishCountdown()
+  } }
+  Rectangle {                          // over the search line while counting down
+    id: countdownBar
+    visible: !!bar.countdown
+    anchors.fill: parent
+    color: bar.background
+    Text {
+      anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter
+      anchors.right: countdownHint.left; anchors.rightMargin: Style.space(12)
+      elide: Text.ElideRight
+      textFormat: Text.PlainText
+      text: bar.countdown ? strings.t("countdown").arg(bar.countdown.label).arg(Math.ceil(bar.countdownLeft / 1000)) : ""
+      color: bar.selectedText
+      font.family: bar.fontFamily; font.pixelSize: bar.labelPx + 2
+    }
+    Text {
+      id: countdownHint
+      anchors.right: cancelX.left; anchors.rightMargin: Style.space(12); anchors.verticalCenter: parent.verticalCenter
+      textFormat: Text.PlainText
+      text: strings.t("countdownHint")
+      color: bar.foreground; opacity: 0.55
+      font.family: bar.fontFamily; font.pixelSize: bar.detailPx + 1
+    }
+    Text {
+      id: cancelX
+      anchors.right: parent.right; anchors.rightMargin: Style.space(8); anchors.verticalCenter: parent.verticalCenter
+      textFormat: Text.PlainText
+      text: "×"
+      color: cancelArea.containsMouse ? bar.selectedText : bar.foreground
+      font.pixelSize: bar.labelPx + 6
+    }
+    MouseArea { id: cancelArea; anchors.fill: parent; hoverEnabled: true; onClicked: bar.cancelCountdown() }   // the whole bar cancels
+    Rectangle {                        // time left, shrinking at a constant rate
+      anchors.left: parent.left; anchors.bottom: parent.bottom
+      height: 2
+      width: parent.width * bar.countdownLeft / bar.countdownMs
+      color: bar.selectedText
     }
   }
   function prewarm() {                 // opens the TLS connection; unauthenticated, no inference
@@ -257,6 +315,7 @@ Stock.Menu {
     target: bar
     function onFilterTextChanged() {
       bar.enterPending = false; enterWait.stop()
+      bar.cancelCountdown()
       var text = bar.filterText.trim()
       if (bar.mode === "menu" && text) bar.lastFilter = text
       if (bar.agentOn({ mode: bar.mode, menu: bar.activeMenu, filter: text }) && !bar.urlFor(text)) jevDebounce.restart()
@@ -269,6 +328,7 @@ Stock.Menu {
       }
       bar.defaultsShown = false
       bar.enterPending = false; enterWait.stop()
+      bar.cancelCountdown()
       bar.dropJev()
       if (bar.mode === "menu" && bar.applySerial === bar.requestSerial && bar.lastFilter) {   // a row ran, not a cancel
         var r = bar.displayRows[bar.cursorActive ? bar.selectedIndex : 0]
@@ -317,6 +377,7 @@ Stock.Menu {
     })
     list.delegate = rowDelegate
     shiftHint.parent = header
+    countdownBar.parent = header
     ui = { panel: panel, card: card, list: list, input: input, header: header }
   }
   // Stock caps the list at the height it had on the first keystroke, which is 0 while
@@ -326,6 +387,11 @@ Stock.Menu {
     id: upDown
     property bool shiftTap: false        // Shift pressed and released with no other key
     Keys.onPressed: function(e) {
+      if (bar.countdown) {
+        if (e.key === Qt.Key_Return || e.key === Qt.Key_Enter) { bar.finishCountdown(); e.accepted = true; return }
+        if (e.key === Qt.Key_Escape) { bar.cancelCountdown(); e.accepted = true; return }
+        if ([Qt.Key_Shift, Qt.Key_Control, Qt.Key_Alt, Qt.Key_Meta, Qt.Key_Super_L, Qt.Key_Super_R].indexOf(e.key) < 0) bar.cancelCountdown()
+      }
       upDown.shiftTap = e.key === Qt.Key_Shift
       if ((e.key === Qt.Key_Return || e.key === Qt.Key_Enter) && bar.onEnter(e)) { e.accepted = true; return }
       var step = !bar.resultsUp ? 0 : e.key === Qt.Key_Up ? 1 : e.key === Qt.Key_Down ? -1 : e.key === Qt.Key_PageUp ? 6 : e.key === Qt.Key_PageDown ? -6 : 0

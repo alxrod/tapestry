@@ -2,5 +2,7 @@
   "shiftHint": "shift for options",
   "open": "Open %1",
   "search": "Search Google for %1",
-  "ask": "Ask agent: %1"
+  "ask": "Ask agent: %1",
+  "countdown": "%1 in %2",
+  "countdownHint": "Enter runs now · Esc cancels"
 }

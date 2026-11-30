@@ -155,8 +155,7 @@
           "states": "jev",
           "category": "quality",
           "status": "validated",
-          "kind": "assumption",
-          "change": "changed"
+          "kind": "assumption"
         },
         {
           "id": "R10",
@@ -415,36 +414,37 @@
         },
         {
           "id": "R21",
-          "story": "Risky options never run without my Enter",
-          "short": "risky guard",
-          "text": "Only a deferred Enter can run a row the user has not seen settle: if the top row then is install.*, remove.*, update.*, or system.* other than lock/screensaver/about, select it instead of activating. Explicit Enter on a visible row behaves as stock. Guard when Enter was deferred or the top row changed <300 ms before Enter; guarded ids: install.*, remove.*, update.*, setup.plugin.{remove,disable}, system.* except lock/screensaver/about. Also guard setup.network.dns.* (passwordless system-wide DNS change).",
-          "backing": "r2: \"shut down the computer\" -> System > Shutdown 0.99-1.00; install pick for \"open slack\" unstable (0.86 / none / 0.39) and only visible while Slack is missing; r3 E2.qml: \"restart\" puts system.reboot on top 156 ms into the call; setup.plugin.remove/disable open unconfirmed pickers; omarchy-dns:58-65; Offscreen probe /tmp/claude-1000/omnibar-impl/probe/A.qml (Jev answers injected, runAction stubbed): restart: first Enter selected system.reboot, second ran it",
+          "story": "Risky actions still run, after a 3-second countdown I can cancel",
+          "short": "risky countdown",
+          "text": "A risky row (install.*, remove.*, update.*, setup.plugin.{remove,disable}, setup.network.dns.*, system.* except lock/screensaver/about) run from the typed main-menu bar (Enter, deferred Enter) or by the picker follow-up auto-runs after a 3 s countdown shown over the search line: Enter runs it now; Esc, a click on the bar (×), typing, or closing cancels. Browsing into a submenu and choosing a row stays immediate (stock).",
+          "backing": "USER (2026-11-30: auto-execute with a 3 s cancelable countdown, Esc or × cancels, Enter skips). Offscreen probe B/B2.qml (runAction stubbed): Esc cancelled with nothing run; Enter-Enter ran reboot at +383 ms; untouched shutdown ran at +3004 ms; safe row ran at +0 ms; typing/new text cancelled; risky picker follow-up counted down on its option. Mouse clicks cannot be delivered in the offscreen harness: the click-to-cancel bar is unverified until tried live.",
           "states": "picker",
           "category": "security",
-          "status": "unconfirmed",
+          "status": "user-specified",
           "kind": "implementation",
           "scope": {
-            "first_pass_min": 5,
+            "first_pass_min": 15,
             "depends_on": [
               "R15"
             ],
             "breakdown": {
               "edit": {
-                "min": 3,
-                "why": "~10 LOC id patterns."
+                "min": 8,
+                "why": "~75 LOC countdown state, timer, bar UI, key handling."
               },
               "build_test": {
-                "min": 1,
-                "why": "1 cycle."
+                "min": 4,
+                "why": "3 probe runs."
               },
               "verify": {
-                "min": 1,
-                "why": "Deferred Enter on reboot / install rows."
+                "min": 3,
+                "why": "Offscreen probe + render."
               }
             },
-            "basis": "Guard.",
-            "risk": "Missed risky ids (+5)."
-          }
+            "basis": "Countdown block in Omnibar.qml.",
+            "risk": "Click-to-cancel unverified offscreen."
+          },
+          "change": "changed"
         }
       ]
     },
@@ -586,8 +586,7 @@
             },
             "basis": "Probes.",
             "risk": "Low."
-          },
-          "change": "changed"
+          }
         }
       ]
     }

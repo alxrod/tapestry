@@ -14,7 +14,7 @@
     },
     {
       "id": "Guard",
-      "label": "Risky top row: select, don't run",
+      "label": "Risky row: 3 s countdown",
       "group": "yellow",
       "highlight": "risk"
     },
@@ -56,15 +56,20 @@
     },
     {
       "from": "Rows",
-      "to": "Activate",
-      "event": "Enter / click",
-      "guard": "answer current"
+      "to": "Guard",
+      "event": "Enter",
+      "guard": "top row risky"
+    },
+    {
+      "from": "Guard",
+      "to": "Rows",
+      "event": "Esc / click / typing"
     },
     {
       "from": "Rows",
-      "to": "Guard",
-      "event": "Enter",
-      "guard": "top row changed <300 ms ago"
+      "to": "Activate",
+      "event": "Enter / click",
+      "guard": "answer current"
     },
     {
       "from": "Rows",
@@ -86,7 +91,7 @@
     {
       "from": "Guard",
       "to": "Activate",
-      "event": "Enter again"
+      "event": "3 s elapse / Enter"
     },
     {
       "from": "Activate",

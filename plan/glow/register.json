@@ -1,15 +1,13 @@
 {
-  "title": "dictation glow — round 1 (unconstrained)",
-  "subtitle": "Superwhisper's own glow around the omnibar through com.superwhisper.ShellOverlay.",
+  "title": "dictation glow — round 1 (after question + delete)",
+  "subtitle": "A 25-line bridge serves Frame (siiii) = (output, x, y, w, h) in output-local logical px while the omnibar is open.",
   "architecture_components": [
     "daemon",
     "indicator",
     "hook",
     "bridge",
     "omnibar",
-    "fallback",
-    "tile",
-    "harness"
+    "tile"
   ],
   "scope_model": {
     "failure_multiplier": 1.3,
@@ -45,14 +43,14 @@
         {
           "id": "R1",
           "story": "When I dictate with the omnibar open, the glow wraps the omnibar",
-          "short": "glow on omnibar",
-          "text": "While the omnibar is open, Superwhisper's dictation glow surrounds the omnibar card instead of the focused window behind it.",
-          "backing": "USER",
+          "short": "band, not a ring",
+          "text": "The hook draws Superwhisper's normal glow: a band over the bottom 20% of the frame (>= 2 px), inside it, corners matching Hyprland rounding — not a ring around the card. With frame = card it sits behind the search line at the bottom of the omnibar.",
+          "backing": "objdump 0x74020: glow = (x, y+h-max(2, round(0.2h)), w, band); isolated sway + private bus + fake Hyprland IPC, r1 shots in /tmp/claude-1000/glow-spikes-r1/shots shot 31",
           "states": "omnibar, indicator",
           "category": "intent",
-          "status": "user-specified",
+          "status": "needs-you",
           "kind": "assumption",
-          "change": "added"
+          "change": "changed"
         },
         {
           "id": "R2",
@@ -63,32 +61,31 @@
           "states": "hook",
           "category": "intent",
           "status": "user-specified",
-          "kind": "assumption",
-          "change": "added"
+          "kind": "assumption"
         },
         {
           "id": "R3",
           "story": "Closing the omnibar puts the glow back on my window",
           "short": "restore",
           "text": "When the omnibar closes, the glow returns to the focused window as today.",
-          "backing": "Implied by R1",
+          "backing": "isolated sway + private bus + fake Hyprland IPC, r1 shots in /tmp/claude-1000/glow-spikes-r1/shots: release returns the glow to the tile within 0.3 s (shots 24, 43); live check in R15",
           "states": "indicator, tile",
           "category": "intent",
-          "status": "unconfirmed",
+          "status": "validated",
           "kind": "assumption",
-          "change": "added"
+          "change": "changed"
         },
         {
           "id": "R4",
           "story": "What I dictate lands in the omnibar",
           "short": "paste target",
           "text": "With the omnibar open, Superwhisper's auto-paste types into the omnibar input, not the window behind.",
-          "backing": "Implied by the scenario; untested (Superwhisper ships an fcitx5 module in /opt/superwhisper/lib)",
+          "backing": "Implied by the scenario; untested (Superwhisper ships an fcitx5 module in /opt/superwhisper/lib); daemon pastes via wl-copy + key chord (paste-keys.json: ctrl+shift+v for terminals) and has explicit layer handling (strings: omarchy-menu, panel_has_keyboard); outcome needs a real dictation (R15)",
           "states": "omnibar, daemon",
           "category": "intent",
           "status": "unconfirmed",
           "kind": "assumption",
-          "change": "added"
+          "change": "changed"
         }
       ]
     },
@@ -102,48 +99,48 @@
           "story": "Superwhisper asks for a shell's frame when one is offered",
           "short": "hook exists",
           "text": "superwhisper-indicator reads Properties.Get(com.superwhisper.ShellOverlay, Frame) at /com/superwhisper/ShellOverlay as soon as the name is owned.",
-          "backing": "2026-11-30 live: stand-in owned the name; GET from :1.2637 (indicator) logged immediately",
+          "backing": "2026-11-30 live: stand-in owned the name; GET from :1.2637 (indicator) logged immediately; isolated sway + private bus + fake Hyprland IPC, r1 shots in /tmp/claude-1000/glow-spikes-r1/shots: AddMatch + Get(Frame) within ~1 ms of ownership",
           "states": "hook, indicator",
           "category": "arch",
           "status": "validated",
           "kind": "assumption",
-          "change": "added"
+          "change": "changed"
         },
         {
           "id": "R6",
           "story": "Superwhisper understands the frame I give it",
           "short": "Frame format",
-          "text": "The variant type, units and coordinate space of Frame (e.g. (iiii) / (dddd) / a{sv}; global logical vs output-local vs physical) are unknown. One live guess, (iiii) global logical, produced no visible glow in a single capture.",
-          "backing": "strings: 'ShellOverlay Frame (v) Get'; live capture inconclusive",
+          "text": "Frame is a property of type (siiii) = (output connector, x, y, w, h) in output-local logical px. The indicator rejects empty names, w/h <= 0 and unknown outputs. An owned name with no valid frame hides all of Superwhisper's indicators (glow and pill).",
+          "backing": "objdump 0x9ed40 (Get Frame, (v), 500 ms), 0x7b3e0 (tuple: s + 4x int32), 0xa0f20 (validity); isolated sway + private bus + fake Hyprland IPC, r1 shots in /tmp/claude-1000/glow-spikes-r1/shots: (siiii) HEADLESS-1 (800,100,600,300) -> bbox (800,343)-(1399,399); scale-1.25 output confirms output-local logical px; type \"v\" wrapped twice and lit nothing",
           "states": "hook",
           "category": "arch",
-          "status": "unconfirmed",
+          "status": "validated",
           "kind": "assumption",
-          "change": "added"
+          "change": "changed"
         },
         {
           "id": "R7",
           "story": "The glow follows the omnibar as it grows and shrinks",
           "short": "Frame updates",
           "text": "The indicator re-reads Frame on PropertiesChanged (or each recording start) so card resizes during dictation are tracked.",
-          "backing": "—",
+          "backing": "isolated sway + private bus + fake Hyprland IPC, r1 shots in /tmp/claude-1000/glow-spikes-r1/shots: PropertiesChanged applied within 150 ms with no new Superwhisper state (shots 21->22); re-owning re-reads Frame",
           "states": "hook, indicator",
           "category": "arch",
-          "status": "unconfirmed",
+          "status": "validated",
           "kind": "assumption",
-          "change": "added"
+          "change": "changed"
         },
         {
           "id": "R8",
           "story": "Releasing the hook gives the glow back to the window",
           "short": "release = fallback",
           "text": "When the name owner disappears the indicator returns to Hyprland's focused tile.",
-          "backing": "—",
+          "backing": "isolated sway + private bus + fake Hyprland IPC, r1 shots in /tmp/claude-1000/glow-spikes-r1/shots: name vanishes -> j/activewindow polling resumes, glow back on tile (shots 06, 24, 41, 43)",
           "states": "indicator, tile",
           "category": "arch",
-          "status": "unconfirmed",
+          "status": "validated",
           "kind": "assumption",
-          "change": "added"
+          "change": "changed"
         }
       ]
     },
@@ -157,44 +154,44 @@
           "story": "The shell itself can't serve a D-Bus name, so a helper does",
           "short": "QML can't own a name",
           "text": "Quickshell 0.3.2 offers no QML API to own a bus name and export properties, so a small helper process is needed.",
-          "backing": "—",
+          "backing": "Quickshell 0.3.2 exports only DBusMenu QML types; the shell itself shells out to busctl (battery/Service.qml:102)",
           "states": "bridge",
           "category": "arch",
-          "status": "unconfirmed",
+          "status": "validated",
           "kind": "assumption",
-          "change": "added"
+          "change": "changed"
         },
         {
           "id": "R10",
           "story": "A tiny helper tells Superwhisper where the omnibar is",
           "short": "bridge",
-          "text": "Python GI helper in the plugin repo: owns com.superwhisper.ShellOverlay, serves Frame, emits PropertiesChanged; reads rects from stdin; releases the name on 'closed' or EOF.",
-          "backing": "Stand-in fake_overlay.py (40 LOC) worked for ownership",
+          "text": "bridge.py (25 LOC, python3 GI): owns com.superwhisper.ShellOverlay from the first \"OUTPUT X Y W H\" stdin line (owning without a frame would hide the glow), serves Frame (siiii), emits PropertiesChanged on new lines, exits on EOF/SIGTERM (which releases the name).",
+          "backing": "isolated sway + private bus + fake Hyprland IPC, r1 shots in /tmp/claude-1000/glow-spikes-r1/shots: before first line tile; first line on frame; new line moved; EOF and SIGTERM back to tile within 0.3 s",
           "states": "bridge, hook",
           "category": "arch",
-          "status": "unconfirmed",
+          "status": "validated",
           "kind": "implementation",
           "scope": {
-            "first_pass_min": 25,
+            "first_pass_min": 8,
             "depends_on": [],
             "breakdown": {
               "edit": {
-                "min": 10,
-                "why": "~60 LOC python."
+                "min": 2,
+                "why": "File exists (25 LOC)."
               },
               "build_test": {
-                "min": 8,
-                "why": "~4 isolated harness runs."
+                "min": 3,
+                "why": "Isolated re-run."
               },
               "verify": {
-                "min": 7,
-                "why": "Frame read and glow drawn in harness."
+                "min": 3,
+                "why": "Live with R15."
               }
             },
-            "basis": "bridge.py in repo.",
-            "risk": "Format discovery (R6) (+30)."
+            "basis": "glow-bridge.py in repo.",
+            "risk": "None left on the contract."
           },
-          "change": "added"
+          "change": "changed"
         }
       ]
     },
@@ -207,44 +204,54 @@
           "id": "R11",
           "story": "The omnibar reports its card position whenever it changes",
           "short": "rect feed",
-          "text": "On open/resize/close the omnibar writes the card's compositor-space rect to the bridge's stdin via Quickshell Process; starts the bridge on first open, keeps it running.",
-          "backing": "Omnibar.qml ui.card/ui.panel",
+          "text": "Omnibar runs the bridge as a Quickshell Process while ui.panel.shown, writing \"screen.name card.x card.y card.width card.height\" on start and whenever it changes (panel scene coords are already output-local logical px: OverlayWindow anchors all edges, exclusionMode Ignore). Write on the started signal if a write right after running=true is dropped.",
+          "backing": "quickshell-io.qmltypes:131,188 (stdinEnabled, write); OverlayWindow.qml:77-79",
           "states": "omnibar, bridge",
           "category": "arch",
           "status": "unconfirmed",
           "kind": "implementation",
           "scope": {
-            "first_pass_min": 20,
-            "depends_on": [
-              "R10"
-            ],
+            "first_pass_min": 15,
+            "depends_on": [],
             "breakdown": {
               "edit": {
-                "min": 8,
-                "why": "~50 LOC Process + geometry mapping."
+                "min": 4,
+                "why": "~15 LOC QML."
               },
               "build_test": {
                 "min": 6,
                 "why": "~3 live cycles."
               },
               "verify": {
-                "min": 6,
-                "why": "Open, resize, close with dictation."
+                "min": 5,
+                "why": "Open, resize, close."
               }
             },
             "basis": "Omnibar.qml.",
-            "risk": "Coordinate space mismatch (+15)."
+            "risk": "write() timing right after start (+5)."
           },
-          "change": "added"
+          "change": "changed"
         },
         {
           "id": "R12",
           "story": "The rectangle matches the screen the omnibar is on",
           "short": "coordinates",
           "text": "Card rect maps to the compositor space the indicator expects (monitor offset, 1.25 scale).",
-          "backing": "—",
+          "backing": "DELETED round 1: folded into R11: panel scene coords are already output-local logical px",
           "states": "omnibar",
           "category": "arch",
+          "status": "unconfirmed",
+          "kind": "assumption",
+          "change": "deleted"
+        },
+        {
+          "id": "R16",
+          "story": "The glow shows above the omnibar card",
+          "short": "stacking",
+          "text": "The glow surface draws above the omnibar's overlay layer when dictation starts after the omnibar opens; opening the omnibar mid-dictation may hide the glow under the card until the next dictation. Hyprland order unverified; a layer-order rule would fix it if needed.",
+          "backing": "isolated sway + private bus + fake Hyprland IPC, r1 shots in /tmp/claude-1000/glow-spikes-r1/shots: overlay opened after glow mapped -> hidden (shot 30); recording after overlay open -> on top (shot 31)",
+          "states": "omnibar, indicator",
+          "category": "ui",
           "status": "unconfirmed",
           "kind": "assumption",
           "change": "added"
@@ -252,88 +259,39 @@
       ]
     },
     {
-      "id": "fallback",
-      "name": "Fallback glow",
-      "summary": "Only if the hook can't be used.",
+      "id": "cross",
+      "name": "Cross-cutting",
+      "summary": "Fallback and harness (deleted this round).",
       "requirements": [
         {
           "id": "R13",
           "story": "If the hook can't do it, the omnibar draws a matching glow",
           "short": "own glow",
           "text": "QML glow around the card driven by com.superwhisper.Indicator Level/Phase/Visible and its Accent/Border colors.",
-          "backing": "2026-11-30 live: Level 0 -> 0.46 -> 1 -> 0.15 -> 0 during a cancelled recording",
+          "backing": "DELETED round 1: the hook works; every failure mode shows no glow rather than a wrong one, and the bridge avoids them",
           "states": "fallback",
           "category": "ui",
           "status": "unconfirmed",
-          "kind": "implementation",
-          "scope": {
-            "first_pass_min": 30,
-            "depends_on": [],
-            "breakdown": {
-              "edit": {
-                "min": 15,
-                "why": "~100 LOC glow + DBus property watch."
-              },
-              "build_test": {
-                "min": 8,
-                "why": "~4 cycles."
-              },
-              "verify": {
-                "min": 7,
-                "why": "Look while dictating."
-              }
-            },
-            "basis": "Glow in Omnibar.qml.",
-            "risk": "Quickshell DBus property reading (+15)."
-          },
-          "change": "added"
-        }
-      ]
-    },
-    {
-      "id": "harness",
-      "name": "Verification",
-      "summary": "Prove it without touching real dictation.",
-      "requirements": [
+          "kind": "assumption",
+          "change": "deleted"
+        },
         {
           "id": "R14",
           "story": "The glow is proven without recording my microphone",
           "short": "isolated harness",
           "text": "Headless Hyprland + dbus-run-session + superwhisper-indicator fed JSON on stdin (as /opt/superwhisper/scripts/preview-edge.py does) + the bridge; grim screenshot shows the glow around the given frame.",
-          "backing": "/opt/superwhisper/scripts/preview-edge.py",
+          "backing": "DELETED round 1: CONFIRMED_INFEASIBLE: Hyprland 0.57.2 needs a GPU or a parent compositor (no allocator; cage/weston protocol version errors); the contract is proven in the sway/fake-IPC harness and the rest needs a real dictation (R15). Side effect: 5 Hyprland core dumps 16:44-16:47.",
           "states": "harness",
           "category": "verify",
           "status": "unconfirmed",
-          "kind": "implementation",
-          "scope": {
-            "first_pass_min": 30,
-            "depends_on": [
-              "R10"
-            ],
-            "breakdown": {
-              "edit": {
-                "min": 15,
-                "why": "~80 LOC harness script."
-              },
-              "build_test": {
-                "min": 10,
-                "why": "~5 runs."
-              },
-              "verify": {
-                "min": 5,
-                "why": "Screenshot check."
-              }
-            },
-            "basis": "harness script.",
-            "risk": "Indicator needs the daemon in isolation (+20)."
-          },
-          "change": "added"
+          "kind": "assumption",
+          "change": "deleted"
         },
         {
           "id": "R15",
           "story": "It works on my real desktop",
           "short": "live check",
-          "text": "Open omnibar over a text field, dictate a short phrase, glow wraps the omnibar, text lands in the omnibar, close, glow returns to the window.",
+          "text": "Open the omnibar over a text field, dictate a short phrase: glow visible on the omnibar (above the card), text lands in the omnibar (or stays on the clipboard), close: glow back on the window. Also once with a terminal behind (paste chord ctrl+shift+v).",
           "backing": "—",
           "states": "omnibar, indicator",
           "category": "verify",
@@ -342,6 +300,7 @@
           "scope": {
             "first_pass_min": 10,
             "depends_on": [
+              "R10",
               "R11"
             ],
             "breakdown": {
@@ -355,13 +314,13 @@
               },
               "verify": {
                 "min": 8,
-                "why": "One real dictation (with the engineer)."
+                "why": "One real dictation with the engineer."
               }
             },
             "basis": "Live walk.",
             "risk": "Needs a real dictation."
           },
-          "change": "added"
+          "change": "changed"
         }
       ]
     }

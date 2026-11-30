@@ -3,28 +3,110 @@
   "title": "Dictation glow around the omnibar via Superwhisper's ShellOverlay hook",
   "direction": "LR",
   "boundaries": [
-    {"id": "sw", "label": "Superwhisper (closed source)"},
-    {"id": "bus", "label": "Session D-Bus"},
-    {"id": "shell", "label": "omarchy-shell (QML, alex.omnibar)"},
-    {"id": "hypr", "label": "Hyprland"}
+    {
+      "id": "sw",
+      "label": "Superwhisper (closed source)"
+    },
+    {
+      "id": "bus",
+      "label": "Session D-Bus"
+    },
+    {
+      "id": "shell",
+      "label": "omarchy-shell (QML, alex.omnibar)"
+    },
+    {
+      "id": "hypr",
+      "label": "Hyprland"
+    }
   ],
   "components": [
-    {"id": "daemon", "label": "superwhisper daemon (recording, phase, level)", "boundary": "sw", "shape": "service", "group": "orange"},
-    {"id": "indicator", "label": "superwhisper-indicator (edge glow layer)", "boundary": "sw", "shape": "client", "group": "orange", "metrics": ["reads ShellOverlay.Frame on name appear VALIDATED"]},
-    {"id": "hook", "label": "com.superwhisper.ShellOverlay /Frame", "boundary": "bus", "shape": "store", "group": "purple", "metrics": ["format UNKNOWN"]},
-    {"id": "bridge", "label": "Overlay bridge (owns name, serves Frame)", "boundary": "bus", "shape": "service", "group": "blue", "metrics": ["new"]},
-    {"id": "omnibar", "label": "Omnibar (card rect, open/close)", "boundary": "shell", "shape": "client", "group": "blue", "metrics": ["exists"]},
-    {"id": "fallback", "label": "Own glow from Indicator.Level", "boundary": "shell", "shape": "client", "group": "blue", "metrics": ["new, only if hook unusable"]},
-    {"id": "tile", "label": "Focused window tile", "boundary": "hypr", "shape": "external", "group": "teal"},
-    {"id": "harness", "label": "Isolated harness (headless Hyprland + private bus)", "boundary": "hypr", "shape": "service", "group": "yellow", "metrics": ["verification only"]}
+    {
+      "id": "daemon",
+      "label": "superwhisper daemon (recording, phase, level)",
+      "boundary": "sw",
+      "shape": "service",
+      "group": "orange"
+    },
+    {
+      "id": "indicator",
+      "label": "superwhisper-indicator (edge glow layer)",
+      "boundary": "sw",
+      "shape": "client",
+      "group": "orange",
+      "metrics": [
+        "bottom-20% band inside the frame",
+        "PropertiesChanged applied <150 ms"
+      ]
+    },
+    {
+      "id": "hook",
+      "label": "com.superwhisper.ShellOverlay /Frame",
+      "boundary": "bus",
+      "shape": "store",
+      "group": "purple",
+      "metrics": [
+        "Frame (siiii) output-local logical px VALIDATED"
+      ]
+    },
+    {
+      "id": "bridge",
+      "label": "glow-bridge.py (owns name from first frame, exits on EOF)",
+      "boundary": "bus",
+      "shape": "service",
+      "group": "blue",
+      "metrics": [
+        "25 LOC"
+      ]
+    },
+    {
+      "id": "omnibar",
+      "label": "Omnibar (card rect, open/close)",
+      "boundary": "shell",
+      "shape": "client",
+      "group": "blue",
+      "metrics": [
+        "exists"
+      ]
+    },
+    {
+      "id": "tile",
+      "label": "Focused window tile",
+      "boundary": "hypr",
+      "shape": "external",
+      "group": "teal"
+    }
   ],
   "edges": [
-    {"from": "daemon", "to": "indicator", "protocol": "control socket", "label": "phase, level, visible"},
-    {"from": "omnibar", "to": "bridge", "protocol": "Process stdin", "label": "card rect / closed"},
-    {"from": "bridge", "to": "hook", "protocol": "D-Bus name + property", "label": "Frame, PropertiesChanged"},
-    {"from": "hook", "to": "indicator", "protocol": "Properties.Get", "label": "where to glow"},
-    {"from": "tile", "to": "indicator", "protocol": "hyprctl activewindow", "label": "default target"},
-    {"from": "indicator", "to": "fallback", "protocol": "D-Bus properties", "label": "Level, Phase, Visible"},
-    {"from": "harness", "to": "indicator", "protocol": "stdin JSON", "label": "fake recording state"}
+    {
+      "from": "daemon",
+      "to": "indicator",
+      "protocol": "control socket",
+      "label": "phase, level, visible"
+    },
+    {
+      "from": "omnibar",
+      "to": "bridge",
+      "protocol": "Process stdin",
+      "label": "card rect / closed"
+    },
+    {
+      "from": "bridge",
+      "to": "hook",
+      "protocol": "D-Bus name + property",
+      "label": "Frame, PropertiesChanged"
+    },
+    {
+      "from": "hook",
+      "to": "indicator",
+      "protocol": "Properties.Get",
+      "label": "where to glow"
+    },
+    {
+      "from": "tile",
+      "to": "indicator",
+      "protocol": "hyprctl activewindow",
+      "label": "default target"
+    }
   ]
 }

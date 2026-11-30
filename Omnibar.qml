@@ -16,6 +16,7 @@ Stock.Menu {
   property real offsetY: -0.05         // px, or between -1 and 1 for a fraction of the screen height
   property real widthSpec: 760         // px, or <= 1 for a fraction of the screen
   property bool resultsUp: true        // input at the bottom, best match nearest it
+  property real maxRowsFraction: 0.6   // results list is at most this share of the screen height
   scrim: "transparent"                 // screen behind does not dim
 
   // ---- skin ------------------------------------------------------------
@@ -38,8 +39,13 @@ Stock.Menu {
   // setting fields (rows are rebuilt each time). Inject { itemId, label, icon, action } or
   // { kind: "link", target } only when ctx.mode is "menu" (dmenu modes return the label).
   function shape(rows, ctx) { return rows }
+  // The root menu opens as just the input: tap Shift to show or hide its options.
+  // Typing searches them either way. Shown options reset when the omnibar closes.
+  property bool defaultsShown: false
+  readonly property bool collapsed: mode === "menu" && activeMenu === "root" && !filterText.trim() && !defaultsShown
+  Connections { target: bar; function onOpenedChanged() { if (!bar.opened) bar.defaultsShown = false } }
   onDisplayRowsChanged: {
-    var rows = bar.displayRows, out = bar.shape(rows.slice(), { mode: bar.mode, menu: bar.activeMenu, filter: bar.filterText.trim() })
+    var rows = bar.displayRows, out = bar.collapsed ? [] : bar.shape(rows.slice(), { mode: bar.mode, menu: bar.activeMenu, filter: bar.filterText.trim() })
     if (!Array.isArray(out)) { console.warn("omnibar: shape() must return an array"); return }
     rows.length = 0
     for (var i = 0; i < out.length; i++) rows.push(out[i])
@@ -52,12 +58,14 @@ Stock.Menu {
     var panel = child(bar.data, "effectiveCardTop"), card = panel && child(panel.contentItem.children, "contentTopInset")
     var column = card && child(card.children, "spacing"), header = column && column.children[0]
     var input = header && child(header.children, "keyHandler"), list = column && child(column.children[1].children, "positionViewAtIndex")
-    var api = ["activateIndex", "selectFromPointer", "altVariantFor", "labelFor", "rowHeightForDetail", "select"].every(function(f) { return typeof bar[f] === "function" })
+    var api = ["activateIndex", "selectFromPointer", "altVariantFor", "labelFor", "rowHeightForDetail", "select", "rebuildDisplay", "rowListHeight", "dmenuRowListHeight"].every(function(f) { return typeof bar[f] === "function" })
     if (!list || !input || !api) { console.warn("omnibar: stock menu changed; showing the stock look"); return }
     bar.cardWidth = Qt.binding(function() { return Math.min(bar.widthSpec <= 1 ? Math.round(panel.width * bar.widthSpec) : bar.widthSpec, panel.width - Style.gapsOut * 2) })
     card.anchors.horizontalCenter = undefined
     function px(v, size) { return Math.abs(v) < 1 ? v * size : v }
     card.x = Qt.binding(function() { return Math.round((panel.width - card.width) * bar.alignX + px(bar.offsetX, panel.width)) })
+    // Stock caps the card at the top it froze on the first keystroke (centered); ignore that.
+    card.height = Qt.binding(function() { return Math.min(bar.cardHeight, panel.height - Style.gapsOut * 2) })
     card.y = Qt.binding(function() { return Math.round((panel.height - card.height) * bar.alignY + px(bar.offsetY, panel.height)) })
     card.radius = Qt.binding(function() { return bar.radius })
     input.font.pixelSize = Qt.binding(function() { return bar.inputPx })
@@ -66,8 +74,14 @@ Stock.Menu {
     if (bar.resultsUp) {
       header.parent = card; header.parent = column        // search line to the bottom
       list.verticalLayoutDirection = ListView.BottomToTop
-      input.Keys.forwardTo = [upDown, input.keyHandler]   // Up walks away from the input
     }
+    input.Keys.forwardTo = [upDown, input.keyHandler]     // our keys first, then stock's
+    var rowsBox = list.parent, spacing = bar.contentSpacing         // collapsed: input only
+    rowsBox.visible = Qt.binding(function() { return !bar.collapsed })
+    bar.contentSpacing = Qt.binding(function() { return bar.collapsed ? 0 : spacing })
+    bar.visibleRowsHeight = Qt.binding(function() {
+      return bar.collapsed ? 0 : bar.dmenuActive ? bar.dmenuRowListHeight(bar.layoutSerial, bar.filterText) : bar.rowListHeight(bar.layoutSerial, bar.filterText, bar.searchDivider)
+    })
     panel.shownChanged.connect(function() {               // runs after stock picks the focused output
       if (!panel.shown || !bar.monitor) return
       var s = Quickshell.screens.find(function(x) { return x.name === bar.monitor }) || null
@@ -77,11 +91,24 @@ Stock.Menu {
     list.delegate = rowDelegate
     ui = { panel: panel, card: card, list: list, input: input, header: header }
   }
+  // Stock caps the list at the height it had on the first keystroke, which is 0 while
+  // collapsed; cap it by screen height instead.
+  function availableRowsHeight() { return Math.round((bar.ui.panel ? bar.ui.panel.height : 800) * bar.maxRowsFraction) }
   Item {
     id: upDown
+    property bool shiftTap: false        // Shift pressed and released with no other key
     Keys.onPressed: function(e) {
-      var step = e.key === Qt.Key_Up ? 1 : e.key === Qt.Key_Down ? -1 : e.key === Qt.Key_PageUp ? 6 : e.key === Qt.Key_PageDown ? -6 : 0
-      if (step && !bar.deleteConfirmOpen) { bar.select(step); e.accepted = true }
+      upDown.shiftTap = e.key === Qt.Key_Shift
+      var step = !bar.resultsUp ? 0 : e.key === Qt.Key_Up ? 1 : e.key === Qt.Key_Down ? -1 : e.key === Qt.Key_PageUp ? 6 : e.key === Qt.Key_PageDown ? -6 : 0
+      if (step && !bar.deleteConfirmOpen) { bar.select(step); e.accepted = true }   // Up walks away from the input
+    }
+    Keys.onReleased: function(e) {
+      var tap = e.key === Qt.Key_Shift && upDown.shiftTap
+      upDown.shiftTap = false
+      if (tap && bar.mode === "menu" && bar.activeMenu === "root" && !bar.filterText.trim()) {
+        bar.defaultsShown = !bar.defaultsShown
+        bar.rebuildDisplay()
+      }
     }
   }
 

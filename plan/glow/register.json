@@ -1,5 +1,5 @@
 {
-  "title": "dictation glow — implemented; glow sized to the search line",
+  "title": "dictation glow — implemented and live-confirmed",
   "subtitle": "A 25-line bridge serves Frame (siiii) = (output, x, y, w, h) in output-local logical px while the omnibar is open.",
   "architecture_components": [
     "daemon",
@@ -44,11 +44,11 @@
           "id": "R1",
           "story": "When I dictate with the omnibar open, the glow runs along the bottom of the omnibar",
           "short": "band on the card",
-          "text": "The glow covers the omnibar's search line: the frame is five search lines tall (headerHeight + 2*contentMargin = 54 px each) ending at the card's bottom, so Superwhisper's bottom-20% band is exactly the search line (the whole collapsed bar). Frame = card gave an 11 px strip on the 54 px bar that read as \"behind\".",
-          "backing": "objdump 0x74020: glow = (x, y+h-max(2, round(0.2h)), w, band); isolated sway + private bus + fake Hyprland IPC, r1 shots in /tmp/claude-1000/glow-spikes-r1/shots shot 31; USER chose \"across the bottom of the card, behind the search line\" (2026-11-30) over a band below the card or an omnibar-drawn ring; r2: card placement band = bottom 20% of the card (collapsed card 760x11, 300 px card 760x60); surface recreated on result-count changes (layersIn fade); Hyprland rounding is 0 here vs card radius 14, so square band corners show up to ~4 px outside the card's rounded bottom corners; r3 isolated sway (2 outputs, one at 1.25) + private bus, /tmp/claude-1000/glow-spikes-r3 shots t2-00-corner-left.png, t1-02-crop.png; LIVE 2026-11-30: frame=card -> glow 760x11 at the bar's bottom edge (looked behind); frame=5 lines -> glow 260,706 760x54, whole bar lit (shots /tmp/claude-1000/omnibar-impl/sw/rec2-crop.png vs rec3-crop.png)",
+          "text": "The glow covers the omnibar's search line and stays inside the card's rounded corners: inset = ceil(r(1-1/sqrt2))+1 (6 px at r=14) on all four sides, band = line - 2*inset, frame = 5 bands tall ending inset px above the card's bottom (Superwhisper glows over the bottom 20% with square corners, Hyprland rounding 0).",
+          "backing": "objdump 0x74020: glow = (x, y+h-max(2, round(0.2h)), w, band); isolated sway + private bus + fake Hyprland IPC, r1 shots in /tmp/claude-1000/glow-spikes-r1/shots shot 31; USER chose \"across the bottom of the card, behind the search line\" (2026-11-30) over a band below the card or an omnibar-drawn ring; r2: card placement band = bottom 20% of the card (collapsed card 760x11, 300 px card 760x60); surface recreated on result-count changes (layersIn fade); Hyprland rounding is 0 here vs card radius 14, so square band corners show up to ~4 px outside the card's rounded bottom corners; r3 isolated sway (2 outputs, one at 1.25) + private bus, /tmp/claude-1000/glow-spikes-r3 shots t2-00-corner-left.png, t1-02-crop.png; LIVE 2026-11-30: frame=card -> glow 760x11 at the bar's bottom edge (looked behind); frame=5 lines -> glow 260,706 760x54, whole bar lit (shots /tmp/claude-1000/omnibar-impl/sw/rec2-crop.png vs rec3-crop.png); LIVE 2026-11-30 engineer: \"That works great\"; corner fix: frame (266,544,748,210) on eDP-1, all four glow corners inside the card border (shot /tmp/claude-1000/omnibar-impl/sw/rec5-corners.png); bottom-only inset pushed the band 6 px above the card (rec4)",
           "states": "omnibar, indicator",
           "category": "intent",
-          "status": "user-specified",
+          "status": "validated",
           "kind": "assumption",
           "change": "changed"
         },
@@ -232,8 +232,7 @@
           "states": "omnibar, indicator",
           "category": "ui",
           "status": "validated",
-          "kind": "assumption",
-          "change": "changed"
+          "kind": "assumption"
         }
       ]
     },

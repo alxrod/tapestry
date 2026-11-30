@@ -240,7 +240,7 @@ Stock.Menu {
   // A risky row run from the typed bar (Enter, or the follow-up in its picker) waits
   // countdownMs over the search line: Enter runs it now; Esc, a click on the bar (×), typing or
   // closing cancels.
-  property int countdownMs: 3000
+  property int countdownMs: 5000
   property var countdown: null         // { itemId, label, endsAt }
   property real countdownLeft: 0
   function startCountdown(i) {

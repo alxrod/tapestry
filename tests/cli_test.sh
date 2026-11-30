@@ -137,6 +137,8 @@ check "busy workspace keeps its own layout" '[[ $(omarchy-hyprland-workspace-lay
 
 "$cli" disable >/dev/null
 check "disable removes the stub" '[[ ! -f $stub ]]'
+check "disable releases kept shapes before reloading" \
+  '(( $(grep -n "hyprctl canvas-aspect release" "$log" | tail -1 | cut -d: -f1) < $(grep -n "omarchy-restart-hyprctl" "$log" | tail -1 | cut -d: -f1) ))'
 check "disable gives notifications back" 'grep -q "omarchy plugin disable omarchy-canvas.notifications" "$log" && [[ ! -e $notif ]]'
 check "disable restores the user menu exactly" 'cmp -s "$menu" "$tmp/menu.orig"'
 check "disable drops a canvas default" '[[ ! -f $modes/default.lua ]]'

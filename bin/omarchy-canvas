@@ -135,6 +135,9 @@ cmd_enable() {
 }
 
 cmd_disable() {
+  # Windows kept at a fixed shape (an aspect tag) go back to ordinary tiles while the plugin is
+  # still fully running, so unloading it touches no window. A moment lets that settle first.
+  if hyprctl canvas-aspect release >/dev/null 2>&1; then sleep 0.3; fi
   rm -f "$STUB"
   notifications_remove
   menu_remove

@@ -195,6 +195,7 @@ class WorkspaceCanvasState {
       active_.insert(id);
     else
       hidden_.insert(id);
+    keepCardsUnstacked(now);
     return true;
   }
 
@@ -405,6 +406,7 @@ class WorkspaceCanvasState {
     active_.erase(id);
     hidden_.erase(id);
     engine_.ClosedWindow(id, /*approved=*/true, now);
+    keepCardsUnstacked(now);
     if (!map_open_) engine_.Deactivate(now);
     // R2': never strand a canvas workspace looking empty while hidden windows remain.
     if (!map_open_ && active_.empty() && !hidden_.empty()) {
@@ -420,9 +422,6 @@ class WorkspaceCanvasState {
     return true;
   }
 
-  // If CanvasEngine transitioned out of Mode::kMap (card double-click or marquee release),
-  // extract the selected top-of-card working set, compute exact hide/show deltas, reset
-  // CanvasEngine cleanly back to settled Mode::kMap (no 220 ms phantom motion), and close Map.
   // The windows' cards as the Map draws them: their average center, as a share of the Map's
   // width.
   std::optional<double> mapCenterX(const std::vector<WindowId>& windows) const {
@@ -443,6 +442,9 @@ class WorkspaceCanvasState {
     return (sum / count - host.x) / host.width;
   }
 
+  // If CanvasEngine transitioned out of Mode::kMap (card double-click or marquee release),
+  // extract the selected top-of-card working set, compute exact hide/show deltas, reset
+  // CanvasEngine cleanly back to settled Mode::kMap (no 220 ms phantom motion), and close Map.
   WorkingSetDiff consumeMapSelectionIfReady(double now) {
     WorkingSetDiff diff;
     const auto& l = engine_.layout();
@@ -524,6 +526,15 @@ class WorkspaceCanvasState {
   }
 
  private:
+  // Map cards don't stack: canvas-core merges two cards only when their windows share a stack
+  // context, so each window gets one of its own. Cards still swap places.
+  void keepCardsUnstacked(double now) {
+    holodesk::canvas::StackContexts contexts;
+    for (WindowId w : active_) contexts.emplace(w, std::to_string(w));
+    for (WindowId w : hidden_) contexts.emplace(w, std::to_string(w));
+    engine_.SetStackContexts(std::move(contexts), now);
+  }
+
   static std::string arrangementSignature(const WorkingArrangement& a) {
     if (a.leaf()) return std::to_string(a.window);
     return std::string(a.across ? "(" : "[") + arrangementSignature(a.children[0]) + " " +

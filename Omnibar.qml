@@ -81,6 +81,7 @@ Stock.Menu {
   readonly property string jevUrl: "https://api.typesafe.ai"
   property int debounceMs: 150
   property int enterWaitMs: 300
+  property real pickMin: 0.15          // a row's Jev probability needed to be suggested (noise stays under ~0.08)
   property var jevAnswer: ({ text: "", dest: "", picks: [] })
   property var jevCall: null           // { text, xhr } in flight
   property int callSerial: 0
@@ -168,10 +169,13 @@ Stock.Menu {
         var body = JSON.parse(x.responseText)
         if (body.model !== model) throw new Error("model " + body.model)
         dest = body.answers.destination.choice
-        Object.keys(body.answers).forEach(function(k) {
-          var ans = body.answers[k]
-          if (k.indexOf("pick") === 0 && ans.choice !== "none" && byLabel[ans.choice])
-            picks.push({ id: byLabel[ans.choice], p: ans.probabilities[ans.choice] || 0 })
+        Object.keys(body.answers).forEach(function(k) {   // each chunk's best real row, even when "none" wins
+          if (k.indexOf("pick") !== 0) return
+          var best = null, probs = body.answers[k].probabilities || {}
+          Object.keys(probs).forEach(function(label) {
+            if (byLabel[label] && (!best || probs[label] > best.p)) best = { id: byLabel[label], p: probs[label] }
+          })
+          if (best && best.p >= bar.pickMin) picks.push(best)
         })
         picks.sort(function(p, q) { return q.p - p.p })
       } catch (err) { console.warn("omnibar: Jev unavailable: " + err.message) }

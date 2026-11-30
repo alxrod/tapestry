@@ -8,6 +8,12 @@
 // (CLayoutManager::resizeTarget, each side on its own), and a user can toggle pseudo-tiling off;
 // either is put back on the next frame.
 //
+// Fullscreen and maximized windows don't tile, so pseudo-tiling doesn't reach them: Hyprland sets
+// them to the whole monitor or work area through CWindowTarget::setPositionGlobal. runtime.cpp
+// hooks that call and asks keptFullscreenBox for the box of the window's shape instead. The window
+// stays fullscreen (keys, the bar and focus behave as for any fullscreen window); it just doesn't
+// cover the strips beside or above and below it.
+//
 // Before the plugin unloads, `omarchy-canvas disable` runs `hyprctl canvas-aspect release`: every
 // window goes back to an ordinary tile while the plugin is still fully running, and nothing is
 // re-applied until it loads again. Unloading itself then leaves windows alone (a window still
@@ -24,6 +30,8 @@
 #include <hyprland/src/layout/space/Space.hpp>
 #include <hyprland/src/layout/target/Target.hpp>
 #include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
+#include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
+#include <hyprland/src/output/Monitor.hpp>
 
 #include <cmath>
 #include <vector>
@@ -70,6 +78,28 @@ void release(const PHLWINDOW& w) {
   if (const auto t = w ? w->layoutTarget() : nullptr) t->setPseudo(false);
 }
 
+// A fullscreen or maximized window is placed again, as Hyprland's fullscreen handler places it,
+// so a new, changed or removed shape (or a release) takes effect at once.
+void placeFullscreen(const PHLWINDOW& w) {
+  const auto t = w ? w->layoutTarget() : nullptr;
+  const auto ws = w ? w->m_workspace : nullptr;
+  const auto mon = ws ? ws->m_monitor.lock() : nullptr;
+  auto& fs = Fullscreen::controller();
+  if (!t || !mon || !fs) return;
+  const auto mode = fs->getFullscreenModes(w).internal;
+  CBox area;
+  if (mode == Fullscreen::FSMODE_FULLSCREEN) {
+    area = mon->logicalBox();
+  } else if (mode == Fullscreen::FSMODE_MAXIMIZED && ws->space()) {
+    area = ws->space()->workArea(t->floating());
+  } else {
+    return;
+  }
+  fs->m_windowPosSettingQueued = true;
+  t->setPositionGlobal(area);
+  fs->m_windowPosSettingQueued = false;
+}
+
 // The window's layout lays its workspace out again: a row on the glasses sizes the window's column
 // from its shape.
 void relayout(const PHLWINDOW& w) {
@@ -86,6 +116,7 @@ void track(const PHLWINDOW& w) {
       release(w);
       g_locked.erase(it);
       relayout(w);
+      placeFullscreen(w);
     }
     return;
   }
@@ -97,7 +128,10 @@ void track(const PHLWINDOW& w) {
   }
   if (g_released) return;
   apply(w, *ratio);
-  if (changed) relayout(w);
+  if (changed) {
+    relayout(w);
+    placeFullscreen(w);
+  }
 }
 
 // Every window back to an ordinary tile, and none locked again until the plugin reloads.
@@ -109,6 +143,7 @@ void releaseAll() {
     if (const auto w = l.window.lock()) {
       release(w);
       relayout(w);
+      placeFullscreen(w);
     }
   }
 }
@@ -140,6 +175,38 @@ void onFrame() {
 std::optional<double> windowAspect(const PHLWINDOW& w) {
   if (!w || !w->m_ruleApplicator) return std::nullopt;
   return aspect::fromTags(w->m_ruleApplicator->m_tagKeeper.getTags());
+}
+
+std::optional<CBox> keptFullscreenBox(const PHLWINDOW& w, const CBox& area) {
+  auto& fs = Fullscreen::controller();
+  if (g_released || !w || !fs) return std::nullopt;
+  const auto it = std::ranges::find_if(g_locked, [&](const Locked& l) { return l.window.lock() == w; });
+  if (it == g_locked.end()) return std::nullopt;
+  const auto mode = fs->getFullscreenModes(w).internal;
+  if (mode != Fullscreen::FSMODE_FULLSCREEN && mode != Fullscreen::FSMODE_MAXIMIZED) return std::nullopt;
+  const auto r = aspect::fitInside({area.x, area.y, area.w, area.h}, it->ratio);
+  return CBox{r.x, r.y, r.w, r.h};
+}
+
+std::optional<CBox> keptFullscreenGround(const PHLMONITOR& mon) {
+  auto& fs = Fullscreen::controller();
+  if (g_released || !mon || !fs) return std::nullopt;
+  const auto ws = mon->m_activeWorkspace;
+  const auto w = ws ? fs->getFullscreenWindow(ws) : nullptr;
+  if (!w) return std::nullopt;
+  const auto t = w->layoutTarget();
+  const auto mode = fs->getFullscreenModes(w).internal;
+  CBox area;
+  if (mode == Fullscreen::FSMODE_FULLSCREEN) {
+    area = mon->logicalBox();
+  } else if (mode == Fullscreen::FSMODE_MAXIMIZED && ws->space()) {
+    area = ws->space()->workArea(t && t->floating());
+  } else {
+    return std::nullopt;
+  }
+  const auto kept = keptFullscreenBox(w, area);
+  if (!kept || (std::abs(kept->w - area.w) < 1 && std::abs(kept->h - area.h) < 1)) return std::nullopt;
+  return CBox{area.x - mon->m_position.x, area.y - mon->m_position.y, area.w, area.h};
 }
 
 void installAspectLock(HANDLE handle) {

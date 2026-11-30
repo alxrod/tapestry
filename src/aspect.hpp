@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 // A window that must keep its shape, such as a remote screen: it carries a Hyprland window tag
 // `aspect:<width>x<height>` (for example `aspect:1512x982`), set by the app itself or by a window
-// rule. aspect_lock.cpp keeps such windows at that shape in every tiled layout. The Map draws each
-// card at its window's size, so the card keeps the shape too.
+// rule. aspect_lock.cpp keeps such windows at that shape in every tiled layout, and fullscreen or
+// maximized too. The Map draws each card at its window's size, so the card keeps the shape too.
 //
 // Header-only and Hyprland-free so tests/plugin_core_tests.cc can drive it.
 #pragma once
@@ -59,6 +59,27 @@ struct Size {
 inline constexpr double kFillExtent = 100000;
 inline Size fillSize(double ratio) {
   return ratio >= 1 ? Size{kFillExtent, kFillExtent / ratio} : Size{kFillExtent * ratio, kFillExtent};
+}
+
+struct Rect {
+  double x = 0;
+  double y = 0;
+  double w = 0;
+  double h = 0;
+};
+
+// The largest box of this shape inside `area`, centered, in whole pixels: where a fullscreen or
+// maximized window of that shape goes instead of filling the whole area.
+inline Rect fitInside(const Rect& area, double ratio) {
+  if (area.w <= 0 || area.h <= 0 || ratio <= 0) return area;
+  double w = area.w;
+  double h = area.h;
+  if (w / h > ratio) {
+    w = std::round(h * ratio);
+  } else {
+    h = std::round(w / ratio);
+  }
+  return {area.x + std::round((area.w - w) / 2), area.y + std::round((area.h - h) / 2), w, h};
 }
 
 }  // namespace omarchy::canvas::aspect

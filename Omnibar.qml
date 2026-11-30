@@ -338,6 +338,24 @@ Stock.Menu {
     }
   }
 
+  // ---- Superwhisper glow ------------------------------------------------
+  // While the card is on screen, glow-bridge.py lends it to Superwhisper
+  // (com.superwhisper.ShellOverlay Frame: output, x, y, w, h in output-local logical px),
+  // so its dictation glow runs along the card instead of the window behind. Closing ends
+  // the bridge, which releases the name and the glow returns to the window.
+  readonly property string glowFrame: {
+    var p = bar.ui.panel, c = bar.ui.card
+    return p && c && p.contentRevealed && p.screen ? [p.screen.name, c.x, c.y, c.width, c.height].join(" ") : ""
+  }
+  onGlowFrameChanged: if (glowFrame && glowBridge.running) glowBridge.write(glowFrame + "\n")
+  Process {
+    id: glowBridge
+    command: ["/usr/bin/python3", decodeURIComponent(String(Qt.resolvedUrl("glow-bridge.py")).replace(/^file:\/\//, ""))]
+    stdinEnabled: true
+    running: bar.glowFrame !== ""
+    onStarted: write(bar.glowFrame + "\n")   // required: a close+reopen in one turn writes to the exiting bridge
+  }
+
   // ---- reach into the stock card --------------------------------------
   property var ui: ({})                // panel, card, list, input, header once found
   function child(list, p) { return Array.prototype.find.call(list || [], function(o) { return !!o && p in o }) }

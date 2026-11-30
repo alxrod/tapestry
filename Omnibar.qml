@@ -12,8 +12,8 @@ Stock.Menu {
   property string monitor: ""          // output name; "" = focused (stock)
   property real alignX: 0.5            // 0 = left edge .. 1 = right edge
   property real alignY: 1              // 0 = top edge .. 1 = bottom edge
-  property int offsetX: 0
-  property int offsetY: -Style.gapsOut * 2
+  property real offsetX: 0             // px, or between -1 and 1 for a fraction of the screen width
+  property real offsetY: -0.05         // px, or between -1 and 1 for a fraction of the screen height
   property real widthSpec: 760         // px, or <= 1 for a fraction of the screen
   property bool resultsUp: true        // input at the bottom, best match nearest it
   scrim: "transparent"                 // screen behind does not dim
@@ -56,8 +56,9 @@ Stock.Menu {
     if (!list || !input || !api) { console.warn("omnibar: stock menu changed; showing the stock look"); return }
     bar.cardWidth = Qt.binding(function() { return Math.min(bar.widthSpec <= 1 ? Math.round(panel.width * bar.widthSpec) : bar.widthSpec, panel.width - Style.gapsOut * 2) })
     card.anchors.horizontalCenter = undefined
-    card.x = Qt.binding(function() { return Math.round((panel.width - card.width) * bar.alignX) + bar.offsetX })
-    card.y = Qt.binding(function() { return Math.round((panel.height - card.height) * bar.alignY) + bar.offsetY })
+    function px(v, size) { return Math.abs(v) < 1 ? v * size : v }
+    card.x = Qt.binding(function() { return Math.round((panel.width - card.width) * bar.alignX + px(bar.offsetX, panel.width)) })
+    card.y = Qt.binding(function() { return Math.round((panel.height - card.height) * bar.alignY + px(bar.offsetY, panel.height)) })
     card.radius = Qt.binding(function() { return bar.radius })
     input.font.pixelSize = Qt.binding(function() { return bar.inputPx })
     var hint = child(header.children, "textFormat")      // placeholder Text

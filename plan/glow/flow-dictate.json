@@ -1,0 +1,25 @@
+{
+  "mode": "flow",
+  "title": "Dictating with the omnibar open",
+  "states": [
+    {"id": "Closed", "label": "Omnibar closed: glow on focused tile", "group": "teal"},
+    {"id": "Open", "label": "Omnibar open: bridge owns name, Frame = card", "group": "blue"},
+    {"id": "Recording", "label": "Recording: glow around the omnibar", "group": "orange", "metrics": ["glow in place < 100 ms ASSUMED"]},
+    {"id": "Moved", "label": "Card resized (results change): Frame updated", "group": "blue"},
+    {"id": "Released", "label": "Name released: glow back on tile", "group": "teal"},
+    {"id": "Broken", "label": "Indicator ignores Frame: use own glow", "group": "pink", "highlight": "risk"}
+  ],
+  "transitions": [
+    {"from": "[*]", "to": "Closed"},
+    {"from": "Closed", "to": "Open", "event": "SUPER+SPACE"},
+    {"from": "Open", "to": "Recording", "event": "dictation start"},
+    {"from": "Recording", "to": "Moved", "event": "text pasted, rows change"},
+    {"from": "Moved", "to": "Recording", "event": "Frame re-read"},
+    {"from": "Recording", "to": "Open", "event": "dictation stop"},
+    {"from": "Open", "to": "Released", "event": "omnibar closes"},
+    {"from": "Recording", "to": "Released", "event": "omnibar closes mid-dictation"},
+    {"from": "Released", "to": "Closed"},
+    {"from": "Open", "to": "Broken", "guard": "Frame unsupported"},
+    {"from": "Broken", "to": "Closed", "event": "omnibar closes"}
+  ]
+}

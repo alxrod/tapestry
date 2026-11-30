@@ -3,26 +3,116 @@
   "title": "omarchy-omnibar: super menu reskin",
   "direction": "LR",
   "boundaries": [
-    {"id": "hypr", "label": "Hyprland"},
-    {"id": "shell_proc", "label": "omarchy-shell (Quickshell process)"},
-    {"id": "files", "label": "Config + package files"},
-    {"id": "system", "label": "System commands"}
+    {
+      "id": "hypr",
+      "label": "Hyprland"
+    },
+    {
+      "id": "shell_proc",
+      "label": "omarchy-shell (Quickshell process)"
+    },
+    {
+      "id": "files",
+      "label": "Config + package files"
+    },
+    {
+      "id": "system",
+      "label": "System commands"
+    }
   ],
   "components": [
-    {"id": "keybind", "label": "SUPER+SPACE binding", "boundary": "hypr", "shape": "client", "group": "orange"},
-    {"id": "host", "label": "Shell plugin host + IPC", "boundary": "shell_proc", "shape": "service", "group": "purple", "metrics": ["keybind to visible ~30ms ASSUMED (upstream README)"]},
-    {"id": "omnibar", "label": "Omnibar view (bottom text box)", "boundary": "shell_proc", "shape": "client", "group": "blue"},
-    {"id": "model", "label": "Menu model (parse, guards, search, nav)", "boundary": "shell_proc", "shape": "service", "group": "purple"},
-    {"id": "menu_data", "label": "Menu JSONC (default + user)", "boundary": "files", "shape": "store", "group": "teal"},
-    {"id": "skin", "label": "Skin tokens (colors, font, geometry)", "boundary": "files", "shape": "store", "group": "teal"},
-    {"id": "actions", "label": "Menu actions + guard scripts", "boundary": "system", "shape": "external", "group": "orange"}
+    {
+      "id": "keybind",
+      "label": "SUPER+SPACE global shortcut (unchanged)",
+      "boundary": "hypr",
+      "shape": "client",
+      "group": "orange"
+    },
+    {
+      "id": "host",
+      "label": "Shell plugin host + IPC",
+      "boundary": "shell_proc",
+      "shape": "service",
+      "group": "purple",
+      "metrics": [
+        "keybind to visible ~30ms ASSUMED (upstream README)"
+      ]
+    },
+    {
+      "id": "omnibar",
+      "label": "Omnibar.qml (Stock.Menu subclass, bottom card)",
+      "boundary": "shell_proc",
+      "shape": "client",
+      "group": "blue",
+      "metrics": [
+        "~30 LOC owned"
+      ]
+    },
+    {
+      "id": "model",
+      "label": "Stock menu model (inherited)",
+      "boundary": "shell_proc",
+      "shape": "service",
+      "group": "purple"
+    },
+    {
+      "id": "menu_data",
+      "label": "Menu JSONC (default + user)",
+      "boundary": "files",
+      "shape": "store",
+      "group": "teal"
+    },
+    {
+      "id": "skin",
+      "label": "Skin: property block + colors.toml menu.*",
+      "boundary": "files",
+      "shape": "store",
+      "group": "teal"
+    },
+    {
+      "id": "actions",
+      "label": "Menu actions + guard scripts",
+      "boundary": "system",
+      "shape": "external",
+      "group": "orange"
+    }
   ],
   "edges": [
-    {"from": "keybind", "to": "host", "protocol": "hyprland global / omarchy-shell IPC", "label": "toggle"},
-    {"from": "host", "to": "omnibar", "protocol": "in-process", "label": "load + open(payload)"},
-    {"from": "omnibar", "to": "model", "protocol": "in-process", "label": "rows, filter, activate"},
-    {"from": "model", "to": "menu_data", "protocol": "file watch", "label": "parse JSONC"},
-    {"from": "omnibar", "to": "skin", "protocol": "file read / theme", "label": "style"},
-    {"from": "model", "to": "actions", "protocol": "bash subprocess", "label": "guards + execDetached"}
+    {
+      "from": "keybind",
+      "to": "host",
+      "protocol": "hyprland global / omarchy-shell IPC",
+      "label": "toggle"
+    },
+    {
+      "from": "host",
+      "to": "omnibar",
+      "protocol": "in-process",
+      "label": "omarchy.menu calls routed by clonedFrom"
+    },
+    {
+      "from": "omnibar",
+      "to": "model",
+      "protocol": "QML inheritance",
+      "label": "inherits"
+    },
+    {
+      "from": "model",
+      "to": "menu_data",
+      "protocol": "file watch",
+      "label": "parse JSONC"
+    },
+    {
+      "from": "omnibar",
+      "to": "skin",
+      "protocol": "file read / theme",
+      "label": "style"
+    },
+    {
+      "from": "model",
+      "to": "actions",
+      "protocol": "bash subprocess",
+      "label": "guards + execDetached"
+    }
   ]
 }

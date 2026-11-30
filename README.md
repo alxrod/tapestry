@@ -14,8 +14,9 @@ Hyprland plugin. No Omarchy files are modified.
 - **XREAL glasses**: plugging in XREAL glasses makes them the only display. The laptop panel turns
   off, and One, One Pro and 1S glasses switch to their 32:9 ultrawide mode (3840x1080 at 125%).
   Unplug them and the panel comes back.
-- **Working mode on the glasses**: a canvas workspace's Working mode tiles as a centered row that
-  scrolls sideways with three fingers, instead of dwindle across the whole ultrawide view.
+- **Working mode on the glasses**: a canvas workspace's Working mode tiles as a row that opens
+  where you picked the windows in the Map and scrolls sideways with three fingers, instead of
+  dwindle across the whole ultrawide view.
 
 ## Requirements
 
@@ -87,13 +88,18 @@ On the glasses, a canvas workspace's Working mode lays out the windows you picke
 row of columns instead of dwindle. Normal workspaces (dwindle, scrolling, floating), the Map, and
 Working mode on the laptop are unchanged.
 
-- **Widths**: a window alone is 40% of the view, centered. From two on, each window is 30%, so two
+- **Widths**: a window alone is 40% of the view. From two on, each window is 30%, so two
   make a 60% row, three 90%, four 120%, and so on with no limit. A window you resize by hand keeps
   its width.
-- **Scrolling**: once the row is 80% wide, a three-finger sideways swipe scrolls it, far enough to
-  center the leftmost or rightmost window, and settles with the nearest window centered. Two-finger
-  scrolling stays with the apps, and three fingers up still opens the Map.
-  Focusing a window off screen scrolls to it.
+- **Where it opens**: leaving the Map, the row opens where the windows you picked sat across it,
+  their average center at the same share of the glasses' width. Pick a card on the right of the
+  Map and its window opens on the right. A row narrower than the view opens wholly on it. An app
+  launched from the Map opens centered.
+- **Scrolling**: a three-finger sideways swipe scrolls the row, with any number of windows: a row
+  narrower than the view from one edge of it to the other, a wider one far enough to center the
+  leftmost or rightmost window. It settles on a stop (the row centered, a window centered, or
+  either end), and a short swipe is enough to move on to the next one. Two-finger scrolling stays with the apps, and three fingers up still opens the
+  Map. Focusing a window off screen scrolls to it.
 - **Stacking**: at most two windows share a column. New windows go like dwindle's: beside the
   focused one, or under it when that one is taller than wide. `hl.dsp.window.move({ direction = "l" })`
   takes a window out of a shared column or into the neighbor's.

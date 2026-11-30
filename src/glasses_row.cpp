@@ -51,7 +51,6 @@ struct RowConfig {
   SP<CBoolValue> enabled;
   SP<CFloatValue> singleWindowWidth;
   SP<CFloatValue> windowWidth;
-  SP<CFloatValue> scrollFromWidth;
   SP<CIntValue> maxStack;
   SP<CStringValue> newWindow;
   SP<CIntValue> scrollFingers;
@@ -125,6 +124,7 @@ void onSwipeUpdate(IPointer::SSwipeUpdateEvent e, Event::SCallbackInfo& info) {
   }
   g_swipe.axis = SwipeAxis::kSideways;
   info.cancelled = true;
+  if (auto* algo = swipeTarget()) algo->beginRowScroll();
   scrollBy(g_swipe.total.x);
 }
 
@@ -149,7 +149,6 @@ row::Settings glassesRowSettings() {
   if (g_cfg.enabled) s.enabled = g_cfg.enabled->value();
   if (g_cfg.singleWindowWidth) s.single_window_width = g_cfg.singleWindowWidth->value();
   if (g_cfg.windowWidth) s.window_width = g_cfg.windowWidth->value();
-  if (g_cfg.scrollFromWidth) s.scroll_from_width = g_cfg.scrollFromWidth->value();
   if (g_cfg.maxStack) s.max_stack = static_cast<int>(g_cfg.maxStack->value());
   if (g_cfg.newWindow) s.new_window = row::parseNewWindow(g_cfg.newWindow->value());
   if (g_cfg.scrollFingers) s.scroll_fingers = static_cast<int>(g_cfg.scrollFingers->value());
@@ -197,10 +196,6 @@ void installGlassesRow(HANDLE handle) {
                                   "Width of a window alone on the row, as a fraction of the view", 0.40);
   g_cfg.windowWidth = width("plugin:omarchy_canvas:glasses_window_width",
                             "Width of each window once there are two or more, as a fraction of the view", 0.30);
-  g_cfg.scrollFromWidth = makeShared<CFloatValue>(
-      "plugin:omarchy_canvas:glasses_scroll_from_width",
-      "Row width, as a fraction of the view, from which a sideways swipe scrolls it", 0.80,
-      Config::Values::SFloatValueOptions{.min = 0.0, .max = 100.0});
   g_cfg.maxStack = makeShared<CIntValue>("plugin:omarchy_canvas:glasses_max_stack",
                                          "At most this many windows on top of each other in a column", 2,
                                          Config::Values::SIntValueOptions{.min = 1, .max = row::kMaxStackLimit});
@@ -224,7 +219,7 @@ void installGlassesRow(HANDLE handle) {
   g_cfg.centerBar = makeShared<CBoolValue>("plugin:omarchy_canvas:glasses_center_bar",
                                            "While XREAL glasses are plugged in, put the bar's side widgets beside the clock and notifications under it", true);
   for (const auto& value : std::initializer_list<SP<Config::Values::IValue>>{
-           g_cfg.enabled, g_cfg.singleWindowWidth, g_cfg.windowWidth, g_cfg.scrollFromWidth, g_cfg.maxStack,
+           g_cfg.enabled, g_cfg.singleWindowWidth, g_cfg.windowWidth, g_cfg.maxStack,
            g_cfg.newWindow, g_cfg.scrollFingers, g_cfg.scrollSpeed, g_cfg.snapToCenter, g_cfg.followFocus,
            g_cfg.centerBar}) {
     HyprlandAPI::addConfigValueV2(handle, value);

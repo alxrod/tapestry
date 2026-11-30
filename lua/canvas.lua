@@ -78,7 +78,6 @@ local GLASSES_SETTINGS = {
   enabled = "boolean",
   single_window_width = "number",
   window_width = "number",
-  scroll_from_width = "number",
   max_stack = "integer",
   new_window = "string",
   scroll_fingers = "integer",

@@ -121,6 +121,9 @@ void TestWorkingSetLifecycle() {
     if (c.window == 1002) card_1002 = &c;
   }
   CHECK(card_1002 != nullptr);
+  if (!card_1002) return;
+  // Where the card sits across the Map, as a share of its width, for Working mode on the glasses.
+  const double card_center_x = (card_1002->bounds.x + card_1002->bounds.width / 2) / 1920;
   const Point p{card_1002->hits.title.x + 20, card_1002->hits.title.y + 15};
   CHECK(ws1->engine().PointerDown(p, 1, 1, 110));
   ws1->engine().PointerUp(p, 1, 120);
@@ -131,6 +134,7 @@ void TestWorkingSetLifecycle() {
   CHECK(diff.selection_committed);
   CHECK(!ws1->mapOpen());
   CHECK(diff.selected == std::vector<WindowId>{1002});
+  CHECK(diff.map_center_x && std::abs(*diff.map_center_x - card_center_x) < 0.005);
   CHECK(std::set<WindowId>(diff.to_hide.begin(), diff.to_hide.end()) ==
         std::set<WindowId>({1001, 1003}));
   CHECK(diff.to_show.empty());
@@ -187,10 +191,13 @@ void TestMarqueeKeepsMapArrangement() {
   ws->engine().PointerMove(to, 130);
   ws->engine().PointerUp(to, 1, 140);
 
+  const double pair_center_x =
+      ((a->bounds.x + a->bounds.width / 2) + (b->bounds.x + b->bounds.width / 2)) / 2 / 1920;
   const auto diff = ws->consumeMapSelectionIfReady(150);
   CHECK(diff.selection_committed);
   CHECK(std::set<WindowId>(diff.selected.begin(), diff.selected.end()) ==
         std::set<WindowId>({2001, 2002}));
+  CHECK(diff.map_center_x && std::abs(*diff.map_center_x - pair_center_x) < 0.005);
   CHECK(diff.arrangement.has_value());
   if (!diff.arrangement) return;
   const auto& arr = *diff.arrangement;
@@ -708,38 +715,91 @@ void TestWorkingRowWidths() {
 void TestWorkingRowScrolls() {
   const row::Settings s;
   const double view = 1000;
-  // Two windows make 60%: no scrolling. Three make 90%: past 80%, so it scrolls.
-  CHECK(!row::scrollable(rowWidths(1, s, view), s, view));
-  CHECK(!row::scrollable(rowWidths(2, s, view), s, view));
-  CHECK(row::scrollable(rowWidths(3, s, view), s, view));
-  const auto b2 = row::scrollBounds(rowWidths(2, s, view), s, view);
-  CHECK(near(b2.min, 0) && near(b2.max, 0));
-  // Exactly 80% counts.
-  row::Settings eighty = s;
-  eighty.window_width = 0.40;
-  CHECK(row::scrollable(rowWidths(2, eighty, view), eighty, view));
+  // Any row scrolls. One that fits goes from one edge of the view to the other: a 400 px window
+  // has 300 px either side.
+  const auto w1 = rowWidths(1, s, view);
+  CHECK(row::scrollable(w1, view));
+  const auto b1 = row::scrollBounds(w1, view);
+  CHECK(near(b1.min, -300) && near(b1.max, 300));
+  CHECK(near(row::columnLefts(w1, 0, view, b1.min)[0], 600));  // against the right edge
+  CHECK(near(row::columnLefts(w1, 0, view, b1.max)[0], 0));    // against the left edge
+  // Two make 60%: each edge is farther than a window centered (150).
+  const auto b2 = row::scrollBounds(rowWidths(2, s, view), view);
+  CHECK(near(b2.min, -200) && near(b2.max, 200));
+  // A window as wide as the view has nowhere to go.
+  std::vector<std::optional<double>> whole{1.0};
+  CHECK(!row::scrollable(row::columnWidths(whole, s, view), view));
+  CHECK(!row::scrollable(std::vector<double>{}, view));
 
-  // Far enough to center the leftmost and the rightmost column.
+  // A wide row goes far enough to center its leftmost and rightmost column.
   const auto w5 = rowWidths(5, s, view);  // 1500 wide
-  const auto b5 = row::scrollBounds(w5, s, view);
+  const auto b5 = row::scrollBounds(w5, view);
   CHECK(near(b5.min, -600) && near(b5.max, 600));
   const auto at_min = row::columnLefts(w5, 0, view, b5.min);
   CHECK(near(at_min[0] + w5[0] / 2, view / 2));
   const auto at_max = row::columnLefts(w5, 0, view, b5.max);
   CHECK(near(at_max[4] + w5[4] / 2, view / 2));
-  CHECK(near(row::clampOffset(5000, w5, s, view), 600));
+  CHECK(near(row::clampOffset(5000, w5, view), 600));
 
-  // Snapping settles on the nearest centered column.
-  CHECK(near(row::snapOffset(w5, 140, s, view), 0));
-  CHECK(near(row::snapOffset(w5, 160, s, view), 300));
-  CHECK(near(row::snapOffset(w5, -1000, s, view), -600));
-  CHECK(near(row::snapOffset(rowWidths(2, s, view), 50, s, view), 0));
+  // Settling: the nearest of a column centered, the row centered, or an end.
+  CHECK(near(row::snapOffset(w5, 140, view), 0));
+  CHECK(near(row::snapOffset(w5, 160, view), 300));
+  CHECK(near(row::snapOffset(w5, -1000, view), -600));
+  CHECK(near(row::snapOffset(w1, 100, view), 0));     // a lone window back to the center
+  CHECK(near(row::snapOffset(w1, 200, view), 300));   // or to the edge
+  CHECK(near(row::snapOffset(w1, -250, view), -300));
+  const auto w2 = rowWidths(2, s, view);
+  CHECK(near(row::snapOffset(w2, 50, view), 0));      // the pair centered
+  CHECK(near(row::snapOffset(w2, 120, view), 150));   // its right window centered
+  CHECK(near(row::snapOffset(w2, 190, view), 200));   // against the left edge
+
+  // A short swipe moves on to the next stop that way; a tinier one goes back.
+  CHECK(near(row::snapToward(w1, -25, 0, view), -300));   // 2.5% toward the right edge
+  CHECK(near(row::snapToward(w1, -15, 0, view), 0));      // under 2%: back to the center
+  CHECK(near(row::snapToward(w1, -275, -300, view), 0));  // back from the edge to the center
+  CHECK(near(row::snapToward(w1, -330, -300, view), -300));  // already at the end
+  CHECK(near(row::snapToward(w5, 30, 0, view), 300));     // the next column
+  CHECK(near(row::snapToward(w5, 520, 0, view), 600));    // far past it: the nearest that way
+  CHECK(near(row::snapToward(w5, -30, 300, view), 0));    // and back
+  CHECK(near(row::snapToward(w2, 25, 0, view), 150));
 
   // Following focus: the least movement that shows the whole column.
-  CHECK(near(row::revealOffset(w5, 2, 0, s, view), 0));        // already in view
-  CHECK(near(row::revealOffset(w5, 4, 0, s, view), 250));      // right edge to the view's edge
-  CHECK(near(row::revealOffset(w5, 0, 0, s, view), -250));     // left edge to the view's edge
-  CHECK(near(row::revealOffset(w5, 4, 600, s, view), 600));    // already in view
+  CHECK(near(row::revealOffset(w5, 2, 0, view), 0));        // already in view
+  CHECK(near(row::revealOffset(w5, 4, 0, view), 250));      // right edge to the view's edge
+  CHECK(near(row::revealOffset(w5, 0, 0, view), -250));     // left edge to the view's edge
+  CHECK(near(row::revealOffset(w5, 4, 600, view), 600));    // already in view
+  CHECK(near(row::revealOffset(w1, 0, -300, view), -300));  // a lone window stays where it is
+}
+
+void TestWorkingRowOpensWhereTheMapHadIt() {
+  const row::Settings s;
+  const double view = 1000;
+  const std::vector<int> one{1};
+  const auto w1 = rowWidths(1, s, view);
+  // In the middle of the Map: centered.
+  CHECK(near(row::anchoredOffset(w1, one, 0.5, view), 0));
+  // Three quarters across: the window's center at 750.
+  const double at = row::anchoredOffset(w1, one, 0.75, view);
+  CHECK(near(row::columnLefts(w1, 0, view, at)[0] + w1[0] / 2, 750));
+  // Near the right edge it stops against the edge instead of hanging off.
+  CHECK(near(row::anchoredOffset(w1, one, 0.97, view), -300));
+  CHECK(near(row::anchoredOffset(w1, one, -5, view), 300));
+  // Two side by side, a quarter across: their average center at 250, inside the view.
+  const auto w2 = rowWidths(2, s, view);
+  const std::vector<int> pair{1, 1};
+  const double left = row::anchoredOffset(w2, pair, 0.25, view);
+  const auto lefts = row::columnLefts(w2, 0, view, left);
+  CHECK(near(lefts[0], 0));  // 600 px of row centered at 250 would cross the left edge: held at it
+  // A column of two weighs twice: the average leans toward it.
+  const std::vector<int> stacked{2, 1};
+  const double lean = row::anchoredOffset(w2, stacked, 0.5, view);
+  const auto l2 = row::columnLefts(w2, 0, view, lean);
+  CHECK(near((2 * (l2[0] + w2[0] / 2) + (l2[1] + w2[1] / 2)) / 3, 500));
+  // A wide row keeps to its scroll limits.
+  const auto w5 = rowWidths(5, s, view);
+  CHECK(near(row::anchoredOffset(w5, std::vector<int>(5, 1), 1.0, view), -500));
+  CHECK(near(row::anchoredOffset(w5, std::vector<int>(5, 1), 0.0, view), 500));
+  CHECK(near(row::anchoredOffset(w5, std::vector<int>(5, 1), std::nan(""), view), 0));
 }
 
 void TestWorkingRowPlacesNewWindows() {
@@ -811,6 +871,7 @@ void TestWorkingRowFromTheMap() {
 int main() {
   TestWorkingRowWidths();
   TestWorkingRowScrolls();
+  TestWorkingRowOpensWhereTheMapHadIt();
   TestWorkingRowPlacesNewWindows();
   TestWorkingRowFromTheMap();
   TestXrealSharesThePanelsWorkspaces();

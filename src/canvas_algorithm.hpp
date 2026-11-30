@@ -11,8 +11,8 @@
 // plugin unloads (CAlgorithm::updateTiledAlgo), so no window can be stranded hidden.
 //
 // On XREAL glasses, Working mode tiles as a row instead of dwindle (row mode, working_row.hpp):
-// a centered row of columns that scrolls sideways once it is wide. The glasses module decides
-// when (glasses_row.hpp); the row's methods are in canvas_algorithm.cpp.
+// a row of columns that opens where the Map had its windows and scrolls sideways. The glasses
+// module decides when (glasses_row.hpp); the row's methods are in canvas_algorithm.cpp.
 #pragma once
 
 #include "working_row.hpp"
@@ -139,11 +139,14 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
   bool rowMode() const noexcept { return m_row; }
   // Into or out of row mode, as the glasses module wants for this workspace now.
   void syncRowMode();
-  // Wide enough to scroll.
+  // Has room to scroll: any row except a window as wide as the view.
   bool rowScrollable() const;
+  // A swipe starts scrolling the row: settleRow() moves on from where it is now.
+  void beginRowScroll() { m_scrollFrom = m_offset; }
   // Scroll by `px` (positive moves the row left), following the fingers without animation.
   void scrollRowBy(double px);
-  // On lifting the fingers: settle with the nearest window centered, if the settings say so.
+  // On lifting the fingers: settle on the nearest stop (row centered, a window centered, or an
+  // end of the scroll), if the settings say so.
   void settleRow();
   // For `hyprctl canvas-status`: windows per column and the scroll offset.
   std::string rowStatusJson() const;
@@ -214,8 +217,10 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
   // Make the working set exactly the windows in `tree`, tiled the way they sit in Map:
   // dwindle's tree is rebuilt split by split with its own preselect + focal-point insert, so
   // it stays an ordinary dwindle tree afterwards. Every other window here ends up hidden.
-  // In row mode the Map's arrangement becomes the row's columns instead.
-  void arrange(const TargetArrangement& tree) {
+  // In row mode the Map's arrangement becomes the row's columns instead, with the windows'
+  // average center at `center_at` of the view's width (where the cards were across the Map), or
+  // centered without it.
+  void arrange(const TargetArrangement& tree, std::optional<double> center_at = std::nullopt) {
     setFrozen(false);
     std::vector<SP<Layout::ITarget>> chosen;
     tree.collect(chosen);
@@ -224,7 +229,7 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
 
     syncRowMode();
     if (m_row) {
-      rowArrange(tree);
+      rowArrange(tree, center_at);
       return;
     }
 
@@ -264,7 +269,7 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
   std::optional<Vector2D> rowPredictSize();
   void rowSwap(const SP<Layout::ITarget>& a, const SP<Layout::ITarget>& b);
   void rowMoveInDirection(const SP<Layout::ITarget>& t, Math::eDirection dir);
-  void rowArrange(const TargetArrangement& tree);
+  void rowArrange(const TargetArrangement& tree, std::optional<double> center_at);
   void enterRow();
   void leaveRow();
   std::optional<CBox> rowArea() const;
@@ -340,6 +345,10 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
   std::vector<RowColumn> m_columns;
   double m_offset = 0;
   WP<Layout::ITarget> m_lastFocused;
+  // Where the current swipe started.
+  std::optional<double> m_scrollFrom;
+  // Just placed from the Map: the next window focused there doesn't scroll the row.
+  bool m_keepPlacement = false;
 };
 
 }  // namespace omarchy::canvas

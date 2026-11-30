@@ -138,6 +138,9 @@ struct WorkingSetDiff {
   std::vector<WindowId> to_show;
   std::vector<WindowId> selected;
   std::optional<WorkingArrangement> arrangement;  // set when Map picked the working set
+  // Where the picked cards' average center was across the Map: 0 at its left edge, 1 at its
+  // right. Set when the user picked them there.
+  std::optional<double> map_center_x;
 };
 
 struct WindowRemoveOutcome {
@@ -420,6 +423,26 @@ class WorkspaceCanvasState {
   // If CanvasEngine transitioned out of Mode::kMap (card double-click or marquee release),
   // extract the selected top-of-card working set, compute exact hide/show deltas, reset
   // CanvasEngine cleanly back to settled Mode::kMap (no 220 ms phantom motion), and close Map.
+  // The windows' cards as the Map draws them: their average center, as a share of the Map's
+  // width.
+  std::optional<double> mapCenterX(const std::vector<WindowId>& windows) const {
+    const auto& l = engine_.layout();
+    const auto host = engine_.viewport();
+    if (!(host.width > 0)) return std::nullopt;
+    const auto band = holodesk::canvas::AllocateCanvasViewport(host, holodesk::canvas::Mode::kMap).bounds;
+    double sum = 0;
+    int count = 0;
+    for (WindowId w : windows) {
+      const auto* card = holodesk::canvas::WindowCard(l, w);
+      if (!card) continue;
+      const auto shown = holodesk::canvas::ProjectMap(card->bounds, band, l.camera_x, l.camera_y);
+      sum += shown.x + shown.width / 2;
+      ++count;
+    }
+    if (count == 0) return std::nullopt;
+    return (sum / count - host.x) / host.width;
+  }
+
   WorkingSetDiff consumeMapSelectionIfReady(double now) {
     WorkingSetDiff diff;
     const auto& l = engine_.layout();
@@ -436,6 +459,7 @@ class WorkspaceCanvasState {
       diff.arrangement = WorkingArrangement::fromTile(*l.tree, l);
       if (diff.arrangement) diff.arrangement->collectWindows(diff.selected);
     }
+    diff.map_center_x = mapCenterX(diff.selected);
 
     // Always settle back to Mode::kMap cleanly so re-opening Map has zero phantom zoom.
     engine_.Perform(holodesk::canvas::Action::kMap, now);

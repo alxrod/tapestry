@@ -15,16 +15,21 @@
 -- hl.dsp.layout("center") centers the focused window, "reset-width" undoes a resize by hand.
 --
 -- Widths are fractions of the glasses' usable width, inside Omarchy's outer gaps: 1.0 is the
--- whole view. Windows sit side by side in columns, and the row is centered while it fits. A
--- window alone gets `single_window_width`. From two on, every column gets `window_width`, so each
+-- whole view. Windows sit side by side in columns. Leaving the Map, the row opens where the
+-- windows you picked sat across it: pick a card on the right of the Map and its window opens on
+-- the right of the glasses. A window alone gets `single_window_width`. From two on, every column gets `window_width`, so each
 -- new window widens the row by that much, past the edges of the view if need be.
 --
 -- With the defaults:
---   1 window   40%, centered
+--   1 window   40%
 --   2 windows  30% each, the row 60%
---   3 windows  30% each, the row 90%; scrolling starts
+--   3 windows  30% each, the row 90%
 --   4 windows  the row 120%, past the edges
---   5+         30% more each; scroll either way, as far as you like
+--   5+         30% more each
+--
+-- A sideways swipe with `scroll_fingers` fingers scrolls the row, however many windows it has.
+-- A row narrower than the view goes from one edge of it to the other; a wider one goes far
+-- enough to bring its leftmost or rightmost window to the center.
 
 return {
   -- Lay canvas Working mode out this way on the glasses. Off: dwindle, as on the laptop.
@@ -36,11 +41,6 @@ return {
   -- How wide each window is once there are two or more. A window you resize by hand keeps the
   -- width you gave it instead.
   window_width = 0.30,
-
-  -- From this row width on, a sideways swipe with `scroll_fingers` fingers scrolls the row, far
-  -- enough to bring the leftmost or rightmost window to the center. On a narrower row the swipe
-  -- does nothing, as on a canvas workspace today.
-  scroll_from_width = 0.80,
 
   -- At most this many windows on top of each other in one column.
   max_stack = 2,
@@ -61,7 +61,9 @@ return {
   -- window; 2.0 twice as far.
   scroll_speed = 1.0,
 
-  -- On lifting the fingers, settle with the nearest window centered.
+  -- On lifting the fingers, settle on a stop: the row centered, a window centered, or the row as
+  -- far as it goes either way. A short swipe (2% of the view) is enough to move on to the next
+  -- stop in that direction; a shorter one goes back.
   snap_to_center = true,
 
   -- Focusing a window that is off screen, from the keyboard or a new window opening, scrolls

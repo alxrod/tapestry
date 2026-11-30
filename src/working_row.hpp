@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// A canvas workspace's Working mode on XREAL glasses: the windows picked in the Map as a centered
-// row of columns that scrolls sideways once it is wide.
+// A canvas workspace's Working mode on XREAL glasses: the windows picked in the Map as a row of
+// columns that scrolls sideways.
 //
 // - A window alone is `single_window_width` of the view. From two on, every column is
 //   `window_width`, so each new window widens the row by that much, past the view's edges.
-// - The row is centered. Once it is `scroll_from_width` wide, it scrolls, from the leftmost column
-//   centered to the rightmost one centered.
+// - The row opens where its windows sat across the Map, and scrolls with any number of windows:
+//   a row narrower than the view from one edge of it to the other, a wider one from its leftmost
+//   column centered to its rightmost one centered.
 // - A column holds up to `max_stack` windows on top of each other.
 //
 // Header-only and Hyprland-free so tests/plugin_core_tests.cc can drive it; canvas_algorithm.cpp
@@ -28,7 +29,6 @@ struct Settings {
   bool enabled = true;
   double single_window_width = 0.40;
   double window_width = 0.30;
-  double scroll_from_width = 0.80;
   int max_stack = 2;
   NewWindow new_window = NewWindow::kAspect;
   int scroll_fingers = 3;
@@ -53,7 +53,6 @@ inline Settings sanitized(Settings s) {
   };
   s.single_window_width = width(s.single_window_width, 0.40);
   s.window_width = width(s.window_width, 0.30);
-  s.scroll_from_width = std::isfinite(s.scroll_from_width) ? std::clamp(s.scroll_from_width, 0.0, 100.0) : 0.80;
   s.max_stack = std::clamp(s.max_stack, 1, kMaxStackLimit);
   // Two fingers are app scrolling; Hyprland's swipes start at three.
   s.scroll_fingers = std::clamp(s.scroll_fingers, 3, 5);
@@ -80,27 +79,30 @@ inline double totalWidth(std::span<const double> widths) {
   return t;
 }
 
-// Half a pixel of slack, so a row of exactly 80% counts as 80%.
-inline bool scrollable(std::span<const double> widths, const Settings& s, double view_w) {
-  return widths.size() > 1 && totalWidth(widths) + 0.5 >= s.scroll_from_width * view_w;
-}
-
 struct Bounds {
   double min = 0;
   double max = 0;
 };
 
-// The offset moves the row left (positive) or right (negative) of centered. Its limits put the
-// leftmost or the rightmost column at the center of the view.
-inline Bounds scrollBounds(std::span<const double> widths, const Settings& s, double view_w) {
-  if (!scrollable(widths, s, view_w)) return {};
+// The offset moves the row left (positive) or right (negative) of centered. It goes as far as
+// whichever is farther: the row against an edge of the view, or its leftmost or rightmost column
+// at the center of the view.
+inline Bounds scrollBounds(std::span<const double> widths, double view_w) {
+  if (widths.empty()) return {};
   const double total = totalWidth(widths);
-  return {(widths.front() - total) / 2.0, (total - widths.back()) / 2.0};
+  const double slack = std::max(0.0, (view_w - total) / 2.0);
+  return {std::min((widths.front() - total) / 2.0, -slack),
+          std::max((total - widths.back()) / 2.0, slack)};
 }
 
-inline double clampOffset(double offset, std::span<const double> widths, const Settings& s,
-                          double view_w) {
-  const Bounds b = scrollBounds(widths, s, view_w);
+// Half a pixel of slack, so a window as wide as the view counts as not scrolling.
+inline bool scrollable(std::span<const double> widths, double view_w) {
+  const Bounds b = scrollBounds(widths, view_w);
+  return b.max - b.min > 0.5;
+}
+
+inline double clampOffset(double offset, std::span<const double> widths, double view_w) {
+  const Bounds b = scrollBounds(widths, view_w);
   return std::clamp(offset, b.min, b.max);
 }
 
@@ -125,35 +127,79 @@ inline double centeringOffset(std::span<const double> widths, size_t i) {
   return before + w / 2.0 - totalWidth(widths) / 2.0;
 }
 
-// On lifting the fingers: the nearest offset with a column centered.
-inline double snapOffset(std::span<const double> widths, double offset, const Settings& s,
-                         double view_w) {
-  if (!scrollable(widths, s, view_w)) return 0;
-  double best = clampOffset(offset, widths, s, view_w);
-  double best_distance = -1;
+// Leaving the Map: the offset that puts the windows' average center at `fraction` of the view's
+// width, where the picked cards' average center was across the Map. `windows` counts the windows
+// in each column, so a column of two weighs twice. Kept within the scroll limits, so a row
+// narrower than the view opens wholly on it.
+inline double anchoredOffset(std::span<const double> widths, std::span<const int> windows,
+                             double fraction, double view_w) {
+  if (widths.empty() || !std::isfinite(fraction)) return 0;
+  const auto lefts = columnLefts(widths, 0, view_w, 0);
+  double sum = 0;
+  double count = 0;
   for (size_t i = 0; i < widths.size(); ++i) {
-    const double candidate = clampOffset(centeringOffset(widths, i), widths, s, view_w);
-    const double distance = std::abs(candidate - offset);
+    const double n = i < windows.size() ? std::max(1, windows[i]) : 1;
+    sum += n * (lefts[i] + widths[i] / 2.0);
+    count += n;
+  }
+  return clampOffset(sum / count - std::clamp(fraction, 0.0, 1.0) * view_w, widths, view_w);
+}
+
+// Where the row can settle when the fingers lift: centered, a column centered, or as far as it
+// goes either way.
+inline std::vector<double> snapStops(std::span<const double> widths, double view_w) {
+  if (!scrollable(widths, view_w)) return {0.0};
+  const Bounds b = scrollBounds(widths, view_w);
+  std::vector<double> stops{0.0, b.min, b.max};
+  for (size_t i = 0; i < widths.size(); ++i) stops.push_back(centeringOffset(widths, i));
+  for (double& s : stops) s = std::clamp(s, b.min, b.max);
+  return stops;
+}
+
+// The nearest stop to `offset`.
+inline double snapOffset(std::span<const double> widths, double offset, double view_w) {
+  double best = clampOffset(offset, widths, view_w);
+  double best_distance = -1;
+  for (double stop : snapStops(widths, view_w)) {
+    const double distance = std::abs(stop - offset);
     if (best_distance < 0 || distance < best_distance) {
-      best = candidate;
+      best = stop;
       best_distance = distance;
     }
   }
   return best;
 }
 
+// A swipe that moved the row this share of the view's width moves on to the next stop.
+inline constexpr double kSnapCommitShare = 0.02;
+
+// Lifting the fingers after a swipe that started at `from`. Once the row has moved
+// kSnapCommitShare of the view, it settles on the nearest stop on the side it moved toward, so a
+// short swipe is enough to move on. Short of that it goes back to the nearest stop.
+inline double snapToward(std::span<const double> widths, double offset, double from,
+                         double view_w) {
+  const double moved = offset - from;
+  if (std::abs(moved) < kSnapCommitShare * view_w) return snapOffset(widths, offset, view_w);
+  const double direction = moved > 0 ? 1.0 : -1.0;
+  std::optional<double> best;
+  for (double stop : snapStops(widths, view_w)) {
+    if ((stop - from) * direction <= 0.5) continue;
+    if (!best || std::abs(stop - offset) < std::abs(*best - offset)) best = stop;
+  }
+  return best ? *best : snapOffset(widths, offset, view_w);
+}
+
 // The smallest change of offset that shows all of column `i`, or centers it when it is wider
 // than the view.
-inline double revealOffset(std::span<const double> widths, size_t i, double offset,
-                           const Settings& s, double view_w) {
-  if (i >= widths.size() || !scrollable(widths, s, view_w)) return clampOffset(offset, widths, s, view_w);
-  if (widths[i] >= view_w) return clampOffset(centeringOffset(widths, i), widths, s, view_w);
+inline double revealOffset(std::span<const double> widths, size_t i, double offset, double view_w) {
+  if (i >= widths.size()) return clampOffset(offset, widths, view_w);
+  if (widths[i] >= view_w) return clampOffset(centeringOffset(widths, i), widths, view_w);
   const auto lefts = columnLefts(widths, 0, view_w, offset);
   const double left = lefts[i];
   const double right = left + widths[i];
   if (left < 0) offset += left;
   else if (right > view_w) offset += right - view_w;
-  return clampOffset(offset, widths, s, view_w);
+  return clampOffset(offset, widths, view_w);
 }
 
 // Where a new window goes, next to the focused one: under it in the same column, or in a new

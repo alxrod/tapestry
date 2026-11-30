@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// The canvas layout's row mode: Working mode on XREAL glasses as a centered, scrolling row of
-// columns (working_row.hpp has the geometry, glasses_row.cpp decides when).
+// The canvas layout's row mode: Working mode on XREAL glasses as a scrolling row of columns (working_row.hpp has the geometry, glasses_row.cpp decides when).
 #include "canvas_algorithm.hpp"
 #include "glasses_row.hpp"
 
@@ -159,8 +158,8 @@ void CCanvasAlgorithm::leaveRow() {
   arrangeDwindle(arrangementOf(row::treeFromColumns(columns, widths), order));
 }
 
-// The Map's picks as columns; everything else here stays hidden.
-void CCanvasAlgorithm::rowArrange(const TargetArrangement& tree) {
+// The Map's picks as columns, where they sat across the Map; everything else here stays hidden.
+void CCanvasAlgorithm::rowArrange(const TargetArrangement& tree, std::optional<double> center_at) {
   for (const auto& c : m_columns) {
     for (const auto& ref : c.windows) {
       if (auto t = ref.lock()) {
@@ -187,6 +186,14 @@ void CCanvasAlgorithm::rowArrange(const TargetArrangement& tree) {
     }
     m_columns.push_back(std::move(col));
   }
+  m_keepPlacement = false;
+  if (const auto area = rowArea(); center_at && area) {
+    std::vector<int> windows;
+    for (const auto& c : m_columns) windows.push_back(static_cast<int>(c.windows.size()));
+    m_offset = row::anchoredOffset(rowWidths(area->w), windows, *center_at, area->w);
+    // Focusing one of the picked windows next shouldn't scroll them away from there.
+    m_keepPlacement = true;
+  }
   rowRecalculate();
 }
 
@@ -194,6 +201,7 @@ void CCanvasAlgorithm::rowArrange(const TargetArrangement& tree) {
 void CCanvasAlgorithm::rowAdd(const SP<Layout::ITarget>& target, std::optional<Vector2D> focal) {
   rowPrune();
   if (!target) return;
+  m_keepPlacement = false;
   if (locate(m_columns, target)) {
     rowRecalculate();
     return;
@@ -245,6 +253,7 @@ void CCanvasAlgorithm::rowAdd(const SP<Layout::ITarget>& target, std::optional<V
 void CCanvasAlgorithm::rowRemove(const SP<Layout::ITarget>& target) {
   const auto at = locate(m_columns, target);
   if (!at) return;
+  m_keepPlacement = false;
   auto& col = m_columns[at->column];
   col.windows.erase(col.windows.begin() + static_cast<long>(at->index));
   if (col.windows.empty()) m_columns.erase(m_columns.begin() + static_cast<long>(at->column));
@@ -263,11 +272,12 @@ void CCanvasAlgorithm::rowRecalculate() {
   if (s.follow_focus) {
     const auto focused = focusedTarget();
     if (const auto at = locate(m_columns, focused); at && focused != m_lastFocused.lock()) {
-      m_offset = row::revealOffset(widths, at->column, m_offset, s, area->w);
+      if (!m_keepPlacement) m_offset = row::revealOffset(widths, at->column, m_offset, area->w);
+      m_keepPlacement = false;
       m_lastFocused = focused;
     }
   }
-  m_offset = row::clampOffset(m_offset, widths, s, area->w);
+  m_offset = row::clampOffset(m_offset, widths, area->w);
 
   const auto lefts = row::columnLefts(widths, area->x, area->w, m_offset);
   for (size_t c = 0; c < m_columns.size(); ++c) {
@@ -340,8 +350,8 @@ SP<Layout::ITarget> CCanvasAlgorithm::rowNextCandidate(const SP<Layout::ITarget>
 Config::ErrorResult CCanvasAlgorithm::rowLayoutMsg(std::string_view sv) {
   const auto area = rowArea();
   if (!area) return {};
-  const auto s = glassesRowSettings();
   const auto at = locate(m_columns, focusedTarget());
+  m_keepPlacement = false;
   if (sv.starts_with("scroll ")) {
     const auto arg = sv.substr(7);
     double px = 0;
@@ -355,7 +365,7 @@ Config::ErrorResult CCanvasAlgorithm::rowLayoutMsg(std::string_view sv) {
   } else {
     return {};
   }
-  m_offset = row::clampOffset(m_offset, rowWidths(area->w), s, area->w);
+  m_offset = row::clampOffset(m_offset, rowWidths(area->w), area->w);
   rowRecalculate();
   return {};
 }
@@ -417,13 +427,14 @@ void CCanvasAlgorithm::rowMoveInDirection(const SP<Layout::ITarget>& t, Math::eD
 bool CCanvasAlgorithm::rowScrollable() const {
   if (!m_row) return false;
   const auto area = rowArea();
-  return area && row::scrollable(rowWidths(area->w), glassesRowSettings(), area->w);
+  return area && row::scrollable(rowWidths(area->w), area->w);
 }
 
 void CCanvasAlgorithm::scrollRowBy(double px) {
   const auto area = rowArea();
   if (!m_row || !area) return;
-  m_offset = row::clampOffset(m_offset + px, rowWidths(area->w), glassesRowSettings(), area->w);
+  m_keepPlacement = false;
+  m_offset = row::clampOffset(m_offset + px, rowWidths(area->w), area->w);
   m_warp = true;
   rowRecalculate();
   m_warp = false;
@@ -444,7 +455,12 @@ void CCanvasAlgorithm::settleRow() {
   const auto area = rowArea();
   if (!m_row || !area) return;
   const auto s = glassesRowSettings();
-  if (s.snap_to_center) m_offset = row::snapOffset(rowWidths(area->w), m_offset, s, area->w);
+  if (s.snap_to_center) {
+    const auto widths = rowWidths(area->w);
+    m_offset = m_scrollFrom ? row::snapToward(widths, m_offset, *m_scrollFrom, area->w)
+                            : row::snapOffset(widths, m_offset, area->w);
+  }
+  m_scrollFrom.reset();
   rowRecalculate();
 }
 

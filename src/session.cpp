@@ -545,8 +545,9 @@ void MapSession::applyWorkingSetDiff(WorkspaceId /*ws_id*/, PHLMONITOR mon,
   std::optional<TargetArrangement> tree;
   if (algo) tree = resolveArrangement(*diff.arrangement);
   if (tree) {
-    // Map picked the working set: tile it the way the cards sit in Map.
-    algo->arrange(*tree);
+    // Map picked the working set: tile it the way the cards sit in Map (and, on the glasses,
+    // where they sat across it).
+    algo->arrange(*tree, diff.map_center_x);
   } else {
     // Show before hiding so dwindle never passes through an empty workspace.
     for (WindowId wid : diff.to_show) {

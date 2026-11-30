@@ -129,10 +129,11 @@ if _G.omarchy_default_bindings ~= false and o and o.bind then
   end
 end
 
--- Touchpad: on a canvas workspace, three fingers up opens the Map and side swipes do nothing.
--- Inside the Map, three fingers pan it, and a swipe straight down leaves it; the plugin takes
--- those swipes before any gesture here sees them. Anywhere else they keep
--- Omarchy's meaning (up: the AI console, down: the Omarchy menu, sideways: switch workspace).
+-- Touchpad: on a canvas workspace, three fingers up opens the Map, and down and side swipes do
+-- nothing, so a pan never pops the Omarchy menu or jumps workspace. Inside the Map, three fingers
+-- pan it, and a swipe straight down leaves it; the plugin takes those swipes before any gesture
+-- here sees them. Anywhere else they keep Omarchy's meaning (up: the AI console, down: the
+-- Omarchy menu, sideways: switch workspace).
 -- Hyprland allows one gesture per finger count and direction, so Omarchy's are unset first.
 -- Users who turned Omarchy's default gestures off keep their own.
 if _G.omarchy_default_gestures ~= false and hl.gesture then
@@ -151,6 +152,17 @@ if _G.omarchy_default_gestures ~= false and hl.gesture then
         hl.plugin.omarchy_canvas.map("open")
       elseif state == nil then
         hl.dispatch(hl.dsp.workspace.toggle_special("qconsole"))
+      end
+    end,
+  })
+
+  hl.gesture({ fingers = 3, direction = "down", action = "unset" })
+  hl.gesture({
+    fingers = 3,
+    direction = "down",
+    action = function()
+      if canvas_state() == nil then
+        hl.dispatch(hl.dsp.global("omarchy:menu.root"))
       end
     end,
   })

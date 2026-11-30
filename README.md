@@ -8,7 +8,9 @@ Hyprland plugin. No Omarchy files are modified.
   Every window keeps a card of its own: dropping one card on another doesn't stack them. Leave
   it with a three-finger swipe straight down, `SUPER+E`, Esc, or by picking a card.
 - **Working mode**: the windows you select in Map are tiled by Hyprland's own dwindle; the rest stay
-  on the workspace, hidden, until you pick them in Map again.
+  on the workspace, hidden, until you pick them in Map again. Three fingers up opens the Map;
+  three-finger swipes down or sideways do nothing on a canvas workspace (elsewhere they keep
+  Omarchy's meaning: the Omarchy menu, switching workspace).
 - **Fourth layout**: `SUPER+L` cycles dwindle → scrolling → floating → canvas per workspace, saved
   in Omarchy's own layout files. Each workspace has its own canvas.
 

@@ -1,5 +1,5 @@
 {
-  "title": "dictation glow — implemented and live-confirmed",
+  "title": "dictation glow — live; glow rounded to the card",
   "subtitle": "A 25-line bridge serves Frame (siiii) = (output, x, y, w, h) in output-local logical px while the omnibar is open.",
   "architecture_components": [
     "daemon",
@@ -44,8 +44,8 @@
           "id": "R1",
           "story": "When I dictate with the omnibar open, the glow runs along the bottom of the omnibar",
           "short": "band on the card",
-          "text": "The glow covers the omnibar's search line and stays inside the card's rounded corners: inset = ceil(r(1-1/sqrt2))+1 (6 px at r=14) on all four sides, band = line - 2*inset, frame = 5 bands tall ending inset px above the card's bottom (Superwhisper glows over the bottom 20% with square corners, Hyprland rounding 0).",
-          "backing": "objdump 0x74020: glow = (x, y+h-max(2, round(0.2h)), w, band); isolated sway + private bus + fake Hyprland IPC, r1 shots in /tmp/claude-1000/glow-spikes-r1/shots shot 31; USER chose \"across the bottom of the card, behind the search line\" (2026-11-30) over a band below the card or an omnibar-drawn ring; r2: card placement band = bottom 20% of the card (collapsed card 760x11, 300 px card 760x60); surface recreated on result-count changes (layersIn fade); Hyprland rounding is 0 here vs card radius 14, so square band corners show up to ~4 px outside the card's rounded bottom corners; r3 isolated sway (2 outputs, one at 1.25) + private bus, /tmp/claude-1000/glow-spikes-r3 shots t2-00-corner-left.png, t1-02-crop.png; LIVE 2026-11-30: frame=card -> glow 760x11 at the bar's bottom edge (looked behind); frame=5 lines -> glow 260,706 760x54, whole bar lit (shots /tmp/claude-1000/omnibar-impl/sw/rec2-crop.png vs rec3-crop.png); LIVE 2026-11-30 engineer: \"That works great\"; corner fix: frame (266,544,748,210) on eDP-1, all four glow corners inside the card border (shot /tmp/claude-1000/omnibar-impl/sw/rec5-corners.png); bottom-only inset pushed the band 6 px above the card (rec4)",
+          "text": "The glow covers the omnibar's whole search line with corners matching the card: frame = five search lines ending at the card's bottom (Superwhisper glows over the bottom 20%), and its corner radius comes from Hyprland decoration:rounding, raised to the card radius while the omnibar is open (R17).",
+          "backing": "objdump 0x74020: glow = (x, y+h-max(2, round(0.2h)), w, band); isolated sway + private bus + fake Hyprland IPC, r1 shots in /tmp/claude-1000/glow-spikes-r1/shots shot 31; USER chose \"across the bottom of the card, behind the search line\" (2026-11-30) over a band below the card or an omnibar-drawn ring; r2: card placement band = bottom 20% of the card (collapsed card 760x11, 300 px card 760x60); surface recreated on result-count changes (layersIn fade); Hyprland rounding is 0 here vs card radius 14, so square band corners show up to ~4 px outside the card's rounded bottom corners; r3 isolated sway (2 outputs, one at 1.25) + private bus, /tmp/claude-1000/glow-spikes-r3 shots t2-00-corner-left.png, t1-02-crop.png; LIVE 2026-11-30: frame=card -> glow 760x11 at the bar's bottom edge (looked behind); frame=5 lines -> glow 260,706 760x54, whole bar lit (shots /tmp/claude-1000/omnibar-impl/sw/rec2-crop.png vs rec3-crop.png); LIVE 2026-11-30 engineer: \"That works great\"; corner fix: frame (266,544,748,210) on eDP-1, all four glow corners inside the card border (shot /tmp/claude-1000/omnibar-impl/sw/rec5-corners.png); bottom-only inset pushed the band 6 px above the card (rec4); engineer: insets left slivers -> replaced by rounding swap; LIVE DP-2 scale 1.25: glow fills the search line with rounded corners inside the border (shot /tmp/claude-1000/omnibar-impl/sw/rec6-corners.png)",
           "states": "omnibar, indicator",
           "category": "intent",
           "status": "validated",
@@ -233,6 +233,40 @@
           "category": "ui",
           "status": "validated",
           "kind": "assumption"
+        },
+        {
+          "id": "R17",
+          "story": "The glow's corners match the omnibar's rounded corners",
+          "short": "rounding swap",
+          "text": "While the card is on screen the omnibar saves decoration:rounding to $XDG_RUNTIME_DIR/alex.omnibar-rounding, adds window rule omnibar-glow-windows (class .*, rounding = saved) and raises decoration:rounding to the card radius via hyprctl eval; closing restores the value and disables the rule. A crash mid-open is undone by the next close or shell start. Omarchy's Style only re-reads rounding on configreloaded, so shell UI is unaffected.",
+          "backing": "Superwhisper indicator polls getoption decoration:rounding every ~150 ms (r2 hypr-ipc.log); Style.qml:518-519; LIVE: rounding 0 closed / 14 open / 0 after close, file removed; window corner unchanged with the rule active; on/off scripts idempotent",
+          "states": "omnibar, indicator, tile",
+          "category": "ui",
+          "status": "validated",
+          "kind": "implementation",
+          "change": "added",
+          "scope": {
+            "first_pass_min": 20,
+            "depends_on": [
+              "R11"
+            ],
+            "breakdown": {
+              "edit": {
+                "min": 8,
+                "why": "~20 LOC QML + two shell snippets."
+              },
+              "build_test": {
+                "min": 6,
+                "why": "Script round trip + deploy."
+              },
+              "verify": {
+                "min": 6,
+                "why": "Live rounding values, window corner, glow corners."
+              }
+            },
+            "basis": "Rounding block in Omnibar.qml.",
+            "risk": "A windows-rule override or config reload during an open reverts the swap until the next open."
+          }
         }
       ]
     },

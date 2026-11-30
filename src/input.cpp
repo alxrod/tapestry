@@ -57,6 +57,13 @@ struct DoubleClickTracker {
 
 DoubleClickTracker g_clicks;
 
+// Buttons whose press the Map consumed. Hyprland records held buttons only after the
+// mouse.button event survives (InputManager.cpp:722-746), so a cancelled press never shows up in
+// CInputManager::hasHeldButtons(); the lost-release guard has to use this set instead.
+uint32_t g_held_buttons = 0;  // bit (canvas button index) per held button
+
+constexpr uint32_t heldBit(int btn) noexcept { return 1u << btn; }
+
 bool shellAt(Vector2D pos, PHLMONITOR mon) noexcept {
   if (!mon || !Desktop::viewState()) return false;
   Vector2D local;
@@ -109,9 +116,8 @@ void onMouseMove(Vector2D pos, Event::SCallbackInfo& info) {
   if (!st || !st->mapOpen()) return;
 
   const double now = g_session.nowMs();
-  // Unplug / lost-release safety guard using public hasHeldButtons() (0 hooks).
-  if (st->engine().gesture().kind != holodesk::canvas::GestureKind::kIdle && g_pInputManager &&
-      !g_pInputManager->hasHeldButtons()) {
+  // Unplug / lost-release safety guard: a gesture with no Map-consumed button still held is stale.
+  if (st->engine().gesture().kind != holodesk::canvas::GestureKind::kIdle && g_held_buttons == 0) {
     st->engine().Cancel(now);
   }
 
@@ -121,6 +127,11 @@ void onMouseMove(Vector2D pos, Event::SCallbackInfo& info) {
 }
 
 void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
+  // Clear on every release, even ones the Map yields, so a lost release can't wedge the set.
+  const int btn = linuxButtonToCanvas(event.button);
+  const bool pressed = event.state == WL_POINTER_BUTTON_STATE_PRESSED;
+  if (!pressed && btn != 0) g_held_buttons &= ~heldBit(btn);
+
   if (!g_session.anyMapOpen() || !g_pInputManager) return;
   const Vector2D pos = g_pInputManager->getMouseCoordsInternal();
   PHLMONITOR mon;
@@ -129,7 +140,6 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
   auto* st = g_session.activeMapStateForMonitor(mon);
   if (!st || !st->mapOpen()) return;
 
-  const int btn = linuxButtonToCanvas(event.button);
   if (btn == 0) {
     info.cancelled = true;
     return;
@@ -142,7 +152,6 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
   // the exact current pointer coordinate on every press and release before PointerDown/Up.
   st->engine().PointerMove(local, now);
 
-  const bool pressed = event.state == WL_POINTER_BUTTON_STATE_PRESSED;
   if (pressed) {
     // Intercept host-drawn Omarchy x close and [N] stack badges / layered edges (Policy::control_size=0)
     // before CanvasEngine::PointerDown so spread cascade never opens.
@@ -179,6 +188,7 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
     }
 
     const int clicks = (btn == 1) ? g_clicks.onPress(local, now) : 1;
+    g_held_buttons |= heldBit(btn);
     st->engine().PointerDown(local, btn, clicks, now);
   } else {
     st->engine().PointerUp(local, btn, now);
@@ -288,6 +298,7 @@ void installMapInput(HANDLE /*handle*/) {
 void removeMapInput() {
   g_input_listeners.clear();
   g_clicks.reset();
+  g_held_buttons = 0;
 }
 
 }  // namespace omarchy::canvas

@@ -1,0 +1,251 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// When a canvas workspace's Working mode tiles as a row, its settings, and the three-finger
+// swipe that scrolls it.
+//
+// The swipe: Hyprland's trackpad gestures do nothing on a swipe's begin and pick a gesture once
+// it has moved 5 px (CTrackpadGestures::gestureUpdate). This adds up the same movement without
+// cancelling anything. On the update that crosses 5 px, a mostly sideways swipe is the row's: that
+// update, every later one and the end are cancelled, so Hyprland never starts a gesture (no
+// workspace switch), and the row follows the fingers. A mostly vertical one is left alone, so
+// three fingers up still open the Map and down still return. Two-finger scrolling is a different
+// event and never touched: apps keep it.
+#include "glasses_row.hpp"
+
+#include "canvas_algorithm.hpp"
+#include "session.hpp"
+#include "xreal.hpp"
+
+#include <hyprland/src/config/values/types/BoolValue.hpp>
+#include <hyprland/src/config/values/types/FloatValue.hpp>
+#include <hyprland/src/config/values/types/IntValue.hpp>
+#include <hyprland/src/config/values/types/StringValue.hpp>
+#include <hyprland/src/desktop/state/FocusState.hpp>
+#include <hyprland/src/devices/IPointer.hpp>
+#include <hyprland/src/event/EventBus.hpp>
+#include <hyprland/src/layout/algorithm/Algorithm.hpp>
+#include <hyprland/src/layout/space/Space.hpp>
+#include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
+#include <hyprland/src/output/Monitor.hpp>
+#include <hyprland/src/state/WorkspaceState.hpp>
+#include <hyprland/src/workspace/HLWorkspace.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+namespace omarchy::canvas {
+namespace {
+
+using Config::Values::CBoolValue;
+using Config::Values::CFloatValue;
+using Config::Values::CIntValue;
+using Config::Values::CStringValue;
+
+// Layout pixels per unit of touchpad swipe, at scroll_speed 1: a comfortable swipe moves about
+// one 30% column on the glasses.
+constexpr double kSwipePixelsPerUnit = 3.0;
+// Hyprland's own threshold before it picks a gesture.
+constexpr double kSwipeDecideAt = 5.0;
+
+struct RowConfig {
+  SP<CBoolValue> enabled;
+  SP<CFloatValue> singleWindowWidth;
+  SP<CFloatValue> windowWidth;
+  SP<CFloatValue> scrollFromWidth;
+  SP<CIntValue> maxStack;
+  SP<CStringValue> newWindow;
+  SP<CIntValue> scrollFingers;
+  SP<CFloatValue> scrollSpeed;
+  SP<CBoolValue> snapToCenter;
+  SP<CBoolValue> followFocus;
+  SP<CBoolValue> centerBar;
+};
+
+enum class SwipeAxis { kUndecided, kSideways, kOther };
+
+struct Swipe {
+  bool tracking = false;
+  SwipeAxis axis = SwipeAxis::kUndecided;
+  Vector2D total;
+  PHLWORKSPACEREF workspace;
+};
+
+RowConfig g_cfg;
+Swipe g_swipe;
+std::vector<CHyprSignalListener> g_listeners;
+
+CCanvasAlgorithm* canvasOf(const PHLWORKSPACE& ws) {
+  if (!ws || ws->type() == Workspace::eWorkspaceType::SPECIAL) return nullptr;
+  const auto space = ws->space();
+  if (!space || !space->algorithm()) return nullptr;
+  return dynamic_cast<CCanvasAlgorithm*>(space->algorithm()->tiledAlgo().get());
+}
+
+// After the event that prompted it has finished: the glasses module has seen the monitor change,
+// and Hyprland has put the workspaces where they go.
+void syncSoon() {
+  if (g_pEventLoopManager) g_pEventLoopManager->doLater([] { syncGlassesRows(); });
+}
+
+CCanvasAlgorithm* swipeTarget() {
+  return canvasOf(g_swipe.workspace.lock());
+}
+
+void onSwipeBegin(IPointer::SSwipeBeginEvent e, Event::SCallbackInfo& /*info*/) {
+  g_swipe = {};
+  const auto s = glassesRowSettings();
+  if (static_cast<int>(e.fingers) != s.scroll_fingers || !Desktop::focusState()) return;
+  const auto mon = Desktop::focusState()->monitor();
+  if (!mon || mon->m_activeSpecialWorkspace || g_session.isMapOpenOn(mon)) return;
+  auto* algo = canvasOf(mon->m_activeWorkspace);
+  if (!algo || !algo->rowScrollable()) return;
+  g_swipe.tracking = true;
+  g_swipe.workspace = mon->m_activeWorkspace;
+}
+
+void scrollBy(double finger_dx) {
+  auto* algo = swipeTarget();
+  if (!algo) return;
+  // The row follows the fingers: fingers to the left move it left.
+  algo->scrollRowBy(-finger_dx * kSwipePixelsPerUnit * glassesRowSettings().scroll_speed);
+}
+
+void onSwipeUpdate(IPointer::SSwipeUpdateEvent e, Event::SCallbackInfo& info) {
+  if (!g_swipe.tracking || g_swipe.axis == SwipeAxis::kOther) return;
+  if (g_swipe.axis == SwipeAxis::kSideways) {
+    info.cancelled = true;
+    scrollBy(e.delta.x);
+    return;
+  }
+  g_swipe.total += e.delta;
+  if (std::abs(g_swipe.total.x) < kSwipeDecideAt && std::abs(g_swipe.total.y) < kSwipeDecideAt) return;
+  if (std::abs(g_swipe.total.x) <= std::abs(g_swipe.total.y)) {
+    g_swipe.axis = SwipeAxis::kOther;
+    return;
+  }
+  g_swipe.axis = SwipeAxis::kSideways;
+  info.cancelled = true;
+  scrollBy(g_swipe.total.x);
+}
+
+void onSwipeEnd(IPointer::SSwipeEndEvent /*e*/, Event::SCallbackInfo& info) {
+  if (g_swipe.tracking && g_swipe.axis == SwipeAxis::kSideways) {
+    info.cancelled = true;
+    if (auto* algo = swipeTarget()) algo->settleRow();
+  }
+  g_swipe = {};
+}
+
+// Focus moved within a row, from the keyboard or a window opening: show the window.
+void onWindowActive(PHLWINDOW w) {
+  if (!w || !glassesRowSettings().follow_focus) return;
+  if (auto* algo = canvasOf(w->m_workspace); algo && algo->rowMode()) algo->recalculate();
+}
+
+}  // namespace
+
+row::Settings glassesRowSettings() {
+  row::Settings s;
+  if (g_cfg.enabled) s.enabled = g_cfg.enabled->value();
+  if (g_cfg.singleWindowWidth) s.single_window_width = g_cfg.singleWindowWidth->value();
+  if (g_cfg.windowWidth) s.window_width = g_cfg.windowWidth->value();
+  if (g_cfg.scrollFromWidth) s.scroll_from_width = g_cfg.scrollFromWidth->value();
+  if (g_cfg.maxStack) s.max_stack = static_cast<int>(g_cfg.maxStack->value());
+  if (g_cfg.newWindow) s.new_window = row::parseNewWindow(g_cfg.newWindow->value());
+  if (g_cfg.scrollFingers) s.scroll_fingers = static_cast<int>(g_cfg.scrollFingers->value());
+  if (g_cfg.scrollSpeed) s.scroll_speed = g_cfg.scrollSpeed->value();
+  if (g_cfg.snapToCenter) s.snap_to_center = g_cfg.snapToCenter->value();
+  if (g_cfg.followFocus) s.follow_focus = g_cfg.followFocus->value();
+  return row::sanitized(s);
+}
+
+bool glassesCenterBar() {
+  return !g_cfg.centerBar || g_cfg.centerBar->value();
+}
+
+std::optional<bool> glassesRowWanted(const PHLWORKSPACE& ws) {
+  if (!ws) return std::nullopt;
+  if (!glassesRowSettings().enabled) return false;
+  const auto mon = ws->m_monitor.lock();
+  if (!mon) return std::nullopt;
+  if (xrealGlassesOn(mon->m_name)) return true;
+  // Hyprland's stand-in output while the glasses change mode, or just after they went.
+  if (mon->m_name == "FALLBACK" && xrealInTransition()) return std::nullopt;
+  return false;
+}
+
+void syncGlassesRows() {
+  if (!State::workspaceState()) return;
+  for (const auto& ws : State::workspaceState()->workspacesCopy()) {
+    auto* algo = canvasOf(ws);
+    if (!algo) continue;
+    algo->syncRowMode();
+    // New settings apply at once.
+    if (algo->rowMode()) algo->recalculate();
+  }
+}
+
+void installGlassesRow(HANDLE handle) {
+  // Set from ~/.config/hypr/canvas-glasses.lua by canvas.lua.
+  const auto width = [](const char* name, const char* description, double def) {
+    return makeShared<CFloatValue>(name, description, def,
+                                   Config::Values::SFloatValueOptions{.min = row::kMinWidth, .max = row::kMaxWidth});
+  };
+  g_cfg.enabled = makeShared<CBoolValue>("plugin:omarchy_canvas:glasses_enabled",
+                                         "Lay canvas Working mode out as a scrolling row on XREAL glasses", true);
+  g_cfg.singleWindowWidth = width("plugin:omarchy_canvas:glasses_single_window_width",
+                                  "Width of a window alone on the row, as a fraction of the view", 0.40);
+  g_cfg.windowWidth = width("plugin:omarchy_canvas:glasses_window_width",
+                            "Width of each window once there are two or more, as a fraction of the view", 0.30);
+  g_cfg.scrollFromWidth = makeShared<CFloatValue>(
+      "plugin:omarchy_canvas:glasses_scroll_from_width",
+      "Row width, as a fraction of the view, from which a sideways swipe scrolls it", 0.80,
+      Config::Values::SFloatValueOptions{.min = 0.0, .max = 100.0});
+  g_cfg.maxStack = makeShared<CIntValue>("plugin:omarchy_canvas:glasses_max_stack",
+                                         "At most this many windows on top of each other in a column", 2,
+                                         Config::Values::SIntValueOptions{.min = 1, .max = row::kMaxStackLimit});
+  g_cfg.newWindow = makeShared<CStringValue>(
+      "plugin:omarchy_canvas:glasses_new_window",
+      "Where a new window goes: aspect (like dwindle) or column (always a new column)", "aspect",
+      Config::Values::SStringValueOptions{.validator = [](const Config::STRING& v) -> std::expected<void, std::string> {
+        if (v == "aspect" || v == "column") return {};
+        return std::unexpected("glasses_new_window must be \"aspect\" or \"column\"");
+      }});
+  g_cfg.scrollFingers = makeShared<CIntValue>("plugin:omarchy_canvas:glasses_scroll_fingers",
+                                              "Fingers for the swipe that scrolls the row (3 to 5)", 3,
+                                              Config::Values::SIntValueOptions{.min = 3, .max = 5});
+  g_cfg.scrollSpeed = makeShared<CFloatValue>("plugin:omarchy_canvas:glasses_scroll_speed",
+                                              "How far the row moves per finger movement", 1.0,
+                                              Config::Values::SFloatValueOptions{.min = 0.1, .max = 10.0});
+  g_cfg.snapToCenter = makeShared<CBoolValue>("plugin:omarchy_canvas:glasses_snap_to_center",
+                                              "On lifting the fingers, settle with the nearest window centered", true);
+  g_cfg.followFocus = makeShared<CBoolValue>("plugin:omarchy_canvas:glasses_follow_focus",
+                                             "Scroll the row to show a window focused off screen", true);
+  g_cfg.centerBar = makeShared<CBoolValue>("plugin:omarchy_canvas:glasses_center_bar",
+                                           "While XREAL glasses are plugged in, put the bar's side widgets beside the clock and notifications under it", true);
+  for (const auto& value : std::initializer_list<SP<Config::Values::IValue>>{
+           g_cfg.enabled, g_cfg.singleWindowWidth, g_cfg.windowWidth, g_cfg.scrollFromWidth, g_cfg.maxStack,
+           g_cfg.newWindow, g_cfg.scrollFingers, g_cfg.scrollSpeed, g_cfg.snapToCenter, g_cfg.followFocus,
+           g_cfg.centerBar}) {
+    HyprlandAPI::addConfigValueV2(handle, value);
+  }
+
+  auto& ev = Event::bus()->m_events;
+  g_listeners.push_back(ev.monitor.added.listen([](PHLMONITOR) { syncSoon(); }));
+  g_listeners.push_back(ev.monitor.removed.listen([](PHLMONITOR) { syncSoon(); }));
+  g_listeners.push_back(ev.workspace.moveToMonitor.listen([](PHLWORKSPACE, PHLMONITOR) { syncSoon(); }));
+  g_listeners.push_back(ev.config.reloaded.listen([]() { syncSoon(); }));
+  g_listeners.push_back(ev.window.active.listen([](PHLWINDOW w, Desktop::eFocusReason) { onWindowActive(w); }));
+  g_listeners.push_back(ev.gesture.swipe.begin.listen(onSwipeBegin));
+  g_listeners.push_back(ev.gesture.swipe.update.listen(onSwipeUpdate));
+  g_listeners.push_back(ev.gesture.swipe.end.listen(onSwipeEnd));
+  syncSoon();
+}
+
+void removeGlassesRow() {
+  g_listeners.clear();
+  g_swipe = {};
+  g_cfg = {};
+}
+
+}  // namespace omarchy::canvas

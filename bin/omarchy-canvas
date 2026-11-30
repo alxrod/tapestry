@@ -6,6 +6,9 @@
 #   omarchy-canvas disable         Undo enable; canvas workspaces fall back to tiling
 #   omarchy-canvas status          Show what is installed, enabled, and loaded
 #   omarchy-canvas default MODE    Default layout for workspaces without their own (adds "canvas")
+#   omarchy-canvas xreal           Read plugged-in XREAL glasses' mode; changes nothing
+#   omarchy-canvas bar glasses     The bar's side widgets beside the clock, as with XREAL glasses
+#   omarchy-canvas bar laptop      The bar's side widgets back where they were
 #
 # Nothing under /usr/share/omarchy is touched. enable writes one stub file that Omarchy already
 # loads (~/.local/state/omarchy/toggles/hypr/) and one row in the user's own menu extension file.
@@ -14,6 +17,16 @@ set -euo pipefail
 
 PLUGIN=${OMARCHY_CANVAS_PLUGIN:-/usr/lib/omarchy-canvas/omarchy-canvas.so}
 CANVAS_LUA=${OMARCHY_CANVAS_LUA:-/usr/share/omarchy-canvas/canvas.lua}
+# Settings for canvas Working mode on XREAL glasses: shipped defaults, and the user's copy, which
+# canvas.lua loads with require("hypr.canvas-glasses").
+GLASSES_DEFAULTS=${OMARCHY_CANVAS_GLASSES:-/usr/share/omarchy-canvas/canvas-glasses.lua}
+GLASSES_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/canvas-glasses.lua"
+# Omarchy's notifications, top-center while the bar is gathered for XREAL glasses: a shell plugin
+# that subclasses the built-in one and replaces it (clonedFrom). Copied, not linked, so it keeps
+# working (it imports only Omarchy's own files) if the package goes without `disable`.
+NOTIFICATIONS_SRC=${OMARCHY_CANVAS_NOTIFICATIONS:-/usr/share/omarchy-canvas/notifications}
+NOTIFICATIONS_ID=omarchy-canvas.notifications
+NOTIFICATIONS_DIR="$HOME/.config/omarchy/plugins/$NOTIFICATIONS_ID"
 STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
 STUB="$STATE_HOME/omarchy/toggles/hypr/omarchy-canvas.lua"
 MENU_FILE="$HOME/.config/omarchy/extensions/omarchy-menu.jsonc"
@@ -26,7 +39,7 @@ MENU_ROW='  "appearance.workspace-layout.canvas": {"icon":"󰹑","label":"Canvas
 MODES_DIR="$STATE_HOME/omarchy/workspace-layouts"
 
 usage() {
-  sed -n '3,8p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '3,11p' "$0" | sed 's/^# \{0,1\}//'
   exit "${1:-0}"
 }
 
@@ -73,6 +86,31 @@ menu_add() {
   rm -f "$tmp"
 }
 
+# Copied over what is there, never removed first: a plugin rescan in between would drop the
+# running notification daemon. The shell needs a moment to notice the folder before enabling.
+notifications_add() {
+  [[ -f $NOTIFICATIONS_SRC/manifest.json ]] || return 0
+  mkdir -p "$NOTIFICATIONS_DIR"
+  cp -f "$NOTIFICATIONS_SRC/manifest.json" "$NOTIFICATIONS_SRC/Service.qml" "$NOTIFICATIONS_DIR/"
+  local attempt
+  for ((attempt = 0; attempt < 10; attempt++)); do
+    omarchy plugin enable "$NOTIFICATIONS_ID" >/dev/null 2>&1 && return 0
+    sleep 0.3
+  done
+  echo "omarchy-canvas: the notifications plugin is in place but not enabled; run 'omarchy-canvas enable' again once the Omarchy shell is running" >&2
+}
+
+# Disabling gives Omarchy's own notifications back, which it only does while the folder is
+# still there, so the folder goes only after that worked.
+notifications_remove() {
+  [[ -d $NOTIFICATIONS_DIR ]] || return 0
+  if omarchy plugin disable "$NOTIFICATIONS_ID" >/dev/null 2>&1; then
+    rm -rf "$NOTIFICATIONS_DIR"
+  else
+    echo "omarchy-canvas: could not disable $NOTIFICATIONS_ID, so it was left in place; run 'omarchy-canvas disable' again once the Omarchy shell is running" >&2
+  fi
+}
+
 require_installed() {
   if [[ ! -f $PLUGIN || ! -f $CANVAS_LUA ]]; then
     echo "omarchy-canvas: the package is not fully installed ($PLUGIN, $CANVAS_LUA)" >&2
@@ -84,6 +122,12 @@ cmd_enable() {
   require_installed
   mkdir -p "$(dirname "$STUB")"
   printf 'dofile("%s")\n' "$CANVAS_LUA" >"$STUB"
+  # The user's own copy to edit; one already there is theirs and stays as it is.
+  if [[ -f $GLASSES_DEFAULTS && ! -e $GLASSES_FILE ]]; then
+    mkdir -p "$(dirname "$GLASSES_FILE")"
+    cp "$GLASSES_DEFAULTS" "$GLASSES_FILE"
+  fi
+  notifications_add
   menu_add
   reload
   refresh_shell
@@ -92,6 +136,7 @@ cmd_enable() {
 
 cmd_disable() {
   rm -f "$STUB"
+  notifications_remove
   menu_remove
   # A canvas default would otherwise stay saved for a layout that no longer loads.
   if [[ -f $MODES_DIR/default.lua ]] && grep -q 'default = "canvas"' "$MODES_DIR/default.lua"; then
@@ -185,11 +230,89 @@ cmd_default() {
   omarchy-notification-send -g 󱂬 "Default layout set to canvas" >/dev/null 2>&1 || true
 }
 
+XREAL_ULTRAWIDE=${OMARCHY_CANVAS_XREAL_ULTRAWIDE:-/usr/lib/omarchy-canvas/xreal-ultrawide}
+
+# The plugin does the rest itself; this only reads, for when the glasses don't switch.
+cmd_xreal() {
+  echo "Plugged-in XREAL glasses (see journalctl --user -t omarchy-canvas-xreal):"
+  exec python3 -I "$XREAL_ULTRAWIDE" status
+}
+
+SHELL_JSON="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/shell.json"
+SHELL_DEFAULTS=${OMARCHY_CANVAS_SHELL_DEFAULTS:-${OMARCHY_PATH:-/usr/share/omarchy}/config/omarchy/shell.json}
+
+# While XREAL glasses are plugged in, the plugin runs `bar glasses`: the left section's widgets
+# go into centerBegin and the right's into centerEnd, so everything sits beside the centered
+# clock, with a spacer either side of it. Each entry it moves or adds is marked "canvasGlasses",
+# which the bar keeps as one of the widget's settings, wherever it is dragged to, so
+# `bar laptop` puts back exactly those and keeps any other change made meanwhile. Both are
+# no-ops when already done, and the shell reloads shell.json on save.
+cmd_bar() {
+  local mode=${1:-}
+  local program
+  case $mode in
+    glasses)
+      # shellcheck disable=SC2016
+      program='
+        def marks: [.bar.layout // {} | .[]? | arrays | .[] | select(type == "object" and has("canvasGlasses"))];
+        def tag($m): if type == "object" then . + {canvasGlasses: $m}
+          else {id: ., canvasGlasses: $m, canvasGlassesString: true} end;
+        def spacer: {id: "omarchy.spacer", size: 24, canvasGlasses: "spacer"};
+        .bar = (.bar // {})
+        | .bar.layout = (.bar.layout // $defaults.bar.layout // {})
+        | if (marks | length) > 0 then .
+          else
+            .bar.layout as $l
+            | .bar.layout.centerBegin = ((($l.left // []) | map(tag("left"))) + ($l.centerBegin // []) + [spacer])
+            | .bar.layout.centerEnd = ([spacer] + ($l.centerEnd // []) + (($l.right // []) | map(tag("right"))))
+            | .bar.layout.left = []
+            | .bar.layout.right = []
+          end'
+      ;;
+    laptop)
+      # shellcheck disable=SC2016
+      program='
+        def moved($m): [.bar.layout // {} | .[]? | arrays | .[]
+          | select(type == "object" and .canvasGlasses == $m)
+          | if .canvasGlassesString then .id else del(.canvasGlasses) end];
+        if (.bar.layout | type) != "object" then .
+        else
+          moved("left") as $left | moved("right") as $right
+          | .bar.layout |= map_values(if type == "array"
+              then map(select((type == "object" and has("canvasGlasses")) | not))
+              else . end)
+          | .bar.layout.left = ($left + (.bar.layout.left // []))
+          | .bar.layout.right = ((.bar.layout.right // []) + $right)
+        end'
+      ;;
+    *) usage 1 ;;
+  esac
+
+  [[ -f $SHELL_JSON ]] || { [[ $mode == laptop ]] && return 0; }
+  local current defaults next
+  current=$(cat "$SHELL_JSON" 2>/dev/null || echo '{}')
+  defaults=$(cat "$SHELL_DEFAULTS" 2>/dev/null || echo '{}')
+  next=$(jq --indent 2 --argjson defaults "$defaults" "$program" <<<"$current") || {
+    echo "omarchy-canvas: could not read $SHELL_JSON, so the bar was left as it is" >&2
+    exit 1
+  }
+  # Unchanged: leave the file alone, so the shell has nothing to reload.
+  if [[ "$(jq -S . <<<"$current" 2>/dev/null)" == "$(jq -S . <<<"$next")" ]]; then
+    return 0
+  fi
+  mkdir -p "$(dirname "$SHELL_JSON")"
+  local tmp="$SHELL_JSON.omarchy-canvas"
+  printf '%s\n' "$next" >"$tmp"
+  mv "$tmp" "$SHELL_JSON"
+}
+
 case ${1:-} in
   enable) cmd_enable ;;
   disable) cmd_disable ;;
   status) cmd_status ;;
   default) shift; cmd_default "$@" ;;
+  xreal) cmd_xreal ;;
+  bar) shift; cmd_bar "$@" ;;
   -h | --help | help) usage 0 ;;
   *) usage 1 ;;
 esac

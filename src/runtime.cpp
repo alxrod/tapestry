@@ -9,6 +9,8 @@
 #include "canvas_algorithm.hpp"
 #include "render_chrome.hpp"
 #include "session.hpp"
+#include "glasses_row.hpp"
+#include "xreal.hpp"
 
 #include <hyprland/src/desktop/view/WLSurface.hpp>
 #include <hyprland/src/managers/SessionLockManager.hpp>
@@ -17,6 +19,7 @@
 #include <hyprland/src/render/Renderer.hpp>
 #include <hyprland/src/state/MonitorState.hpp>
 
+#include <cmath>
 #include <stdexcept>
 
 namespace omarchy::canvas {
@@ -30,6 +33,7 @@ CFunctionHook* g_damageSurfaceHook = nullptr;
 CFunctionHook* g_damageWindowHook = nullptr;
 CFunctionHook* g_solitaryHook = nullptr;
 
+
 using RenderWindowFn = void (*)(Render::IHyprRenderer*, Render::CRenderContext&, PHLWINDOW,
                                 PHLMONITOR, const Render::SWindowRenderPresentation&,
                                 const Time::steady_tp&, bool, Render::eRenderPassMode, bool, bool);
@@ -40,8 +44,7 @@ using RecheckSolitaryFn = void (*)(Monitor::CMonitor*);
 
 bool shouldSuppressForMap(PHLWINDOW w, PHLMONITOR mon, bool standalone) noexcept {
   if (standalone || !w || !mon) return false;
-  if (!g_session.isMapOpenOn(mon)) return false;
-  return g_session.isWindowManagedInMap(w, mon);
+  return g_session.mapDrawsWindow(w, mon);
 }
 
 void hookRenderWindow(Render::IHyprRenderer* self, Render::CRenderContext& ctx, PHLWINDOW w,
@@ -125,12 +128,17 @@ void PluginRuntime::install(HANDLE h) {
   g_solitaryHook =
       hook("Monitor::CMonitor::recheckSolitary", reinterpret_cast<void*>(hookRecheckSolitary));
 
+
   g_session.install(handle);
   installDispatch(handle);
   installMapInput(handle);
+  installXreal(handle);
+  installGlassesRow(handle);
 }
 
 void PluginRuntime::uninstall() {
+  removeGlassesRow();
+  removeXreal(handle);
   removeMapInput();
   removeDispatch(handle);
   g_session.uninstall();

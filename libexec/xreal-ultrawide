@@ -1,0 +1,549 @@
+#!/usr/bin/env python3
+"""Switch plugged-in XREAL One-family glasses to their 32:9 ultrawide signal.
+
+The omarchy-canvas plugin runs `xreal-ultrawide switch` once Hyprland shows
+X1-chip glasses (One, One Pro, 1S) whose EDID offers no 3840x1080 mode. The
+glasses come up in their regular mode on every plug, and the One Pro's menu
+has no setting to start ultrawide. This one-shot then:
+
+1. stops if it already ran for this attach of the glasses (a stamp per USB
+   device number in the session's runtime directory, so a mode the wearer
+   picks later is left alone), or if another run is still going;
+2. waits for the glasses' USB device, which can appear just after their
+   DisplayPort signal, their USB network link (CDC NCM) and for Hyprland to
+   drive their DisplayPort connector: the glasses change their EDID only
+   while they receive video;
+3. reads, over the glasses' control port (TCP 52999 on 169.254.2.1, reached
+   from the glasses' own link), their software and DSP versions, their
+   display configuration, their input mode and their ultrawide flag;
+4. sends the display-configuration setter with the ultrawide value, only when
+   every read succeeded, the current value is one of the known regular-mode
+   values, the ultrawide flag is 0 or 1 and the input mode is the known flat
+   (2D) one;
+5. waits for the connector to offer 3840x1080 while Hyprland drives it, lets
+   the glasses settle for a few seconds, then turns the ultrawide flag on: the
+   display configuration only makes the glasses accept the 3840x1080 signal,
+   and the flag makes them show it at 32:9. Their own menu sets both. Each
+   setter is sent at most once per attach, and nothing else is ever sent.
+
+The glasses then re-plug their DisplayPort side for about 1.6 s with the
+ultrawide EDID. Before the display-configuration setter, this asks the plugin
+to keep the laptop panel off through that gap (`hyprctl canvas-xreal-hold`)
+and waits until it does.
+
+Ported from HoloDesk (holodesk-os services/xreal-glasses/ultrawide.py), where
+it was proven on a One Pro (software 1.4.0) in November 2026. The wire format
+follows public, permissively licensed or documentation-only sources (listed in
+holodesk-os docs/xreal-glasses.md); no code is copied from them. Only the requests in
+`GETTERS` and `SETTERS` can be sent: firmware updates, calibration and factory
+reset live on other ids and on the HID interface, which this never opens.
+
+`xreal-ultrawide status` makes the reads of step 3 only and prints them as JSON.
+"""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import socket
+import struct
+import subprocess
+import sys
+import time
+
+VENDOR = '3318'
+# USB product IDs of the X1-chip glasses (One Pro, One, 1S).
+PRODUCTS = {'0435': 'XREAL One Pro', '0436': 'XREAL One Pro', '0437': 'XREAL One',
+            '0438': 'XREAL One', '043d': 'XREAL 1S', '043e': 'XREAL 1S'}
+# EDID: manufacturer MRG ("36 47") and the product codes of those glasses.
+EDID_MANUFACTURER = b'\x36\x47'
+EDID_PRODUCTS = {0x4100, 0x4101, 0x4102}
+ULTRAWIDE_MODE = '3840x1080'
+
+GLASSES_ADDRESS = ('169.254.2.1', 52999)
+# Read-only requests: name -> (message id, value kind).
+GETTERS = {
+    'software_version': (0x271D, 'text'),
+    'dsp_version': (0x272D, 'text'),
+    'display_configuration': (0x275E, 'number'),
+    'input_mode': (0x2821, 'number'),
+    'ultrawide_enable': (0x2825, 'number'),
+}
+# The only setters: name -> message id.
+SETTERS = {
+    'display_configuration': 0x275F,
+    'ultrawide_enable': 0x2826,
+}
+# Display-configuration values: the regular 1920x1080 ones at 60, 90 and
+# 120 Hz, and 3840x1080 at 60 Hz. 9 is the One Pro's regular value (software
+# 1.4.0, DSP 15.A.01.097), read on folino on November 12, 2026; its own menu
+# then set 5.
+REGULAR_CONFIGURATIONS = {2, 3, 4, 9}
+ULTRAWIDE_CONFIGURATION = 5
+# The ultrawide flag: 1 shows the 3840x1080 signal at 32:9. The One Pro's menu
+# set it from 0 to 1 together with the display configuration (November 12, 2026).
+FLAG_OFF = 0
+FLAG_ON = 1
+# Input modes: flat (2D), and side by side (3D).
+FLAT = 0
+SIDE_BY_SIDE = 1
+
+REPLY_TIMEOUT = 3.0
+LINK_WAIT = 20.0
+DRIVEN_WAIT = 15.0
+SWITCH_WAIT = 8.0
+# The flag must wait until the glasses settle on the ultrawide signal. Sent
+# about 1 s after the compositor drove it, the One Pro went black; 3 s or more later
+# it worked (folino, November 12, 2026).
+FLAG_SETTLE = 5.0
+# How long to wait for the plugin to hold Omarchy's monitor watcher before the
+# mode change; the watcher is often still busy with the plug itself.
+HOLD_WAIT = 5.0
+MAX_FRAME = 1 << 20
+
+
+def log(message):
+    print(f'xreal-glasses: {message}', file=sys.stderr, flush=True)
+
+
+def arm_hold():
+    """Ask the omarchy-canvas plugin to keep the laptop panel off through the
+    glasses' re-plug, and wait until it holds. Outside Hyprland, or without the
+    plugin, there is no hold to ask for, and the switch goes on regardless: a
+    panel lit in the gap goes back off when the glasses return."""
+    if not os.environ.get('HYPRLAND_INSTANCE_SIGNATURE'):
+        return 'no-hyprland'
+    deadline = time.monotonic() + HOLD_WAIT
+    while True:
+        try:
+            answer = subprocess.run(['hyprctl', 'canvas-xreal-hold'], capture_output=True, text=True,
+                                    timeout=2).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return 'unavailable'
+        if answer in ('held', 'idle'):
+            return answer
+        if answer != 'waiting':
+            return 'unavailable'
+        if time.monotonic() >= deadline:
+            return 'waiting'
+        time.sleep(0.1)
+
+
+# --- Wire format ---------------------------------------------------------
+
+def varint(value):
+    out = bytearray()
+    while True:
+        byte = value & 0x7F
+        value >>= 7
+        out.append(byte | (0x80 if value else 0))
+        if not value:
+            return bytes(out)
+
+
+def read_varint(data, offset):
+    value = shift = 0
+    while True:
+        if offset >= len(data) or shift > 63:
+            raise ValueError('truncated varint')
+        byte = data[offset]
+        offset += 1
+        value |= (byte & 0x7F) << shift
+        shift += 7
+        if not byte & 0x80:
+            return value, offset
+
+
+def request_frame(message_id, transaction, body):
+    """msg_id (2 bytes) | length of the rest (4) | transaction id with the request bit (4) | body."""
+    return struct.pack('>HII', message_id, len(body) + 4, transaction | 0x80000000) + body
+
+
+def getter_body():
+    return b'\x18\x00'
+
+
+def setter_body(value):
+    if not 0 <= value < 128:
+        raise ValueError(f'setter value out of range: {value}')
+    return b'\x1a\x02\x08' + bytes([value])
+
+
+def parse_reply(body):
+    """A reply's body after the transaction id: `22 <len> <fields>`. Returns
+    (status, number, text); a field the glasses omit is protobuf's default."""
+    if not body:
+        return 0, 0, None
+    if body[0] != 0x22:
+        raise ValueError(f'unexpected reply tag {body[0]:#x}')
+    length, offset = read_varint(body, 1)
+    fields = body[offset:offset + length]
+    if len(fields) != length:
+        raise ValueError('truncated reply')
+    status, number, text, offset = 0, 0, None, 0
+    while offset < len(fields):
+        tag, offset = read_varint(fields, offset)
+        field, wire = tag >> 3, tag & 7
+        if wire == 0:
+            value, offset = read_varint(fields, offset)
+            if field == 1:
+                status = value
+            elif field == 2:
+                number = value
+        elif wire == 2:
+            size, offset = read_varint(fields, offset)
+            chunk = fields[offset:offset + size]
+            offset += size
+            if field == 2:
+                text = chunk.decode('utf-8', 'replace')
+        else:
+            raise ValueError(f'unexpected wire type {wire}')
+    return status, number, text
+
+
+class Control:
+    """The glasses' control port: one request at a time, matched by id."""
+
+    def __init__(self, address=GLASSES_ADDRESS, source=None, timeout=None):
+        self.timeout = REPLY_TIMEOUT if timeout is None else timeout
+        self.sock = socket.create_connection(address, timeout=timeout,
+                                             source_address=(source, 0) if source else None)
+        self.transaction = 0
+
+    def close(self):
+        self.sock.close()
+
+    def _read_exact(self, size, deadline):
+        data = bytearray()
+        while len(data) < size:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError('no reply from the glasses')
+            self.sock.settimeout(left)
+            chunk = self.sock.recv(size - len(data))
+            if not chunk:
+                raise ConnectionError('the glasses closed the control port')
+            data += chunk
+        return bytes(data)
+
+    def _exchange(self, message_id, body):
+        self.transaction += 1
+        transaction = self.transaction
+        self.sock.sendall(request_frame(message_id, transaction, body))
+        deadline = time.monotonic() + self.timeout
+        while True:
+            reply_id, length = struct.unpack('>HI', self._read_exact(6, deadline))
+            if length > MAX_FRAME:
+                # Its payload is left unread, so the stream is lost.
+                raise ConnectionError(f'frame of {length} bytes')
+            payload = self._read_exact(length, deadline)
+            # Notifications the glasses send on their own carry no transaction id.
+            if reply_id == message_id and len(payload) >= 4 and \
+                    struct.unpack('>I', payload[:4])[0] == transaction:
+                return parse_reply(payload[4:])
+
+    def get(self, name):
+        message_id, kind = GETTERS[name]
+        status, number, text = self._exchange(message_id, getter_body())
+        if status:
+            raise RuntimeError(f'{name} refused with status {status}')
+        return text if kind == 'text' else number
+
+    def set(self, name, value):
+        status, _, _ = self._exchange(SETTERS[name], setter_body(value))
+        return status
+
+
+# --- The machine ---------------------------------------------------------
+
+class Machine:
+    """sysfs and the runtime directory; roots are replaceable for tests."""
+
+    def __init__(self, sysfs='/sys', runtime=None):
+        self.sysfs = Path(sysfs)
+        # Stamps live in the session's runtime directory, which ends with it;
+        # without one, nothing is switched.
+        runtime = runtime or os.environ.get('XDG_RUNTIME_DIR')
+        self.runtime = Path(runtime) / 'omarchy-canvas/xreal-glasses' if runtime else None
+
+    def lock(self):
+        """Hold the run lock; None while another run holds it."""
+        self.runtime.mkdir(parents=True, exist_ok=True)
+        handle = open(self.runtime / 'lock', 'w')
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            handle.close()
+            return None
+        return handle
+
+    def glasses(self):
+        """The attached X1-chip glasses' USB device directory, if any."""
+        for device in sorted((self.sysfs / 'bus/usb/devices').glob('*')):
+            try:
+                vendor = (device / 'idVendor').read_text().strip()
+                product = (device / 'idProduct').read_text().strip()
+            except OSError:
+                continue
+            if vendor == VENDOR and product in PRODUCTS:
+                return device
+        return None
+
+    def stamp(self, device):
+        bus = (device / 'busnum').read_text().strip()
+        number = (device / 'devnum').read_text().strip()
+        return self.runtime / f'{device.name}-{bus}-{number}'
+
+    def link(self, device):
+        """The glasses' CDC NCM network interface name."""
+        for interface in sorted(device.glob(f'{device.name}:*')):
+            driver = interface / 'driver'
+            if driver.exists() and driver.resolve().name == 'cdc_ncm':
+                for net in sorted((interface / 'net').glob('*')):
+                    return net.name
+        return None
+
+    def connector(self):
+        """The DRM connector the glasses are on: (path, enabled, modes)."""
+        for connector in sorted((self.sysfs / 'class/drm').glob('card*-*')):
+            try:
+                edid = (connector / 'edid').read_bytes()
+                status = (connector / 'status').read_text().strip()
+            except OSError:
+                continue
+            if status != 'connected' or len(edid) < 128 or edid[8:10] != EDID_MANUFACTURER:
+                continue
+            if int.from_bytes(edid[10:12], 'little') not in EDID_PRODUCTS:
+                continue
+            try:
+                enabled = (connector / 'enabled').read_text().strip() == 'enabled'
+                modes = (connector / 'modes').read_text().split()
+            except OSError:
+                continue
+            return connector, enabled, modes
+        return None
+
+
+def ipv4(interface):
+    """The interface's IPv4 address, if it has one."""
+    try:
+        out = subprocess.run(['ip', '-j', '-4', 'address', 'show', 'dev', interface],
+                             capture_output=True, text=True, timeout=5, check=True).stdout
+        for entry in json.loads(out):
+            for address in entry.get('addr_info', []):
+                if address.get('family') == 'inet':
+                    return address['local']
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+        pass
+    return None
+
+
+def wait(predicate, seconds, step=0.25):
+    deadline = time.monotonic() + seconds
+    while True:
+        value = predicate()
+        if value or time.monotonic() >= deadline:
+            return value
+        time.sleep(step)
+
+
+def open_control(machine, device, address, source_of):
+    interface = wait(lambda: machine.link(device), LINK_WAIT)
+    if not interface:
+        log('the glasses brought up no USB network link')
+        return None
+    # The kernel names the link ethN first and udev renames it a moment
+    # later, so look the name up again on every try.
+    source = wait(lambda: (lambda name: name and source_of(name))(machine.link(device)), LINK_WAIT)
+    if not source:
+        log(f'{machine.link(device) or interface} got no address')
+        return None
+    # The glasses' control service starts listening a few seconds after their
+    # link comes up; until then connections are refused.
+    errors = []
+
+    def connect():
+        try:
+            return Control(address, source)
+        except OSError as error:
+            errors.append(error)
+            return None
+    control = wait(connect, LINK_WAIT, step=0.5)
+    if control is None:
+        raise errors[-1]
+    return control
+
+
+def read_all(control):
+    state = {}
+    for name in GETTERS:
+        try:
+            state[name] = control.get(name)
+        except (RuntimeError, ValueError) as error:
+            state[name] = None
+            log(str(error))
+    return state
+
+
+def status(machine, address=GLASSES_ADDRESS, source_of=ipv4):
+    device = machine.glasses()
+    if device is None:
+        return {'attached': False}
+    try:
+        control = open_control(machine, device, address, source_of)
+        if control is None:
+            return {'attached': True, 'control': False}
+        try:
+            state = read_all(control)
+        finally:
+            control.close()
+    except OSError as error:
+        return {'attached': True, 'control': False, 'error': str(error)}
+    found = machine.connector()
+    return {'attached': True, 'control': True, 'product': PRODUCTS[(device / 'idProduct').read_text().strip()],
+            'connector': found[0].name if found else None, 'enabled': bool(found and found[1]),
+            'modes': found[2] if found else [], **state}
+
+
+def switch(machine, address=GLASSES_ADDRESS, source_of=ipv4, method='display_configuration', value=None):
+    """Steps 1-5 of the module docstring. Returns a short outcome word."""
+    if machine.runtime is None:
+        log('no runtime directory for the once-per-attach stamp; not switching')
+        return 'failed'
+    held = machine.lock()
+    if held is None:
+        log('another ultrawide switch is running')
+        return 'busy'
+    with held:
+        return _switch(machine, address, source_of, method, value)
+
+
+def _switch(machine, address, source_of, method, value):
+    # The plugin starts this on the DisplayPort hotplug, which can come just
+    # before the glasses' USB device.
+    device = wait(machine.glasses, LINK_WAIT)
+    if device is None:
+        log('no XREAL One-family glasses attached')
+        return 'absent'
+    try:
+        stamp = machine.stamp(device)
+    except OSError:
+        log('the glasses went while being read')
+        return 'absent'
+    if stamp.exists():
+        log('already handled for this attach of the glasses')
+        return 'done-before'
+    found = wait(lambda: (lambda c: c if c and c[1] else None)(machine.connector()), DRIVEN_WAIT)
+    if not found:
+        log('Hyprland is not showing the glasses; leaving their mode')
+        return 'not-shown'
+    if ULTRAWIDE_MODE in found[2]:
+        stamp.parent.mkdir(parents=True, exist_ok=True)
+        stamp.touch()
+        log('the glasses already offer 3840x1080')
+        return 'already'
+    try:
+        control = open_control(machine, device, address, source_of)
+    except OSError as error:
+        log(f'control port: {error}')
+        return 'failed'
+    if control is None:
+        return 'no-control'
+    try:
+        state = read_all(control)
+        log('glasses: ' + json.dumps(state, sort_keys=True))
+        if state['input_mode'] == SIDE_BY_SIDE:
+            log('the glasses are side by side (3D); leaving their mode')
+            return 'side-by-side'
+        if state['input_mode'] != FLAT:
+            log(f'input mode {state["input_mode"]} is not the known flat one; not switching')
+            return 'unknown'
+        current = state[method]
+        if current is None:
+            log(f'{method} could not be read; not switching')
+            return 'unknown'
+        if value is not None:
+            # A hardware session's explicit value: that one setter only.
+            if method == 'display_configuration':
+                log(f'panel hold: {arm_hold()}')
+            stamp.parent.mkdir(parents=True, exist_ok=True)
+            stamp.touch()
+            log(f'setting {method} {current} -> {value}')
+            result = control.set(method, value)
+            if result:
+                log(f'the glasses refused {method}={value} with status {result}')
+                return 'refused'
+            return 'set'
+        if method != 'display_configuration':
+            log(f'no default value for {method}')
+            return 'unknown'
+        flag = state['ultrawide_enable']
+        if flag not in (FLAG_OFF, FLAG_ON):
+            log(f'ultrawide flag {flag} is not a known value; not switching')
+            return 'unknown'
+        if current == ULTRAWIDE_CONFIGURATION and flag == FLAG_ON:
+            log('the glasses report ultrawide already')
+            return 'already'
+        if current != ULTRAWIDE_CONFIGURATION and current not in REGULAR_CONFIGURATIONS:
+            log(f'unknown display configuration {current}; not switching')
+            return 'unknown'
+        if current != ULTRAWIDE_CONFIGURATION:
+            log(f'panel hold: {arm_hold()}')
+        # Stamp before the first hardware write, so a crash or refusal is never retried.
+        stamp.parent.mkdir(parents=True, exist_ok=True)
+        stamp.touch()
+        if current != ULTRAWIDE_CONFIGURATION:
+            log(f'setting display_configuration {current} -> {ULTRAWIDE_CONFIGURATION}')
+            result = control.set('display_configuration', ULTRAWIDE_CONFIGURATION)
+            if result:
+                log(f'the glasses refused display_configuration={ULTRAWIDE_CONFIGURATION} with status {result}')
+                return 'refused'
+            if not wait(lambda: (lambda c: c and c[1] and ULTRAWIDE_MODE in c[2])(machine.connector()),
+                        SWITCH_WAIT):
+                log('accepted, but no 3840x1080 mode appeared')
+                return 'no-change'
+            log('the glasses now offer 3840x1080')
+            time.sleep(FLAG_SETTLE)
+            # The glasses re-plugged their DisplayPort; reconnect rather than
+            # trust a connection that spanned it.
+            control.close()
+            control = open_control(machine, device, address, source_of)
+            if control is None:
+                return 'no-control'
+        if flag != FLAG_ON:
+            log(f'setting ultrawide_enable {flag} -> {FLAG_ON}')
+            result = control.set('ultrawide_enable', FLAG_ON)
+            if result:
+                log(f'the glasses refused ultrawide_enable={FLAG_ON} with status {result}')
+                return 'refused'
+        return 'switched'
+    except (OSError, TimeoutError, ConnectionError, ValueError) as error:
+        log(f'control port: {error}')
+        return 'failed'
+    finally:
+        if control is not None:
+            control.close()
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split('\n', 1)[0])
+    commands = parser.add_subparsers(dest='command', required=True)
+    commands.add_parser('status', help='read the glasses\' state; sends no setter')
+    command = commands.add_parser('switch', help='switch the glasses to ultrawide once per attach')
+    command.add_argument('--method', choices=sorted(SETTERS), default='display_configuration')
+    command.add_argument('--value', type=int,
+                         help='for a hardware session: the value to set whatever the current one is, '
+                              'still only in flat mode and once per attach (default: the known '
+                              'ultrawide one, only from a known regular one)')
+    args = parser.parse_args(argv)
+    machine = Machine()
+    if args.command == 'status':
+        print(json.dumps(status(machine), indent=2, sort_keys=True))
+        return 0
+    outcome = switch(machine, method=args.method, value=args.value)
+    log(f'outcome: {outcome}')
+    return 1 if outcome == 'failed' else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -37,11 +37,19 @@ void renderNativeCardSurface(Render::CRenderContext& ctx, PHLMONITOR mon, PHLWIN
 
   const Vector2D geom = w->backend().isX11() ? Vector2D{} : w->backend().geometry().box.pos();
   const double unit_scale = w->backend().isX11() ? w->backend().surfaceScale() : 1.0;
-  const double root_w = std::max(1.0, root->m_current.size.x / unit_scale);
-  const double root_h = std::max(1.0, root->m_current.size.y / unit_scale);
+  // Fit the window geometry (the app's own content box, without client-side shadow margins).
+  const Vector2D geom_size =
+      w->backend().isX11() ? Vector2D{} : w->backend().geometry().box.size();
+  const double root_w =
+      std::max(1.0, geom_size.x >= 1 ? geom_size.x : root->m_current.size.x / unit_scale);
+  const double root_h =
+      std::max(1.0, geom_size.y >= 1 ? geom_size.y : root->m_current.size.y / unit_scale);
+  // Fill the card (cover, clipped to the content box). Map asks each window for its card's
+  // shape, so once the app commits that size this is an exact fit; until then, or for an app
+  // that refuses the size, the edge is cropped instead of leaving bare card behind it.
   const double sx = content.width / root_w;
   const double sy = content.height / root_h;
-  const double scale = std::min(sx, sy);
+  const double scale = std::max(sx, sy);
 
   const Vector2D root_global{mon->m_position.x + content.x - geom.x * scale,
                              mon->m_position.y + content.y - geom.y * scale};

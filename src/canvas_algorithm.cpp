@@ -1,0 +1,451 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The canvas layout's row mode: Working mode on XREAL glasses as a centered, scrolling row of
+// columns (working_row.hpp has the geometry, glasses_row.cpp decides when).
+#include "canvas_algorithm.hpp"
+#include "glasses_row.hpp"
+
+#include <hyprland/src/layout/algorithm/Algorithm.hpp>
+#include <hyprland/src/layout/space/Space.hpp>
+#include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
+#include <hyprland/src/output/Monitor.hpp>
+#include <hyprland/src/workspace/HLWorkspace.hpp>
+
+#include <charconv>
+#include <cmath>
+#include <string>
+
+namespace omarchy::canvas {
+namespace {
+
+struct Location {
+  size_t column = 0;
+  size_t index = 0;
+};
+
+SP<Layout::ITarget> focusedTarget() {
+  if (!Desktop::focusState()) return nullptr;
+  const auto w = Desktop::focusState()->window();
+  return w ? w->layoutTarget() : nullptr;
+}
+
+std::optional<Location> locate(const auto& columns, const SP<Layout::ITarget>& target) {
+  if (!target) return std::nullopt;
+  for (size_t c = 0; c < columns.size(); ++c) {
+    for (size_t i = 0; i < columns[c].windows.size(); ++i) {
+      if (columns[c].windows[i].lock() == target) return Location{c, i};
+    }
+  }
+  return std::nullopt;
+}
+
+// The Map's arrangement as a row::Tree over `order`, keeping only windows this layout owns.
+row::Tree treeOf(const TargetArrangement& node, std::vector<SP<Layout::ITarget>>& order,
+                 const auto& owns) {
+  if (node.leaf()) {
+    if (!node.target || !owns(node.target)) return row::Tree{};
+    order.push_back(node.target);
+    return row::Tree::window(static_cast<int>(order.size() - 1));
+  }
+  if (node.children.size() != 2) return row::Tree{};
+  return row::Tree::split(node.across, node.ratio, treeOf(node.children[0], order, owns),
+                          treeOf(node.children[1], order, owns));
+}
+
+TargetArrangement arrangementOf(const row::Tree& node, const std::vector<SP<Layout::ITarget>>& order) {
+  TargetArrangement out;
+  if (node.isLeaf()) {
+    if (node.leaf >= 0 && static_cast<size_t>(node.leaf) < order.size()) out.target = order[node.leaf];
+    return out;
+  }
+  out.across = node.across;
+  out.ratio = node.ratio;
+  for (const auto& c : node.children) out.children.push_back(arrangementOf(c, order));
+  return out;
+}
+
+}  // namespace
+
+std::optional<CBox> CCanvasAlgorithm::rowArea() const {
+  if (!m_parent || !m_parent->space()) return std::nullopt;
+  const auto ws = m_parent->space()->workspace();
+  if (!ws || !ws->m_monitor) return std::nullopt;
+  const CBox area = m_parent->space()->workArea();
+  if (area.w <= 0 || area.h <= 0) return std::nullopt;
+  return area;
+}
+
+std::vector<double> CCanvasAlgorithm::rowWidths(double view_w) const {
+  std::vector<std::optional<double>> sized;
+  sized.reserve(m_columns.size());
+  for (const auto& c : m_columns) sized.push_back(c.width);
+  return row::columnWidths(sized, glassesRowSettings(), view_w);
+}
+
+void CCanvasAlgorithm::rowPrune() {
+  for (auto& c : m_columns) std::erase_if(c.windows, [](const auto& ref) { return !ref.lock(); });
+  std::erase_if(m_columns, [](const RowColumn& c) { return c.windows.empty(); });
+}
+
+bool CCanvasAlgorithm::rowContains(const SP<Layout::ITarget>& target) const {
+  return m_row && locate(m_columns, target).has_value();
+}
+
+void CCanvasAlgorithm::syncRowMode() {
+  // Not while the Map is open: it shows the windows where they are. Leaving it recalculates.
+  if (m_syncing || m_frozen || !m_parent || !m_parent->space()) return;
+  const auto wanted = glassesRowWanted(m_parent->space()->workspace());
+  if (!wanted || *wanted == m_row) return;
+  m_syncing = true;
+  if (*wanted) {
+    enterRow();
+  } else {
+    leaveRow();
+  }
+  m_syncing = false;
+}
+
+// From dwindle: the working set's windows as they sit on screen, as columns.
+void CCanvasAlgorithm::enterRow() {
+  std::vector<SP<Layout::ITarget>> live;
+  std::vector<row::Box> boxes;
+  for (const auto& t : targets()) {
+    if (isHiddenByCanvas(t)) continue;
+    const CBox box = t->position();
+    boxes.push_back({static_cast<int>(live.size()), box.x, box.y, box.w, box.h});
+    live.push_back(t);
+  }
+  for (const auto& t : live) CDwindleAlgorithm::removeTarget(t);
+
+  m_columns.clear();
+  m_offset = 0;
+  m_lastFocused.reset();
+  for (const auto& c : row::columnsFromBoxes(std::move(boxes), glassesRowSettings().max_stack)) {
+    RowColumn col;
+    for (int id : c.windows) col.windows.emplace_back(live[static_cast<size_t>(id)]);
+    m_columns.push_back(std::move(col));
+  }
+  m_row = true;
+  rowRecalculate();
+}
+
+// Back to dwindle, in the row's order: columns side by side, a shared column stacked.
+void CCanvasAlgorithm::leaveRow() {
+  rowPrune();
+  std::vector<SP<Layout::ITarget>> order;
+  std::vector<row::Column> columns;
+  for (const auto& c : m_columns) {
+    row::Column col;
+    col.width = c.width;
+    col.split = c.split;
+    for (const auto& ref : c.windows) {
+      col.windows.push_back(static_cast<int>(order.size()));
+      order.push_back(ref.lock());
+    }
+    columns.push_back(std::move(col));
+  }
+  const auto area = rowArea();
+  const auto widths = area ? rowWidths(area->w) : std::vector<double>(columns.size(), 1.0);
+
+  m_row = false;
+  m_columns.clear();
+  m_offset = 0;
+  m_lastFocused.reset();
+  if (order.empty()) return;
+
+  for (const auto& t : order) {
+    m_hidden.emplace_back(t);
+    if (auto w = t->window()) w->setHidden(true);
+  }
+  arrangeDwindle(arrangementOf(row::treeFromColumns(columns, widths), order));
+}
+
+// The Map's picks as columns; everything else here stays hidden.
+void CCanvasAlgorithm::rowArrange(const TargetArrangement& tree) {
+  for (const auto& c : m_columns) {
+    for (const auto& ref : c.windows) {
+      if (auto t = ref.lock()) {
+        m_hidden.emplace_back(t);
+        if (auto w = t->window()) w->setHidden(true);
+      }
+    }
+  }
+  m_columns.clear();
+  m_offset = 0;
+  m_lastFocused.reset();
+
+  std::vector<SP<Layout::ITarget>> order;
+  const auto owned = [this](const SP<Layout::ITarget>& t) { return owns(t); };
+  const row::Tree picked = treeOf(tree, order, owned);
+  for (const auto& c : row::columnsFromTree(picked, glassesRowSettings().max_stack)) {
+    RowColumn col;
+    col.split = c.split;
+    for (int id : c.windows) {
+      const auto& t = order[static_cast<size_t>(id)];
+      std::erase_if(m_hidden, [&](const auto& ref) { return ref.lock() == t; });
+      if (auto w = t->window()) w->setHidden(false);
+      col.windows.emplace_back(t);
+    }
+    m_columns.push_back(std::move(col));
+  }
+  rowRecalculate();
+}
+
+// Next to the focused window, or the one at `focal`: under it, or in a new column to its right.
+void CCanvasAlgorithm::rowAdd(const SP<Layout::ITarget>& target, std::optional<Vector2D> focal) {
+  rowPrune();
+  if (!target) return;
+  if (locate(m_columns, target)) {
+    rowRecalculate();
+    return;
+  }
+  const auto s = glassesRowSettings();
+
+  std::optional<Location> anchor;
+  if (focal) {
+    if (const auto area = rowArea()) {
+      const auto widths = rowWidths(area->w);
+      const auto lefts = row::columnLefts(widths, area->x, area->w, m_offset);
+      for (size_t c = 0; c < m_columns.size() && !anchor; ++c) {
+        if (focal->x < lefts[c] || focal->x >= lefts[c] + widths[c]) continue;
+        size_t index = m_columns[c].windows.size() - 1;
+        for (size_t i = 0; i < m_columns[c].windows.size(); ++i) {
+          const auto t = m_columns[c].windows[i].lock();
+          if (t && focal->y < t->position().y + t->position().h) {
+            index = i;
+            break;
+          }
+        }
+        anchor = Location{c, index};
+      }
+    }
+  }
+  if (!anchor) {
+    const auto focused = focusedTarget();
+    if (focused != target) anchor = locate(m_columns, focused);
+  }
+
+  if (!anchor) {
+    m_columns.push_back(RowColumn{{WP<Layout::ITarget>(target)}, std::nullopt, 0.5});
+  } else {
+    auto& col = m_columns[anchor->column];
+    const auto at = col.windows[anchor->index].lock();
+    const CBox box = at ? at->position() : CBox{};
+    const auto placement =
+        row::placeNew(s, box.w, box.h, static_cast<int>(col.windows.size()));
+    if (placement == row::Placement::kBelow) {
+      col.windows.insert(col.windows.begin() + static_cast<long>(anchor->index) + 1, target);
+    } else {
+      m_columns.insert(m_columns.begin() + static_cast<long>(anchor->column) + 1,
+                       RowColumn{{WP<Layout::ITarget>(target)}, std::nullopt, 0.5});
+    }
+  }
+  rowRecalculate();
+}
+
+void CCanvasAlgorithm::rowRemove(const SP<Layout::ITarget>& target) {
+  const auto at = locate(m_columns, target);
+  if (!at) return;
+  auto& col = m_columns[at->column];
+  col.windows.erase(col.windows.begin() + static_cast<long>(at->index));
+  if (col.windows.empty()) m_columns.erase(m_columns.begin() + static_cast<long>(at->column));
+}
+
+void CCanvasAlgorithm::rowRecalculate() {
+  rowPrune();
+  const auto area = rowArea();
+  if (!area) return;
+  const auto ws = m_parent->space()->workspace();
+  if (Fullscreen::controller() && Fullscreen::controller()->hasFullscreen(ws, true)) return;
+
+  const auto s = glassesRowSettings();
+  const auto widths = rowWidths(area->w);
+
+  if (s.follow_focus) {
+    const auto focused = focusedTarget();
+    if (const auto at = locate(m_columns, focused); at && focused != m_lastFocused.lock()) {
+      m_offset = row::revealOffset(widths, at->column, m_offset, s, area->w);
+      m_lastFocused = focused;
+    }
+  }
+  m_offset = row::clampOffset(m_offset, widths, s, area->w);
+
+  const auto lefts = row::columnLefts(widths, area->x, area->w, m_offset);
+  for (size_t c = 0; c < m_columns.size(); ++c) {
+    const auto& col = m_columns[c];
+    const auto heights = row::stackHeights(static_cast<int>(col.windows.size()), col.split, area->h);
+    double y = area->y;
+    for (size_t i = 0; i < col.windows.size(); ++i) {
+      const auto t = col.windows[i].lock();
+      if (!t) continue;
+      t->setPositionGlobal(CBox{lefts[c], y, widths[c], heights[i]});
+      if (m_warp) t->warpPositionSize();
+      y += heights[i];
+    }
+  }
+}
+
+// Sideways sets the column's width by hand; up or down moves the split of a shared column.
+void CCanvasAlgorithm::rowResize(const Vector2D& delta, const SP<Layout::ITarget>& target,
+                                 Layout::eRectCorner corner) {
+  const auto at = locate(m_columns, target);
+  const auto area = rowArea();
+  if (!at || !area) return;
+  auto& col = m_columns[at->column];
+  const bool left = (corner & Layout::CORNER_LEFT) != 0;
+  const bool top = (corner & Layout::CORNER_TOP) != 0;
+  if (delta.x != 0) {
+    const auto widths = rowWidths(area->w);
+    const double width = widths[at->column] + (left ? -delta.x : delta.x);
+    col.width = std::clamp(width / area->w, row::kMinWidth, row::kMaxWidth);
+  }
+  if (delta.y != 0 && col.windows.size() == 2) {
+    const double dy = delta.y / area->h;
+    const double grow_top = at->index == 0 ? (top ? -dy : dy) : (top ? dy : -dy);
+    col.split = std::clamp(col.split + grow_top, 0.1, 0.9);
+  }
+  rowRecalculate();
+}
+
+// Who gets focus when `old` goes: its neighbor in the column, else the column to the left,
+// else the one to the right.
+SP<Layout::ITarget> CCanvasAlgorithm::rowNextCandidate(const SP<Layout::ITarget>& old) {
+  rowPrune();
+  if (const auto at = locate(m_columns, old)) {
+    const auto& col = m_columns[at->column];
+    if (col.windows.size() > 1) return col.windows[at->index > 0 ? at->index - 1 : 1].lock();
+    if (at->column > 0) return m_columns[at->column - 1].windows.front().lock();
+    if (at->column + 1 < m_columns.size()) return m_columns[at->column + 1].windows.front().lock();
+    return nullptr;
+  }
+  // Already gone from the row: the window nearest to where it was.
+  SP<Layout::ITarget> best;
+  double best_distance = -1;
+  const Vector2D from = old ? old->position().middle() : Vector2D{};
+  for (const auto& c : m_columns) {
+    for (const auto& ref : c.windows) {
+      const auto t = ref.lock();
+      if (!t || t == old) continue;
+      const double d = t->position().middle().distance(from);
+      if (best_distance < 0 || d < best_distance) {
+        best = t;
+        best_distance = d;
+      }
+    }
+  }
+  return best;
+}
+
+// `scroll <px>`, `center` (the focused column) and `reset-width` (the focused column back to
+// the default width). Dwindle's own messages have nothing to act on in the row.
+Config::ErrorResult CCanvasAlgorithm::rowLayoutMsg(std::string_view sv) {
+  const auto area = rowArea();
+  if (!area) return {};
+  const auto s = glassesRowSettings();
+  const auto at = locate(m_columns, focusedTarget());
+  if (sv.starts_with("scroll ")) {
+    const auto arg = sv.substr(7);
+    double px = 0;
+    const auto [ptr, ec] = std::from_chars(arg.data(), arg.data() + arg.size(), px);
+    if (ec != std::errc{}) return std::unexpected(Config::SConfigError("scroll needs a number of pixels"));
+    m_offset += px;
+  } else if (sv == "center" && at) {
+    m_offset = row::centeringOffset(rowWidths(area->w), at->column);
+  } else if (sv == "reset-width" && at) {
+    m_columns[at->column].width.reset();
+  } else {
+    return {};
+  }
+  m_offset = row::clampOffset(m_offset, rowWidths(area->w), s, area->w);
+  rowRecalculate();
+  return {};
+}
+
+std::optional<Vector2D> CCanvasAlgorithm::rowPredictSize() {
+  const auto area = rowArea();
+  if (!area) return std::nullopt;
+  const auto s = glassesRowSettings();
+  const double share = m_columns.empty() ? s.single_window_width : s.window_width;
+  return Vector2D{share * area->w, area->h};
+}
+
+void CCanvasAlgorithm::rowSwap(const SP<Layout::ITarget>& a, const SP<Layout::ITarget>& b) {
+  const auto at_a = locate(m_columns, a);
+  const auto at_b = locate(m_columns, b);
+  if (!at_a || !at_b) return;
+  std::swap(m_columns[at_a->column].windows[at_a->index], m_columns[at_b->column].windows[at_b->index]);
+  rowRecalculate();
+}
+
+// Left or right: out of a shared column into a column of its own, or a window alone into the
+// neighbor's column when it has room, or past a full neighbor. Up or down: within its column.
+void CCanvasAlgorithm::rowMoveInDirection(const SP<Layout::ITarget>& t, Math::eDirection dir) {
+  const auto at = locate(m_columns, t);
+  if (!at) return;
+  const auto s = glassesRowSettings();
+  const size_t c = at->column;
+  auto& col = m_columns[c];
+
+  if (dir == Math::DIRECTION_UP || dir == Math::DIRECTION_DOWN) {
+    const bool up = dir == Math::DIRECTION_UP;
+    if (up && at->index > 0) std::swap(col.windows[at->index], col.windows[at->index - 1]);
+    if (!up && at->index + 1 < col.windows.size()) std::swap(col.windows[at->index], col.windows[at->index + 1]);
+    rowRecalculate();
+    return;
+  }
+  if (dir != Math::DIRECTION_LEFT && dir != Math::DIRECTION_RIGHT) return;
+  const bool right = dir == Math::DIRECTION_RIGHT;
+
+  if (col.windows.size() > 1) {
+    col.windows.erase(col.windows.begin() + static_cast<long>(at->index));
+    m_columns.insert(m_columns.begin() + static_cast<long>(right ? c + 1 : c),
+                     RowColumn{{WP<Layout::ITarget>(t)}, std::nullopt, 0.5});
+  } else {
+    const bool has_neighbor = right ? c + 1 < m_columns.size() : c > 0;
+    if (!has_neighbor) return;
+    const size_t n = right ? c + 1 : c - 1;
+    if (static_cast<int>(m_columns[n].windows.size()) < s.max_stack) {
+      m_columns[n].windows.emplace_back(t);
+      m_columns.erase(m_columns.begin() + static_cast<long>(c));
+    } else {
+      std::swap(m_columns[c], m_columns[n]);
+    }
+  }
+  m_lastFocused.reset();  // follow the window to where it went
+  rowRecalculate();
+}
+
+bool CCanvasAlgorithm::rowScrollable() const {
+  if (!m_row) return false;
+  const auto area = rowArea();
+  return area && row::scrollable(rowWidths(area->w), glassesRowSettings(), area->w);
+}
+
+void CCanvasAlgorithm::scrollRowBy(double px) {
+  const auto area = rowArea();
+  if (!m_row || !area) return;
+  m_offset = row::clampOffset(m_offset + px, rowWidths(area->w), glassesRowSettings(), area->w);
+  m_warp = true;
+  rowRecalculate();
+  m_warp = false;
+}
+
+std::string CCanvasAlgorithm::rowStatusJson() const {
+  std::string columns = "[";
+  for (const auto& c : m_columns) {
+    if (columns.size() > 1) columns += ',';
+    columns += std::to_string(c.windows.size());
+  }
+  columns += ']';
+  return std::format("{{\"columns\":{},\"offset\":{:.1f},\"scrollable\":{}}}", columns, m_offset,
+                     rowScrollable() ? "true" : "false");
+}
+
+void CCanvasAlgorithm::settleRow() {
+  const auto area = rowArea();
+  if (!m_row || !area) return;
+  const auto s = glassesRowSettings();
+  if (s.snap_to_center) m_offset = row::snapOffset(rowWidths(area->w), m_offset, s, area->w);
+  rowRecalculate();
+}
+
+}  // namespace omarchy::canvas

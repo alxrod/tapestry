@@ -1,0 +1,321 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// A canvas workspace's Working mode on XREAL glasses: the windows picked in the Map as a centered
+// row of columns that scrolls sideways once it is wide.
+//
+// - A window alone is `single_window_width` of the view. From two on, every column is
+//   `window_width`, so each new window widens the row by that much, past the view's edges.
+// - The row is centered. Once it is `scroll_from_width` wide, it scrolls, from the leftmost column
+//   centered to the rightmost one centered.
+// - A column holds up to `max_stack` windows on top of each other.
+//
+// Header-only and Hyprland-free so tests/plugin_core_tests.cc can drive it; canvas_algorithm.cpp
+// applies it to Hyprland's layout targets.
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <optional>
+#include <span>
+#include <string_view>
+#include <vector>
+
+namespace omarchy::canvas::row {
+
+enum class NewWindow { kAspect, kColumn };
+
+struct Settings {
+  bool enabled = true;
+  double single_window_width = 0.40;
+  double window_width = 0.30;
+  double scroll_from_width = 0.80;
+  int max_stack = 2;
+  NewWindow new_window = NewWindow::kAspect;
+  int scroll_fingers = 3;
+  double scroll_speed = 1.0;
+  bool snap_to_center = true;
+  bool follow_focus = true;
+};
+
+// A width set by hand can go narrower than the defaults, but not away.
+inline constexpr double kMinWidth = 0.05;
+inline constexpr double kMaxWidth = 1.0;
+inline constexpr int kMaxStackLimit = 4;
+
+inline NewWindow parseNewWindow(std::string_view s) {
+  return s == "column" ? NewWindow::kColumn : NewWindow::kAspect;
+}
+
+// Values from the config file, kept to what the layout can do.
+inline Settings sanitized(Settings s) {
+  const auto width = [](double v, double fallback) {
+    return std::isfinite(v) ? std::clamp(v, kMinWidth, kMaxWidth) : fallback;
+  };
+  s.single_window_width = width(s.single_window_width, 0.40);
+  s.window_width = width(s.window_width, 0.30);
+  s.scroll_from_width = std::isfinite(s.scroll_from_width) ? std::clamp(s.scroll_from_width, 0.0, 100.0) : 0.80;
+  s.max_stack = std::clamp(s.max_stack, 1, kMaxStackLimit);
+  // Two fingers are app scrolling; Hyprland's swipes start at three.
+  s.scroll_fingers = std::clamp(s.scroll_fingers, 3, 5);
+  s.scroll_speed = std::isfinite(s.scroll_speed) ? std::clamp(s.scroll_speed, 0.1, 10.0) : 1.0;
+  return s;
+}
+
+// Each column's width in pixels. `explicit_widths` holds a fraction of the view for a column
+// sized by hand, nullopt for one that follows the defaults.
+inline std::vector<double> columnWidths(std::span<const std::optional<double>> explicit_widths,
+                                        const Settings& s, double view_w) {
+  std::vector<double> out;
+  out.reserve(explicit_widths.size());
+  const double automatic = explicit_widths.size() == 1 ? s.single_window_width : s.window_width;
+  for (const auto& w : explicit_widths) {
+    out.push_back(std::clamp(w.value_or(automatic), kMinWidth, kMaxWidth) * view_w);
+  }
+  return out;
+}
+
+inline double totalWidth(std::span<const double> widths) {
+  double t = 0;
+  for (double w : widths) t += w;
+  return t;
+}
+
+// Half a pixel of slack, so a row of exactly 80% counts as 80%.
+inline bool scrollable(std::span<const double> widths, const Settings& s, double view_w) {
+  return widths.size() > 1 && totalWidth(widths) + 0.5 >= s.scroll_from_width * view_w;
+}
+
+struct Bounds {
+  double min = 0;
+  double max = 0;
+};
+
+// The offset moves the row left (positive) or right (negative) of centered. Its limits put the
+// leftmost or the rightmost column at the center of the view.
+inline Bounds scrollBounds(std::span<const double> widths, const Settings& s, double view_w) {
+  if (!scrollable(widths, s, view_w)) return {};
+  const double total = totalWidth(widths);
+  return {(widths.front() - total) / 2.0, (total - widths.back()) / 2.0};
+}
+
+inline double clampOffset(double offset, std::span<const double> widths, const Settings& s,
+                          double view_w) {
+  const Bounds b = scrollBounds(widths, s, view_w);
+  return std::clamp(offset, b.min, b.max);
+}
+
+// Each column's left edge, in the same coordinates as `view_x`.
+inline std::vector<double> columnLefts(std::span<const double> widths, double view_x,
+                                       double view_w, double offset) {
+  std::vector<double> out;
+  out.reserve(widths.size());
+  double x = view_x + (view_w - totalWidth(widths)) / 2.0 - offset;
+  for (double w : widths) {
+    out.push_back(x);
+    x += w;
+  }
+  return out;
+}
+
+// The offset that centers column `i`.
+inline double centeringOffset(std::span<const double> widths, size_t i) {
+  double before = 0;
+  for (size_t k = 0; k < i && k < widths.size(); ++k) before += widths[k];
+  const double w = i < widths.size() ? widths[i] : 0;
+  return before + w / 2.0 - totalWidth(widths) / 2.0;
+}
+
+// On lifting the fingers: the nearest offset with a column centered.
+inline double snapOffset(std::span<const double> widths, double offset, const Settings& s,
+                         double view_w) {
+  if (!scrollable(widths, s, view_w)) return 0;
+  double best = clampOffset(offset, widths, s, view_w);
+  double best_distance = -1;
+  for (size_t i = 0; i < widths.size(); ++i) {
+    const double candidate = clampOffset(centeringOffset(widths, i), widths, s, view_w);
+    const double distance = std::abs(candidate - offset);
+    if (best_distance < 0 || distance < best_distance) {
+      best = candidate;
+      best_distance = distance;
+    }
+  }
+  return best;
+}
+
+// The smallest change of offset that shows all of column `i`, or centers it when it is wider
+// than the view.
+inline double revealOffset(std::span<const double> widths, size_t i, double offset,
+                           const Settings& s, double view_w) {
+  if (i >= widths.size() || !scrollable(widths, s, view_w)) return clampOffset(offset, widths, s, view_w);
+  if (widths[i] >= view_w) return clampOffset(centeringOffset(widths, i), widths, s, view_w);
+  const auto lefts = columnLefts(widths, 0, view_w, offset);
+  const double left = lefts[i];
+  const double right = left + widths[i];
+  if (left < 0) offset += left;
+  else if (right > view_w) offset += right - view_w;
+  return clampOffset(offset, widths, s, view_w);
+}
+
+// Where a new window goes, next to the focused one: under it in the same column, or in a new
+// column to its right.
+enum class Placement { kBelow, kNewColumnRight };
+
+inline Placement placeNew(const Settings& s, double focused_w, double focused_h, int column_count) {
+  if (column_count >= s.max_stack) return Placement::kNewColumnRight;
+  if (s.new_window == NewWindow::kColumn) return Placement::kNewColumnRight;
+  // Dwindle splits along the longer side.
+  return focused_h > focused_w ? Placement::kBelow : Placement::kNewColumnRight;
+}
+
+// The heights in a column of `count` windows, top to bottom. `split` is the top window's share
+// when there are two.
+inline std::vector<double> stackHeights(int count, double split, double view_h) {
+  std::vector<double> out;
+  if (count <= 0) return out;
+  if (count == 2) {
+    const double top = std::clamp(split, 0.1, 0.9) * view_h;
+    return {top, view_h - top};
+  }
+  out.assign(static_cast<size_t>(count), view_h / count);
+  return out;
+}
+
+// --- Converting from and to the Map's arrangement --------------------------------------------
+
+// A binary split tree over window indices, the shape of the plugin's TargetArrangement.
+struct Tree {
+  int leaf = -1;       // a window index, for a leaf
+  bool across = true;  // children side by side (true) or stacked (false)
+  double ratio = 0.5;  // the first child's share
+  std::vector<Tree> children;
+
+  bool isLeaf() const { return children.empty(); }
+  static Tree window(int index) { return Tree{index, true, 0.5, {}}; }
+  static Tree split(bool across, double ratio, Tree first, Tree second) {
+    Tree t{-1, across, ratio, {}};
+    t.children.push_back(std::move(first));
+    t.children.push_back(std::move(second));
+    return t;
+  }
+};
+
+struct Column {
+  std::vector<int> windows;  // top to bottom
+  std::optional<double> width;
+  double split = 0.5;
+};
+
+namespace detail {
+inline void leavesOf(const Tree& t, std::vector<int>& out) {
+  if (t.isLeaf()) {
+    if (t.leaf >= 0) out.push_back(t.leaf);
+    return;
+  }
+  for (const auto& c : t.children) leavesOf(c, out);
+}
+
+inline void columnsOf(const Tree& t, int max_stack, std::vector<Column>& out) {
+  if (t.isLeaf()) {
+    if (t.leaf >= 0) out.push_back({{t.leaf}, std::nullopt, 0.5});
+    return;
+  }
+  if (t.across) {
+    for (const auto& c : t.children) columnsOf(c, max_stack, out);
+    return;
+  }
+  // Stacked: the windows top to bottom, up to `max_stack` a column.
+  std::vector<int> leaves;
+  leavesOf(t, leaves);
+  const double split = leaves.size() == 2 ? std::clamp(t.ratio, 0.1, 0.9) : 0.5;
+  for (size_t i = 0; i < leaves.size(); i += static_cast<size_t>(max_stack)) {
+    Column col;
+    col.split = split;
+    for (size_t k = i; k < leaves.size() && k < i + static_cast<size_t>(max_stack); ++k) {
+      col.windows.push_back(leaves[k]);
+    }
+    out.push_back(std::move(col));
+  }
+}
+}  // namespace detail
+
+// The Map's arrangement as columns, left to right: a side-by-side split makes separate columns
+// and a stacked one shares a column, `max_stack` windows at most.
+inline std::vector<Column> columnsFromTree(const Tree& t, int max_stack) {
+  std::vector<Column> out;
+  detail::columnsOf(t, std::max(1, max_stack), out);
+  return out;
+}
+
+// The row as a split tree for dwindle, so leaving the glasses keeps the order: columns side by
+// side, sharing in proportion to their widths, and a shared column stacked.
+inline Tree treeFromColumns(std::span<const Column> columns, std::span<const double> widths) {
+  // A column of k windows: the top one, then the rest, each split taking 1/k off the top.
+  const auto column_tree = [](const Column& c) {
+    const auto chain = [&c](auto& self, size_t from) -> Tree {
+      const size_t left = c.windows.size() - from;
+      if (left == 1) return Tree{c.windows[from], true, 0.5, {}};
+      const double ratio = c.windows.size() == 2 ? c.split : 1.0 / static_cast<double>(left);
+      Tree node{-1, false, ratio, {}};
+      node.children.push_back(Tree{c.windows[from], true, 0.5, {}});
+      node.children.push_back(self(self, from + 1));
+      return node;
+    };
+    return chain(chain, 0);
+  };
+  std::vector<Column> kept;
+  std::vector<double> kept_widths;
+  for (size_t i = 0; i < columns.size(); ++i) {
+    if (columns[i].windows.empty()) continue;
+    kept.push_back(columns[i]);
+    kept_widths.push_back(i < widths.size() && widths[i] > 0 ? widths[i] : 1.0);
+  }
+  if (kept.empty()) return {};
+  // Right-leaning: column 0 | (column 1 | (...)).
+  Tree root = column_tree(kept.back());
+  double rest = kept_widths.back();
+  for (size_t i = kept.size() - 1; i-- > 0;) {
+    const double share = kept_widths[i] / (kept_widths[i] + rest);
+    Tree node{-1, true, share, {}};
+    node.children.push_back(column_tree(kept[i]));
+    node.children.push_back(std::move(root));
+    root = std::move(node);
+    rest += kept_widths[i];
+  }
+  return root;
+}
+
+// Windows already tiled on screen (dwindle's boxes) as columns: left to right by their left
+// edge, and a window that starts within an earlier window's span sits under it, while there is
+// room in that column.
+struct Box {
+  int id = -1;
+  double x = 0, y = 0, w = 0, h = 0;
+};
+
+inline std::vector<Column> columnsFromBoxes(std::vector<Box> boxes, int max_stack) {
+  std::ranges::sort(boxes, [](const Box& a, const Box& b) {
+    if (std::abs(a.x - b.x) > 1.0) return a.x < b.x;
+    return a.y < b.y;
+  });
+  std::vector<Column> out;
+  std::vector<std::pair<double, double>> spans;  // each column's x span
+  for (const auto& b : boxes) {
+    const double center = b.x + b.w / 2.0;
+    bool placed = false;
+    for (size_t i = 0; i < out.size(); ++i) {
+      if (static_cast<int>(out[i].windows.size()) >= std::max(1, max_stack)) continue;
+      if (center > spans[i].first && center < spans[i].second) {
+        out[i].windows.push_back(b.id);
+        placed = true;
+        break;
+      }
+    }
+    if (!placed) {
+      out.push_back({{b.id}, std::nullopt, 0.5});
+      spans.emplace_back(b.x, b.x + b.w);
+    }
+  }
+  return out;
+}
+
+}  // namespace omarchy::canvas::row

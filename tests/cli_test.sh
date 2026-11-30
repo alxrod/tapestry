@@ -17,7 +17,13 @@ export HOME="$tmp/home" XDG_STATE_HOME="" XDG_CONFIG_HOME=""
 stubs="$tmp/bin"
 mkdir -p "$HOME" "$stubs"
 touch "$tmp/omarchy-canvas.so" "$tmp/canvas.lua"
+echo 'return { window_width = 0.30 }' >"$tmp/canvas-glasses.lua"
 export OMARCHY_CANVAS_PLUGIN="$tmp/omarchy-canvas.so" OMARCHY_CANVAS_LUA="$tmp/canvas.lua"
+export OMARCHY_CANVAS_GLASSES="$tmp/canvas-glasses.lua"
+mkdir -p "$tmp/notifications"
+echo '{"id":"omarchy-canvas.notifications"}' >"$tmp/notifications/manifest.json"
+echo 'Service {}' >"$tmp/notifications/Service.qml"
+export OMARCHY_CANVAS_NOTIFICATIONS="$tmp/notifications"
 log="$tmp/calls.log"
 : >"$log"
 
@@ -38,6 +44,12 @@ for cmd in omarchy-restart-hyprctl omarchy-shell omarchy-notification-send; do
   printf '#!/usr/bin/env bash\necho "%s $*" >>"$CALLS"\n' "$cmd" >"$stubs/$cmd"
 done
 printf '#!/usr/bin/env bash\necho "$1"\n' >"$stubs/omarchy-i18n"
+# omarchy plugin enable|disable: logged; fails while $OMARCHY_PLUGIN_FAILS is set.
+cat >"$stubs/omarchy" <<'EOF'
+#!/usr/bin/env bash
+echo "omarchy $*" >>"$CALLS"
+[[ -z ${OMARCHY_PLUGIN_FAILS:-} ]]
+EOF
 
 if [[ -n $omarchy_bin ]]; then
   cp "$omarchy_bin/omarchy-hyprland-workspace-layout-current" "$omarchy_bin/omarchy-hyprland-workspace-layout-default" "$stubs/"
@@ -96,6 +108,14 @@ cp "$menu" "$tmp/menu.orig"
 "$cli" enable >/dev/null
 stub="$HOME/.local/state/omarchy/toggles/hypr/omarchy-canvas.lua"
 check "enable writes the toggle stub" 'grep -qx "dofile(\"$OMARCHY_CANVAS_LUA\")" "$stub"'
+glasses="$HOME/.config/hypr/canvas-glasses.lua"
+check "enable copies the glasses settings" 'cmp -s "$glasses" "$OMARCHY_CANVAS_GLASSES"'
+echo 'return { window_width = 0.25 }' >"$glasses"
+"$cli" enable >/dev/null
+check "enable keeps the user's glasses settings" 'grep -q "0.25" "$glasses"'
+notif="$HOME/.config/omarchy/plugins/omarchy-canvas.notifications"
+check "enable copies the notifications plugin" 'cmp -s "$notif/Service.qml" "$OMARCHY_CANVAS_NOTIFICATIONS/Service.qml" && [[ ! -L $notif ]]'
+check "enable switches notifications over" 'grep -q "omarchy plugin enable omarchy-canvas.notifications" "$log"'
 parse_menu() {
   python3 -I - "$1" <<'PY'
 import json, re, sys
@@ -117,6 +137,7 @@ check "busy workspace keeps its own layout" '[[ $(omarchy-hyprland-workspace-lay
 
 "$cli" disable >/dev/null
 check "disable removes the stub" '[[ ! -f $stub ]]'
+check "disable gives notifications back" 'grep -q "omarchy plugin disable omarchy-canvas.notifications" "$log" && [[ ! -e $notif ]]'
 check "disable restores the user menu exactly" 'cmp -s "$menu" "$tmp/menu.orig"'
 check "disable drops a canvas default" '[[ ! -f $modes/default.lua ]]'
 
@@ -124,5 +145,43 @@ check "disable drops a canvas default" '[[ ! -f $modes/default.lua ]]'
 rm -f "$menu"
 "$cli" enable >/dev/null
 check "fresh menu file parses" '[[ $(parse_menu "$menu") == "appearance.workspace-layout.canvas" ]]'
+
+# bar glasses / laptop: side widgets beside the clock, and exactly those back.
+shell_json="$HOME/.config/omarchy/shell.json"
+mkdir -p "$(dirname "$shell_json")"
+cat >"$shell_json" <<'EOF'
+{"version":1,"bar":{"position":"top","layout":{
+  "left":[{"id":"omarchy.menu"},"omarchy.workspaces"],
+  "centerBegin":[{"id":"omarchy.indicators"}],
+  "center":[{"id":"omarchy.clock","format":"HH:mm"}],
+  "centerEnd":[{"id":"omarchy.weather"}],
+  "right":[{"id":"omarchy.network"},{"id":"omarchy.power"}]}}}
+EOF
+cp "$shell_json" "$tmp/shell.orig"
+ids() { jq -r --arg s "$1" '[.bar.layout[$s][] | if type == "object" then .id else . end] | join(" ")' "$shell_json"; }
+"$cli" bar glasses
+check "bar glasses empties the sides" '[[ -z $(ids left) && -z $(ids right) ]]'
+check "left widgets sit before the clock" '[[ $(ids centerBegin) == "omarchy.menu omarchy.workspaces omarchy.indicators omarchy.spacer" ]]'
+check "right widgets sit after the clock" '[[ $(ids centerEnd) == "omarchy.spacer omarchy.weather omarchy.network omarchy.power" ]]'
+check "the spacers are 24 px" '[[ $(jq "[.bar.layout[][] | objects | select(.id == \"omarchy.spacer\") | .size] | unique" -c "$shell_json") == "[24]" ]]'
+inode=$(stat -c %i "$shell_json")
+"$cli" bar glasses
+check "bar glasses twice leaves the file alone" '[[ $(stat -c %i "$shell_json") == "$inode" ]]'
+# A widget added meanwhile stays where it was put.
+jq '.bar.layout.centerEnd += [{"id":"omarchy.camera"}]' "$shell_json" >"$tmp/s" && mv "$tmp/s" "$shell_json"
+"$cli" bar laptop
+check "bar laptop puts the side widgets back" '[[ $(ids left) == "omarchy.menu omarchy.workspaces" && $(ids right) == "omarchy.network omarchy.power" ]]'
+check "bar laptop removes the spacers" '[[ $(ids centerBegin) == "omarchy.indicators" && $(ids centerEnd) == "omarchy.weather omarchy.camera" ]]'
+check "bar laptop drops its marks" '! grep -q canvasGlasses "$shell_json"'
+jq '.bar.layout.centerEnd |= map(select(.id != "omarchy.camera"))' "$shell_json" >"$tmp/s" && mv "$tmp/s" "$shell_json"
+check "bar glasses then laptop is a round trip" '[[ $(jq -S . "$shell_json") == "$(jq -S . "$tmp/shell.orig")" ]]'
+"$cli" bar laptop
+check "bar laptop when nothing moved changes nothing" '[[ $(jq -S . "$shell_json") == "$(jq -S . "$tmp/shell.orig")" ]]'
+
+# A disable the shell refuses leaves the plugin in place, so Omarchy can still give its own back.
+"$cli" enable >/dev/null
+OMARCHY_PLUGIN_FAILS=1 "$cli" disable >/dev/null 2>&1
+check "a failed plugin disable keeps the notifications plugin" '[[ -f $notif/manifest.json ]]'
+"$cli" disable >/dev/null
 
 exit $fail

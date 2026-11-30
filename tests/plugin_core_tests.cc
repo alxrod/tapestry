@@ -4,12 +4,18 @@
 #include "build_identity.hpp"
 #include "chrome_layout.hpp"
 #include "dot_ground.hpp"
+#include "working_row.hpp"
 #include "working_set.hpp"
+#include "xreal_policy.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <set>
+#include <span>
+#include <tuple>
 #include <vector>
 
 namespace {
@@ -154,6 +160,291 @@ void TestWorkingSetLifecycle() {
   CHECK(mgr.findState(11) == nullptr);
 }
 
+void TestMarqueeKeepsMapArrangement() {
+  WorkspaceCanvasManager mgr;
+  auto* ws = &mgr.ensureState(1, {0, 32, 1920, 1048});
+  CHECK(ws->admitWindow(2001, true, 10));
+  CHECK(ws->admitWindow(2002, true, 20));
+  CHECK(ws->admitWindow(2003, true, 30));
+  ws->setMapOpen(true);
+  const auto view = ws->engine().Project(100);
+  const PresentedCard* a = nullptr;
+  const PresentedCard* b = nullptr;
+  for (const auto& c : view.cards) {
+    if (c.window == 2001) a = &c;
+    if (c.window == 2002) b = &c;
+  }
+  CHECK(a && b);
+  if (!a || !b) return;
+  if (b->bounds.x < a->bounds.x) std::swap(a, b);  // a = left card, b = right card
+  CHECK(a->bounds.right() <= b->bounds.x);  // new cards are laid out side by side
+
+  // Marquee from empty canvas above-left of the first card to just past the second.
+  const Point from{a->bounds.x - 6, a->bounds.y - 6};
+  const Point to{b->bounds.right() + 2, b->bounds.bottom() + 6};
+  CHECK(ws->engine().PointerDown(from, 1, 1, 110));
+  ws->engine().PointerMove({(from.x + to.x) / 2, (from.y + to.y) / 2}, 120);
+  ws->engine().PointerMove(to, 130);
+  ws->engine().PointerUp(to, 1, 140);
+
+  const auto diff = ws->consumeMapSelectionIfReady(150);
+  CHECK(diff.selection_committed);
+  CHECK(std::set<WindowId>(diff.selected.begin(), diff.selected.end()) ==
+        std::set<WindowId>({2001, 2002}));
+  CHECK(diff.arrangement.has_value());
+  if (!diff.arrangement) return;
+  const auto& arr = *diff.arrangement;
+  CHECK(!arr.leaf());
+  CHECK(arr.across);  // side by side in Map -> side by side in dwindle
+  CHECK(arr.children.size() == 2);
+  if (arr.children.size() != 2) return;
+  CHECK(arr.children[0].window == a->window);  // left card first
+  CHECK(arr.children[1].window == b->window);
+  CHECK(arr.ratio > 0.3 && arr.ratio < 0.7);
+}
+
+void TestArrangementFromTile() {
+  Layout l;
+  l.cards = {{1, {0, 0, 100, 100}, {11}}, {2, {0, 0, 100, 100}, {12}},
+             {3, {0, 0, 100, 100}, {13}}, {4, {0, 0, 100, 100}, {}}};
+  auto leaf = [](Id card) { return Tile{card, card, Axis::kAcross, .5, {}}; };
+
+  // Stacked pair; a card with no window collapses out of its split.
+  Tile stacked{90, 0, Axis::kDown, .3, {leaf(1), Tile{91, 0, Axis::kAcross, .5, {leaf(2), leaf(4)}}}};
+  const auto s = WorkingArrangement::fromTile(stacked, l);
+  CHECK(s && !s->across && s->children.size() == 2);
+  if (s && s->children.size() == 2) {
+    CHECK(std::abs(s->ratio - .3) < 1e-9);
+    CHECK(s->children[0].window == 11);
+    CHECK(s->children[1].leaf() && s->children[1].window == 12);
+  }
+
+  // Three-way split folds into nested binary splits, keeping order.
+  Tile three{92, 0, Axis::kAcross, .4, {leaf(1), leaf(2), leaf(3)}};
+  const auto t = WorkingArrangement::fromTile(three, l);
+  CHECK(t && t->across && t->children.size() == 2);
+  if (t && t->children.size() == 2) {
+    std::vector<WindowId> order;
+    t->collectWindows(order);
+    CHECK(order == std::vector<WindowId>({11, 12, 13}));
+    CHECK(t->firstWindow() == 11);
+    CHECK(t->children[1].across && t->children[1].children.size() == 2);
+  }
+
+  CHECK(!WorkingArrangement::fromTile(leaf(4), l).has_value());
+}
+
+void TestLeavingEmptyMapPicksNearestCard() {
+  WorkspaceCanvasManager mgr;
+  auto* ws = &mgr.ensureState(1, {0, 32, 1920, 1048});
+  CHECK(ws->admitWindow(3001, /*tiled=*/false, 10));
+  CHECK(ws->admitWindow(3002, /*tiled=*/false, 20));
+  CHECK(ws->admitWindow(3003, /*tiled=*/true, 30));
+  const auto c1 = ws->cardCentre(3001), c2 = ws->cardCentre(3002), c3 = ws->cardCentre(3003);
+  CHECK(c1 && c2 && c3);
+  if (!c1 || !c2 || !c3) return;
+
+  // Closing the only tiled window remembers where its card was.
+  ws->removeWindow(3003, 40);
+  CHECK(ws->activeWindows().empty());
+  CHECK(ws->last_closed_centre.has_value());
+
+  // The nearest hidden card to that spot wins.
+  const auto d = [&](Point a) {
+    return (a.x - c3->x) * (a.x - c3->x) + (a.y - c3->y) * (a.y - c3->y);
+  };
+  const WindowId nearest = d(*c1) <= d(*c2) ? 3001 : 3002;
+  CHECK(ws->nearestHiddenWindow(ws->last_closed_centre) == std::optional<WindowId>(nearest));
+
+  ws->setMapOpen(true);
+  const auto diff = ws->selectOnly(nearest, 50);
+  CHECK(diff.selection_committed && !ws->mapOpen());
+  CHECK(diff.selected == std::vector<WindowId>{nearest});
+  CHECK(diff.arrangement && diff.arrangement->leaf() && diff.arrangement->window == nearest);
+  CHECK(ws->activeWindows() == std::set<WindowId>({nearest}));
+  CHECK(!ws->selectOnly(9999, 60).selection_committed);
+
+  // No hidden windows left: nothing to pick, so the Map stays.
+  WorkspaceCanvasManager empty_mgr;
+  auto* none = &empty_mgr.ensureState(2, {0, 32, 1920, 1048});
+  CHECK(!none->nearestHiddenWindow(std::nullopt).has_value());
+}
+
+void TestMapTitleStaysOneLine() {
+  Policy stock;
+  CHECK(MapTitleHeight(150, stock) > stock.title_height);  // canvas-core default: compact bar
+  const auto omarchy = omarchyMapPolicy();
+  CHECK(MapTitleHeight(150, omarchy) == omarchy.title_height);
+  CHECK(MapTitleHeight(60, omarchy) == omarchy.title_height);
+}
+
+void TestArrangementFromTileRects() {
+  // dwindle: T3 left half, terminal right half.
+  auto a = arrangementFromTiles({{1, {12, 38, 612, 750}}, {2, {644, 38, 612, 750}}});
+  CHECK(a && !a->leaf() && a->across);
+  if (a && a->children.size() == 2) {
+    CHECK(a->children[0].window == 1 && a->children[1].window == 2);
+    CHECK(a->ratio > .45 && a->ratio < .55);
+  }
+  // Left half + right half split top/bottom.
+  auto b = arrangementFromTiles({{3, {644, 420, 612, 368}}, {1, {12, 38, 612, 750}}, {2, {644, 38, 612, 368}}});
+  CHECK(b && b->across && b->children.size() == 2);
+  if (b && b->children.size() == 2) {
+    CHECK(b->children[0].window == 1);
+    CHECK(!b->children[1].across && b->children[1].children.size() == 2);
+    CHECK(b->children[1].children[0].window == 2 && b->children[1].children[1].window == 3);
+  }
+  CHECK(!arrangementFromTiles({}).has_value());
+}
+
+void TestMapFollowsTiling() {
+  WorkspaceCanvasManager mgr;
+  auto* ws = &mgr.ensureState(1, {0, 26, 1280, 774});
+  // T3 and Chrome already on the canvas; the terminal opens later (newest card).
+  CHECK(ws->admitWindow(1, true, 10));   // T3
+  CHECK(ws->admitWindow(2, false, 20));  // Chrome, put away
+  CHECK(ws->admitWindow(3, true, 30));   // terminal, tiled right of T3
+  auto& engine = ws->engine();
+  std::map<Id, NativeWindowConstraint> sizes;
+  for (auto [id, w, h] : {std::tuple<Id, double, double>{1, 612, 750}, {2, 1256, 750}, {3, 612, 750}}) {
+    CHECK(engine.TrackNativeWindow(id));
+    NativeWindowConstraint c;
+    c.geometry.available = true;
+    c.geometry.extent = {w, h};
+    c.logical_to_world = 1.3;
+    sizes.emplace(id, c);
+  }
+  CHECK(engine.PublishNativeGeometry({1, 1}, sizes, 1.0));
+  const auto bounds = [&](WindowId w) { return WindowCard(engine.layout(), w)->bounds; };
+
+  // T3 was the working set laid out before; the terminal joined it in dwindle.
+  ws->markArranged(*arrangementFromTiles({{1, {12, 38, 1256, 750}}}));
+  const std::vector<std::pair<WindowId, Bounds>> tiled = {{1, {12, 38, 612, 750}}, {3, {644, 38, 612, 750}}};
+  const auto t3_before = bounds(1);
+  CHECK(ws->arrangeMapLikeTiles(tiled, 1.3, 100));
+  const auto t3 = bounds(1), chrome = bounds(2), term = bounds(3);
+  CHECK(t3.x == t3_before.x && t3.y == t3_before.y);        // the existing card anchors
+  CHECK(term.x >= t3.right() && term.x - t3.right() < 200);  // right next to T3
+  CHECK(std::abs(term.y - t3.y) < 1);
+  CHECK(!Intersects(chrome, t3) && !Intersects(chrome, term));  // Chrome pushed clear
+  // Cards keep their windows' shapes.
+  CHECK(std::abs(t3.width - 612 * 1.3) < 1 && std::abs(term.height - 750 * 1.3) < 1);
+  // Same tiling again: nothing moves.
+  CHECK(!ws->arrangeMapLikeTiles(tiled, 1.3, 200));
+
+  // The recorded case: Chrome sits right of T3, where the terminal belongs. Chrome is pushed.
+  auto moved = engine.layout();
+  const double chrome_x = bounds(1).right() + 26;
+  for (auto& c : moved.cards) {
+    if (Top(c) == 2) c.bounds.x = chrome_x;
+    if (Top(c) == 3) c.bounds.x = chrome_x + bounds(2).width + 2000;
+  }
+  CHECK(engine.ObserveLayout(moved, 300, MotionReason::kSnap));
+  ws->markArranged(*arrangementFromTiles({{1, {12, 38, 1256, 750}}}));
+  CHECK(ws->arrangeMapLikeTiles(tiled, 1.3, 400));
+  const auto t3b = bounds(1), termb = bounds(3), chromeb = bounds(2);
+  CHECK(termb.x >= t3b.right() && termb.x - t3b.right() < 200);
+  CHECK(chromeb.x >= termb.right());  // pushed past the terminal
+  CHECK(!Intersects(chromeb, t3b) && !Intersects(chromeb, termb));
+}
+
+void TestMapFollowsStackedTiling() {
+  WorkspaceCanvasManager mgr;
+  auto* ws = &mgr.ensureState(1, {0, 26, 1280, 774});
+  CHECK(ws->admitWindow(1, true, 10));
+  CHECK(ws->admitWindow(2, true, 20));
+  CHECK(ws->admitWindow(3, true, 30));
+  auto& engine = ws->engine();
+  std::map<Id, NativeWindowConstraint> sizes;
+  for (auto [id, w, h] : {std::tuple<Id, double, double>{1, 621, 750}, {2, 621, 368}, {3, 621, 368}}) {
+    CHECK(engine.TrackNativeWindow(id));
+    NativeWindowConstraint c;
+    c.geometry.available = true;
+    c.geometry.extent = {w, h};
+    c.logical_to_world = 1.3;
+    sizes.emplace(id, c);
+  }
+  CHECK(engine.PublishNativeGeometry({1, 1}, sizes, 1.0));
+  // T3 left; Chrome top right; Folio bottom right (dwindle's 14 px gaps).
+  CHECK(ws->arrangeMapLikeTiles({{1, {12, 38, 621, 750}}, {2, {647, 38, 621, 368}}, {3, {647, 420, 621, 368}}},
+                                1.3, 100));
+  const auto b = [&](WindowId w) { return WindowCard(engine.layout(), w)->bounds; };
+  CHECK(std::abs(b(2).x - b(3).x) < 1);                 // stacked in one column
+  CHECK(b(3).y >= b(2).bottom());                       // Folio under Chrome
+  CHECK(b(2).x >= b(1).right() && b(2).x - b(1).right() < 100);
+  CHECK(std::abs(b(2).y - b(1).y) < 1);
+
+  // The live case: T3 top left, Folio under it, Chrome full height on the right. Folio must stay
+  // in T3's column, clear of T3's card including Folio's title bar.
+  WorkspaceCanvasManager mgr2;
+  auto* ws2 = &mgr2.ensureState(1, {0, 26, 1280, 774});
+  for (Id id : {Id{1}, Id{2}, Id{3}}) CHECK(ws2->admitWindow(id, true, 10.0 * id));
+  auto& e2 = ws2->engine();
+  std::map<Id, NativeWindowConstraint> s2;
+  for (auto [id, w, h] : {std::tuple<Id, double, double>{1, 621, 368}, {2, 621, 750}, {3, 621, 368}}) {
+    CHECK(e2.TrackNativeWindow(id));
+    NativeWindowConstraint c;
+    c.geometry.available = true;
+    c.geometry.extent = {w, h};
+    c.logical_to_world = 1.3;
+    s2.emplace(id, c);
+  }
+  CHECK(e2.PublishNativeGeometry({1, 1}, s2, 1.0));
+  CHECK(ws2->arrangeMapLikeTiles({{1, {12, 38, 621, 368}}, {3, {12, 420, 621, 368}}, {2, {647, 38, 621, 750}}},
+                                 1.3, 100));
+  CHECK(ws2->engine().layout().cards.size() == 3);
+  const auto c = [&](WindowId w) { return WindowCard(e2.layout(), w)->bounds; };
+  CHECK(std::abs(c(1).x - c(3).x) < 1);
+  CHECK(c(3).y > c(1).bottom());
+  CHECK(c(2).x >= c(1).right());
+  const auto shown = e2.Project(200);
+  for (const auto& a : shown.cards)
+    for (const auto& o : shown.cards)
+      if (a.card < o.card) CHECK(!Intersects(a.bounds, o.bounds));  // titles included
+}
+
+void TestMapFollowsFourTileLayout() {
+  // T3 | Krilli on top of Folio on the left; Chrome full height on the right.
+  WorkspaceCanvasManager mgr;
+  auto* ws = &mgr.ensureState(1, {0, 26, 1280, 774});
+  const std::vector<std::pair<WindowId, Bounds>> tiles = {
+      {1, {12, 38, 306, 368}}, {4, {330, 38, 303, 368}}, {3, {12, 420, 621, 368}}, {2, {647, 38, 621, 750}}};
+  for (const auto& [id, r] : tiles) CHECK(ws->admitWindow(id, true, 10.0 * id));
+  auto& e = ws->engine();
+  std::map<Id, NativeWindowConstraint> sizes;
+  for (const auto& [id, r] : tiles) {
+    CHECK(e.TrackNativeWindow(id));
+    NativeWindowConstraint c;
+    c.geometry.available = true;
+    c.geometry.extent = {r.width, r.height};
+    c.logical_to_world = 1.3;
+    sizes.emplace(id, c);
+  }
+  CHECK(e.PublishNativeGeometry({1, 1}, sizes, 1.0));
+  CHECK(ws->arrangeMapLikeTiles(tiles, 1.3, 100));
+  const auto b = [&](WindowId w) { return WindowCard(e.layout(), w)->bounds; };
+  CHECK(std::abs(b(3).x - b(1).x) < 1);                   // Folio lines up under T3
+  CHECK(std::abs(b(4).y - b(1).y) < 1 && b(4).x > b(1).right());
+  CHECK(b(2).x > b(4).right() && b(2).x > b(3).right());  // Chrome right of the left column
+  const auto shown = e.Project(200);
+  for (const auto& a : shown.cards)
+    for (const auto& o : shown.cards)
+      if (a.card < o.card) CHECK(!Intersects(a.bounds, o.bounds));
+  // The whole working set is on screen.
+  const auto view = e.viewport();
+  for (const auto& card : e.Project(5000).cards) {
+    CHECK(card.bounds.x >= view.x - 1 && card.bounds.right() <= view.right() + 1);
+  }
+  // Scrolled far away: arranging again brings the working set back into view.
+  auto away = e.layout();
+  away.camera_x += 20000;
+  CHECK(e.ObserveLayout(away, 6000, MotionReason::kSnap));
+  CHECK(ws->arrangeMapLikeTiles(tiles, 1.3, 7000, /*force=*/true));
+  for (const auto& card : e.Project(20000).cards) {
+    CHECK(card.bounds.x >= view.x - 1 && card.bounds.right() <= view.right() + 1);
+  }
+}
+
 void TestElfBuildIdParser() {
   // Construct a minimal synthetic ELF64 LE image with one PT_NOTE containing NT_GNU_BUILD_ID.
   std::vector<uint8_t> elf(256, 0);
@@ -191,7 +482,349 @@ void TestElfBuildIdParser() {
 
 }  // namespace
 
+// The One Pro's EDID base blocks, read from real glasses on November 11, 2026 (via HoloDesk's
+// xreal.rs fixtures): regular mode (1920x1080 at 90, 60, 120 Hz) and ultrawide (3840x1080 at 60).
+constexpr uint8_t kOneProRegular[128] = {
+    0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x36, 0x47, 0x00, 0x41, 0x00, 0x00, 0x00, 0x00,
+    0x31, 0x22, 0x01, 0x03, 0x80, 0xe2, 0x8d, 0x78, 0x0e, 0xe2, 0xf5, 0xa7, 0x54, 0x49, 0x99, 0x23,
+    0x10, 0x50, 0x54, 0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+    0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x03, 0x57, 0x80, 0x18, 0x71, 0x38, 0x2d, 0x40, 0x58, 0x2c,
+    0x45, 0x00, 0x80, 0x38, 0x74, 0x00, 0x00, 0x1e, 0x02, 0x3a, 0x80, 0x18, 0x71, 0x38, 0x2d, 0x40,
+    0x58, 0x2c, 0x45, 0x00, 0x80, 0x38, 0x74, 0x00, 0x00, 0x1e, 0x04, 0x74, 0x80, 0x18, 0x71, 0x38,
+    0x2d, 0x40, 0x58, 0x2c, 0x45, 0x00, 0x80, 0x38, 0x74, 0x00, 0x00, 0x1e, 0x00, 0x00, 0x00, 0xfc,
+    0x00, 0x58, 0x52, 0x45, 0x41, 0x4c, 0x20, 0x4f, 0x6e, 0x65, 0x20, 0x50, 0x72, 0x6f, 0x00, 0x85,
+};
+constexpr uint8_t kOneProUltrawide[128] = {
+    0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00, 0x36, 0x47, 0x00, 0x41, 0x00, 0x00, 0x00, 0x00,
+    0x31, 0x22, 0x01, 0x03, 0x80, 0xe2, 0x8d, 0x78, 0x0e, 0xe2, 0xf5, 0xa7, 0x54, 0x49, 0x99, 0x23,
+    0x10, 0x50, 0x54, 0x00, 0x00, 0x00, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+    0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x04, 0x74, 0x00, 0x30, 0xf2, 0x38, 0x2d, 0x40, 0xb0, 0x58,
+    0x45, 0x00, 0x00, 0x38, 0xf4, 0x00, 0x00, 0x1e, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xfc,
+    0x00, 0x58, 0x52, 0x45, 0x41, 0x4c, 0x20, 0x4f, 0x6e, 0x65, 0x20, 0x50, 0x72, 0x6f, 0x00, 0x00,
+};
+
+std::vector<uint8_t> renamedEdid(const uint8_t (&base)[128], uint16_t product, const char* name) {
+  std::vector<uint8_t> bytes(base, base + 128);
+  bytes[10] = static_cast<uint8_t>(product & 0xff);
+  bytes[11] = static_cast<uint8_t>(product >> 8);
+  std::vector<uint8_t> text(name, name + std::strlen(name));
+  if (text.size() < 13) text.push_back(0x0a);
+  text.resize(13, 0x20);
+  std::copy(text.begin(), text.end(), bytes.begin() + 113);
+  return bytes;
+}
+
+void TestXrealGlassesAreRecognised() {
+  using namespace omarchy::canvas::xreal;
+  for (const auto* bytes : {kOneProRegular, kOneProUltrawide}) {
+    const auto edid = parseEdid(std::span(bytes, 128));
+    CHECK(edid && edid->manufacturer == "MRG" && edid->product == 0x4100);
+    // The name fills the descriptor: no line feed ends it.
+    CHECK(edid && edid->name == "XREAL One Pro");
+    CHECK(classify(edid) == Kind::kUltrawideGlasses);
+  }
+  // The product code is enough without the name, and the name without it.
+  CHECK(classify(parseEdid(renamedEdid(kOneProRegular, 0x4100, "Glasses"))) == Kind::kUltrawideGlasses);
+  CHECK(classify(parseEdid(renamedEdid(kOneProRegular, 0x41aa, "XREAL One S"))) == Kind::kUltrawideGlasses);
+  CHECK(classify(parseEdid(renamedEdid(kOneProRegular, 0x41ab, "XREAL 1S"))) == Kind::kUltrawideGlasses);
+  CHECK(classify(parseEdid(renamedEdid(kOneProRegular, 0x0001, "XREAL Air"))) == Kind::kGlasses);
+  // Another maker's monitor can't match: the manufacturer is checked first. "DEL": D=4, E=5, L=12.
+  std::vector<uint8_t> lookalike(kOneProRegular, kOneProRegular + 128);
+  const uint16_t packed = (4 << 10) | (5 << 5) | 12;
+  lookalike[8] = static_cast<uint8_t>(packed >> 8);
+  lookalike[9] = static_cast<uint8_t>(packed & 0xff);
+  CHECK(parseEdid(lookalike)->manufacturer == "DEL");
+  CHECK(classify(parseEdid(lookalike)) == Kind::kNone);
+  CHECK(classify(std::nullopt) == Kind::kNone);
+  CHECK(!parseEdid(std::span(kOneProRegular, 64)));
+  CHECK(builtInConnector("eDP-1") && !builtInConnector("DP-3") && !builtInConnector("HDMI-A-1"));
+}
+
+void TestXrealConnection() {
+  using namespace omarchy::canvas::xreal;
+  const Settings on;
+  Arrival regular;
+  regular.kind = Kind::kUltrawideGlasses;
+  regular.panel_enabled = true;
+  Arrival wide = regular;
+  wide.offers_ultrawide = wide.showing_ultrawide = true;
+  wide.panel_enabled = false;
+
+  // Plugged in, regular mode: panel off and the ultrawide switch started.
+  Connection c;
+  Actions a = c.arrived(regular, on);
+  CHECK(a.disable_panel && a.start_ultrawide_switch && !a.apply_ultrawide_scale && !a.begin_hold);
+  CHECK(c.connected());
+
+  // The switch re-plugs them with USB still attached: held, not ended by an early tick.
+  a = c.removed(true, 1000);
+  CHECK(a.begin_hold && c.holding() && c.connected());
+  CHECK(!c.tick(true, 1000 + kReplugHoldMs - 1).end_hold);
+  // Back with the ultrawide EDID: the hold ends, at 125%, and the panel isn't touched again.
+  a = c.arrived(wide, on);
+  CHECK(a.end_hold && !a.disable_panel && !a.start_ultrawide_switch && a.apply_ultrawide_scale);
+  CHECK(!c.holding());
+
+  // The user turned the panel back on: a later re-plug of the same connection leaves it on.
+  wide.panel_enabled = true;
+  c.removed(true, 5000);
+  a = c.arrived(wide, on);
+  CHECK(a.end_hold && !a.disable_panel);
+
+  // Lit by Omarchy's watcher during the re-plug, with its "laptop off" toggle still on: back off.
+  wide.panel_off_toggle = true;
+  c.removed(true, 5500);
+  a = c.arrived(wide, on);
+  CHECK(a.end_hold && a.disable_panel);
+  wide.panel_off_toggle = false;
+
+  // The one-shot arms the hold before its setter; the hold spans the re-plug that follows.
+  a = c.arm(5600);
+  CHECK(a.begin_hold && c.holding());
+  CHECK(!c.tick(true, 5600 + kArmedHoldMs - 1).end_hold);  // the glasses are still showing
+  a = c.removed(true, 6000);
+  CHECK(!a.begin_hold && c.holding());
+  a = c.arrived(wide, on);
+  CHECK(a.end_hold && !c.holding());
+  // Armed, but the glasses refused the change: the hold ends on its own, still connected.
+  c.arm(7000);
+  a = c.tick(true, 7000 + kArmedHoldMs);
+  CHECK(a.end_hold && !a.recover_panel && c.connected() && !c.holding());
+  // Nothing to arm without glasses.
+  Connection none;
+  CHECK(!none.arm(0).begin_hold && !none.holding());
+
+  // A saved scale from Omarchy's monitor panel wins; so does a scale already right.
+  wide.scale_saved = true;
+  CHECK(!Connection::wantsScale(wide, on));
+  wide.scale_saved = false;
+  wide.scale = 1.25;
+  CHECK(!Connection::wantsScale(wide, on));
+
+  // Unplugged: DP and USB go together. No hold, and the next plug is a new connection.
+  a = c.removed(false, 16000);
+  CHECK(!a.begin_hold && !c.connected() && !c.holding());
+  a = c.arrived(regular, on);
+  CHECK(a.disable_panel && a.start_ultrawide_switch);
+
+  // USB lingered at the DP removal, then went: the hold ends and Omarchy lights the panel.
+  c.removed(true, 17000);
+  a = c.tick(false, 17100);
+  CHECK(a.end_hold && a.recover_panel && !c.connected());
+  // Held too long without the glasses back: the same.
+  c.arrived(regular, on);
+  c.removed(true, 18000);
+  a = c.tick(true, 18000 + kReplugHoldMs);
+  CHECK(a.end_hold && a.recover_panel && !c.connected());
+
+  // Settings off: nothing changes. The Air line: panel off, no mode switch.
+  Settings off;
+  off.panel_off = off.ultrawide = false;
+  Connection quiet;
+  a = quiet.arrived(regular, off);
+  CHECK(!a.disable_panel && !a.start_ultrawide_switch);
+  Arrival air = regular;
+  air.kind = Kind::kGlasses;
+  Connection airs;
+  a = airs.arrived(air, on);
+  CHECK(a.disable_panel && !a.start_ultrawide_switch);
+}
+
+void TestXrealSavedScale() {
+  using namespace omarchy::canvas::xreal;
+  const std::string settings =
+      "1920x1200@60\t0x0\t1.5\t0\tSharp Corporation 0x1548\n"
+      "\t\t\t0\tXREAL XREAL One Pro\n"
+      "3840x1080@60\tauto\t1\tXREAL XREAL One Pro 2\n";
+  CHECK(savedScaleFor(settings, "Sharp Corporation 0x1548"));
+  CHECK(!savedScaleFor(settings, "XREAL XREAL One Pro"));    // a line without a scale
+  CHECK(savedScaleFor(settings, "XREAL XREAL One Pro 2"));   // saved before rotation was
+  CHECK(!savedScaleFor(settings, "Dell U2723QE"));
+  const std::string workspaces = "1\teDP-1\tSharp Corporation 0x1548\n2\tDP-3\tXREAL XREAL One Pro\n";
+  CHECK(identityFor(workspaces, "DP-3") == std::optional<std::string>("XREAL XREAL One Pro"));
+  CHECK(!identityFor(workspaces, "DP-4"));
+}
+
+void TestXrealSharesThePanelsWorkspaces() {
+  using namespace omarchy::canvas::xreal;
+  const std::string state =
+      "0\teDP-1\tSharp Corporation 0x1548\n1\t\tGLI GLKVM 891247\n2\t\tFALLBACK\n3\tDP-3\tNreal XREAL One Pro\n";
+  const auto shared = shareBlock(state, "eDP-1", "Sharp Corporation 0x1548", "DP-3", "Nreal XREAL One Pro");
+  CHECK(shared == std::optional<std::string>(
+                      "0\teDP-1\tSharp Corporation 0x1548\n1\t\tGLI GLKVM 891247\n2\t\tFALLBACK\n0\tDP-3\tNreal XREAL One Pro\n"));
+  // Already shared: nothing to write.
+  CHECK(!shareBlock(*shared, "eDP-1", "Sharp Corporation 0x1548", "DP-3", "Nreal XREAL One Pro"));
+  // The panel disabled has no connector in the file; it's found by identity. The glasses too.
+  const std::string off = "0\t\tSharp Corporation 0x1548\n3\t\tNreal XREAL One Pro\n";
+  CHECK(shareBlock(off, "eDP-1", "Sharp Corporation 0x1548", "DP-3", "Nreal XREAL One Pro") ==
+        std::optional<std::string>("0\t\tSharp Corporation 0x1548\n0\t\tNreal XREAL One Pro\n"));
+  // Glasses Omarchy hasn't listed yet are added on the panel's block.
+  CHECK(shareBlock("0\teDP-1\tSharp Corporation 0x1548\n", "eDP-1", "Sharp Corporation 0x1548", "DP-3",
+                   "Nreal XREAL One Pro") ==
+        std::optional<std::string>("0\teDP-1\tSharp Corporation 0x1548\n0\tDP-3\tNreal XREAL One Pro\n"));
+  // No panel listed (a desktop): leave the file alone.
+  CHECK(!shareBlock("3\tDP-3\tNreal XREAL One Pro\n", "", "", "DP-3", "Nreal XREAL One Pro"));
+  CHECK(!shareBlock("", "eDP-1", "Sharp Corporation 0x1548", "DP-3", "Nreal XREAL One Pro"));
+
+  const std::string merged = "32\t2\tSharp Corporation 0x1548\n33\t4\tSharp Corporation 0x1548\nbad line\n0\t1\tX\n";
+  const auto entries = parseMerged(merged);
+  CHECK(entries.size() == 2 && entries[0].id == 32 && entries[0].origin == 2 &&
+        entries[1].identity == "Sharp Corporation 0x1548");
+  CHECK(formatMerged({entries[1]}) == "33\t4\tSharp Corporation 0x1548\n");
+}
+
+bool near(double a, double b) { return std::abs(a - b) < 0.01; }
+
+std::vector<double> rowWidths(size_t n, const row::Settings& s, double view_w) {
+  std::vector<std::optional<double>> w(n);
+  return row::columnWidths(w, s, view_w);
+}
+
+void TestWorkingRowWidths() {
+  const row::Settings s;
+  const double view = 1000;
+  // 40% alone, then 30% for every window, with no upper limit.
+  CHECK(near(row::totalWidth(rowWidths(1, s, view)), 400));
+  CHECK(near(row::totalWidth(rowWidths(2, s, view)), 600));
+  CHECK(near(row::totalWidth(rowWidths(3, s, view)), 900));
+  CHECK(near(row::totalWidth(rowWidths(4, s, view)), 1200));
+  CHECK(near(row::totalWidth(rowWidths(10, s, view)), 3000));
+  // A column sized by hand keeps its width, narrower than the default or not.
+  std::vector<std::optional<double>> sized{std::nullopt, 0.12, std::nullopt};
+  const auto w = row::columnWidths(sized, s, view);
+  CHECK(near(w[0], 300) && near(w[1], 120) && near(w[2], 300));
+  // ...but not away.
+  std::vector<std::optional<double>> tiny{0.0};
+  CHECK(near(row::columnWidths(tiny, s, view)[0], row::kMinWidth * view));
+  // Centered while it fits, overflowing both sides evenly when it doesn't.
+  const auto one = row::columnLefts(rowWidths(1, s, view), 0, view, 0);
+  CHECK(near(one[0], 300));
+  const auto four = row::columnLefts(rowWidths(4, s, view), 0, view, 0);
+  CHECK(near(four[0], -100) && near(four[3], 800));
+}
+
+void TestWorkingRowScrolls() {
+  const row::Settings s;
+  const double view = 1000;
+  // Two windows make 60%: no scrolling. Three make 90%: past 80%, so it scrolls.
+  CHECK(!row::scrollable(rowWidths(1, s, view), s, view));
+  CHECK(!row::scrollable(rowWidths(2, s, view), s, view));
+  CHECK(row::scrollable(rowWidths(3, s, view), s, view));
+  const auto b2 = row::scrollBounds(rowWidths(2, s, view), s, view);
+  CHECK(near(b2.min, 0) && near(b2.max, 0));
+  // Exactly 80% counts.
+  row::Settings eighty = s;
+  eighty.window_width = 0.40;
+  CHECK(row::scrollable(rowWidths(2, eighty, view), eighty, view));
+
+  // Far enough to center the leftmost and the rightmost column.
+  const auto w5 = rowWidths(5, s, view);  // 1500 wide
+  const auto b5 = row::scrollBounds(w5, s, view);
+  CHECK(near(b5.min, -600) && near(b5.max, 600));
+  const auto at_min = row::columnLefts(w5, 0, view, b5.min);
+  CHECK(near(at_min[0] + w5[0] / 2, view / 2));
+  const auto at_max = row::columnLefts(w5, 0, view, b5.max);
+  CHECK(near(at_max[4] + w5[4] / 2, view / 2));
+  CHECK(near(row::clampOffset(5000, w5, s, view), 600));
+
+  // Snapping settles on the nearest centered column.
+  CHECK(near(row::snapOffset(w5, 140, s, view), 0));
+  CHECK(near(row::snapOffset(w5, 160, s, view), 300));
+  CHECK(near(row::snapOffset(w5, -1000, s, view), -600));
+  CHECK(near(row::snapOffset(rowWidths(2, s, view), 50, s, view), 0));
+
+  // Following focus: the least movement that shows the whole column.
+  CHECK(near(row::revealOffset(w5, 2, 0, s, view), 0));        // already in view
+  CHECK(near(row::revealOffset(w5, 4, 0, s, view), 250));      // right edge to the view's edge
+  CHECK(near(row::revealOffset(w5, 0, 0, s, view), -250));     // left edge to the view's edge
+  CHECK(near(row::revealOffset(w5, 4, 600, s, view), 600));    // already in view
+}
+
+void TestWorkingRowPlacesNewWindows() {
+  row::Settings s;
+  // Like dwindle: under a window taller than wide, beside one wider than tall.
+  CHECK(row::placeNew(s, 920, 820, 1) == row::Placement::kNewColumnRight);
+  CHECK(row::placeNew(s, 600, 820, 1) == row::Placement::kBelow);
+  // Never more than two in a column.
+  CHECK(row::placeNew(s, 600, 400, 2) == row::Placement::kNewColumnRight);
+  s.max_stack = 3;
+  CHECK(row::placeNew(s, 600, 820, 2) == row::Placement::kBelow);
+  s.new_window = row::NewWindow::kColumn;
+  CHECK(row::placeNew(s, 600, 820, 1) == row::Placement::kNewColumnRight);
+  CHECK(row::parseNewWindow("column") == row::NewWindow::kColumn);
+  CHECK(row::parseNewWindow("anything else") == row::NewWindow::kAspect);
+
+  // Config values out of range come back to what the layout can do.
+  row::Settings wild;
+  wild.window_width = 7;
+  wild.max_stack = 0;
+  wild.scroll_fingers = 2;
+  wild.single_window_width = std::nan("");
+  const auto fixed = row::sanitized(wild);
+  CHECK(near(fixed.window_width, 1.0) && fixed.max_stack == 1 && fixed.scroll_fingers == 3);
+  CHECK(near(fixed.single_window_width, 0.40));
+
+  const auto two = row::stackHeights(2, 0.25, 800);
+  CHECK(two.size() == 2 && near(two[0], 200) && near(two[1], 600));
+  CHECK(row::stackHeights(1, 0.5, 800).size() == 1);
+}
+
+void TestWorkingRowFromTheMap() {
+  using row::Tree;
+  // A | (B over C) | D: three columns, B and C sharing the middle one.
+  const Tree root = Tree::split(
+      true, 0.33, Tree::window(0),
+      Tree::split(true, 0.5, Tree::split(false, 0.4, Tree::window(1), Tree::window(2)), Tree::window(3)));
+  const auto cols = row::columnsFromTree(root, 2);
+  CHECK(cols.size() == 3);
+  CHECK(cols.size() == 3 && cols[0].windows == std::vector<int>{0});
+  CHECK(cols.size() == 3 && cols[1].windows == (std::vector<int>{1, 2}) && near(cols[1].split, 0.4));
+  CHECK(cols.size() == 3 && cols[2].windows == std::vector<int>{3});
+
+  // Three stacked: two in a column, the third in the next.
+  const Tree three = Tree::split(false, 0.33, Tree::window(0),
+                                 Tree::split(false, 0.5, Tree::window(1), Tree::window(2)));
+  const auto split = row::columnsFromTree(three, 2);
+  CHECK(split.size() == 2 && split[0].windows.size() == 2 && split[1].windows == std::vector<int>{2});
+
+  // And back, for dwindle on the laptop: the same order, shares from the widths.
+  const std::vector<double> widths{300, 300, 300};
+  const Tree back = row::treeFromColumns(cols, widths);
+  const auto again = row::columnsFromTree(back, 2);
+  CHECK(again.size() == 3);
+  CHECK(again.size() == 3 && again[1].windows == (std::vector<int>{1, 2}));
+  CHECK(back.across && near(back.ratio, 1.0 / 3.0));
+
+  // Dwindle's boxes: A left, B over C on the right.
+  const auto from_boxes = row::columnsFromBoxes(
+      {{0, 0, 0, 500, 800}, {2, 500, 400, 500, 400}, {1, 500, 0, 500, 400}}, 2);
+  CHECK(from_boxes.size() == 2);
+  CHECK(from_boxes.size() == 2 && from_boxes[1].windows == (std::vector<int>{1, 2}));
+  // A third window in the same column goes to the next one.
+  const auto crowded = row::columnsFromBoxes(
+      {{0, 0, 0, 500, 300}, {1, 0, 300, 500, 300}, {2, 0, 600, 500, 300}}, 2);
+  CHECK(crowded.size() == 2);
+}
+
 int main() {
+  TestWorkingRowWidths();
+  TestWorkingRowScrolls();
+  TestWorkingRowPlacesNewWindows();
+  TestWorkingRowFromTheMap();
+  TestXrealSharesThePanelsWorkspaces();
+  TestXrealGlassesAreRecognised();
+  TestXrealConnection();
+  TestXrealSavedScale();
+  TestMapFollowsFourTileLayout();
+  TestMapFollowsStackedTiling();
+  TestArrangementFromTileRects();
+  TestMapFollowsTiling();
+  TestMapTitleStaysOneLine();
+  TestLeavingEmptyMapPicksNearestCard();
+  TestMarqueeKeepsMapArrangement();
+  TestArrangementFromTile();
   TestDotGroundWorldLockAndUvSign();
   TestChromeLayoutAndControlHits();
   TestWorkingSetLifecycle();

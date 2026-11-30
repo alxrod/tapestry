@@ -9,6 +9,8 @@
 #include "render_chrome.hpp"
 #include "render_native.hpp"
 
+#include <hyprland/src/config/shared/workspace/WorkspaceRuleManager.hpp>
+#include <hyprland/src/debug/log/Logger.hpp>
 #include <hyprland/src/desktop/state/FocusState.hpp>
 #include <hyprland/src/desktop/state/GlobalWindowController.hpp>
 #include <hyprland/src/desktop/state/WindowState.hpp>
@@ -157,19 +159,41 @@ void MapSession::install(HANDLE handle) {
   listeners_.push_back(
       ev.window.fullscreen.listen([this](PHLWINDOW w) { onWindowFullscreen(w); }));
   listeners_.push_back(ev.window.active.listen(
-      [this](PHLWINDOW w, Desktop::eFocusReason) { onWindowActive(w); }));
+      [this](PHLWINDOW w, Desktop::eFocusReason reason) { onWindowActive(w, reason); }));
   listeners_.push_back(
       ev.workspace.active.listen([this](PHLWORKSPACE ws) { onWorkspaceActive(ws); }));
   listeners_.push_back(
       ev.monitor.removed.listen([this](PHLMONITOR mon) { onMonitorRemoved(mon); }));
   listeners_.push_back(
       ev.render.stage.listen([this](Event::SRenderStageEvent e) { onRenderStage(e); }));
+
+  // Every numbered workspace is followed through id changes, so a canvas keeps its layout
+  // when Omarchy renumbers it into another monitor's block (see carryCanvasLayout).
+  listeners_.push_back(ev.workspace.createdLate.listen(
+      [this](PHLWORKSPACEREF ws) { attachWorkspaceIdListener(ws.lock()); }));
+  listeners_.push_back(ev.workspace.removed.listen([this](PHLWORKSPACEREF ws) {
+    if (!ws) return;
+    ws_id_listeners_.erase(ws.get());
+    dropCarriedLayout(ws.get());
+  }));
+  // A reload clears every workspace rule, and the layout refresh it schedules runs later.
+  listeners_.push_back(ev.config.reloaded.listen([this]() { reapplyCarriedLayouts(); }));
+  if (State::workspaceState()) {
+    for (const auto& ws : State::workspaceState()->workspacesCopy()) attachWorkspaceIdListener(ws);
+  }
 }
 
 void MapSession::uninstall() {
   if (pending_monitor_reconcile_seq_ != 0 && g_pEventLoopManager) {
     g_pEventLoopManager->removeDoLater(pending_monitor_reconcile_seq_);
     pending_monitor_reconcile_seq_ = 0;
+  }
+  fullscreen_restore_.clear();
+  published_sizes_.clear();
+  close_holds_.clear();
+  if (pending_focus_fix_seq_ != 0 && g_pEventLoopManager) {
+    g_pEventLoopManager->removeDoLater(pending_focus_fix_seq_);
+    pending_focus_fix_seq_ = 0;
   }
 
   // Hidden windows need nothing here: unregistering the canvas layout swaps each canvas
@@ -178,6 +202,10 @@ void MapSession::uninstall() {
 
   listeners_.clear();
   ws_id_listeners_.clear();
+  for (auto& [ws, carried] : carried_layouts_) {
+    if (carried.rule) carried.rule->setEnabled(false);
+  }
+  carried_layouts_.clear();
   frames_.clear();
   windows_by_id_.clear();
 }
@@ -215,6 +243,8 @@ void MapSession::attachWorkspaceIdListener(PHLWORKSPACE ws) {
 void MapSession::handleWorkspaceIdChanged(PHLWORKSPACE ws, WorkspaceId old_id) {
   if (!ws) return;
   const auto new_id_opt = ws->numberedID();
+  LOG(Hyprutils::CLI::LOG_DEBUG, "omarchy-canvas: workspace {} changed id to {}", old_id,
+      new_id_opt ? *new_id_opt : 0);
   if (!new_id_opt || *new_id_opt == old_id) return;
   const WorkspaceId new_id = *new_id_opt;
 
@@ -222,12 +252,56 @@ void MapSession::handleWorkspaceIdChanged(PHLWORKSPACE ws, WorkspaceId old_id) {
     it->second.first = new_id;
   }
 
+  carryCanvasLayout(ws, new_id);
   manager_.renameWorkspace(old_id, new_id);
+}
+
+// Omarchy gives each monitor its own block of ten workspace numbers, and when a monitor goes
+// (the laptop panel turned off for XREAL glasses, say) it renumbers that monitor's workspaces
+// into the block of the one they landed on: 2 becomes 32. Saved layouts are kept by number, so
+// 32 has none and Hyprland would swap the canvas for dwindle, dropping the Map. The swap is a
+// layout refresh that the id change only schedules, so a rule added here, while the workspace
+// still runs the canvas, keeps it. The rule lasts while the workspace holds that number.
+void MapSession::carryCanvasLayout(PHLWORKSPACE ws, WorkspaceId new_id) {
+  dropCarriedLayout(ws.get());
+  const bool canvas = canvasAlgorithmFor(ws) != nullptr;
+  LOG(Hyprutils::CLI::LOG_DEBUG, "omarchy-canvas: workspace now {}, canvas {}", new_id, canvas);
+  if (!canvas) return;
+  addCarriedLayoutRule(ws, new_id);
+}
+
+void MapSession::addCarriedLayoutRule(PHLWORKSPACE ws, WorkspaceId id) {
+  if (!Config::workspaceRuleMgr()) return;
+  // A number with a layout of its own, such as one saved with SUPER+L, keeps it.
+  const auto rule = Config::workspaceRuleMgr()->getWorkspaceRuleFor(ws);
+  if (rule && rule->m_layout.has_value()) return;
+  Config::CWorkspaceRule carried;
+  carried.m_workspaceString = std::to_string(id);
+  carried.m_layout = std::string(kCanvasLayoutName);
+  carried_layouts_[ws.get()] = CarriedLayout{ws, id, Config::workspaceRuleMgr()->add(std::move(carried))};
+}
+
+void MapSession::dropCarriedLayout(Workspace::CHLWorkspace* ws) {
+  const auto it = carried_layouts_.find(ws);
+  if (it == carried_layouts_.end()) return;
+  if (it->second.rule) it->second.rule->setEnabled(false);
+  carried_layouts_.erase(it);
+}
+
+void MapSession::reapplyCarriedLayouts() {
+  std::vector<std::pair<PHLWORKSPACE, WorkspaceId>> keep;
+  for (const auto& [raw, carried] : carried_layouts_) {
+    const auto ws = carried.workspace.lock();
+    if (ws && ws->numberedID() == carried.id) keep.emplace_back(ws, carried.id);
+  }
+  carried_layouts_.clear();  // the reload already dropped their rules
+  for (const auto& [ws, id] : keep) addCarriedLayoutRule(ws, id);
 }
 
 void MapSession::adoptWorkspaceWindows(WorkspaceId ws_id, PHLMONITOR mon, double now) {
   auto& state = manager_.ensureState(ws_id, workingAreaLocal(mon));
   if (auto ws = findNumberedWorkspace(ws_id)) attachWorkspaceIdListener(ws);
+  pruneDeadWindows(ws_id, state, now);
 
   if (!Desktop::windowState()) return;
   for (const auto& w : Desktop::windowState()->windows()) {
@@ -236,6 +310,21 @@ void MapSession::adoptWorkspaceWindows(WorkspaceId ws_id, PHLMONITOR mon, double
     const WindowId wid = stableWindowId(w);
     windows_by_id_[wid] = w;
     state.admitWindow(wid, /*tiled=*/!isHiddenByCanvas(w), now);
+  }
+}
+
+// A card must always have a live window behind it. Drop any window that is gone, unmapped,
+// on another workspace, or no longer tiled-eligible, even if its close event was missed.
+void MapSession::pruneDeadWindows(WorkspaceId ws_id, WorkspaceCanvasState& state, double now) {
+  std::vector<WindowId> owned(state.activeWindows().begin(), state.activeWindows().end());
+  owned.insert(owned.end(), state.hiddenWindows().begin(), state.hiddenWindows().end());
+  for (WindowId wid : owned) {
+    auto w = findWindowById(wid);
+    const bool live = w && w->mapped() && w->m_workspace && w->m_workspace->numberedID() == ws_id &&
+                      isCanvasEligibleWindow(w);
+    if (live) continue;
+    state.removeWindow(wid, now);
+    if (!w) windows_by_id_.erase(wid);
   }
 }
 
@@ -251,6 +340,194 @@ void MapSession::showWindow(PHLWINDOW w) {
   }
 }
 
+
+namespace {
+
+// World units per logical pixel for a window's card. 1.3 makes a half-screen tile's card 30%
+// larger than 1:1 while keeping full-height tiles under canvas-core's Map card height limit.
+constexpr double kNativeLogicalToWorld = 1.3;
+
+// The size the app has actually drawn at, in logical pixels.
+Vector2D appliedLogicalSize(const PHLWINDOW& w) noexcept {
+  if (!w) return {};
+  if (!w->backend().isX11()) {
+    const auto geo = w->backend().geometry().box.size();
+    if (geo.x >= 1 && geo.y >= 1) return geo;
+  }
+  return w->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+}
+
+}  // namespace
+
+void MapSession::arrangeWorkingSet(WorkspaceCanvasState& state, double now, bool force) {
+  std::vector<std::pair<WindowId, holodesk::canvas::Bounds>> tiles;
+  for (WindowId wid : state.activeWindows()) {
+    auto w = findWindowById(wid);
+    if (!w || !w->mapped() || isHiddenByCanvas(w)) continue;
+    const auto pos = w->position(Desktop::View::IGeometric::GEOMETRIC_GOAL);
+    const auto size = w->size(Desktop::View::IGeometric::GEOMETRIC_GOAL);
+    tiles.emplace_back(wid, holodesk::canvas::Bounds{pos.x, pos.y, size.x, size.y});
+  }
+  state.arrangeMapLikeTiles(tiles, kNativeLogicalToWorld, now, force);
+}
+
+void MapSession::publishNativeSizes(WorkspaceId ws_id, WorkspaceCanvasState& state, double now) {
+  std::map<WindowId, std::pair<double, double>> sizes;
+  std::vector<WindowId> owned(state.activeWindows().begin(), state.activeWindows().end());
+  owned.insert(owned.end(), state.hiddenWindows().begin(), state.hiddenWindows().end());
+  for (WindowId wid : owned) {
+    auto w = findWindowById(wid);
+    if (!w || !w->mapped()) continue;
+    const auto size = appliedLogicalSize(w);
+    if (size.x < 1 || size.y < 1) continue;
+    sizes[wid] = {std::round(size.x), std::round(size.y)};
+  }
+  auto& published = published_sizes_[ws_id];
+  if (published.configuration != 0 && published.sizes == sizes) return;
+
+  auto& engine = state.engine();
+  std::map<holodesk::canvas::Id, holodesk::canvas::NativeWindowConstraint> observations;
+  for (const auto& [wid, wh] : sizes) {
+    if (!engine.TrackNativeWindow(wid)) continue;
+    holodesk::canvas::NativeWindowConstraint c;
+    c.geometry.available = true;
+    c.geometry.extent = {wh.first, wh.second};
+    // A card taller than canvas-core's Map limit can't be fitted (it would be drawn over its
+    // neighbours), so an unusually tall window is drawn a little smaller instead.
+    const double tallest = holodesk::canvas::MapMaxCardHeight(engine.policy()) * 0.98;
+    c.logical_to_world = std::min(kNativeLogicalToWorld, tallest / wh.second);
+    observations.emplace(wid, c);
+  }
+  // Each publication is a new configuration of the same session.
+  if (engine.PublishNativeGeometry({1, published.configuration + 1}, std::move(observations), 1.0)) {
+    ++published.configuration;
+    published.sizes = std::move(sizes);
+    // canvas-core re-fits cards to new sizes with its own collision repair, which can nudge the
+    // working set out of its tiled arrangement: lay it out again while the Map shows it.
+    if (state.mapOpen()) arrangeWorkingSet(state, now, /*force=*/true);
+  }
+}
+
+std::optional<TargetArrangement> MapSession::resolveArrangement(const WorkingArrangement& a) {
+  if (a.leaf()) {
+    auto w = findWindowById(a.window);
+    if (!w || !w->mapped() || !w->layoutTarget()) return std::nullopt;
+    TargetArrangement leaf;
+    leaf.target = w->layoutTarget();
+    return leaf;
+  }
+  std::vector<TargetArrangement> kids;
+  for (const auto& c : a.children) {
+    if (auto k = resolveArrangement(c)) kids.push_back(std::move(*k));
+  }
+  if (kids.empty()) return std::nullopt;
+  if (kids.size() == 1) return std::move(kids.front());
+  TargetArrangement split;
+  split.across = a.across;
+  split.ratio = a.ratio;
+  split.children = std::move(kids);
+  return split;
+}
+
+// SUPER+L moved a workspace to another layout: Hyprland already unhid its windows.
+void MapSession::pruneNonCanvasWorkspaces() {
+  std::vector<WorkspaceId> gone;
+  for (const auto& [id, st] : manager_.states()) {
+    if (!isCanvasWorkspace(id)) gone.push_back(id);
+  }
+  for (WorkspaceId id : gone) {
+    fullscreen_restore_.erase(id);
+    published_sizes_.erase(id);
+    manager_.eraseWorkspace(id);
+  }
+}
+
+// `picked`: nullopt when Map closed without a pick; otherwise the windows picked.
+void MapSession::restoreFullscreen(WorkspaceId ws_id, const std::optional<std::vector<WindowId>>& picked) {
+  const auto it = fullscreen_restore_.find(ws_id);
+  if (it == fullscreen_restore_.end()) return;
+  const auto [wid, modes] = it->second;
+  fullscreen_restore_.erase(it);
+  if (picked && *picked != std::vector<WindowId>{wid}) return;
+  auto w = findWindowById(wid);
+  if (!w || !w->mapped() || !Fullscreen::controller() || isHiddenByCanvas(w)) return;
+  if (!w->m_workspace || w->m_workspace->numberedID() != ws_id) return;
+  Fullscreen::controller()->setFullscreenMode(w, modes.internal, modes.client);
+  if (Desktop::focusState()) Desktop::focusState()->fullWindowFocus(w, Desktop::FOCUS_REASON_NEW_WINDOW);
+}
+
+void MapSession::beginCloseHold(PHLMONITOR mon, WorkspaceId ws_id) {
+  if (!mon) return;
+  const auto it = frames_.find(mon.get());
+  if (it == frames_.end() || !it->second.valid) return;
+  CloseHold hold;
+  hold.workspace = ws_id;
+  hold.deadline_ms = nowMs() + 200.0;
+  hold.frame = it->second;
+  close_holds_[mon.get()] = std::move(hold);
+}
+
+// True while the hold should keep drawing; ends it (and lets Hyprland draw) otherwise.
+bool MapSession::closeHoldActive(PHLMONITOR mon) {
+  if (!mon) return false;
+  const auto it = close_holds_.find(mon.get());
+  if (it == close_holds_.end()) return false;
+  const auto& hold = it->second;
+  bool waiting = false;
+  if (nowMs() < hold.deadline_ms && activeNumberedWorkspaceId(mon) == hold.workspace) {
+    if (const auto* st = manager_.findState(hold.workspace); st && !st->mapOpen()) {
+      for (WindowId wid : st->activeWindows()) {
+        auto w = findWindowById(wid);
+        if (!w || !w->mapped() || w->backend().isX11()) continue;
+        const auto want = w->size(Desktop::View::IGeometric::GEOMETRIC_GOAL);
+        const auto have = w->backend().geometry().box.size();
+        if (std::abs(want.x - have.x) > 2 || std::abs(want.y - have.y) > 2) {
+          waiting = true;
+          break;
+        }
+      }
+    }
+  }
+  if (waiting) return true;
+  close_holds_.erase(it);
+  frames_.erase(mon.get());
+  mon->recheckSolitary();
+  if (g_pHyprRenderer) g_pHyprRenderer->damageBox(mon->logicalBox());
+  return false;
+}
+
+bool MapSession::mapDrawsWindow(PHLWINDOW w, PHLMONITOR mon) const noexcept {
+  if (!w || !mon) return false;
+  if (isMapOpenOn(mon)) return isWindowManagedInMap(w, mon);
+  const auto it = close_holds_.find(mon.get());
+  if (it == close_holds_.end()) return false;
+  const auto* st = manager_.findState(it->second.workspace);
+  return st && st->ownsWindow(stableWindowId(w));
+}
+
+// A canvas workspace in working mode keeps the Map's dotted ground behind its tiles instead of
+// the wallpaper, at the Map's camera so the dots don't jump when the Map opens or closes.
+void MapSession::drawWorkingGround(Render::CRenderContext& ctx, PHLMONITOR mon) {
+  if (!mon || monitorYieldsMap(mon)) return;
+  const auto ws_id = activeNumberedWorkspaceId(mon);
+  if (!ws_id || !isCanvasWorkspace(*ws_id)) return;
+  auto& frame = frames_[mon.get()];
+  if (frame.drawn_this_frame) return;
+  frame.drawn_this_frame = true;
+  MonitorMapFrame ground;
+  ground.draw_box = workingAreaLocal(mon);
+  ground.map_viewport =
+      holodesk::canvas::AllocateCanvasViewport(ground.draw_box, holodesk::canvas::Mode::kMap).bounds;
+  if (const auto* st = manager_.findState(*ws_id)) {
+    ground.camera_x = st->engine().layout().camera_x;
+    ground.camera_y = st->engine().layout().camera_y;
+  } else {
+    ground.camera_x = holodesk::canvas::Layout{}.camera_x;
+    ground.camera_y = holodesk::canvas::Layout{}.camera_y;
+  }
+  renderDotGroundPass(ctx, mon, ground, theme_);
+}
+
 void MapSession::refreshMonitor(PHLMONITOR mon) {
   if (!mon) return;
   frames_.erase(mon.get());
@@ -261,12 +538,23 @@ void MapSession::refreshMonitor(PHLMONITOR mon) {
 void MapSession::applyWorkingSetDiff(WorkspaceId /*ws_id*/, PHLMONITOR mon,
                                      const WorkingSetDiff& diff) {
   if (!diff.selection_committed) return;
-  // Show before hiding so dwindle never passes through an empty workspace.
-  for (WindowId wid : diff.to_show) {
-    if (auto w = findWindowById(wid)) showWindow(w);
+  CCanvasAlgorithm* algo = nullptr;
+  if (diff.arrangement && !diff.selected.empty()) {
+    if (auto w = findWindowById(diff.selected.front())) algo = canvasAlgorithmForWindow(w);
   }
-  for (WindowId wid : diff.to_hide) {
-    if (auto w = findWindowById(wid)) hideWindow(w);
+  std::optional<TargetArrangement> tree;
+  if (algo) tree = resolveArrangement(*diff.arrangement);
+  if (tree) {
+    // Map picked the working set: tile it the way the cards sit in Map.
+    algo->arrange(*tree);
+  } else {
+    // Show before hiding so dwindle never passes through an empty workspace.
+    for (WindowId wid : diff.to_show) {
+      if (auto w = findWindowById(wid)) showWindow(w);
+    }
+    for (WindowId wid : diff.to_hide) {
+      if (auto w = findWindowById(wid)) hideWindow(w);
+    }
   }
   // Focus the first selected window in stock dwindle.
   if (!diff.selected.empty() && Desktop::focusState()) {
@@ -280,11 +568,23 @@ void MapSession::applyWorkingSetDiff(WorkspaceId /*ws_id*/, PHLMONITOR mon,
 
 bool MapSession::openMap(PHLMONITOR mon) {
   if (!mon) mon = focusedMonitor();
-  if (!mon || monitorYieldsMap(mon)) return false;
+  if (!mon) return false;
   const auto ws_id_opt = activeNumberedWorkspaceId(mon);
   if (!ws_id_opt) return false;
   if (!isCanvasWorkspace(*ws_id_opt)) {
     manager_.eraseWorkspace(*ws_id_opt);  // the workspace left the canvas layout
+    return false;
+  }
+  // A fullscreen window on this canvas steps out of fullscreen for the Map, like Mission
+  // Control. closeMap() (or picking just that window) puts it back.
+  if (Fullscreen::controller() && mon->m_activeWorkspace) {
+    if (auto fs = Fullscreen::controller()->getFullscreenWindow(mon->m_activeWorkspace)) {
+      fullscreen_restore_[*ws_id_opt] = {stableWindowId(fs), Fullscreen::controller()->getFullscreenModes(fs)};
+      Fullscreen::controller()->setFullscreenMode(fs, Fullscreen::FSMODE_NONE, Fullscreen::FSMODE_NONE);
+    }
+  }
+  if (monitorYieldsMap(mon)) {
+    restoreFullscreen(*ws_id_opt, std::nullopt);
     return false;
   }
 
@@ -295,6 +595,10 @@ bool MapSession::openMap(PHLMONITOR mon) {
   if (!st) return false;
 
   st->engine().SetViewport(workingAreaLocal(mon), now);
+  publishNativeSizes(ws_id, *st, now);
+  // The working set's cards sit together the way dwindle tiles them, others pushed aside.
+  arrangeWorkingSet(*st, now, /*force=*/false);
+  if (auto* algo = canvasAlgorithmFor(mon->m_activeWorkspace)) algo->setFrozen(true);
   st->setMapOpen(true);
 
   // Clear keyboard focus off dwindle windows while Map is open (never stealing qconsole/dialogs).
@@ -317,11 +621,25 @@ bool MapSession::closeMap(PHLMONITOR mon) {
   auto* st = activeMapStateForMonitor(mon);
   if (!st || !st->mapOpen()) return false;
 
+  if (auto* algo = canvasAlgorithmFor(mon->m_activeWorkspace)) algo->setFrozen(false);
+
+  // Nothing tiled: leaving would show an empty desktop. Pick the card nearest the window that
+  // was closed last; with no windows at all, stay in the Map.
+  if (st->activeWindows().empty()) {
+    const auto ws_id = activeNumberedWorkspaceId(mon);
+    const auto pick = ws_id ? st->nearestHiddenWindow(st->last_closed_centre) : std::nullopt;
+    if (!pick) return false;
+    leaveMapWithOnly(mon, *ws_id, *st, *pick);
+    return true;
+  }
+
   const double now = nowMs();
+  if (const auto ws_id = activeNumberedWorkspaceId(mon)) beginCloseHold(mon, *ws_id);
   st->engine().Cancel(now);
   st->engine().Deactivate(now);
   st->setMapOpen(false);
   frames_.erase(mon.get());
+  if (const auto ws_id = activeNumberedWorkspaceId(mon)) restoreFullscreen(*ws_id, std::nullopt);
 
   // Restore focus to an active dwindle window on this workspace if nothing non-canvas holds focus.
   if (Desktop::focusState() && !Desktop::focusState()->window() && !st->activeWindows().empty()) {
@@ -383,9 +701,19 @@ void MapSession::onMapInputMutated(PHLMONITOR mon, WorkspaceCanvasState& state, 
   }
   const auto ws_id = activeNumberedWorkspaceId(mon);
   if (ws_id) {
+    const bool was_open = state.mapOpen();
     const auto diff = state.consumeMapSelectionIfReady(now);
+    if (was_open && !state.mapOpen()) {
+      beginCloseHold(mon, *ws_id);
+      if (auto* algo = canvasAlgorithmFor(mon->m_activeWorkspace)) algo->setFrozen(false);
+    }
+    // Picked in the Map: the Map already shows this arrangement.
+    if (diff.selection_committed && diff.arrangement) state.markArranged(*diff.arrangement);
     if (diff.selection_committed) {
       applyWorkingSetDiff(*ws_id, mon, diff);
+      // Picking only the window that was fullscreen returns to it fullscreen; any other
+      // pick is a new arrangement.
+      restoreFullscreen(*ws_id, diff.selected);
       return;
     }
   }
@@ -509,8 +837,27 @@ void MapSession::onWindowOpen(PHLWINDOW w) {
   attachWorkspaceIdListener(w->m_workspace);
   st.admitWindow(wid, /*tiled=*/true, now);
   if (st.mapOpen()) {
-    if (auto mon = w->m_monitor.lock()) damageMapViewport(mon);
+    // An app launched from the Map is where the user is going: show it, on its own, not
+    // joined to the windows that were picked before the Map opened.
+    if (auto mon = w->m_monitor.lock(); mon && activeNumberedWorkspaceId(mon) == ws_id) {
+      if (auto* algo = canvasAlgorithmFor(mon->m_activeWorkspace)) algo->setFrozen(false);
+      leaveMapWithOnly(mon, *ws_id, st, wid);
+      refreshMonitor(mon);
+    } else if (mon) {
+      damageMapViewport(mon);
+    }
   }
+}
+
+// Leave the Map with `wid` as the whole working set, like double-clicking its card.
+void MapSession::leaveMapWithOnly(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanvasState& st,
+                                  WindowId wid) {
+  beginCloseHold(mon, ws_id);
+  frames_.erase(mon.get());
+  const auto diff = st.selectOnly(wid, nowMs());
+  if (diff.arrangement) st.markArranged(*diff.arrangement);
+  applyWorkingSetDiff(ws_id, mon, diff);
+  restoreFullscreen(ws_id, diff.selected);
 }
 
 void MapSession::onWindowClose(PHLWINDOW w) {
@@ -580,13 +927,49 @@ void MapSession::onWindowFloating(PHLWINDOW w) {
   }
 }
 
-// Focus can land on a hidden window (an app activating itself, a notification click, or
-// keyboard cycling across workspaces). Bring it into the tiled working set instead of
-// leaving an invisible window focused.
-void MapSession::onWindowActive(PHLWINDOW w) {
+// Focus can land on a hidden window. A deliberate request (a keybind, a focus dispatch, an app
+// asking for attention) brings it into the tiled working set. Hyprland's own refocusing (after
+// a window closes, on a workspace switch, mouse-follows-focus) must not: it would pull in a
+// window the user put away. Then focus goes back to a tiled window, or to the Map when none
+// is left.
+void MapSession::onWindowActive(PHLWINDOW w, Desktop::eFocusReason reason) {
   if (!w || !isHiddenByCanvas(w)) return;
   const auto owning = manager_.workspaceOwningWindow(stableWindowId(w));
-  if (auto* st = owning ? manager_.findState(*owning) : nullptr) st->markShown(stableWindowId(w));
+  auto* st = owning ? manager_.findState(*owning) : nullptr;
+
+  constexpr auto kAutomatic =
+      Desktop::FOCUS_REASON_UNMAP_WINDOW_TILING | Desktop::FOCUS_REASON_UNMAP_WINDOW_FLOATING |
+      Desktop::FOCUS_REASON_UNMAP_GROUPED_WINDOW | Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE |
+      Desktop::FOCUS_REASON_WORKSPACE_CHANGE | Desktop::FOCUS_REASON_GHOSTS |
+      Desktop::FOCUS_REASON_FFM | Desktop::FOCUS_REASON_TOGGLE_SPECIAL_WORKSPACE;
+  if (st && (reason & kAutomatic) != 0) {
+    if (!g_pEventLoopManager || pending_focus_fix_seq_ != 0) return;
+    const WorkspaceId ws_id = *owning;
+    // Not from inside Hyprland's focus change.
+    pending_focus_fix_seq_ = g_pEventLoopManager->doLater([this, ws_id]() {
+      pending_focus_fix_seq_ = 0;
+      auto* state = manager_.findState(ws_id);
+      if (!state || !Desktop::focusState()) return;
+      auto focused = Desktop::focusState()->window();
+      if (!focused || !isHiddenByCanvas(focused)) return;
+      for (WindowId wid : state->activeWindows()) {
+        if (auto tiled = findWindowById(wid); tiled && tiled->mapped() && !isHiddenByCanvas(tiled)) {
+          Desktop::focusState()->fullWindowFocus(tiled, Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE);
+          return;
+        }
+      }
+      // Nothing tiled is left: the Map is where the rest of the windows are.
+      auto mon = focused->m_monitor.lock();
+      if (mon && activeNumberedWorkspaceId(mon) == ws_id && !isMapOpenOn(mon)) {
+        openMap(mon);
+      } else {
+        Desktop::focusState()->fullWindowFocus(nullptr, Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE);
+      }
+    });
+    return;
+  }
+
+  if (st) st->markShown(stableWindowId(w));
   showWindow(w);
   if (auto mon = w->m_monitor.lock()) {
     if (isMapOpenOn(mon)) closeMap(mon);
@@ -637,13 +1020,24 @@ void MapSession::onRenderStage(Event::SRenderStageEvent event) {
   if (!mon) return;
 
   if (event.stage == RENDER_PRE) {
+    pruneNonCanvasWorkspaces();
+    // Before taking a reference into frames_: ending a hold erases this monitor's frame.
+    const bool holding = !isMapOpenOn(mon) && closeHoldActive(mon);
     auto& frame = frames_[mon.get()];
     frame.drawn_this_frame = false;
     frame.needs_next_frame = false;
     if (!isMapOpenOn(mon)) {
+      if (holding) {
+        frame = close_holds_[mon.get()].frame;  // the Map as it was when it closed
+        frame.drawn_this_frame = false;
+        frame.needs_next_frame = true;           // keep checking every frame until it ends
+        damageMapViewport(mon);
+        return;
+      }
       frame.valid = false;
       return;
     }
+    close_holds_.erase(mon.get());
     const auto ws_id = activeNumberedWorkspaceId(mon);
     auto* st = ws_id ? manager_.findState(*ws_id) : nullptr;
     if (st && !isCanvasWorkspace(*ws_id)) {
@@ -660,6 +1054,7 @@ void MapSession::onRenderStage(Event::SRenderStageEvent event) {
     const double now = nowMs();
     const auto draw_box = workingAreaLocal(mon);
     st->engine().SetViewport(draw_box, now);
+    publishNativeSizes(*ws_id, *st, now);
     st->engine().Tick(now);
 
     const auto next_pres = st->engine().Project(now);
@@ -699,9 +1094,12 @@ void MapSession::onRenderStage(Event::SRenderStageEvent event) {
     if (!event.context) return;
     auto& ctx = event.context->get();
     if (ctx.m_mode != Render::RENDER_MODE_NORMAL) return;
+    if (!isMapOpenOn(mon) && !close_holds_.contains(mon.get())) {
+      drawWorkingGround(ctx, mon);
+      return;
+    }
     auto it = frames_.find(mon.get());
     if (it == frames_.end() || !it->second.valid || it->second.drawn_this_frame) return;
-    if (!isMapOpenOn(mon)) return;
 
     it->second.drawn_this_frame = true;
     auto* st = manager_.findState(it->second.workspace_id);
@@ -713,13 +1111,19 @@ void MapSession::onRenderStage(Event::SRenderStageEvent event) {
     // 2) Per-card interleaved back-to-front: stack edges -> Omarchy header -> native surface -> border
     for (const auto& card : it->second.presentation.cards) {
       auto w = findWindowById(card.window);
+      // A closed window's card can linger while it animates out: never draw an empty card.
+      if (!w || !w->mapped()) continue;
       const bool is_active_in_dwindle = st->activeWindows().contains(card.window);
       const bool is_hidden = st->isHiddenWindow(card.window);
       renderCardChromeUnder(ctx, mon, card, w, is_active_in_dwindle, it->second.draw_box, theme_);
       if (w && w->mapped()) {
+        // Hidden windows stay idle in Map unless they still owe a card-shaped buffer.
         renderNativeCardSurface(ctx, mon, w, card, it->second.draw_box, !is_hidden);
       }
-      renderCardChromeOver(ctx, mon, card, is_active_in_dwindle, it->second.draw_box, theme_);
+      // The windows of the latest working set (what leaving the Map returns to), plus whatever
+      // the Map has selected.
+      const bool highlight = card.selected || is_active_in_dwindle;
+      renderCardChromeOver(ctx, mon, card, highlight, it->second.draw_box, theme_);
     }
     // 3) Front overlays: selection marquee & drop highlight
     renderMapOverlays(ctx, mon, it->second, theme_);
@@ -736,6 +1140,69 @@ void MapSession::onRenderStage(Event::SRenderStageEvent event) {
   }
 }
 
+std::string MapSession::focusedWorkspaceMode() const {
+  const auto mon = focusedMonitor();
+  const auto ws_id = activeNumberedWorkspaceId(mon);
+  if (!ws_id || !isCanvasWorkspace(*ws_id)) return "";
+  return isMapOpenOn(mon) ? "map" : "working";
+}
+
+namespace {
+
+std::string jsonEscape(std::string_view in) {
+  std::string out;
+  for (char c : in) {
+    if (c == '"' || c == '\\') {
+      out += '\\';
+      out += c;
+    } else if (static_cast<unsigned char>(c) < 0x20) {
+      out += ' ';
+    } else {
+      out += c;
+    }
+  }
+  return out;
+}
+
+}  // namespace
+
+std::string MapSession::debugJson() const {
+  std::string out = "{\"workspaces\":[";
+  bool first_ws = true;
+  for (const auto& [id, st] : manager_.states()) {
+    if (!first_ws) out += ',';
+    first_ws = false;
+    out += std::format("{{\"id\":{},\"map_open\":{},\"windows\":[", id, st.mapOpen() ? "true" : "false");
+    std::vector<std::pair<WindowId, bool>> owned;
+    for (WindowId w : st.activeWindows()) owned.emplace_back(w, false);
+    for (WindowId w : st.hiddenWindows()) owned.emplace_back(w, true);
+    bool first = true;
+    for (const auto& [wid, hidden] : owned) {
+      if (!first) out += ',';
+      first = false;
+      const auto it = windows_by_id_.find(wid);
+      const auto w = it == windows_by_id_.end() ? nullptr : it->second.lock();
+      out += std::format("{{\"id\":{},\"hidden\":{},\"live\":{}", wid, hidden ? "true" : "false",
+                         w && w->mapped() ? "true" : "false");
+      if (w) {
+        const auto box = w->size(Desktop::View::IGeometric::GEOMETRIC_GOAL);
+        const auto geo = w->backend().isX11() ? Vector2D{} : w->backend().geometry().box.size();
+        out += std::format(",\"class\":\"{}\",\"title\":\"{}\",\"hyprland\":[{:.0f},{:.0f}],\"committed\":[{:.0f},{:.0f}]",
+                           jsonEscape(w->metadata().appID()), jsonEscape(w->metadata().title()), box.x, box.y,
+                           geo.x, geo.y);
+        if (auto surf = w->wlSurface() ? w->wlSurface()->resource() : nullptr) {
+          out += std::format(",\"surface\":[{:.0f},{:.0f}],\"buffer\":[{:.0f},{:.0f}],\"subsurfaces\":{}",
+                             surf->m_current.size.x, surf->m_current.size.y, surf->m_current.bufferSize.x,
+                             surf->m_current.bufferSize.y, surf->m_subsurfaces.size());
+        }
+      }
+      out += '}';
+    }
+    out += "]}";
+  }
+  return out + "]}";
+}
+
 std::string MapSession::statusJson() const {
   std::string ws_arr = "[";
   bool first = true;
@@ -749,8 +1216,27 @@ std::string MapSession::statusJson() const {
         st.engine().layout().camera_y);
   }
   ws_arr += ']';
-  return std::format("{{\"any_map_open\":{},\"workspaces\":{}}}",
-                     anyMapOpen() ? "true" : "false", ws_arr);
+  // Workspaces renumbered onto a number without a layout, which keep the canvas (carryCanvasLayout).
+  std::string carried = "[";
+  for (const auto& [raw, c] : carried_layouts_) {
+    if (carried.size() > 1) carried += ',';
+    carried += std::to_string(c.id);
+  }
+  carried += ']';
+  // Canvas workspaces laid out as a row on XREAL glasses (glasses_row.hpp).
+  std::string rows = "[";
+  if (State::workspaceState()) {
+    for (const auto& ws : State::workspaceState()->workspacesCopy()) {
+      const auto* algo = canvasAlgorithmFor(ws);
+      const auto id = ws ? ws->numberedID() : std::nullopt;
+      if (!algo || !algo->rowMode() || !id) continue;
+      if (rows.size() > 1) rows += ',';
+      rows += std::format("{{\"workspace\":{},\"row\":{}}}", *id, algo->rowStatusJson());
+    }
+  }
+  rows += ']';
+  return std::format("{{\"any_map_open\":{},\"workspaces\":{},\"carried_layouts\":{},\"rows\":{}}}",
+                     anyMapOpen() ? "true" : "false", ws_arr, carried, rows);
 }
 
 }  // namespace omarchy::canvas

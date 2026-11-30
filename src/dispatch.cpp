@@ -63,6 +63,16 @@ int luaMap(lua_State* L) {
   return 1;
 }
 
+// hl.plugin.omarchy_canvas.state() -> "map" | "working" | nil (focused workspace isn't a canvas)
+int luaState(lua_State* L) {
+  const std::string st = g_session.focusedWorkspaceMode();
+  if (st.empty())
+    lua_pushnil(L);
+  else
+    lua_pushstring(L, st.c_str());
+  return 1;
+}
+
 // hl.plugin.omarchy_canvas.action("undo" | "redo" | "next-stack" | "close")
 int luaAction(lua_State* L) {
   if (!lua_isstring(L, 1)) {
@@ -106,6 +116,7 @@ void installDispatch(HANDLE handle) {
 
   HyprlandAPI::addLuaFunction(handle, "omarchy_canvas", "map", luaMap);
   HyprlandAPI::addLuaFunction(handle, "omarchy_canvas", "action", luaAction);
+  HyprlandAPI::addLuaFunction(handle, "omarchy_canvas", "state", luaState);
 
   g_s1_cmds.push_back(HyprlandAPI::registerHyprCtlCommand(
       handle, IPC::Socket1::SCommand{
@@ -113,6 +124,15 @@ void installDispatch(HANDLE handle) {
                   IPC::Socket1::COMMAND_MATCH_EXACT,
                   [](const IPC::Socket1::SRequest&) -> IPC::Socket1::SResponse {
                     return g_session.statusJson();
+                  },
+              }));
+
+  g_s1_cmds.push_back(HyprlandAPI::registerHyprCtlCommand(
+      handle, IPC::Socket1::SCommand{
+                  "canvas-debug",
+                  IPC::Socket1::COMMAND_MATCH_EXACT,
+                  [](const IPC::Socket1::SRequest&) -> IPC::Socket1::SResponse {
+                    return g_session.debugJson();
                   },
               }));
 

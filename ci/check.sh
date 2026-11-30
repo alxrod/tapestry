@@ -4,8 +4,9 @@
 #   ci/check.sh --host     host checks only (no Docker)
 # Set OMARCHY_SRC to an Omarchy checkout to run the CLI test against Omarchy's real
 # omarchy-hyprland-workspace-layout-{current,default} instead of stand-ins.
-# The Linux image installs Hyprland from Omarchy's stable package repo; rebuild it with
-# ci/check.sh after `docker image rm omarchy-canvas-build` when Omarchy ships a new Hyprland.
+# The Linux image mirrors an Omarchy install on OMARCHY_CHANNEL (default rc): Omarchy's own
+# Arch snapshot mirror and package server. Rebuild it with `docker image rm omarchy-canvas-build`
+# when that channel moves to a new Hyprland.
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -28,7 +29,8 @@ bash tests/cli_test.sh ${omarchy_bin:+"$omarchy_bin"} | tail -n 1
 
 image=omarchy-canvas-build
 if ! docker image inspect "$image" >/dev/null 2>&1; then
-  docker build --platform linux/amd64 -t "$image" -f ci/build.Dockerfile ci
+  docker build --platform linux/amd64 --build-arg OMARCHY_CHANNEL="${OMARCHY_CHANNEL:-rc}" \
+    -t "$image" -f ci/build.Dockerfile ci
 fi
 mkdir -p build-linux
 mounts=(-v "$root:/src:ro" -v "$root/build-linux:/out")

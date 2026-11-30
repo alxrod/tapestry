@@ -538,6 +538,14 @@ void ScrollInertiaDecaysExponentiallyAndLandsAtRest() {
   CHECK(end.value==inertia->x.to && end.velocity==0);
   CHECK(SampleCameraGlide(*inertia,1e6).value==inertia->x.to);
   // A scroll the other way mirrors it; the speed limit is the drag glide's.
+  // A host's shorter time constant coasts proportionally less and stops sooner.
+  const auto sticky=PlanMapScrollInertia(10,-2000,viewport,1000,150);
+  CHECK(sticky && sticky->decay_ms==150);
+  if(sticky){
+    CHECK(Near(sticky->duration_ms,150*std::log(2000/kMapScrollInertiaStopSpeed)));
+    CHECK(Near(sticky->x.to-10,(inertia->x.to-10)*150/kMapScrollInertiaDecayMs));
+  }
+  CHECK(!PlanMapScrollInertia(10,-2000,viewport,1000,0));
   const auto right=PlanMapScrollInertia(10,2000,viewport,1000);
   CHECK(right && Near(right->x.to-10,10-inertia->x.to));
   const auto fast=PlanMapScrollInertia(0,1e9,viewport,0);

@@ -3,6 +3,7 @@
 set -euo pipefail
 
 {
+  echo "omarchy channel: $(cat /etc/omarchy-canvas-build-channel 2>/dev/null || echo unknown)"
   echo "hyprland: $(pacman -Q hyprland)"
   echo "compiler: $(c++ --version | head -n1)"
   echo "hyprland_build_id: $(readelf -nW /usr/bin/Hyprland | sed -n 's/.*Build ID: //p')"

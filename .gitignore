@@ -5,3 +5,5 @@ build*/
 *.pkg.tar.*
 .DS_Store
 __pycache__/
+packaging/pkg/
+packaging/src/

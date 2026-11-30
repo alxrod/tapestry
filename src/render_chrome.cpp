@@ -339,7 +339,7 @@ void renderCardChromeUnder(Render::CRenderContext& ctx, PHLMONITOR mon,
 }
 
 void renderCardChromeOver(Render::CRenderContext& ctx, PHLMONITOR mon,
-                          const holodesk::canvas::PresentedCard& card, bool active_in_dwindle,
+                          const holodesk::canvas::PresentedCard& card, bool highlight,
                           const holodesk::canvas::Bounds& draw_box_local,
                           const CanvasTheme& theme) {
   if (!mon || !g_pHyprRenderer) return;
@@ -355,7 +355,6 @@ void renderCardChromeOver(Render::CRenderContext& ctx, PHLMONITOR mon,
 
   const int border_px = std::max(1, static_cast<int>(std::llround(*PBORDERSIZE * scale)));
   const int round_px = std::max(0, static_cast<int>(std::llround(*PROUNDING * scale)));
-  const bool highlight = card.active || active_in_dwindle;
   const auto* grad_ptr = static_cast<const Config::CGradientValueData*>(
       highlight ? PACTIVEBORDER.ptr() : PINACTIVEBORDER.ptr());
 

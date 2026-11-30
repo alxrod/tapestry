@@ -6,10 +6,13 @@
 #include "working_set.hpp"
 
 #include <hyprland/src/Compositor.hpp>
+#include <hyprland/src/config/shared/workspace/WorkspaceRule.hpp>
 #include <hyprland/src/desktop/view/WLSurface.hpp>
+#include <hyprland/src/desktop/state/FocusState.hpp>
 #include <hyprland/src/desktop/view/window/Window.hpp>
 #include <hyprland/src/output/Monitor.hpp>
 #include <hyprland/src/plugins/PluginAPI.hpp>
+#include <hyprland/src/managers/fullscreen/FullscreenTypes.hpp>
 #include <hyprland/src/render/Context.hpp>
 
 #include <cstdint>
@@ -19,6 +22,8 @@
 #include <vector>
 
 namespace omarchy::canvas {
+
+struct TargetArrangement;  // canvas_algorithm.hpp
 
 struct CanvasTheme {
   uint32_t map_bg = 0x121110FFu;
@@ -54,11 +59,17 @@ class MapSession {
   bool closeMap(PHLMONITOR mon = nullptr);
   bool performAction(const std::string& action, PHLMONITOR mon = nullptr);
   std::string statusJson() const;
+  // Per-window detail for every canvas workspace (live window, Hyprland vs. drawn sizes).
+  std::string debugJson() const;
+  // "map", "working", or "" when the focused monitor's workspace isn't a canvas.
+  std::string focusedWorkspaceMode() const;
 
   // Queries for hooks, input router, and renderers.
   bool anyMapOpen() const noexcept;
   bool isMapOpenOn(PHLMONITOR mon) const noexcept;
   bool isWindowManagedInMap(PHLWINDOW w, PHLMONITOR mon) const noexcept;
+  // Map (open, or holding its last frame while closing) draws this window instead of Hyprland.
+  bool mapDrawsWindow(PHLWINDOW w, PHLMONITOR mon) const noexcept;
   bool isCanvasEligibleWindow(PHLWINDOW w) const noexcept;
   PHLMONITOR mapMonitorForWindow(PHLWINDOW w) const noexcept;
   PHLWINDOW findWindowById(WindowId id) const noexcept;
@@ -69,6 +80,7 @@ class MapSession {
   double nowMs() const noexcept;
   void onMapInputMutated(PHLMONITOR mon, WorkspaceCanvasState& state, double now);
   void applyWorkingSetDiff(WorkspaceId ws_id, PHLMONITOR mon, const WorkingSetDiff& diff);
+  void leaveMapWithOnly(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanvasState& st, WindowId wid);
   void damageMapViewport(PHLMONITOR mon);
   void damageNativeSurfaceInMap(PHLMONITOR mon, PHLWINDOW w, SP<Desktop::View::CWLSurface> hl,
                                 SP<CWLSurfaceResource> surface);
@@ -86,7 +98,7 @@ class MapSession {
   void onWindowClose(PHLWINDOW w);
   void onWindowMoveToWorkspace(PHLWINDOW w, PHLWORKSPACE ws);
   void onWindowFloating(PHLWINDOW w);
-  void onWindowActive(PHLWINDOW w);
+  void onWindowActive(PHLWINDOW w, Desktop::eFocusReason reason);
   void onWorkspaceActive(PHLWORKSPACE ws);
   void onWindowFullscreen(PHLWINDOW w);
   void onMonitorRemoved(PHLMONITOR mon);
@@ -95,8 +107,27 @@ class MapSession {
   void adoptWorkspaceWindows(WorkspaceId ws_id, PHLMONITOR mon, double now);
   void attachWorkspaceIdListener(PHLWORKSPACE ws);
   void handleWorkspaceIdChanged(PHLWORKSPACE ws, WorkspaceId old_id);
+  void carryCanvasLayout(PHLWORKSPACE ws, WorkspaceId new_id);
+  void addCarriedLayoutRule(PHLWORKSPACE ws, WorkspaceId id);
+  void dropCarriedLayout(Workspace::CHLWorkspace* ws);
+  void reapplyCarriedLayouts();
   PHLWORKSPACE findNumberedWorkspace(WorkspaceId ws_id) const;
   void hideWindow(PHLWINDOW w);
+  void pruneDeadWindows(WorkspaceId ws_id, WorkspaceCanvasState& state, double now);
+  void pruneNonCanvasWorkspaces();
+  void drawWorkingGround(Render::CRenderContext& ctx, PHLMONITOR mon);
+  void restoreFullscreen(WorkspaceId ws_id, const std::optional<std::vector<WindowId>>& picked);
+  std::optional<TargetArrangement> resolveArrangement(const WorkingArrangement& a);
+  // Tell the workspace's CanvasEngine each window's real size, so every card takes its
+  // window's shape (canvas-core native windows). Republishes only when a size changed.
+  void publishNativeSizes(WorkspaceId ws_id, WorkspaceCanvasState& state, double now);
+  // Lay the working set's cards out the way dwindle tiles them (see arrangeMapLikeTiles).
+  void arrangeWorkingSet(WorkspaceCanvasState& state, double now, bool force);
+  struct PublishedSizes {
+    uint32_t configuration = 0;
+    std::map<WindowId, std::pair<double, double>> sizes;
+  };
+  std::map<WorkspaceId, PublishedSizes> published_sizes_;
   void showWindow(PHLWINDOW w);
   void refreshMonitor(PHLMONITOR mon);
   void politeCloseWindow(PHLWINDOW w);
@@ -109,7 +140,29 @@ class MapSession {
   std::map<Monitor::CMonitor*, MonitorMapFrame> frames_;
   std::map<Workspace::CHLWorkspace*, std::pair<WorkspaceId, CHyprSignalListener>> ws_id_listeners_;
   std::vector<CHyprSignalListener> listeners_;
+  // Canvas layout rules for workspaces Omarchy renumbered onto a number without a layout.
+  struct CarriedLayout {
+    WP<Workspace::CHLWorkspace> workspace;
+    WorkspaceId id = 0;
+    SP<Config::CWorkspaceRule> rule;
+  };
+  std::map<Workspace::CHLWorkspace*, CarriedLayout> carried_layouts_;
   uint64_t pending_monitor_reconcile_seq_ = 0;
+
+  // The window Map took out of fullscreen on each workspace, and the modes it had.
+  std::map<WorkspaceId, std::pair<WindowId, Fullscreen::SFullscreenMode>> fullscreen_restore_;
+  // After Map closes, its last frame stays up until the newly tiled apps have drawn at their
+  // tile sizes (or a short deadline), so Hyprland never shows an app's old-size buffer in a
+  // full tile with the wallpaper around it.
+  struct CloseHold {
+    WorkspaceId workspace = 0;
+    double deadline_ms = 0;
+    MonitorMapFrame frame;
+  };
+  std::map<Monitor::CMonitor*, CloseHold> close_holds_;
+  void beginCloseHold(PHLMONITOR mon, WorkspaceId ws_id);
+  bool closeHoldActive(PHLMONITOR mon);
+  uint64_t pending_focus_fix_seq_ = 0;
 
   // Resolved via HyprlandAPI::findFunctionsByName (0 hooks) for polite X11 WM_DELETE_WINDOW close.
   void* xwm_window_for_xid_ = nullptr;

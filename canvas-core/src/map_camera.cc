@@ -44,14 +44,16 @@ std::optional<CameraGlide> PlanMapCameraGlide(double camera_x, double pointer,
   return glide;
 }
 std::optional<CameraGlide> PlanMapScrollInertia(double camera_x, double scroll,
-                                                Bounds viewport, double now) {
+                                                Bounds viewport, double now,
+                                                double decay_ms) {
   const double scale = MapScale(viewport);
   if (!std::isfinite(camera_x) || !std::isfinite(scroll) || !std::isfinite(now) ||
-      !std::isfinite(scale) || scale <= 0 || std::abs(scroll) < kMapGlideMinimumSpeed)
+      !std::isfinite(scale) || scale <= 0 || std::abs(scroll) < kMapGlideMinimumSpeed ||
+      !std::isfinite(decay_ms) || decay_ms <= 0)
     return {};
   const double screen =
       std::clamp(scroll, -kMapGlideMaximumSpeed, kMapGlideMaximumSpeed);
-  const double tau = kMapScrollInertiaDecayMs;
+  const double tau = decay_ms;
   // Screen speed falls as e^(-t/tau): it reaches the stop speed at tau ln(v/s).
   const double duration =
       tau * std::log(std::abs(screen) / kMapScrollInertiaStopSpeed);

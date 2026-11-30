@@ -1,0 +1,48 @@
+{
+  "mode": "architecture",
+  "title": "Omnibar agent harness (unconstrained, pre auto-plan)",
+  "direction": "LR",
+  "boundaries": [
+    {"id": "hypr", "label": "Hyprland + desktop"},
+    {"id": "shell", "label": "omarchy-shell (QML)"},
+    {"id": "agent", "label": "Agent host process (Node, from holodesk-agent)"},
+    {"id": "worker", "label": "Context worker (child process)"},
+    {"id": "cloud", "label": "Model providers"}
+  ],
+  "components": [
+    {"id": "keybind", "label": "SUPER+SPACE", "boundary": "hypr", "shape": "client", "group": "orange"},
+    {"id": "desktop", "label": "Hyprland IPC, apps, desktop entries", "boundary": "hypr", "shape": "external", "group": "orange"},
+    {"id": "omnibar", "label": "Omnibar.qml (view, shape())", "boundary": "shell", "shape": "client", "group": "blue", "metrics": ["exists, 187 LOC"]},
+    {"id": "bridge", "label": "AgentBridge.qml (stdio JSON-RPC client)", "boundary": "shell", "shape": "service", "group": "blue", "metrics": ["new"]},
+    {"id": "host", "label": "JSON-RPC host (framing, lifecycle)", "boundary": "agent", "shape": "service", "group": "purple", "metrics": ["reuse src/host"]},
+    {"id": "router", "label": "Router: fast paths + classifier", "boundary": "agent", "shape": "service", "group": "purple", "metrics": ["adapt omnibar/service + decisions/jev", "suggest ack < 5 ms ASSUMED"]},
+    {"id": "acceptance", "label": "Acceptance (revalidate commit)", "boundary": "agent", "shape": "service", "group": "purple", "metrics": ["reuse app/acceptance"]},
+    {"id": "launcher", "label": "Launch executor (no model)", "boundary": "agent", "shape": "service", "group": "teal", "metrics": ["new, deterministic"]},
+    {"id": "cu", "label": "Computer-use executor (Pi session)", "boundary": "agent", "shape": "service", "group": "teal", "metrics": ["reuse runtime/session"]},
+    {"id": "tools", "label": "Desktop tools (hyprctl, omarchy, wtype, grim)", "boundary": "agent", "shape": "service", "group": "teal", "metrics": ["new"]},
+    {"id": "smart", "label": "Smart dispatch (handoff)", "boundary": "agent", "shape": "service", "group": "teal", "metrics": ["new"]},
+    {"id": "context", "label": "Context + catalog snapshot", "boundary": "worker", "shape": "store", "group": "yellow", "metrics": ["adapt app/context-worker, sources new"]},
+    {"id": "classifier", "label": "Fast classifier (Jev / TypeSafe)", "boundary": "cloud", "shape": "external", "group": "pink", "metrics": ["deadline 3.5 s MEASURED-config; target p95 < 300 ms ASSUMED"]},
+    {"id": "cumodel", "label": "Computer-use model (fast, vision)", "boundary": "cloud", "shape": "external", "group": "pink"},
+    {"id": "smartmodel", "label": "Smarter model (Claude Opus)", "boundary": "cloud", "shape": "external", "group": "pink"}
+  ],
+  "edges": [
+    {"from": "keybind", "to": "omnibar", "protocol": "clonedFrom omarchy.menu", "label": "open"},
+    {"from": "omnibar", "to": "bridge", "protocol": "in-process", "label": "edits, Enter, selection"},
+    {"from": "bridge", "to": "host", "protocol": "NDJSON JSON-RPC over stdio", "label": "suggest / resolve / commit / answer"},
+    {"from": "host", "to": "bridge", "protocol": "JSON-RPC notifications", "label": "suggestions, task status, questions"},
+    {"from": "host", "to": "router", "protocol": "in-process", "label": "edit"},
+    {"from": "context", "to": "router", "protocol": "IPC snapshot", "label": "candidates + facts"},
+    {"from": "desktop", "to": "context", "protocol": "hyprctl events, files", "label": "windows, apps, menu items"},
+    {"from": "router", "to": "classifier", "protocol": "HTTPS", "label": "route + rank"},
+    {"from": "host", "to": "acceptance", "protocol": "in-process", "label": "commit"},
+    {"from": "acceptance", "to": "launcher", "protocol": "in-process", "label": "route: launch"},
+    {"from": "acceptance", "to": "cu", "protocol": "in-process", "label": "route: computer use"},
+    {"from": "acceptance", "to": "smart", "protocol": "in-process", "label": "route: smarter model"},
+    {"from": "launcher", "to": "desktop", "protocol": "exec", "label": "launch app / menu action / URL"},
+    {"from": "cu", "to": "cumodel", "protocol": "HTTPS (Pi loop)", "label": "tool calls"},
+    {"from": "cu", "to": "tools", "protocol": "in-process", "label": "act + receipts"},
+    {"from": "tools", "to": "desktop", "protocol": "hyprctl / wtype / grim", "label": "focus, type, screenshot"},
+    {"from": "smart", "to": "smartmodel", "protocol": "Messages API / Claude Code", "label": "delegate task"}
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "mode": "flow",
+  "title": "Typing: stock ranking first, Jev suggestions merged in",
+  "states": [
+    {"id": "Edit", "label": "Key typed", "group": "blue"},
+    {"id": "Stock", "label": "Stock ranking shown", "group": "purple", "metrics": ["~6.5 ms MEASURED"]},
+    {"id": "Wait", "label": "Debounce", "group": "blue", "metrics": ["150 ms ASSUMED"]},
+    {"id": "Ask", "label": "Jev ranks candidates", "group": "pink", "metrics": ["UNMEASURED"]},
+    {"id": "Merged", "label": "Jev picks merged after stock rows", "group": "blue"},
+    {"id": "Dropped", "label": "Stale or failed: stock rows stay", "group": "yellow"}
+  ],
+  "transitions": [
+    {"from": "[*]", "to": "Edit"},
+    {"from": "Edit", "to": "Stock", "event": "stock rebuild"},
+    {"from": "Stock", "to": "Wait", "guard": "text not empty"},
+    {"from": "Wait", "to": "Edit", "event": "next key"},
+    {"from": "Wait", "to": "Ask", "event": "pause"},
+    {"from": "Ask", "to": "Merged", "event": "answer", "guard": "text unchanged"},
+    {"from": "Ask", "to": "Dropped", "event": "newer key / deadline / error"},
+    {"from": "Merged", "to": "Edit", "event": "next key"},
+    {"from": "Dropped", "to": "Edit", "event": "next key"},
+    {"from": "Merged", "to": "[*]", "event": "Enter / close"},
+    {"from": "Stock", "to": "[*]", "event": "Enter / close"}
+  ]
+}

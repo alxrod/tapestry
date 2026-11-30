@@ -1,0 +1,667 @@
+{
+  "title": "omnibar agent — round 1 (unconstrained)",
+  "subtitle": "Stock ranking + Jev suggestions while typing; Enter routes act / search / ask via Jev.",
+  "architecture_components": [
+    "keybind",
+    "omnibar",
+    "rows",
+    "suggester",
+    "router",
+    "stepper",
+    "jevclient",
+    "config",
+    "jev",
+    "desktop",
+    "ask",
+    "agent"
+  ],
+  "scope_model": {
+    "failure_multiplier": 1.3,
+    "reference": "omarchy-omnibar plugin work this session (offscreen probes, live restarts).",
+    "confidence": "LOW_DATA_CONFIDENCE ±50%",
+    "human_gates": [
+      "Engineer tries suggestions and routing live and approves"
+    ],
+    "rates": [
+      {
+        "name": "QML/JS authoring",
+        "value": "10 LOC/min",
+        "evidence": "ASSUMED"
+      },
+      {
+        "name": "Offscreen probe",
+        "value": "0.6 s + 0.4 s/step",
+        "evidence": "MEASURED this session"
+      },
+      {
+        "name": "Live cycle with real Jev (restart shell + try)",
+        "value": "2 min",
+        "evidence": "ASSUMED"
+      }
+    ]
+  },
+  "sections": [
+    {
+      "id": "intent",
+      "name": "Intent",
+      "summary": "What the engineer asked for in the first round of the omnibar agent.",
+      "requirements": [
+        {
+          "id": "R1",
+          "story": "Typing shows Omarchy's own matches plus Jev's semantic picks",
+          "short": "stock + Jev while typing",
+          "text": "As text is typed, the stock menu ranking stays and Jev adds semantically relevant existing options (e.g. 'screenshare' surfaces Remote).",
+          "backing": "USER",
+          "states": "suggester, rows",
+          "category": "intent",
+          "status": "user-specified",
+          "kind": "assumption",
+          "change": "added"
+        },
+        {
+          "id": "R2",
+          "story": "Clearly actionable text opens the webpage, app or menu at once",
+          "short": "fast actions",
+          "text": "On Enter, actionable intent runs through a quick model (Jev): open webpages, apps, menus.",
+          "backing": "USER",
+          "states": "router, stepper",
+          "category": "intent",
+          "status": "user-specified",
+          "kind": "assumption",
+          "change": "added"
+        },
+        {
+          "id": "R3",
+          "story": "Multi-step actions work without a shortcut",
+          "short": "composite actions",
+          "text": "Composite actions walk menu rows and pickers, e.g. 'screenshare cataca' -> Remote -> cataca.",
+          "backing": "USER",
+          "states": "stepper",
+          "category": "intent",
+          "status": "user-specified",
+          "kind": "assumption",
+          "change": "added"
+        },
+        {
+          "id": "R4",
+          "story": "Complex requests open my agent with the prompt already sent",
+          "short": "defer to agent",
+          "text": "Complex requests or questions go to a window running the user's chosen agent with the prompt submitted, via Omarchy's native ask-agent flow.",
+          "backing": "USER; /usr/share/omarchy/bin/omarchy-agent-prompt",
+          "states": "ask",
+          "category": "intent",
+          "status": "user-specified",
+          "kind": "assumption",
+          "change": "added"
+        },
+        {
+          "id": "R5",
+          "story": "Simple questions become a Google search or go to the smart model",
+          "short": "search vs smart",
+          "text": "Jev decides whether a simple question is a Google search or belongs to the smart model.",
+          "backing": "USER",
+          "states": "router",
+          "category": "intent",
+          "status": "user-specified",
+          "kind": "assumption",
+          "change": "added"
+        },
+        {
+          "id": "R6",
+          "story": "It feels instant",
+          "short": "low latency",
+          "text": "Optimize for low latency across typing suggestions and Enter routing.",
+          "backing": "USER",
+          "states": "suggester, router, jev",
+          "category": "perf",
+          "status": "user-specified",
+          "kind": "assumption",
+          "change": "added"
+        },
+        {
+          "id": "R7",
+          "story": "Jev sees what I type in the omnibar",
+          "short": "text leaves the machine",
+          "text": "Typed text (debounced) and menu labels are sent to TypeSafe while typing.",
+          "backing": "Implied by R1 (Jev suggestions as you type)",
+          "states": "jev",
+          "category": "privacy",
+          "status": "user-specified",
+          "kind": "assumption",
+          "change": "added"
+        }
+      ]
+    },
+    {
+      "id": "jev",
+      "name": "Jev",
+      "summary": "The TypeSafe model every decision goes through.",
+      "requirements": [
+        {
+          "id": "R8",
+          "story": "Each Jev answer comes back fast enough to feel instant",
+          "short": "Jev latency",
+          "text": "One systemOne round trip with ~50 candidate labels must be well under ~300 ms p50 for suggestions and Enter to feel instant.",
+          "backing": "UNMEASURED; holodesk-agent docs say latency never measured",
+          "states": "jev",
+          "category": "perf",
+          "status": "unconfirmed",
+          "kind": "assumption",
+          "change": "added"
+        },
+        {
+          "id": "R9",
+          "story": "Jev picks the right row from many options",
+          "short": "Jev choice quality",
+          "text": "A choice question over N row labels (N up to ~50, or ~500 flattened) returns the intended row with a usable probability.",
+          "backing": "holodesk-agent jev.ts uses per-candidate relevant/irrelevant questions; N-way single choice untested",
+          "states": "jev",
+          "category": "quality",
+          "status": "unconfirmed",
+          "kind": "assumption",
+          "change": "added"
+        },
+        {
+          "id": "R10",
+          "story": "Jev can tell act, search and ask apart",
+          "short": "route quality",
+          "text": "Destination criteria act / search / ask / unclear classify typical inputs correctly.",
+          "backing": "holodesk-agent 3-route smoke passed for web/action/preferred_ai (VALIDATION.md); 4-way untested",
+          "states": "jev",
+          "category": "quality",
+          "status": "unconfirmed",
+          "kind": "assumption",
+          "change": "added"
+        }
+      ]
+    },
+    {
+      "id": "jevclient",
+      "name": "Jev client",
+      "summary": "How the plugin talks to TypeSafe.",
+      "requirements": [
+        {
+          "id": "R11",
+          "story": "The plugin can call Jev without a Node process",
+          "short": "HTTPS from QML",
+          "text": "TypeSafe's HTTP API is callable with QML XMLHttpRequest (or a curl Process) without the JS SDK.",
+          "backing": "SDK @typesafe-ai/sdk 0.7.0 used by holodesk-agent; wire format unknown",
+          "states": "jevclient",
+          "category": "arch",
+          "status": "unconfirmed",
+          "kind": "assumption",
+          "change": "added"
+        },
+        {
+          "id": "R12",
+          "story": "Every Jev call is bounded and uses the pinned model",
+          "short": "Jev client",
+          "text": "jevclient: build systemOne request (state + choice questions), POST with key from ~/.config/alex.omnibar/typesafe-key, model from jev-model, deadline, abort on newer edit, parse choice + probabilities, verify response model.",
+          "backing": "holodesk-agent decisions/jev.ts (60 LOC) as reference",
+          "states": "jevclient, config",
+          "category": "arch",
+          "status": "unconfirmed",
+          "kind": "implementation",
+          "scope": {
+            "first_pass_min": 35,
+            "depends_on": [],
+            "breakdown": {
+              "edit": {
+                "min": 15,
+                "why": "~150 LOC JS (request build, XHR, parse, abort)."
+              },
+              "build_test": {
+                "min": 12,
+                "why": "~6 cycles against live Jev at ~2 min incl. restart."
+              },
+              "verify": {
+                "min": 8,
+                "why": "Measure 20 round trips, check model pin."
+              }
+            },
+            "basis": "Jev.js in plugin.",
+            "risk": "Wire format differs from SDK assumptions (+30)."
+          },
+          "change": "added"
+        }
+      ]
+    },
+    {
+      "id": "suggester",
+      "name": "Typing suggester",
+      "summary": "Stock ranking plus Jev semantic picks while typing.",
+      "requirements": [
+        {
+          "id": "R13",
+          "story": "Jev's picks appear under the stock matches shortly after I pause",
+          "short": "suggester",
+          "text": "On filter change (debounced 150 ms), build candidates from all menu items/apps (flattened labels + paths), ask Jev which are relevant, cancel on newer edit, merge picks after stock rows in shape() with a marker; never reorder or drop stock rows.",
+          "backing": "holodesk-agent omnibar/service.ts suggest() pattern",
+          "states": "suggester, rows",
+          "category": "ui",
+          "status": "unconfirmed",
+          "kind": "implementation",
+          "scope": {
+            "first_pass_min": 45,
+            "depends_on": [
+              "R12"
+            ],
+            "breakdown": {
+              "edit": {
+                "min": 25,
+                "why": "~200 LOC candidate flattening, debounce, stale-cancel, merge."
+              },
+              "build_test": {
+                "min": 12,
+                "why": "~8 cycles."
+              },
+              "verify": {
+                "min": 8,
+                "why": "Type 10 queries, check merge order and staleness."
+              }
+            },
+            "basis": "Suggester.js + shape() changes.",
+            "risk": "Candidate set too large for one call (+20)."
+          },
+          "change": "added"
+        }
+      ]
+    },
+    {
+      "id": "router",
+      "name": "Enter router",
+      "summary": "What Enter does when no row was explicitly chosen.",
+      "requirements": [
+        {
+          "id": "R14",
+          "story": "Enter on a URL opens it right away",
+          "short": "URL fast path",
+          "text": "Text that parses as an http(s) URL or bare domain opens in the default browser without a model call.",
+          "backing": "holodesk-agent explicitWebUrl",
+          "states": "router",
+          "category": "arch",
+          "status": "unconfirmed",
+          "kind": "implementation",
+          "scope": {
+            "first_pass_min": 10,
+            "depends_on": [],
+            "breakdown": {
+              "edit": {
+                "min": 5,
+                "why": "~30 LOC."
+              },
+              "build_test": {
+                "min": 3,
+                "why": "2 cycles."
+              },
+              "verify": {
+                "min": 2,
+                "why": "3 URLs."
+              }
+            },
+            "basis": "URL check.",
+            "risk": "Bare-domain heuristics misfire (+5)."
+          },
+          "change": "added"
+        },
+        {
+          "id": "R15",
+          "story": "Enter sends my text to the right place",
+          "short": "route",
+          "text": "Jev destination question act / search / ask with clarity clear / unclear; unclear or deadline shows choice rows.",
+          "backing": "holodesk-agent jev.ts destination + clarity questions",
+          "states": "router, jev",
+          "category": "arch",
+          "status": "unconfirmed",
+          "kind": "implementation",
+          "scope": {
+            "first_pass_min": 30,
+            "depends_on": [
+              "R12"
+            ],
+            "breakdown": {
+              "edit": {
+                "min": 15,
+                "why": "~120 LOC Enter hook + question text + choice rows."
+              },
+              "build_test": {
+                "min": 8,
+                "why": "~5 cycles."
+              },
+              "verify": {
+                "min": 7,
+                "why": "15 sample inputs across routes."
+              }
+            },
+            "basis": "Router.js.",
+            "risk": "Enter interception conflicts with stock Enter (+15)."
+          },
+          "change": "added"
+        },
+        {
+          "id": "R16",
+          "story": "A simple question opens a Google search",
+          "short": "search route",
+          "text": "search -> xdg-open https://www.google.com/search?q=<text>.",
+          "backing": "holodesk-agent preferred_ai fallback URL",
+          "states": "router",
+          "category": "arch",
+          "status": "unconfirmed",
+          "kind": "implementation",
+          "scope": {
+            "first_pass_min": 5,
+            "depends_on": [
+              "R15"
+            ],
+            "breakdown": {
+              "edit": {
+                "min": 2,
+                "why": "~10 LOC."
+              },
+              "build_test": {
+                "min": 1,
+                "why": "1 cycle."
+              },
+              "verify": {
+                "min": 2,
+                "why": "2 questions."
+              }
+            },
+            "basis": "Search exec.",
+            "risk": "Low."
+          },
+          "change": "added"
+        },
+        {
+          "id": "R17",
+          "story": "A complex request opens my agent with the prompt sent",
+          "short": "ask route",
+          "text": "ask -> omarchy agent prompt \"<text>\" (detached).",
+          "backing": "omarchy-agent-prompt; default agent claude",
+          "states": "router, ask",
+          "category": "arch",
+          "status": "unconfirmed",
+          "kind": "implementation",
+          "scope": {
+            "first_pass_min": 5,
+            "depends_on": [
+              "R15"
+            ],
+            "breakdown": {
+              "edit": {
+                "min": 2,
+                "why": "~10 LOC."
+              },
+              "build_test": {
+                "min": 1,
+                "why": "1 cycle."
+              },
+              "verify": {
+                "min": 2,
+                "why": "Open once, confirm prompt submitted."
+              }
+            },
+            "basis": "Ask exec.",
+            "risk": "Prompt quoting (+5)."
+          },
+          "change": "added"
+        },
+        {
+          "id": "R18",
+          "story": "The agent window starts answering without me pressing Enter",
+          "short": "agent prompt submits",
+          "text": "omarchy agent prompt passes the prompt so claude starts the turn immediately.",
+          "backing": "omarchy-agent lines 137-220 pass prompt as argument; not run live",
+          "states": "ask",
+          "category": "arch",
+          "status": "unconfirmed",
+          "kind": "assumption",
+          "change": "added"
+        }
+      ]
+    },
+    {
+      "id": "stepper",
+      "name": "Row stepper",
+      "summary": "Composite actions by picking rows.",
+      "requirements": [
+        {
+          "id": "R19",
+          "story": "Jev walks menus and pickers to finish my action",
+          "short": "stepper loop",
+          "text": "Loop: read current rows (displayRows), Jev picks one or none, activate via activateIndex, repeat while the menu stays open, max 3 steps; none -> ask.",
+          "backing": "Menu.qml activateIndex, rebuildDisplay",
+          "states": "stepper, rows",
+          "category": "arch",
+          "status": "unconfirmed",
+          "kind": "implementation",
+          "scope": {
+            "first_pass_min": 40,
+            "depends_on": [
+              "R12"
+            ],
+            "breakdown": {
+              "edit": {
+                "min": 20,
+                "why": "~180 LOC loop, observe, step state."
+              },
+              "build_test": {
+                "min": 12,
+                "why": "~8 cycles incl. pickers."
+              },
+              "verify": {
+                "min": 8,
+                "why": "screenshare cataca, open slack, show inbox."
+              }
+            },
+            "basis": "Stepper.js.",
+            "risk": "Picker timing/observation (+30)."
+          },
+          "change": "added"
+        },
+        {
+          "id": "R20",
+          "story": "Pickers like Remote show up as rows the stepper can read",
+          "short": "pickers are rows",
+          "text": "mac-connect pick uses omarchy-menu-select, which opens a dmenu-mode prompt inside the same omnibar, so its options are displayRows.",
+          "backing": "~/.local/bin/mac-connect:81-87; Menu.qml open() dmenu modes",
+          "states": "stepper, rows",
+          "category": "arch",
+          "status": "unconfirmed",
+          "kind": "assumption",
+          "change": "added"
+        },
+        {
+          "id": "R21",
+          "story": "Risky options never run without my Enter",
+          "short": "risky guard",
+          "text": "Rows under remove.*, uninstall, system power (reboot, shutdown, logout, suspend, hibernate) pause with a confirm instead of auto-activating.",
+          "backing": "Menu ids in omarchy-menu.jsonc",
+          "states": "stepper",
+          "category": "security",
+          "status": "unconfirmed",
+          "kind": "implementation",
+          "scope": {
+            "first_pass_min": 15,
+            "depends_on": [
+              "R19"
+            ],
+            "breakdown": {
+              "edit": {
+                "min": 8,
+                "why": "~60 LOC id patterns + confirm row."
+              },
+              "build_test": {
+                "min": 4,
+                "why": "3 cycles."
+              },
+              "verify": {
+                "min": 3,
+                "why": "Ask to 'reboot', see confirm."
+              }
+            },
+            "basis": "Guard.",
+            "risk": "Missed risky ids (+10)."
+          },
+          "change": "added"
+        }
+      ]
+    },
+    {
+      "id": "omnibar",
+      "name": "Omnibar view",
+      "summary": "Visible state while Jev works.",
+      "requirements": [
+        {
+          "id": "R22",
+          "story": "I can see when Jev is thinking",
+          "short": "pending indicator",
+          "text": "Small spinner/hint in the search line while a Jev call is in flight; route badge on the unclear choice rows.",
+          "backing": "—",
+          "states": "omnibar",
+          "category": "ui",
+          "status": "unconfirmed",
+          "kind": "implementation",
+          "scope": {
+            "first_pass_min": 15,
+            "depends_on": [
+              "R13"
+            ],
+            "breakdown": {
+              "edit": {
+                "min": 8,
+                "why": "~60 LOC."
+              },
+              "build_test": {
+                "min": 4,
+                "why": "3 cycles."
+              },
+              "verify": {
+                "min": 3,
+                "why": "Look."
+              }
+            },
+            "basis": "Indicator.",
+            "risk": "Low."
+          },
+          "change": "added"
+        }
+      ]
+    },
+    {
+      "id": "rows",
+      "name": "Stock rows",
+      "summary": "Inherited action catalog.",
+      "requirements": [
+        {
+          "id": "R23",
+          "story": "Every menu item and app is a possible action",
+          "short": "rows are the catalog",
+          "text": "Stock items (476 entries in default menu JSONC + user extensions) and apps provider rows carry actions; activation is stock.",
+          "backing": "grep count 476; MenuModel.displayRow",
+          "states": "rows",
+          "category": "arch",
+          "status": "validated",
+          "kind": "assumption",
+          "change": "added"
+        }
+      ]
+    },
+    {
+      "id": "config",
+      "name": "Config",
+      "summary": "Key and model pin.",
+      "requirements": [
+        {
+          "id": "R24",
+          "story": "My key stays private and out of git",
+          "short": "key file",
+          "text": "Key at ~/.config/alex.omnibar/typesafe-key (600), model pin jev-1.14.0 in jev-model.",
+          "backing": "Created this session",
+          "states": "config",
+          "category": "security",
+          "status": "validated",
+          "kind": "assumption",
+          "change": "added"
+        }
+      ]
+    },
+    {
+      "id": "cross",
+      "name": "Cross-cutting",
+      "summary": "Measurement and verification.",
+      "requirements": [
+        {
+          "id": "R25",
+          "story": "Latency is measured, not assumed",
+          "short": "latency bench",
+          "text": "Script timing 30 Jev round trips for suggestion-size and route-size requests; record p50/p95 JSON receipt.",
+          "backing": "—",
+          "states": "jev",
+          "category": "perf",
+          "status": "unconfirmed",
+          "kind": "implementation",
+          "scope": {
+            "first_pass_min": 20,
+            "depends_on": [
+              "R12"
+            ],
+            "breakdown": {
+              "edit": {
+                "min": 10,
+                "why": "~60 LOC bench."
+              },
+              "build_test": {
+                "min": 5,
+                "why": "2 runs."
+              },
+              "verify": {
+                "min": 5,
+                "why": "Read p50/p95."
+              }
+            },
+            "basis": "bench script + receipt.",
+            "risk": "Network variance (+5)."
+          },
+          "change": "added"
+        },
+        {
+          "id": "R26",
+          "story": "Changes are checked before they reach my menu",
+          "short": "verification",
+          "text": "Offscreen probes with a fake Jev (suggest merge, route, stepper on fixture rows incl. a picker), plus a live smoke with the real key.",
+          "backing": "r4-r8 probe kit",
+          "states": "cross",
+          "category": "verify",
+          "status": "unconfirmed",
+          "kind": "implementation",
+          "scope": {
+            "first_pass_min": 40,
+            "depends_on": [
+              "R13",
+              "R15",
+              "R19"
+            ],
+            "breakdown": {
+              "edit": {
+                "min": 20,
+                "why": "~150 LOC probes + fake Jev."
+              },
+              "build_test": {
+                "min": 10,
+                "why": "~5 runs."
+              },
+              "verify": {
+                "min": 10,
+                "why": "Live: 10 inputs."
+              }
+            },
+            "basis": "Probes.",
+            "risk": "Offscreen picker simulation (+20)."
+          },
+          "change": "added"
+        }
+      ]
+    }
+  ]
+}

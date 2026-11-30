@@ -1,0 +1,144 @@
+import QtQuick
+import Quickshell
+import qs.Commons
+import "file:///usr/share/omarchy/shell/plugins/menu" as Stock
+
+// Omnibar: the stock Omarchy menu, inherited whole; its card is placed and its
+// rows drawn here, and shape() decides which rows show. Edit, then `omarchy restart shell`.
+Stock.Menu {
+  id: bar
+
+  // ---- placement -------------------------------------------------------
+  property string monitor: ""          // output name; "" = focused (stock)
+  property real alignX: 0.5            // 0 = left edge .. 1 = right edge
+  property real alignY: 1              // 0 = top edge .. 1 = bottom edge
+  property int offsetX: 0
+  property int offsetY: -Style.gapsOut * 2
+  property real widthSpec: 760         // px, or <= 1 for a fraction of the screen
+  property bool resultsUp: true        // input at the bottom, best match nearest it
+  scrim: "transparent"                 // screen behind does not dim
+
+  // ---- skin ------------------------------------------------------------
+  // Colors follow the theme (menu.* in colors.toml) until set here, e.g.
+  // background: "#e01e1e2e"; foreground: "#cdd6f4"; border: "#89b4fa"
+  // selectedBackground: "#45475a"; selectedText: "#ffffff"; fontFamily: "JetBrainsMono Nerd Font"
+  baseRowHeight: 40
+  detailRowHeight: 52
+  rowSpacing: 2
+  contentMargin: 10
+  property int radius: 14
+  property int inputPx: 22
+  property int labelPx: 15
+  property int detailPx: 11
+  property int iconPx: 18
+
+  // ---- results ---------------------------------------------------------
+  // Return the rows to show. ctx = { mode, menu, filter }. Hide/cap with filter/slice,
+  // pin with splice or a sort that tiebreaks on index (QV4 sort is unstable), rename by
+  // setting fields (rows are rebuilt each time). Inject { itemId, label, icon, action } or
+  // { kind: "link", target } only when ctx.mode is "menu" (dmenu modes return the label).
+  function shape(rows, ctx) { return rows }
+  onDisplayRowsChanged: {
+    var rows = bar.displayRows, out = bar.shape(rows.slice(), { mode: bar.mode, menu: bar.activeMenu, filter: bar.filterText.trim() })
+    if (!Array.isArray(out)) { console.warn("omnibar: shape() must return an array"); return }
+    rows.length = 0
+    for (var i = 0; i < out.length; i++) rows.push(out[i])
+  }
+
+  // ---- reach into the stock card --------------------------------------
+  property var ui: ({})                // panel, card, list, input, header once found
+  function child(list, p) { return Array.prototype.find.call(list || [], function(o) { return !!o && p in o }) }
+  Component.onCompleted: {
+    var panel = child(bar.data, "effectiveCardTop"), card = panel && child(panel.contentItem.children, "contentTopInset")
+    var column = card && child(card.children, "spacing"), header = column && column.children[0]
+    var input = header && child(header.children, "keyHandler"), list = column && child(column.children[1].children, "positionViewAtIndex")
+    var api = ["activateIndex", "selectFromPointer", "altVariantFor", "labelFor", "rowHeightForDetail", "select"].every(function(f) { return typeof bar[f] === "function" })
+    if (!list || !input || !api) { console.warn("omnibar: stock menu changed; showing the stock look"); return }
+    bar.cardWidth = Qt.binding(function() { return Math.min(bar.widthSpec <= 1 ? Math.round(panel.width * bar.widthSpec) : bar.widthSpec, panel.width - Style.gapsOut * 2) })
+    card.anchors.horizontalCenter = undefined
+    card.x = Qt.binding(function() { return Math.round((panel.width - card.width) * bar.alignX) + bar.offsetX })
+    card.y = Qt.binding(function() { return Math.round((panel.height - card.height) * bar.alignY) + bar.offsetY })
+    card.radius = Qt.binding(function() { return bar.radius })
+    input.font.pixelSize = Qt.binding(function() { return bar.inputPx })
+    var hint = child(header.children, "textFormat")      // placeholder Text
+    if (hint) hint.font.pixelSize = Qt.binding(function() { return bar.inputPx })
+    if (bar.resultsUp) {
+      header.parent = card; header.parent = column        // search line to the bottom
+      list.verticalLayoutDirection = ListView.BottomToTop
+      input.Keys.forwardTo = [upDown, input.keyHandler]   // Up walks away from the input
+    }
+    panel.shownChanged.connect(function() {               // runs after stock picks the focused output
+      if (!panel.shown || !bar.monitor) return
+      var s = Quickshell.screens.find(function(x) { return x.name === bar.monitor }) || null
+      try { panel.targetScreen = s || panel.targetScreen } // 4.6.0rc1: screen follows targetScreen
+      catch (e) { panel.screen = s }                      // newer: targetScreen is read-only and follows screen; null = focused
+    })
+    list.delegate = rowDelegate
+    ui = { panel: panel, card: card, list: list, input: input, header: header }
+  }
+  Item {
+    id: upDown
+    Keys.onPressed: function(e) {
+      var step = e.key === Qt.Key_Up ? 1 : e.key === Qt.Key_Down ? -1 : e.key === Qt.Key_PageUp ? 6 : e.key === Qt.Key_PageDown ? -6 : 0
+      if (step && !bar.deleteConfirmOpen) { bar.select(step); e.accepted = true }
+    }
+  }
+
+  Component {
+    id: rowDelegate
+    Rectangle {
+      id: row
+      required property int index
+      required property string itemId
+      required property string kind
+      required property string icon
+      required property string iconFont
+      required property string appIcon
+      required property string label
+      required property string detail
+      required property bool disabled
+      readonly property bool cur: bar.cursorActive && index === bar.selectedIndex
+      readonly property var alt: bar.altHeld && kind === "action" ? bar.altVariantFor(itemId) : null
+      width: ListView.view.width
+      height: bar.rowHeightForDetail(detail)
+      radius: Math.max(0, bar.radius - 4)
+      opacity: disabled ? 0.4 : 1
+      color: cur ? bar.selectedBackground : "transparent"
+      Text {
+        textFormat: Text.PlainText
+        x: 10; width: 28; anchors.verticalCenter: parent.verticalCenter
+        visible: kind !== "app"
+        text: row.alt ? row.alt.icon : row.icon
+        font.family: (row.alt ? row.alt.iconFont : row.iconFont) || bar.fontFamily
+        font.pixelSize: bar.iconPx
+        color: row.cur ? bar.selectedText : bar.foreground
+      }
+      Image {
+        x: 10; width: bar.iconPx; height: bar.iconPx; anchors.verticalCenter: parent.verticalCenter
+        sourceSize: Qt.size(width * Screen.devicePixelRatio, height * Screen.devicePixelRatio)  // decode small, not 512 px
+        visible: kind === "app"
+        source: kind === "app" && bar.appLibrary ? bar.appLibrary.iconSource(row.appIcon) : ""
+        asynchronous: true
+      }
+      Column {
+        x: 44; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 60
+        Text { textFormat: Text.PlainText; width: parent.width; elide: Text.ElideRight; text: row.alt ? bar.labelFor(row.alt) : row.label; color: row.cur ? bar.selectedText : bar.foreground; font.family: bar.fontFamily; font.pixelSize: bar.labelPx }
+        Text { textFormat: Text.PlainText; width: parent.width; elide: Text.ElideRight; text: row.detail; visible: (bar.filterText || row.kind === "dmenu") && row.detail.length > 0; color: bar.foreground; opacity: 0.55; font.family: bar.fontFamily; font.pixelSize: bar.detailPx }
+      }
+      Text { textFormat: Text.PlainText; anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter; text: (kind === "menu" || kind === "link") ? "›" : ""; color: bar.foreground; opacity: 0.4; font.pixelSize: bar.labelPx }
+      MouseArea {
+        id: ma
+        anchors.fill: parent
+        hoverEnabled: true
+        onEntered: bar.selectFromPointer(row.index, row, { x: ma.mouseX, y: ma.mouseY })
+        onPositionChanged: function(m) { bar.selectFromPointer(row.index, row, m) }
+        onClicked: function(m) {
+          if (row.disabled) return
+          bar.altHeld = (m.modifiers & Qt.AltModifier) !== 0
+          bar.cursorActive = true; bar.selectedIndex = row.index
+          bar.activateIndex(row.index, ma.mapToItem(null, m.x, m.y))
+        }
+      }
+    }
+  }
+}

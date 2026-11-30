@@ -1,5 +1,5 @@
 {
-  "title": "dictation glow — converged (round 4 non-material, 2/2) + implemented",
+  "title": "dictation glow — implemented; live stacking fix under test",
   "subtitle": "A 25-line bridge serves Frame (siiii) = (output, x, y, w, h) in output-local logical px while the omnibar is open.",
   "architecture_components": [
     "daemon",
@@ -111,8 +111,7 @@
           "states": "hook",
           "category": "arch",
           "status": "validated",
-          "kind": "assumption",
-          "change": "changed"
+          "kind": "assumption"
         },
         {
           "id": "R7",
@@ -183,8 +182,7 @@
             },
             "basis": "Copy the r1 bridge.py (25 LOC) into the repo as glow-bridge.py.",
             "risk": "None left on the contract."
-          },
-          "change": "changed"
+          }
         }
       ]
     },
@@ -222,18 +220,17 @@
             },
             "basis": "Omnibar.qml.",
             "risk": "None on the Process contract; a stock rename of contentRevealed means no glow, never a wrong one."
-          },
-          "change": "changed"
+          }
         },
         {
           "id": "R16",
           "story": "The glow shows above the omnibar card",
           "short": "stacking",
-          "text": "The glow draws above the card: the indicator recreates its layer surface whenever its target changes (always after the omnibar surface exists), and Hyprland stacks same-layer surfaces by creation order. Fallback if ever needed: hl.layer_rule({ match = { namespace = \"^superwhisper-edge-glow$\" }, order = -1 }).",
-          "backing": "r2 isolated sway + private bus + real qs 0.3.2, /tmp/claude-1000/glow-spikes-r2: WAYLAND_DEBUG shows destroy + get_layer_surface on each recording start, target switch and Frame change; Hyprland 0.57.2 LayerSurface.cpp:58 (emplace_back at create), Renderer.cpp:1250/1342/2969; omnibar opened mid-dictation -> glow pixels over the card (shot r2-03); round-1 shot 30 was an artifact; r4: glow surface has an empty input region and keyboard_interactivity 0 on every re-creation, so it takes no clicks or keys over the search line",
+          "text": "The glow must draw above the card. Live on Hyprland 0.57.2 it drew BEHIND the card (creation-order stacking from the isolated sway harness did not hold). Fix under test: hl.layer_rule({ match = { namespace = \"^superwhisper-edge-glow$\" }, order = -1 }), applied at runtime with hyprctl eval; persist in ~/.config/hypr once confirmed.",
+          "backing": "r2 isolated sway + private bus + real qs 0.3.2, /tmp/claude-1000/glow-spikes-r2: WAYLAND_DEBUG shows destroy + get_layer_surface on each recording start, target switch and Frame change; Hyprland 0.57.2 LayerSurface.cpp:58 (emplace_back at create), Renderer.cpp:1250/1342/2969; omnibar opened mid-dictation -> glow pixels over the card (shot r2-03); round-1 shot 30 was an artifact; r4: glow surface has an empty input region and keyboard_interactivity 0 on every re-creation, so it takes no clicks or keys over the search line; LIVE 2026-11-30 (engineer): glow appeared behind the omnibar card. Runtime rule applied via hyprctl eval (ok).",
           "states": "omnibar, indicator",
           "category": "ui",
-          "status": "validated",
+          "status": "unconfirmed",
           "kind": "assumption",
           "change": "changed"
         }

@@ -1,6 +1,6 @@
 {
-  "title": "omarchy-omnibar — round 7 (non-material polish)",
-  "subtitle": "142-line Omnibar.qml; also verified offscreen against upstream HEAD (quattro 9c0ccf54).",
+  "title": "omarchy-omnibar — round 8 (converged) + implemented",
+  "subtitle": "Converged after auto-plan rounds 4-8 (rounds 7 and 8 non-material). Omnibar.qml (144 LOC) installed and enabled as alex.omnibar.",
   "architecture_components": [
     "keybind",
     "host",
@@ -149,8 +149,8 @@
           "id": "R12",
           "story": "One command turns the omnibar on, one turns it off",
           "short": "manifest + enable",
-          "text": "manifest.json: id alex.omnibar, kinds [menu, bar-widget], keepLoaded, entryPoints {menu: Omnibar.qml, barWidget: BarWidget.qml}, omarchy.clonedFrom \"omarchy.menu\"; BarWidget.qml = `Stock.BarWidget {}`. Install as a real folder (git clone or worktree) at ~/.config/omarchy/plugins/alex.omnibar; repo holds no symlinks. Quickshell 0.3.2 never clears the QML component cache, so each live code change needs `omarchy restart shell` (or a new folder path); iterate offscreen first. `omarchy plugin enable/disable alex.omnibar` swaps with the stock menu.",
-          "backing": "Round 5 live: hot reload and reloadPlugins served stale code (typeof Qt.clearComponentCache undefined, shell.qml:1627); enable/disable swap of bar entry re-verified",
+          "text": "manifest.json: id alex.omnibar, kinds [menu, bar-widget], keepLoaded, entryPoints {menu: Omnibar.qml, barWidget: BarWidget.qml}, omarchy.clonedFrom \"omarchy.menu\"; BarWidget.qml = `Stock.BarWidget {}`. Installed as a git clone of this repo at ~/.config/omarchy/plugins/alex.omnibar; repo holds no symlinks. Quickshell 0.3.2 never clears the QML component cache, so each live code change needs `omarchy restart shell` (or a new folder path); iterate offscreen first. `omarchy plugin enable/disable alex.omnibar` swaps with the stock menu.",
+          "backing": "Round 5 live: hot reload and reloadPlugins served stale code (typeof Qt.clearComponentCache undefined, shell.qml:1627); enable/disable swap of bar entry re-verified; implemented: omarchy plugin validate passes; enabled 13:00, plugin list shows alex.omnibar enabled, omarchy.menu disabled",
           "states": "host",
           "category": "arch",
           "status": "validated",
@@ -174,7 +174,8 @@
             },
             "basis": "manifest.json, BarWidget.qml.",
             "risk": "Stale component cache unless shell restarted (+5)."
-          }
+          },
+          "change": "changed"
         },
         {
           "id": "R33",
@@ -229,12 +230,13 @@
           "id": "R51",
           "story": "I can pin the omnibar to a specific monitor",
           "short": "named monitor",
-          "text": "monitor sets panel.targetScreen in a shownChanged handler connected after stock's; the menu maps on the named output; an unknown name falls back to the focused output. The overlay stays transparent until content is ready, so no flash.",
-          "backing": "Round 6 live: hyprctl output create headless; layer omarchy-menu on HEADLESS-1; journal eDP-1 -> HEADLESS-1 in one event-loop turn; OverlayWindow.qml:30-41,85-89",
+          "text": "monitor sets panel.targetScreen in a shownChanged handler connected after stock's; the menu maps on the named output; an unknown name falls back to the focused output. The overlay stays transparent until content is ready, so no flash. Newer Omarchy (1298c0e2+) makes targetScreen read-only; a try/catch sets panel.screen there instead.",
+          "backing": "Round 6 live: hyprctl output create headless; layer omarchy-menu on HEADLESS-1; journal eDP-1 -> HEADLESS-1 in one event-loop turn; OverlayWindow.qml:30-41,85-89; round 8 offscreen: TypeError reproduced on upstream-shaped OverlayWindow stub, fixed for both shapes",
           "states": "window",
           "category": "ui",
           "status": "validated",
-          "kind": "assumption"
+          "kind": "assumption",
+          "change": "changed"
         }
       ]
     },
@@ -272,8 +274,7 @@
             },
             "basis": "Block in Omnibar.qml.",
             "risk": "Low."
-          },
-          "change": "changed"
+          }
         }
       ]
     },
@@ -311,8 +312,7 @@
             },
             "basis": "Block in Omnibar.qml.",
             "risk": "Low."
-          },
-          "change": "changed"
+          }
         }
       ]
     },
@@ -350,8 +350,7 @@
             },
             "basis": "Delegate in Omnibar.qml.",
             "risk": "Pointer-on-open selection is stock behavior (same selectFromPointer)."
-          },
-          "change": "changed"
+          }
         }
       ]
     },
@@ -364,7 +363,7 @@
           "id": "R24",
           "story": "An Omarchy update that renames menu internals is caught, not silent",
           "short": "adapter drift",
-          "text": "Order contract: stock assigns displayRows before displayModel.append (Menu.qml:722-723, 819-820); the shape hook depends on it and no cheap check exists. Menu.qml churns (69 commits 2026-05..11).",
+          "text": "Order contract: stock assigns displayRows before displayModel.append (Menu.qml:722-723, 819-820); the shape hook depends on it and no cheap check exists. Menu.qml churns (69 commits 2026-05..11). First observed upstream break of a coupling: panel.targetScreen became read-only (1298c0e2), handled in R51. Upstream-HEAD probes need a real-API OverlayWindow stub.",
           "backing": "Order contract introduced 2026-11-23 (1010f2f0), intact at quattro 9c0ccf54; load-time coupling listed in R45",
           "states": "model",
           "category": "risk",
@@ -434,7 +433,7 @@
           "story": "I can see it works before switching my keybind",
           "short": "verify",
           "text": "restart shell + enable; SUPER+SPACE default placement (bottom gap); app name + Enter; a dmenu route with a markup-shaped option renders literally; one shape() rule + injected row (edit + restart); disable restores stock. Second placement, submenu, Delete confirm, PageUp were live-proven in round 5 and are unchanged.",
-          "backing": "Round 3 live commands and journal geometry logs",
+          "backing": "Implemented 13:00 with the screen locked (no keystrokes sent): enable OK; global omarchy:menu.root and toggle {\"menu\":\"system\"} opened the omarchy-menu layer served by the clone (omarchy.menu disabled); journal shows only the 3 known qmlscanner WARN lines and no \"omnibar:\" fallback warning. Pending after unlock: look, app search + Enter, markup dmenu option, shape() rule.",
           "states": "—",
           "category": "verify",
           "status": "unconfirmed",
@@ -463,7 +462,8 @@
             },
             "basis": "Live walk.",
             "risk": "Multi-monitor testable with a headless output."
-          }
+          },
+          "change": "changed"
         }
       ]
     }

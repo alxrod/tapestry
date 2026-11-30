@@ -345,15 +345,33 @@ Stock.Menu {
   // the bridge, which releases the name and the glow returns to the window.
   // Superwhisper glows over the bottom 20% of the frame it is given, so the frame is five
   // search lines tall and ends at the card's bottom: the glow covers the whole search line.
-  // Its corners are square (Hyprland rounding), so pull all four in by r - r/√2 (+1), which
-  // puts them inside the card's rounded corners: the band is the search line minus the inset.
   readonly property string glowFrame: {
     var p = bar.ui.panel, c = bar.ui.card, line = bar.headerHeight + bar.contentMargin * 2
-    var inset = Math.ceil(bar.radius * (1 - Math.SQRT1_2)) + 1, band = line - inset * 2
-    return p && c && p.contentRevealed && p.screen
-      ? [p.screen.name, c.x + inset, c.y + c.height - inset - band * 5, c.width - inset * 2, band * 5].join(" ") : ""
+    return p && c && p.contentRevealed && p.screen ? [p.screen.name, c.x, c.y + c.height - line * 5, c.width, line * 5].join(" ") : ""
   }
-  onGlowFrameChanged: if (glowFrame && glowBridge.running) glowBridge.write(glowFrame + "\n")
+  // The glow's corners use Hyprland's decoration:rounding. While the card is on screen, raise
+  // it to the card's radius so the glow matches the rounded card, and hold every window at
+  // the saved value with a named rule so windows don't change. The saved value lives in a
+  // runtime file, so a crash mid-open is undone by the next close or shell start.
+  readonly property string roundingFile: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/alex.omnibar-rounding"
+  readonly property string roundOn: 'f="$0"; [ -f "$f" ] || hyprctl -j getoption decoration:rounding | jq -r .int > "$f"; r=$(cat "$f"); ' +
+    'case "$r" in ""|*[!0-9]*) rm -f "$f"; exit 1;; esac; ' +
+    'hyprctl eval "hl.window_rule({ name = \'omnibar-glow-windows\', match = { class = \'.*\' }, rounding = $r }); hl.config({ decoration = { rounding = $1 } })" >/dev/null'
+  readonly property string roundOff: 'f="$0"; [ -f "$f" ] || exit 0; r=$(cat "$f"); case "$r" in ""|*[!0-9]*) rm -f "$f"; exit 0;; esac; ' +
+    'hyprctl eval "hl.config({ decoration = { rounding = $r } }); hl.window_rule({ name = \'omnibar-glow-windows\', enabled = false })" >/dev/null && rm -f "$f"'
+  property bool roundingApplied: true  // start "applied" so the first sync cleans up after a crash
+  function syncRounding() {
+    var want = bar.glowFrame !== ""
+    if (roundProc.running || want === bar.roundingApplied) return
+    bar.roundingApplied = want
+    roundProc.command = ["bash", "-c", want ? bar.roundOn : bar.roundOff, bar.roundingFile, String(bar.radius)]
+    roundProc.running = true
+  }
+  Process { id: roundProc; onExited: bar.syncRounding() }
+  onGlowFrameChanged: {
+    if (glowFrame && glowBridge.running) glowBridge.write(glowFrame + "\n")
+    bar.syncRounding()
+  }
   Process {
     id: glowBridge
     command: ["/usr/bin/python3", decodeURIComponent(String(Qt.resolvedUrl("glow-bridge.py")).replace(/^file:\/\//, ""))]
@@ -366,6 +384,7 @@ Stock.Menu {
   property var ui: ({})                // panel, card, list, input, header once found
   function child(list, p) { return Array.prototype.find.call(list || [], function(o) { return !!o && p in o }) }
   Component.onCompleted: {
+    bar.syncRounding()                   // undo a rounding left raised by a crash
     var panel = child(bar.data, "effectiveCardTop"), card = panel && child(panel.contentItem.children, "contentTopInset")
     var column = card && child(card.children, "spacing"), header = column && column.children[0]
     var input = header && child(header.children, "keyHandler"), list = column && child(column.children[1].children, "positionViewAtIndex")

@@ -1,5 +1,5 @@
 {
-  "title": "dictation glow — round 2",
+  "title": "dictation glow — round 3 (non-material polish, convergence 1/2)",
   "subtitle": "A 25-line bridge serves Frame (siiii) = (output, x, y, w, h) in output-local logical px while the omnibar is open.",
   "architecture_components": [
     "daemon",
@@ -44,8 +44,8 @@
           "id": "R1",
           "story": "When I dictate with the omnibar open, the glow runs along the bottom of the omnibar",
           "short": "band on the card",
-          "text": "Frame = the omnibar card itself, so Superwhisper draws its normal glow band across the bottom 20% of the card, behind the search line (inside the card, corners matching Hyprland rounding).",
-          "backing": "objdump 0x74020: glow = (x, y+h-max(2, round(0.2h)), w, band); isolated sway + private bus + fake Hyprland IPC, r1 shots in /tmp/claude-1000/glow-spikes-r1/shots shot 31; USER chose \"across the bottom of the card, behind the search line\" (2026-11-30) over a band below the card or an omnibar-drawn ring; r2: card placement band = bottom 20% of the card (collapsed card 760x11, 300 px card 760x60); surface recreated on result-count changes (layersIn fade); Hyprland rounding is 0 here vs card radius 14, so square band corners show up to ~4 px outside the card's rounded bottom corners",
+          "text": "Frame = the omnibar card itself, so Superwhisper draws its glow band over the bottom 20% of the card, search line included (it draws above the card, R16). Hyprland rounding is 0 here, so the band's square corners show ~4 px past the card's 14 px rounded corners; insetting the frame by the radius was tried and rejected (bright vertical bars).",
+          "backing": "objdump 0x74020: glow = (x, y+h-max(2, round(0.2h)), w, band); isolated sway + private bus + fake Hyprland IPC, r1 shots in /tmp/claude-1000/glow-spikes-r1/shots shot 31; USER chose \"across the bottom of the card, behind the search line\" (2026-11-30) over a band below the card or an omnibar-drawn ring; r2: card placement band = bottom 20% of the card (collapsed card 760x11, 300 px card 760x60); surface recreated on result-count changes (layersIn fade); Hyprland rounding is 0 here vs card radius 14, so square band corners show up to ~4 px outside the card's rounded bottom corners; r3 isolated sway (2 outputs, one at 1.25) + private bus, /tmp/claude-1000/glow-spikes-r3 shots t2-00-corner-left.png, t1-02-crop.png",
           "states": "omnibar, indicator",
           "category": "intent",
           "status": "user-specified",
@@ -78,8 +78,8 @@
           "id": "R4",
           "story": "What I dictate lands in the omnibar",
           "short": "paste target",
-          "text": "With the omnibar open, Superwhisper's auto-paste types into the omnibar input, not the window behind.",
-          "backing": "Implied by the scenario; untested (Superwhisper ships an fcitx5 module in /opt/superwhisper/lib); daemon pastes via wl-copy + key chord (paste-keys.json: ctrl+shift+v for terminals) and has explicit layer handling (strings: omarchy-menu, panel_has_keyboard); outcome needs a real dictation (R15); r2: daemon Lua holds(l) over hl.get_layers() treats an overlay layer with keyboard_interactivity 1 or namespace omarchy-menu as panel_has_keyboard; risk left: a terminal-behind chord ctrl+shift+v is not paste in Qt TextInput",
+          "text": "With the omnibar open, only Superwhisper's fcitx5 commit can put the text in the omnibar: its key-press paste targets the window captured at recording start and is refused while omarchy-menu holds the keyboard (text stays on the clipboard + \"A menu or panel had the keyboard, so it was not pasted.\" notification).",
+          "backing": "Implied by the scenario; untested (Superwhisper ships an fcitx5 module in /opt/superwhisper/lib); daemon pastes via wl-copy + key chord (paste-keys.json: ctrl+shift+v for terminals) and has explicit layer handling (strings: omarchy-menu, panel_has_keyboard); outcome needs a real dictation (R15); r2: daemon Lua holds(l) over hl.get_layers() treats an overlay layer with keyboard_interactivity 1 or namespace omarchy-menu as panel_has_keyboard; risk left: a terminal-behind chord ctrl+shift+v is not paste in Qt TextInput; r3 isolated sway (2 outputs, one at 1.25) + private bus, /tmp/claude-1000/glow-spikes-r3: strings show send_key_state to window=address:<tile> and the panel_has_keyboard refusal; fcitx5 superwhisper addon loaded, QT_IM_MODULE=fcitx for quickshell; order of checks unknown -> R15",
           "states": "omnibar, daemon",
           "category": "intent",
           "status": "unconfirmed",
@@ -184,8 +184,7 @@
             },
             "basis": "Copy the r1 bridge.py (25 LOC) into the repo as glow-bridge.py.",
             "risk": "None left on the contract."
-          },
-          "change": "changed"
+          }
         }
       ]
     },
@@ -198,8 +197,8 @@
           "id": "R11",
           "story": "The omnibar reports its card position whenever it changes",
           "short": "rect feed",
-          "text": "Omnibar runs glow-bridge.py as a Quickshell Process while ui.panel.contentRevealed, writing \"screen.name x y w h\" of the card on started and on every change (panel scene coords are output-local logical px). One bridge per open (~75 ms to own the name; persistent bridge rejected: serves bogus opening frames, 31 MB RSS). The started write is required: a close+reopen in one turn sends earlier writes to the exiting bridge.",
-          "backing": "r2 isolated sway + private bus + real qs 0.3.2, /tmp/claude-1000/glow-spikes-r2: write right after running=true delivered; close+reopen in one turn lost the line without onStarted; bogus frames (-380,-54) during open filtered by contentRevealed; per-open own latency 72-87 ms; dictation started before ownership moves onto the card 209 ms later; close mid-dictation -> glow on tile 136 ms later; kill -9 qs -> EOF releases the name",
+          "text": "Omnibar runs glow-bridge.py as a Quickshell Process while ui.panel.contentRevealed, writing \"screen.name x y w h\" of the card on started and on every change (panel scene coords are output-local logical px). One bridge per open (~75 ms to own the name; persistent bridge rejected: serves bogus opening frames, 31 MB RSS). The started write is required: a close+reopen in one turn sends earlier writes to the exiting bridge. Run the bridge with /usr/bin/python3 (mise shims precede /usr/bin in the shell PATH; Omarchy's InputMethodState.qml does the same); decode the resolved URL so paths with spaces work.",
+          "backing": "r2 isolated sway + private bus + real qs 0.3.2, /tmp/claude-1000/glow-spikes-r2: write right after running=true delivered; close+reopen in one turn lost the line without onStarted; bogus frames (-380,-54) during open filtered by contentRevealed; per-open own latency 72-87 ms; dictation started before ownership moves onto the card 209 ms later; close mid-dictation -> glow on tile 136 ms later; kill -9 qs -> EOF releases the name; r3 isolated sway (2 outputs, one at 1.25) + private bus, /tmp/claude-1000/glow-spikes-r3: HEADLESS-2 at scale 1.25 -> correct band; stock screen change while open -> bridge restarted on the new output in 73 ms; surface recreated on Frame change only while recording",
           "states": "omnibar, bridge",
           "category": "arch",
           "status": "validated",
@@ -235,8 +234,7 @@
           "states": "omnibar, indicator",
           "category": "ui",
           "status": "validated",
-          "kind": "assumption",
-          "change": "changed"
+          "kind": "assumption"
         }
       ]
     },
@@ -249,7 +247,7 @@
           "id": "R15",
           "story": "It works on my real desktop",
           "short": "live check",
-          "text": "Open the omnibar over a text field, dictate a short phrase: glow visible on the omnibar (above the card), text lands in the omnibar (or stays on the clipboard), close: glow back on the window. Also once with a terminal behind (paste chord ctrl+shift+v). Also: open the omnibar mid-dictation (glow moves onto the card, above it) and close it mid-dictation (glow back on the window).",
+          "text": "Open the omnibar over a text field, dictate a short phrase: glow on the omnibar (above the card); note how the text was delivered (fcitx5 commit into the omnibar, or the panel notification + clipboard); close: glow back on the window. Also open the omnibar mid-dictation and close it mid-dictation.",
           "backing": "—",
           "states": "omnibar, indicator",
           "category": "verify",

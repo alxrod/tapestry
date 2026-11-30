@@ -100,6 +100,11 @@ struct XrealState {
   std::optional<int64_t> connectionEndedMs;
   // What the bar was last told: gathered at the clock, or back as it was.
   std::optional<bool> barApplied;
+  // Set once the plugin has looked at the monitors after loading. Until then it can't tell
+  // whether glasses are in, so the bar is left alone: the config reload that follows every load
+  // would otherwise un-gather it while glasses are in, for the 1.5 s until the look, and for good
+  // if the shell missed the change back.
+  bool monitorsSeen = false;
 };
 
 XrealState g_xreal;
@@ -348,6 +353,7 @@ void showWantedWorkspace() {
 // directions a no-op when already done, so a stale layout from a session that ended with the
 // glasses in is put back at the first check.
 void updateBar() {
+  if (!g_xreal.monitorsSeen) return;
   const bool centered = g_xreal.connection.connected() && glassesCenterBar();
   if (g_xreal.barApplied == centered) return;
   g_xreal.barApplied = centered;
@@ -573,6 +579,9 @@ void installXreal(HANDLE handle) {
           for (const auto& mon : State::monitorState()->monitors()) {
             if (mon && mon->m_enabled) onMonitorAdded(mon);
           }
+          // After every monitor, so a panel looked at before the glasses doesn't count as "no
+          // glasses" for a moment.
+          g_xreal.monitorsSeen = true;
           updateBar();
         },
         nullptr);

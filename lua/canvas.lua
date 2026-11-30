@@ -70,6 +70,54 @@ hl.config({
   },
 })
 
+-- Canvas Working mode on XREAL glasses tiles as a scrolling row; its settings are in
+-- ~/.config/hypr/canvas-glasses.lua (defaults: /usr/share/omarchy-canvas/canvas-glasses.lua). It is
+-- loaded with require, so Hyprland reloads the config when the file is saved. Without the file,
+-- or for a setting it leaves out, the plugin's defaults apply.
+local GLASSES_SETTINGS = {
+  enabled = "boolean",
+  single_window_width = "number",
+  window_width = "number",
+  scroll_from_width = "number",
+  max_stack = "integer",
+  new_window = "string",
+  scroll_fingers = "integer",
+  scroll_speed = "number",
+  snap_to_center = "boolean",
+  follow_focus = "boolean",
+  center_bar = "boolean",
+}
+
+local function glasses_settings()
+  local ok, settings = pcall(require, "hypr.canvas-glasses")
+  if not ok then
+    -- A missing file is fine; a broken one is worth saying so.
+    if not tostring(settings):find("module 'hypr.canvas-glasses' not found", 1, true) then
+      print("omarchy-canvas: ~/.config/hypr/canvas-glasses.lua: " .. tostring(settings))
+    end
+    return nil
+  end
+  if type(settings) ~= "table" then
+    return nil
+  end
+
+  local values = {}
+  for key, kind in pairs(GLASSES_SETTINGS) do
+    local value = settings[key]
+    if kind == "integer" and type(value) == "number" then
+      values["glasses_" .. key] = math.floor(value)
+    elseif type(value) == kind then
+      values["glasses_" .. key] = value
+    end
+  end
+  return next(values) and values or nil
+end
+
+local glasses = glasses_settings()
+if glasses then
+  hl.config({ plugin = { omarchy_canvas = glasses } })
+end
+
 -- Bindings. Users who turned Omarchy's default bindings off keep full control of theirs.
 if _G.omarchy_default_bindings ~= false and o and o.bind then
   o.bind("SUPER + E", "Toggle canvas Map", "hyprctl canvas-map toggle")
@@ -79,5 +127,85 @@ if _G.omarchy_default_bindings ~= false and o and o.bind then
   if o.rebind then
     o.rebind("SUPER + L", "Cycle workspace layout", TOGGLE)
     o.rebind("SUPER + ALT + L", "Cycle workspace layout back", TOGGLE .. " back")
+  end
+end
+
+-- Touchpad: on a canvas workspace, three fingers up opens the Map, three fingers down returns
+-- to the windows you were working with, and side swipes do nothing. Anywhere else they keep
+-- Omarchy's meaning (up: the AI console, down: the Omarchy menu, sideways: switch workspace). Hyprland allows one gesture per finger count
+-- and direction, so Omarchy's two are unset first. Users who turned Omarchy's default
+-- gestures off keep their own.
+if _G.omarchy_default_gestures ~= false and hl.gesture then
+  local function canvas_state()
+    local canvas = hl.plugin and hl.plugin.omarchy_canvas
+    return canvas and canvas.state and canvas.state() or nil
+  end
+
+  hl.gesture({ fingers = 3, direction = "up", action = "unset" })
+  hl.gesture({
+    fingers = 3,
+    direction = "up",
+    action = function()
+      local state = canvas_state()
+      if state == "working" then
+        hl.plugin.omarchy_canvas.map("open")
+      elseif state == nil then
+        hl.dispatch(hl.dsp.workspace.toggle_special("qconsole"))
+      end
+    end,
+  })
+
+  -- Side swipes switch workspaces in Omarchy. On a canvas workspace they do nothing, so a
+  -- sideways trackpad motion can't jump away from the canvas mid-pan.
+  for _, side in ipairs({ { direction = "left", workspace = "r-1" }, { direction = "right", workspace = "r+1" } }) do
+    hl.gesture({ fingers = 3, direction = side.direction, action = "unset" })
+    hl.gesture({
+      fingers = 3,
+      direction = side.direction,
+      action = function()
+        if canvas_state() == nil then
+          hl.dispatch(hl.dsp.focus({ workspace = side.workspace }))
+        end
+      end,
+    })
+  end
+
+  hl.gesture({ fingers = 3, direction = "down", action = "unset" })
+  hl.gesture({
+    fingers = 3,
+    direction = "down",
+    action = function()
+      if canvas_state() == "map" then
+        hl.plugin.omarchy_canvas.map("close")
+      else
+        hl.dispatch(hl.dsp.global("omarchy:menu.root"))
+      end
+    end,
+  })
+end
+
+-- XREAL glasses stand in for the laptop panel and share its workspaces (the plugin puts them on
+-- the panel's block in Omarchy's monitor state). While they blink out to change mode, or have
+-- just been unplugged and the panel isn't back yet, only Hyprland's FALLBACK output is left, and
+-- Omarchy would renumber every workspace into a block of its own: 2 would come back as 21.
+-- Hyprland returns the workspaces, numbers intact, to the screen that comes next, so Omarchy's
+-- reconcile is skipped until a real screen is there.
+if o and o.workspaces and o.workspaces.reconcile and not o.workspaces.canvas_reconcile then
+  local reconcile = o.workspaces.reconcile
+  o.workspaces.canvas_reconcile = reconcile
+  o.workspaces.reconcile = function(added, gone)
+    local canvas = hl.plugin and hl.plugin.omarchy_canvas
+    if canvas and canvas.xreal_transition and canvas.xreal_transition() and hl.get_monitors then
+      local real = false
+      for _, monitor in ipairs(hl.get_monitors()) do
+        if monitor.name ~= "FALLBACK" and monitor.name ~= gone and not monitor.is_mirror then
+          real = true
+        end
+      end
+      if not real then
+        return
+      end
+    end
+    return reconcile(added, gone)
   end
 end

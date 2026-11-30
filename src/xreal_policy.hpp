@@ -1,0 +1,370 @@
+#pragma once
+// XREAL glasses: recognising them from their EDID, and what the plugin does when they come and go.
+//
+// When XREAL glasses are plugged in, they become the only display: the laptop panel turns off,
+// and X1-chip glasses (One, One Pro, 1S) are switched to their 32:9 ultrawide signal and shown at
+// 125%. The detection and the timings come from HoloDesk (holodesk-os docs/xreal-glasses.md),
+// where they were measured on a One Pro.
+//
+// - The glasses come up in their regular 1920x1080 mode on every plug. The one-shot
+//   /usr/lib/omarchy-canvas/xreal-ultrawide asks them for ultrawide once per plug.
+// - Changing mode re-plugs the glasses' DisplayPort side for about 1.6 s while their USB side
+//   stays. Omarchy's monitor watcher would light the panel in that gap, so the plugin holds the
+//   watcher's lock until the glasses come back, their USB device goes, or 4 s pass. The one-shot
+//   asks for that hold before it changes their mode (`arm`), since the watcher is often still
+//   busy with the plug itself when the switch fires.
+// - Should the panel light anyway, it goes back off when the glasses return, as long as Omarchy's
+//   "laptop display off" toggle is still on: turning the panel on from Omarchy's menu clears it.
+// - The glasses stand in for the panel, so they share its workspaces: Omarchy gives each monitor
+//   a block of ten workspace numbers, and the glasses get the panel's (shareBlock). Workspace 2
+//   stays 2, with its saved layout, and SUPER+2 means the same on both. The workspace that was
+//   showing on the screen that went is shown again on the one that takes over.
+//
+// Header-only and Hyprland-free so tests/plugin_core_tests.cc can drive it.
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <format>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace omarchy::canvas::xreal {
+
+// The EDID manufacturer ID of XREAL's glasses ("MRG", registered to Nreal, XREAL's former name).
+inline constexpr std::string_view kManufacturer = "MRG";
+// EDID product codes of the X1-chip glasses: One Pro, One, 1S.
+inline constexpr uint16_t kX1ProductCodes[] = {0x4100, 0x4101, 0x4102};
+// The USB vendor ID of XREAL's glasses.
+inline constexpr std::string_view kUsbVendor = "3318";
+// The 32:9 signal of the X1-chip glasses' ultrawide mode.
+inline constexpr int kUltrawideWidth = 3840;
+inline constexpr int kUltrawideHeight = 1080;
+// 125% gives a 3072x864 logical desktop; 150% made every element feel far too large on a One Pro.
+inline constexpr double kUltrawideScale = 1.25;
+// A mode change took 1.6 s on the One Pro.
+inline constexpr int64_t kReplugHoldMs = 4000;
+// From the one-shot's request to the re-plug: the setter, then the glasses dropping their signal.
+inline constexpr int64_t kArmedHoldMs = 8000;
+
+struct Edid {
+  std::string manufacturer;
+  uint16_t product = 0;
+  std::string name;  // the monitor-name descriptor, if any
+};
+
+inline std::optional<Edid> parseEdid(std::span<const uint8_t> bytes) {
+  static constexpr uint8_t kHeader[8] = {0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00};
+  if (bytes.size() < 128) return std::nullopt;
+  for (size_t i = 0; i < 8; ++i) {
+    if (bytes[i] != kHeader[i]) return std::nullopt;
+  }
+  Edid edid;
+  const uint16_t packed = static_cast<uint16_t>((bytes[8] << 8) | bytes[9]);
+  for (int shift : {10, 5, 0}) {
+    const int value = (packed >> shift) & 0x1f;
+    edid.manufacturer.push_back(value >= 1 && value <= 26 ? static_cast<char>('A' + value - 1) : '?');
+  }
+  edid.product = static_cast<uint16_t>(bytes[10] | (bytes[11] << 8));
+  for (size_t start : {54u, 72u, 90u, 108u}) {
+    const auto d = bytes.subspan(start, 18);
+    if (d[0] != 0 || d[1] != 0 || d[2] != 0 || d[3] != 0xfc) continue;
+    std::string text;
+    for (size_t i = 5; i < 18 && d[i] != 0x0a; ++i) {
+      text.push_back(d[i] >= 0x20 && d[i] < 0x7f ? static_cast<char>(d[i]) : ' ');
+    }
+    const auto first = text.find_first_not_of(' ');
+    const auto last = text.find_last_not_of(' ');
+    edid.name = first == std::string::npos ? "" : text.substr(first, last - first + 1);
+    break;
+  }
+  return edid;
+}
+
+enum class Kind {
+  kNone,              // not XREAL glasses
+  kGlasses,           // the Air line and unknown models: panel off, no mode switch
+  kUltrawideGlasses,  // X1-chip glasses with a 3840x1080 ultrawide mode
+};
+
+inline Kind classify(const std::optional<Edid>& edid) {
+  if (!edid || edid->manufacturer != kManufacturer) return Kind::kNone;
+  for (uint16_t code : kX1ProductCodes) {
+    if (edid->product == code) return Kind::kUltrawideGlasses;
+  }
+  if (edid->name.starts_with("XREAL One") || edid->name == "XREAL 1S") {
+    return Kind::kUltrawideGlasses;
+  }
+  return Kind::kGlasses;
+}
+
+inline bool builtInConnector(std::string_view name) {
+  return name.starts_with("eDP-") || name.starts_with("LVDS-") || name.starts_with("DSI-");
+}
+
+struct Settings {
+  bool panel_off = true;
+  bool ultrawide = true;
+  double ultrawide_scale = kUltrawideScale;
+  bool share_workspaces = true;
+};
+
+// Glasses as Hyprland shows them when they arrive or the config reloads.
+struct Arrival {
+  Kind kind = Kind::kNone;
+  bool offers_ultrawide = false;   // the EDID lists 3840x1080
+  bool showing_ultrawide = false;  // Hyprland drives them at 3840x1080
+  bool panel_enabled = false;      // the built-in panel is lit
+  bool panel_off_toggle = false;   // Omarchy's "laptop display off" toggle is on
+  bool scale_saved = false;        // Omarchy's monitor panel saved a scale for them
+  double scale = 1.0;
+};
+
+struct Actions {
+  bool disable_panel = false;  // through Omarchy's toggle, or straight off when it's already on
+  bool start_ultrawide_switch = false;
+  bool apply_ultrawide_scale = false;
+  bool begin_hold = false;
+  bool end_hold = false;
+  bool recover_panel = false;  // the hold ended without the glasses: let Omarchy light the panel
+};
+
+// One connection of glasses, from plug to unplug, spanning their mode-change re-plugs.
+class Connection {
+ public:
+  // The glasses appeared, or came back from a mode-change re-plug.
+  Actions arrived(const Arrival& a, const Settings& s) {
+    Actions out;
+    if (hold_deadline_ms_) {
+      hold_deadline_ms_.reset();
+      out.end_hold = true;
+    }
+    if (!connected_) {
+      connected_ = true;
+      panel_handled_ = false;
+    }
+    present_ = true;
+    if (s.panel_off && a.panel_enabled) {
+      // Once per connection; after that only while Omarchy's toggle still says off, so a panel the
+      // user turns back on stays on through later re-plugs.
+      out.disable_panel = !panel_handled_ || a.panel_off_toggle;
+    }
+    if (s.panel_off) panel_handled_ = true;
+    if (a.kind == Kind::kUltrawideGlasses && s.ultrawide && !a.offers_ultrawide) {
+      out.start_ultrawide_switch = true;  // the one-shot itself runs once per USB attach
+    }
+    out.apply_ultrawide_scale = wantsScale(a, s);
+    return out;
+  }
+
+  // A config reload resets monitor rules, so the ultrawide scale goes back to auto.
+  static bool wantsScale(const Arrival& a, const Settings& s) {
+    return a.kind == Kind::kUltrawideGlasses && a.showing_ultrawide && !a.scale_saved &&
+           s.ultrawide_scale > 0 && std::abs(a.scale - s.ultrawide_scale) > 0.001;
+  }
+
+  // The one-shot is about to change the glasses' mode: hold before their signal goes.
+  Actions arm(int64_t now_ms) {
+    Actions out;
+    if (!connected_) return out;
+    if (!hold_deadline_ms_) out.begin_hold = true;
+    hold_deadline_ms_ = std::max(hold_deadline_ms_.value_or(0), now_ms + kArmedHoldMs);
+    return out;
+  }
+
+  // The glasses' display went. With their USB device still attached, this is a mode change.
+  Actions removed(bool usb_attached, int64_t now_ms) {
+    Actions out;
+    present_ = false;
+    if (connected_ && usb_attached) {
+      if (!hold_deadline_ms_) out.begin_hold = true;
+      hold_deadline_ms_ = std::max(hold_deadline_ms_.value_or(0), now_ms + kReplugHoldMs);
+      return out;
+    }
+    connected_ = false;
+    if (hold_deadline_ms_) {
+      hold_deadline_ms_.reset();
+      out.end_hold = true;
+    }
+    return out;
+  }
+
+  // While holding: unplugged, or waited too long. A hold armed for a mode change that never
+  // came (the glasses refused it) just ends; the glasses are still there.
+  Actions tick(bool usb_attached, int64_t now_ms) {
+    Actions out;
+    if (!hold_deadline_ms_) return out;
+    if (present_) {
+      if (now_ms < *hold_deadline_ms_) return out;
+      hold_deadline_ms_.reset();
+      out.end_hold = true;
+      return out;
+    }
+    if (usb_attached && now_ms < *hold_deadline_ms_) return out;
+    hold_deadline_ms_.reset();
+    connected_ = false;
+    out.end_hold = true;
+    out.recover_panel = true;
+    return out;
+  }
+
+  bool connected() const { return connected_; }
+  bool holding() const { return hold_deadline_ms_.has_value(); }
+
+ private:
+  bool connected_ = false;
+  bool present_ = false;
+  bool panel_handled_ = false;
+  std::optional<int64_t> hold_deadline_ms_;
+};
+
+// Omarchy's saved monitor settings (~/.local/state/omarchy/monitors/settings): one line per
+// monitor, mode, position, scale, [transform,] identity, tab-separated. True when the line for
+// `identity` carries a scale.
+inline bool savedScaleFor(std::string_view settings, std::string_view identity) {
+  size_t pos = 0;
+  while (pos < settings.size()) {
+    size_t end = settings.find('\n', pos);
+    if (end == std::string_view::npos) end = settings.size();
+    const std::string_view line = settings.substr(pos, end - pos);
+    pos = end + 1;
+    std::vector<std::string_view> fields;
+    size_t f = 0;
+    while (true) {
+      const size_t tab = line.find('\t', f);
+      fields.push_back(line.substr(f, tab == std::string_view::npos ? std::string_view::npos : tab - f));
+      if (tab == std::string_view::npos) break;
+      f = tab + 1;
+    }
+    if (fields.size() >= 4 && fields.back() == identity) return !fields[2].empty();
+  }
+  return false;
+}
+
+// Omarchy's monitor-workspaces state (~/.local/state/omarchy/monitors/workspaces): block,
+// connector, identity. The identity for `connector`, if listed.
+inline std::optional<std::string> identityFor(std::string_view workspaces, std::string_view connector) {
+  size_t pos = 0;
+  while (pos < workspaces.size()) {
+    size_t end = workspaces.find('\n', pos);
+    if (end == std::string_view::npos) end = workspaces.size();
+    const std::string_view line = workspaces.substr(pos, end - pos);
+    pos = end + 1;
+    const size_t a = line.find('\t');
+    if (a == std::string_view::npos) continue;
+    const size_t b = line.find('\t', a + 1);
+    if (b == std::string_view::npos) continue;
+    if (line.substr(a + 1, b - a - 1) == connector) return std::string(line.substr(b + 1));
+  }
+  return std::nullopt;
+}
+
+// Omarchy's monitor-workspaces state, one line per monitor ever seen: block, connector (while
+// plugged in), identity. The content with the glasses on the panel's block, or nullopt when they
+// already share it or the panel isn't listed. The glasses are found by connector, else identity;
+// unlisted glasses are added, as Omarchy itself would list them.
+inline std::optional<std::string> shareBlock(std::string_view content, std::string_view panel_connector,
+                                             std::string_view panel_identity,
+                                             std::string_view glasses_connector,
+                                             std::string_view glasses_identity) {
+  struct Row {
+    std::string block, connector, identity, raw;
+    bool parsed = false;
+  };
+  std::vector<Row> rows;
+  size_t pos = 0;
+  while (pos < content.size()) {
+    size_t end = content.find('\n', pos);
+    if (end == std::string_view::npos) end = content.size();
+    const std::string_view line = content.substr(pos, end - pos);
+    pos = end + 1;
+    if (line.empty()) continue;
+    Row row;
+    row.raw = std::string(line);
+    const size_t a = line.find('\t');
+    const size_t b = a == std::string_view::npos ? a : line.find('\t', a + 1);
+    if (b != std::string_view::npos) {
+      row.block = std::string(line.substr(0, a));
+      row.connector = std::string(line.substr(a + 1, b - a - 1));
+      row.identity = std::string(line.substr(b + 1));
+      row.parsed = !row.block.empty() &&
+                   row.block.find_first_not_of("0123456789") == std::string::npos;
+    }
+    rows.push_back(std::move(row));
+  }
+  const auto isPanel = [&](const Row& r) {
+    return r.parsed && ((!panel_connector.empty() && r.connector == panel_connector) ||
+                        (!panel_identity.empty() && r.identity == panel_identity));
+  };
+  const auto isGlasses = [&](const Row& r) {
+    return r.parsed && !isPanel(r) &&
+           ((!glasses_connector.empty() && r.connector == glasses_connector) ||
+            (!glasses_identity.empty() && r.identity == glasses_identity));
+  };
+  const auto panel = std::ranges::find_if(rows, isPanel);
+  if (panel == rows.end()) return std::nullopt;
+  const std::string block = panel->block;
+  auto glasses = std::ranges::find_if(rows, isGlasses);
+  if (glasses != rows.end() && glasses->block == block) return std::nullopt;
+  if (glasses == rows.end()) {
+    if (glasses_identity.empty()) return std::nullopt;
+    Row row;
+    row.block = block;
+    row.connector = std::string(glasses_connector);
+    row.identity = std::string(glasses_identity);
+    row.parsed = true;
+    rows.push_back(std::move(row));
+  } else {
+    glasses->block = block;
+  }
+  std::string out;
+  for (const auto& r : rows) {
+    out += r.parsed ? r.block + "\t" + r.connector + "\t" + r.identity : r.raw;
+    out += '\n';
+  }
+  return out;
+}
+
+// Omarchy's record of workspaces renumbered into another monitor's block while theirs was gone
+// (~/.local/state/omarchy/monitors/workspaces-merged): id, original id, original identity.
+struct MergedWorkspace {
+  uint32_t id = 0;
+  uint32_t origin = 0;
+  std::string identity;
+};
+
+inline std::vector<MergedWorkspace> parseMerged(std::string_view content) {
+  std::vector<MergedWorkspace> out;
+  size_t pos = 0;
+  while (pos < content.size()) {
+    size_t end = content.find('\n', pos);
+    if (end == std::string_view::npos) end = content.size();
+    const std::string_view line = content.substr(pos, end - pos);
+    pos = end + 1;
+    const size_t a = line.find('\t');
+    const size_t b = a == std::string_view::npos ? a : line.find('\t', a + 1);
+    if (b == std::string_view::npos) continue;
+    const auto number = [](std::string_view text) -> std::optional<uint32_t> {
+      if (text.empty() || text.size() > 9 || text.find_first_not_of("0123456789") != std::string_view::npos) {
+        return std::nullopt;
+      }
+      return static_cast<uint32_t>(std::stoul(std::string(text)));
+    };
+    const auto id = number(line.substr(0, a));
+    const auto origin = number(line.substr(a + 1, b - a - 1));
+    if (!id || !origin || *id == 0 || *origin == 0) continue;
+    out.push_back({*id, *origin, std::string(line.substr(b + 1))});
+  }
+  return out;
+}
+
+inline std::string formatMerged(const std::vector<MergedWorkspace>& entries) {
+  std::string out;
+  for (const auto& e : entries) out += std::format("{}\t{}\t{}\n", e.id, e.origin, e.identity);
+  return out;
+}
+
+}  // namespace omarchy::canvas::xreal

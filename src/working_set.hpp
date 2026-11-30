@@ -4,6 +4,7 @@
 #pragma once
 
 #include "canvas_core/canvas_engine.h"
+#include "canvas_core/map_push.h"
 #include "canvas_core/workspace_layout.h"
 
 #include <algorithm>
@@ -19,12 +20,116 @@ namespace omarchy::canvas {
 using WorkspaceId = uint32_t;
 using WindowId = holodesk::canvas::Id;
 
+// Map scroll glide time constant. Hyprland's touchpad deltas pan the Map about 4x as far as
+// the fingers move (15 libinput px per 60 DIP notch, input.cpp), and a glide coasts
+// speed x time constant, so this lands a flick about where macOS's 500 ms would at 1:1.
+inline constexpr double kOmarchyScrollInertiaDecayMs = 150.0;
+
 inline holodesk::canvas::Policy omarchyMapPolicy() {
   holodesk::canvas::Policy p;
   p.title_height = 30.0;
   p.control_size = 0.0;
   p.live_map = true;
+  p.map_scroll_inertia_decay_ms = kOmarchyScrollInertiaDecayMs;
+  // Map title bars hold only the title and a close badge, so they never need the taller
+  // compact layout canvas-core uses to wrap controls on narrow cards.
+  p.map_compact_title_width = 0.0;
   return p;
+}
+
+// How the windows picked in Map sit relative to each other, as a binary split tree. Working
+// mode builds dwindle's tree from it so the tiles keep the Map arrangement.
+struct WorkingArrangement {
+  WindowId window = 0;  // leaves only
+  bool across = true;   // children side by side (true) or stacked (false)
+  double ratio = 0.5;   // first child's share of the split
+  std::vector<WorkingArrangement> children;  // empty (leaf) or exactly two
+
+  bool leaf() const noexcept { return children.empty(); }
+
+  WindowId firstWindow() const noexcept {
+    return leaf() ? window : children.front().firstWindow();
+  }
+
+  void collectWindows(std::vector<WindowId>& out) const {
+    if (leaf()) {
+      out.push_back(window);
+      return;
+    }
+    for (const auto& c : children) c.collectWindows(out);
+  }
+
+  // canvas-core Tile tree -> arrangement over each card's top window. Leaves without a
+  // window drop out; a split left with one child collapses into it.
+  static std::optional<WorkingArrangement> fromTile(const holodesk::canvas::Tile& node,
+                                                    const holodesk::canvas::Layout& layout) {
+    if (node.leaf()) {
+      const auto* card = holodesk::canvas::FindCard(layout, node.card);
+      const WindowId top = card ? holodesk::canvas::Top(*card) : 0;
+      if (!top) return std::nullopt;
+      WorkingArrangement leaf;
+      leaf.window = top;
+      return leaf;
+    }
+    std::vector<WorkingArrangement> kids;
+    for (const auto& child : node.children) {
+      if (auto a = fromTile(child, layout)) kids.push_back(std::move(*a));
+    }
+    if (kids.empty()) return std::nullopt;
+    if (kids.size() == 1) return std::move(kids.front());
+    // Fold any n-ary split into nested binary splits, first child first.
+    WorkingArrangement out;
+    out.across = node.axis == holodesk::canvas::Axis::kAcross;
+    out.ratio = std::clamp(node.ratio, 0.05, 0.95);
+    while (kids.size() > 2) {
+      WorkingArrangement tail;
+      tail.across = out.across;
+      tail.ratio = 0.5;
+      tail.children = {std::move(kids[kids.size() - 2]), std::move(kids.back())};
+      kids.pop_back();
+      kids.back() = std::move(tail);
+    }
+    out.children = std::move(kids);
+    return out;
+  }
+};
+
+// Recover a binary split tree from tiled window rectangles (dwindle's tiles are a guillotine
+// partition: every split is one straight cut across its region).
+inline std::optional<WorkingArrangement> arrangementFromTiles(
+    std::vector<std::pair<WindowId, holodesk::canvas::Bounds>> tiles) {
+  if (tiles.empty()) return std::nullopt;
+  if (tiles.size() == 1) {
+    WorkingArrangement leaf;
+    leaf.window = tiles.front().first;
+    return leaf;
+  }
+  constexpr double kSlack = 24.0;  // gaps between tiles
+  for (const bool across : {true, false}) {
+    auto start = [&](const auto& t) { return across ? t.second.x : t.second.y; };
+    auto end = [&](const auto& t) { return across ? t.second.right() : t.second.bottom(); };
+    std::sort(tiles.begin(), tiles.end(), [&](const auto& a, const auto& b) { return start(a) < start(b); });
+    double first_end = end(tiles.front());
+    for (size_t i = 1; i < tiles.size(); ++i) {
+      if (start(tiles[i]) + kSlack >= first_end) {  // a clean cut before tile i
+        std::vector<std::pair<WindowId, holodesk::canvas::Bounds>> a(tiles.begin(), tiles.begin() + i);
+        std::vector<std::pair<WindowId, holodesk::canvas::Bounds>> b(tiles.begin() + i, tiles.end());
+        const double lo = start(tiles.front());
+        double hi = lo;
+        for (const auto& t : tiles) hi = std::max(hi, end(t));
+        auto left = arrangementFromTiles(a);
+        auto right = arrangementFromTiles(b);
+        if (!left || !right) return std::nullopt;
+        WorkingArrangement split;
+        split.across = across;
+        split.ratio = hi > lo ? std::clamp((start(tiles[i]) - lo) / (hi - lo), 0.05, 0.95) : 0.5;
+        split.children = {std::move(*left), std::move(*right)};
+        return split;
+      }
+      first_end = std::max(first_end, end(tiles[i]));
+    }
+  }
+  return std::nullopt;  // not a guillotine partition
 }
 
 struct WorkingSetDiff {
@@ -32,6 +137,7 @@ struct WorkingSetDiff {
   std::vector<WindowId> to_hide;
   std::vector<WindowId> to_show;
   std::vector<WindowId> selected;
+  std::optional<WorkingArrangement> arrangement;  // set when Map picked the working set
 };
 
 struct WindowRemoveOutcome {
@@ -89,10 +195,210 @@ class WorkspaceCanvasState {
     return true;
   }
 
+  // Lay the working set out in the Map the way it is tiled: each tiled window's card goes where
+  // the window sits on screen (scaled like the cards themselves), anchored on a card that was
+  // already part of the working set, and every other card is pushed clear. Skipped when the
+  // tiling is the one already laid out, so hand-placed cards stay put.
+  bool arrangeMapLikeTiles(const std::vector<std::pair<WindowId, holodesk::canvas::Bounds>>& tiles,
+                           double logical_to_world, double now, bool force = false) {
+    if (tiles.size() < 2 || !(logical_to_world > 0)) return false;
+    const auto arrangement = arrangementFromTiles(tiles);
+    if (!arrangement) return false;
+    const std::string signature = arrangementSignature(*arrangement);
+    if (signature == arranged_signature_ && !force) return false;
+
+    auto draft = engine_.layout();
+    // Anchor: the first tiled window that was already laid out with this working set.
+    const auto* anchor = &tiles.front();
+    for (const auto& t : tiles) {
+      if (arranged_windows_.contains(t.first)) {
+        anchor = &t;
+        break;
+      }
+    }
+    const auto* anchor_card = holodesk::canvas::WindowCard(draft, anchor->first);
+    if (!anchor_card) return false;
+    const double ax = anchor_card->bounds.x, ay = anchor_card->bounds.y;
+    // dwindle's gaps scale below the Map's minimum card gap, which would read as overlap; every
+    // cut between tiles gets the Map gap on top, so neighbours stay neighbours.
+    const double map_gap = engine_.policy().map_gap;
+    auto cuts_before = [&](double edge, bool across) {
+      int n = 0;
+      std::set<long> seen;
+      for (const auto& t : tiles) {
+        const double cut = across ? t.second.right() : t.second.bottom();
+        if (cut <= edge + 1 && seen.insert(std::lround(cut)).second) ++n;
+      }
+      return n;
+    };
+    const int anchor_cx = cuts_before(anchor->second.x, true), anchor_cy = cuts_before(anchor->second.y, false);
+    // A card's title bar is drawn above its window at a fixed screen height, so a card stacked
+    // under another also needs room for that bar (in world units at the Map's zoom).
+    const double map_zoom = holodesk::canvas::MapScale(
+        holodesk::canvas::AllocateCanvasViewport(engine_.viewport(), holodesk::canvas::Mode::kMap).bounds);
+    const double stacked_gap =
+        map_gap + (map_zoom > 0 ? holodesk::canvas::MapTitleHeight(1e9, engine_.policy()) / map_zoom : 0);
+    double top = 0, bottom = 0;
+    bool first = true;
+    for (const auto& [wid, rect] : tiles) {
+      const auto* card = holodesk::canvas::WindowCard(draft, wid);
+      if (!card || holodesk::canvas::Top(*card) != wid) return false;
+      for (auto& c : draft.cards) {
+        if (c.id != card->id) continue;
+        c.bounds.x = ax + (rect.x - anchor->second.x) * logical_to_world +
+                     (cuts_before(rect.x, true) - anchor_cx) * map_gap;
+        c.bounds.y = ay + (rect.y - anchor->second.y) * logical_to_world +
+                     (cuts_before(rect.y, false) - anchor_cy) * stacked_gap;
+        top = first ? c.bounds.y : std::min(top, c.bounds.y);
+        bottom = first ? c.bounds.bottom() : std::max(bottom, c.bounds.bottom());
+        first = false;
+      }
+    }
+    // Keep the group inside the Map band.
+    double shift = 0;
+    if (top < 0) shift = -top;
+    else if (bottom > holodesk::canvas::kBandHeight) shift = holodesk::canvas::kBandHeight - bottom;
+    if (shift != 0) {
+      for (const auto& [wid, rect] : tiles) {
+        for (auto& c : draft.cards)
+          if (holodesk::canvas::Top(c) == wid) c.bounds.y += shift;
+      }
+    }
+    // Push aside like inserting into a row: cards overlapping the group's rows that start at
+    // or after its left edge move right past it; ones that start before it move left.
+    std::set<holodesk::canvas::Id> group;
+    double gx0 = 0, gx1 = 0, gy0 = 0, gy1 = 0;
+    first = true;
+    for (const auto& c : draft.cards) {
+      bool member = false;
+      for (const auto& t : tiles) member |= holodesk::canvas::Top(c) == t.first;
+      if (!member) continue;
+      group.insert(c.id);
+      gx0 = first ? c.bounds.x : std::min(gx0, c.bounds.x);
+      gx1 = first ? c.bounds.right() : std::max(gx1, c.bounds.right());
+      gy0 = first ? c.bounds.y : std::min(gy0, c.bounds.y);
+      gy1 = first ? c.bounds.bottom() : std::max(gy1, c.bounds.bottom());
+      first = false;
+    }
+    const double gap = engine_.policy().map_gap;
+    double push_right = 0, push_left = 0;
+    for (const auto& c : draft.cards) {
+      if (group.contains(c.id)) continue;
+      if (c.bounds.bottom() <= gy0 || c.bounds.y >= gy1) continue;  // other rows
+      if (c.bounds.right() <= gx0 - gap || c.bounds.x >= gx1 + gap) continue;  // already clear
+      if (c.bounds.x >= gx0) push_right = std::max(push_right, gx1 + gap - c.bounds.x);
+      else push_left = std::max(push_left, c.bounds.right() + gap - gx0);
+    }
+    for (auto& c : draft.cards) {
+      if (group.contains(c.id) || c.bounds.bottom() <= gy0 || c.bounds.y >= gy1) continue;
+      if (c.bounds.x >= gx0) c.bounds.x += push_right;
+      else c.bounds.x -= push_left;
+    }
+    // canvas-core's repair is the safety net for anything still colliding; it also nudges
+    // cards that are merely close, so only run it when something actually overlaps.
+    bool overlapping = false;
+    for (size_t i = 0; i < draft.cards.size() && !overlapping; ++i)
+      for (size_t j = i + 1; j < draft.cards.size() && !overlapping; ++j)
+        overlapping = holodesk::canvas::Intersects(draft.cards[i].bounds, draft.cards[j].bounds);
+    if (overlapping) {
+      if (auto repaired = holodesk::canvas::RepairMapGroupsOnAxis(draft, holodesk::canvas::Axis::kAcross, gap))
+        draft.cards = std::move(*repaired);
+    }
+    // Keep the working set in view: if it isn't all on screen where the camera is, centre it.
+    // (canvas-core's Map projection: screen x = view.x + (world x - camera_x) * MapScale(view).)
+    {
+      const auto view = engine_.viewport();
+      const double zoom = holodesk::canvas::MapScale(view);
+      double lo = 0, hi = 0;
+      bool any = false;
+      for (const auto& c : draft.cards) {
+        if (!group.contains(c.id)) continue;
+        lo = any ? std::min(lo, c.bounds.x) : c.bounds.x;
+        hi = any ? std::max(hi, c.bounds.right()) : c.bounds.right();
+        any = true;
+      }
+      if (any && zoom > 0) {
+        const double visible_lo = draft.camera_x, visible_hi = draft.camera_x + view.width / zoom;
+        if (lo < visible_lo || hi > visible_hi) draft.camera_x = (lo + hi) / 2 - view.width / 2 / zoom;
+      }
+    }
+    arranged_signature_ = signature;
+    arranged_windows_.clear();
+    for (const auto& t : tiles) arranged_windows_.insert(t.first);
+    if (draft.cards == engine_.layout().cards && draft.camera_x == engine_.layout().camera_x) return false;
+    return engine_.ObserveLayout(std::move(draft), now, holodesk::canvas::MotionReason::kTile);
+  }
+
+  // The working set was laid out from the Map itself (a pick): that is already its Map layout.
+  void markArranged(const WorkingArrangement& arrangement) {
+    arranged_signature_ = arrangementSignature(arrangement);
+    std::vector<WindowId> windows;
+    arrangement.collectWindows(windows);
+    arranged_windows_ = {windows.begin(), windows.end()};
+  }
+
+  // Leaving Map with nothing picked: make `id` the whole working set, like a double-click.
+  WorkingSetDiff selectOnly(WindowId id, double now) {
+    WorkingSetDiff diff;
+    if (!ownsWindow(id)) return diff;
+    engine_.Cancel(now);
+    engine_.Deactivate(now);
+    map_open_ = false;
+    diff.selection_committed = true;
+    diff.selected = {id};
+    WorkingArrangement leaf;
+    leaf.window = id;
+    diff.arrangement = leaf;
+    for (WindowId w : active_) {
+      if (w != id) diff.to_hide.push_back(w);
+    }
+    if (hidden_.contains(id)) diff.to_show.push_back(id);
+    for (WindowId w : diff.to_hide) {
+      active_.erase(w);
+      hidden_.insert(w);
+    }
+    hidden_.erase(id);
+    active_.insert(id);
+    return diff;
+  }
+
+  // The hidden window whose card is nearest `world` (a closed card's centre), if any.
+  std::optional<WindowId> nearestHiddenWindow(std::optional<holodesk::canvas::Point> world) const {
+    std::optional<WindowId> best;
+    double best_d = 0;
+    for (const auto& card : engine_.layout().cards) {
+      const WindowId top = holodesk::canvas::Top(card);
+      if (!top || !hidden_.contains(top)) continue;
+      double d = 0;
+      if (world) {
+        const double dx = card.bounds.x + card.bounds.width / 2 - world->x;
+        const double dy = card.bounds.y + card.bounds.height / 2 - world->y;
+        d = dx * dx + dy * dy;
+      }
+      if (!best || d < best_d) {
+        best = top;
+        best_d = d;
+      }
+    }
+    return best;
+  }
+
+  // World centre of the card holding `id`, if it has one.
+  std::optional<holodesk::canvas::Point> cardCentre(WindowId id) const {
+    const auto* card = holodesk::canvas::WindowCard(engine_.layout(), id);
+    if (!card) return std::nullopt;
+    return holodesk::canvas::Point{card->bounds.x + card->bounds.width / 2,
+                                   card->bounds.y + card->bounds.height / 2};
+  }
+
+  // Where the last closed tiled window's card was; leaving an empty Map picks nearest to it.
+  std::optional<holodesk::canvas::Point> last_closed_centre;
+
   WindowRemoveOutcome removeWindow(WindowId id, double now) {
     WindowRemoveOutcome out;
     if (!ownsWindow(id)) return out;
     out.removed = true;
+    if (active_.contains(id)) last_closed_centre = cardCentre(id);
     active_.erase(id);
     hidden_.erase(id);
     engine_.ClosedWindow(id, /*approved=*/true, now);
@@ -120,9 +426,15 @@ class WorkspaceCanvasState {
     if (l.mode == holodesk::canvas::Mode::kMap) return diff;
 
     if (l.mode == holodesk::canvas::Mode::kFocus) {
-      if (const WindowId active = engine_.active_window()) diff.selected.push_back(active);
+      if (const WindowId active = engine_.active_window()) {
+        diff.selected.push_back(active);
+        WorkingArrangement leaf;
+        leaf.window = active;
+        diff.arrangement = leaf;
+      }
     } else if (l.mode == holodesk::canvas::Mode::kMultitask && l.tree) {
-      collectTileTops(*l.tree, l, diff.selected);
+      diff.arrangement = WorkingArrangement::fromTile(*l.tree, l);
+      if (diff.arrangement) diff.arrangement->collectWindows(diff.selected);
     }
 
     // Always settle back to Mode::kMap cleanly so re-opening Map has zero phantom zoom.
@@ -188,19 +500,15 @@ class WorkspaceCanvasState {
   }
 
  private:
-  static void collectTileTops(const holodesk::canvas::Tile& node,
-                              const holodesk::canvas::Layout& layout,
-                              std::vector<WindowId>& out) {
-    if (node.leaf()) {
-      if (const auto* card = holodesk::canvas::FindCard(layout, node.card)) {
-        if (const WindowId top = holodesk::canvas::Top(*card)) out.push_back(top);
-      }
-      return;
-    }
-    for (const auto& child : node.children) collectTileTops(child, layout, out);
+  static std::string arrangementSignature(const WorkingArrangement& a) {
+    if (a.leaf()) return std::to_string(a.window);
+    return std::string(a.across ? "(" : "[") + arrangementSignature(a.children[0]) + " " +
+           arrangementSignature(a.children[1]) + (a.across ? ")" : "]");
   }
 
   holodesk::canvas::CanvasEngine engine_;
+  std::string arranged_signature_;
+  std::set<WindowId> arranged_windows_;
   std::set<WindowId> active_;
   std::set<WindowId> hidden_;
   bool map_open_ = false;

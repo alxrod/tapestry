@@ -130,6 +130,15 @@ struct Policy {
   // and a separate resize handle.
   // Keep authored resize minimums stable when the host is subsequently shrunk.
   double map_min_width = 360, map_min_height = 600;
+  // Time constant of a precise scroll's continuation after lift-off, in ms
+  // (kMapScrollInertiaDecayMs in map_camera.h: Apple's normal rate). Hosts
+  // whose scroll deltas pan faster than the fingers move shorten it so a
+  // flick coasts about as far as it would on a Mac.
+  double map_scroll_inertia_decay_ms = 499.5;
+  // Map cards narrower than this many DIPs get the taller compact title bar
+  // that leaves room for wrapped controls. Unset uses min_width; hosts whose
+  // cards carry no controls in the bar can set 0 to keep it one line.
+  std::optional<double> map_compact_title_width = std::nullopt;
   // PageWindow size limits and release pitch, in world units on the Map.
   double window_min_width = 320, window_min_height = 200, resize_grid = 24;
   double map_gap = 20, drag_threshold = 5, hotspot_fraction = .23;

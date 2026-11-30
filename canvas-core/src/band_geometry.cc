@@ -109,7 +109,8 @@ Bounds MapCollisionFootprint(const Card& card) {
 }
 double MapTitleHeight(double width, const Policy& p) {
   if (p.window_chrome) return LayoutWindowChrome(width, *p.window_chrome).title.height;
-  return width >= p.min_width ? p.title_height : width < 134 ? 104 : 72;
+  const double compact_below = p.map_compact_title_width.value_or(p.min_width);
+  return width >= compact_below ? p.title_height : width < 134 ? 104 : 72;
 }
 double StackCountWidth(std::size_t count, const WindowChromeMetrics& metrics) {
   if (count < 2 || metrics.stack_count_digit_width <= 0) return 0;

@@ -63,8 +63,10 @@ std::optional<CameraGlide> PlanMapCameraGlide(double camera_x,
 // A precise scroll's continuation after lift-off. The velocity is the scroll's
 // pointer-equivalent screen DIPs per second (a drag that pans as far); slower
 // scrolls than kMapGlideMinimumSpeed stop where they are.
+// `decay_ms` is the exponential time constant (Policy::map_scroll_inertia_decay_ms).
 std::optional<CameraGlide> PlanMapScrollInertia(double camera_x,
-    double scroll_velocity_x, Bounds viewport, double now_ms);
+    double scroll_velocity_x, Bounds viewport, double now_ms,
+    double decay_ms = kMapScrollInertiaDecayMs);
 ScalarSample SampleCameraGlide(const CameraGlide&, double now_ms);
 MapCameraPose SampleMapCameraPose(Point position, const CameraMotion* returning,
                                  double wheel_time_ms, double now_ms,

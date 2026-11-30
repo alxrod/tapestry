@@ -8,7 +8,8 @@ url='https://github.com/alxrod/omarchy-canvas'
 license=('LicenseRef-unchosen')
 # A Hyprland plugin only loads into the exact Hyprland build it was compiled against.
 # rebuild_on in .omarchy/package.json rebuilds it alongside every Hyprland update.
-depends=('bash' 'glibc' 'libgcc' 'libstdc++' 'cairo' 'pixman' 'hyprutils' 'jq')
+# python and systemd: the XREAL ultrawide one-shot, journalled with systemd-cat.
+depends=('bash' 'glibc' 'libgcc' 'libstdc++' 'cairo' 'pixman' 'hyprutils' 'jq' 'python' 'systemd')
 install=omarchy-canvas.install
 makedepends=('cmake' 'ninja' 'pkgconf' 'binutils' 'hyprland')
 options=('!lto' '!debug')

@@ -2690,7 +2690,8 @@ bool CanvasEngine::ScrollLifted(double now) {
       gesture_.kind != GestureKind::kIdle || glide_ || policy_.reduced_motion)
     return false;
   AdvanceMotion(now);
-  glide_ = PlanMapScrollInertia(layout_.camera_x, velocity, viewport_, now);
+  glide_ = PlanMapScrollInertia(layout_.camera_x, velocity, viewport_, now,
+                                policy_.map_scroll_inertia_decay_ms);
   if (!glide_) return false;
   EnsureMapCameraPlan(now);
   return true;

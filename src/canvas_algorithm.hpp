@@ -9,13 +9,21 @@
 //
 // Hyprland unhides every target when a workspace switches to another layout or this
 // plugin unloads (CAlgorithm::updateTiledAlgo), so no window can be stranded hidden.
+//
+// On XREAL glasses, Working mode tiles as a row instead of dwindle (row mode, working_row.hpp):
+// a centered row of columns that scrolls sideways once it is wide. The glasses module decides
+// when (glasses_row.hpp); the row's methods are in canvas_algorithm.cpp.
 #pragma once
 
+#include "working_row.hpp"
+
+#include <hyprland/src/desktop/state/FocusState.hpp>
 #include <hyprland/src/desktop/view/window/Window.hpp>
 #include <hyprland/src/layout/algorithm/tiled/dwindle/DwindleAlgorithm.hpp>
 #include <hyprland/src/layout/target/Target.hpp>
 
 #include <algorithm>
+#include <format>
 #include <optional>
 #include <string>
 #include <vector>
@@ -23,6 +31,24 @@
 namespace omarchy::canvas {
 
 inline constexpr const char* kCanvasLayoutName = "canvas";
+
+// A Map arrangement resolved to layout targets (see WorkingArrangement in working_set.hpp).
+struct TargetArrangement {
+  SP<Layout::ITarget> target;  // leaves only
+  bool across = true;          // children side by side (true) or stacked (false)
+  double ratio = 0.5;          // first child's share of the split
+  std::vector<TargetArrangement> children;  // empty (leaf) or exactly two
+
+  bool leaf() const noexcept { return children.empty(); }
+  SP<Layout::ITarget> first() const { return leaf() ? target : children.front().first(); }
+  void collect(std::vector<SP<Layout::ITarget>>& out) const {
+    if (leaf()) {
+      out.push_back(target);
+      return;
+    }
+    for (const auto& c : children) c.collect(out);
+  }
+};
 
 class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
  public:
@@ -35,12 +61,22 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
   void newTarget(SP<Layout::ITarget> target) override {
     if (!target) return;
     remember(target);
+    syncRowMode();
+    if (m_row) {
+      rowAdd(target, std::nullopt);
+      return;
+    }
     CDwindleAlgorithm::newTarget(target);
   }
 
   void movedTarget(SP<Layout::ITarget> target, std::optional<Vector2D> focal = std::nullopt) override {
     if (!target) return;
     remember(target);
+    syncRowMode();
+    if (m_row) {
+      rowAdd(target, focal);
+      return;
+    }
     CDwindleAlgorithm::movedTarget(target, focal);
   }
 
@@ -49,13 +85,68 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
   void removeTarget(SP<Layout::ITarget> target) override {
     if (!target) return;
     const bool hidden = isHiddenByCanvas(target);
+    const bool in_row = rowContains(target);
     forget(target);
     if (hidden) {
       if (auto w = target->window()) w->setHidden(false);
+    } else if (in_row) {
+      rowRemove(target);
+      recalculate();
     } else {
       CDwindleAlgorithm::removeTarget(target);
     }
   }
+
+  void resizeTarget(const Vector2D& delta, SP<Layout::ITarget> target,
+                    Layout::eRectCorner corner = Layout::CORNER_NONE) override {
+    if (m_row) {
+      rowResize(delta, target, corner);
+      return;
+    }
+    CDwindleAlgorithm::resizeTarget(delta, target, corner);
+  }
+
+  SP<Layout::ITarget> getNextCandidate(SP<Layout::ITarget> old) override {
+    return m_row ? rowNextCandidate(old) : CDwindleAlgorithm::getNextCandidate(old);
+  }
+
+  Config::ErrorResult layoutMsg(const std::string_view& sv) override {
+    return m_row ? rowLayoutMsg(sv) : CDwindleAlgorithm::layoutMsg(sv);
+  }
+
+  std::optional<Vector2D> predictSizeForNewTarget() override {
+    return m_row ? rowPredictSize() : CDwindleAlgorithm::predictSizeForNewTarget();
+  }
+
+  void swapTargets(SP<Layout::ITarget> a, SP<Layout::ITarget> b) override {
+    if (m_row) {
+      rowSwap(a, b);
+      return;
+    }
+    CDwindleAlgorithm::swapTargets(a, b);
+  }
+
+  void moveTargetInDirection(SP<Layout::ITarget> t, Math::eDirection dir, bool silent) override {
+    if (m_row) {
+      rowMoveInDirection(t, dir);
+      return;
+    }
+    CDwindleAlgorithm::moveTargetInDirection(t, dir, silent);
+  }
+
+  // --- Row mode, for XREAL glasses (canvas_algorithm.cpp) ---
+
+  bool rowMode() const noexcept { return m_row; }
+  // Into or out of row mode, as the glasses module wants for this workspace now.
+  void syncRowMode();
+  // Wide enough to scroll.
+  bool rowScrollable() const;
+  // Scroll by `px` (positive moves the row left), following the fingers without animation.
+  void scrollRowBy(double px);
+  // On lifting the fingers: settle with the nearest window centered, if the settings say so.
+  void settleRow();
+  // For `hyprctl canvas-status`: windows per column and the scroll offset.
+  std::string rowStatusJson() const;
 
   // Every target this layout owns, tiled or hidden, in arrival order.
   std::vector<SP<Layout::ITarget>> targets() const {
@@ -73,7 +164,12 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
   // drawing it. Its last buffer stays available for Map.
   void hide(const SP<Layout::ITarget>& target) {
     if (!target || isHiddenByCanvas(target) || !owns(target)) return;
-    CDwindleAlgorithm::removeTarget(target);
+    if (rowContains(target)) {
+      rowRemove(target);
+      recalculate();
+    } else {
+      CDwindleAlgorithm::removeTarget(target);
+    }
     m_hidden.emplace_back(target);
     if (auto w = target->window()) w->setHidden(true);
   }
@@ -83,10 +179,132 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
     if (!target || !isHiddenByCanvas(target)) return;
     std::erase_if(m_hidden, [&](const auto& ref) { return ref.lock() == target; });
     if (auto w = target->window()) w->setHidden(false);
+    if (m_row) {
+      rowAdd(target, std::nullopt);
+      return;
+    }
     CDwindleAlgorithm::newTarget(target);
   }
 
+  // While the Map is open, dwindle's re-tiling (a tiled window closing, a monitor change) is
+  // held back: the Map shows windows at their current sizes, and they only resize once the
+  // user leaves the Map for the working set.
+  void recalculate(Layout::eRecalculateReason reason = Layout::RECALCULATE_REASON_UNKNOWN) override {
+    if (m_frozen) {
+      m_recalcPending = true;
+      return;
+    }
+    syncRowMode();
+    if (m_row) {
+      rowRecalculate();
+      return;
+    }
+    CDwindleAlgorithm::recalculate(reason);
+  }
+
+  void setFrozen(bool frozen) {
+    if (m_frozen == frozen) return;
+    m_frozen = frozen;
+    if (!frozen && m_recalcPending) {
+      m_recalcPending = false;
+      recalculate();
+    }
+  }
+
+  // Make the working set exactly the windows in `tree`, tiled the way they sit in Map:
+  // dwindle's tree is rebuilt split by split with its own preselect + focal-point insert, so
+  // it stays an ordinary dwindle tree afterwards. Every other window here ends up hidden.
+  // In row mode the Map's arrangement becomes the row's columns instead.
+  void arrange(const TargetArrangement& tree) {
+    setFrozen(false);
+    std::vector<SP<Layout::ITarget>> chosen;
+    tree.collect(chosen);
+    std::erase_if(chosen, [&](const auto& t) { return !t || !owns(t); });
+    if (chosen.empty()) return;
+
+    syncRowMode();
+    if (m_row) {
+      rowArrange(tree);
+      return;
+    }
+
+    // Take everything out of dwindle. Windows stay hidden until placed, so a placement that
+    // hit-tests (dwindle:use_active_for_splits off) only finds windows already in the tree.
+    for (const auto& t : targets()) {
+      if (!isHiddenByCanvas(t)) {
+        CDwindleAlgorithm::removeTarget(t);
+        m_hidden.emplace_back(t);
+      }
+      if (auto w = t->window()) w->setHidden(true);
+    }
+
+    arrangeDwindle(tree);
+  }
+
  private:
+  // Dwindle rebuilt from `tree`, every window in it already out of dwindle and hidden.
+  void arrangeDwindle(const TargetArrangement& tree) {
+    placeNext(tree.first(), std::nullopt, nullptr);
+    build(tree, tree.first());
+  }
+
+  struct RowColumn {
+    std::vector<WP<Layout::ITarget>> windows;  // top to bottom
+    std::optional<double> width;               // a fraction of the view, once sized by hand
+    double split = 0.5;                        // the top window's share of two
+  };
+
+  bool rowContains(const SP<Layout::ITarget>& target) const;
+  void rowAdd(const SP<Layout::ITarget>& target, std::optional<Vector2D> focal);
+  void rowRemove(const SP<Layout::ITarget>& target);
+  void rowRecalculate();
+  void rowResize(const Vector2D& delta, const SP<Layout::ITarget>& target, Layout::eRectCorner corner);
+  SP<Layout::ITarget> rowNextCandidate(const SP<Layout::ITarget>& old);
+  Config::ErrorResult rowLayoutMsg(std::string_view sv);
+  std::optional<Vector2D> rowPredictSize();
+  void rowSwap(const SP<Layout::ITarget>& a, const SP<Layout::ITarget>& b);
+  void rowMoveInDirection(const SP<Layout::ITarget>& t, Math::eDirection dir);
+  void rowArrange(const TargetArrangement& tree);
+  void enterRow();
+  void leaveRow();
+  std::optional<CBox> rowArea() const;
+  std::vector<double> rowWidths(double view_w) const;
+  void rowPrune();
+
+  void placeNext(const SP<Layout::ITarget>& t, std::optional<Vector2D> focal, const char* preselect) {
+    if (!t || !isHiddenByCanvas(t)) return;
+    std::erase_if(m_hidden, [&](const auto& ref) { return ref.lock() == t; });
+    if (preselect) (void)CDwindleAlgorithm::layoutMsg(preselect);
+    if (focal)
+      CDwindleAlgorithm::movedTarget(t, focal);
+    else
+      CDwindleAlgorithm::newTarget(t);
+    if (auto w = t->window()) w->setHidden(false);
+    for (const auto& placed : targets())
+      if (!isHiddenByCanvas(placed)) placed->warpPositionSize();
+  }
+
+  // `anchor` is the window currently covering this subtree's whole area.
+  void build(const TargetArrangement& node, const SP<Layout::ITarget>& anchor) {
+    if (node.leaf() || node.children.size() != 2 || !anchor) return;
+    const auto second = node.children[1].first();
+    if (!second || !owns(second) || !isHiddenByCanvas(second)) return;
+    placeNext(second, anchor->position().middle(), node.across ? "preselect r" : "preselect d");
+    setSplitRatio(second, node.ratio);
+    build(node.children[0], anchor);
+    build(node.children[1], second);
+  }
+
+  // Right after `second` split its anchor, their shared parent is the split just made. Dwindle
+  // only adjusts the focused window's parent split; its ratio is 2x the first child's share.
+  void setSplitRatio(const SP<Layout::ITarget>& second, double share) {
+    auto w = second->window();
+    if (!w || !Desktop::focusState()) return;
+    Desktop::focusState()->rawWindowFocus(w, Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE);
+    const double ratio = std::clamp(2.0 * share, 0.1, 1.9);
+    (void)CDwindleAlgorithm::layoutMsg(std::format("splitratio {:.4f} exact", ratio));
+  }
+
   bool owns(const SP<Layout::ITarget>& target) const {
     return std::ranges::any_of(m_all, [&](const auto& ref) { return ref.lock() == target; });
   }
@@ -113,6 +331,15 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
 
   std::vector<WP<Layout::ITarget>> m_all;
   std::vector<WP<Layout::ITarget>> m_hidden;
+  bool m_frozen = false;
+  bool m_recalcPending = false;
+
+  bool m_row = false;
+  bool m_syncing = false;
+  bool m_warp = false;  // place without animation, as the row follows the fingers
+  std::vector<RowColumn> m_columns;
+  double m_offset = 0;
+  WP<Layout::ITarget> m_lastFocused;
 };
 
 }  // namespace omarchy::canvas

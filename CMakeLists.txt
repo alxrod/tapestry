@@ -22,6 +22,13 @@ if(BUILD_TESTING)
       -Wall -Wextra -Wpedantic -Werror -ffp-contract=off)
   endif()
   add_test(NAME omarchy_canvas_plugin_core_contract COMMAND omarchy_canvas_plugin_core_tests)
+
+  # The XREAL ultrawide one-shot, against fake glasses and a fake sysfs.
+  find_package(Python3 COMPONENTS Interpreter)
+  if(Python3_Interpreter_FOUND)
+    add_test(NAME omarchy_canvas_xreal_ultrawide
+      COMMAND "${Python3_EXECUTABLE}" -B -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/xreal_ultrawide_test.py")
+  endif()
 endif()
 
 if(OMARCHY_CANVAS_BUILD_PLUGIN)
@@ -56,6 +63,9 @@ if(OMARCHY_CANVAS_BUILD_PLUGIN)
     src/input.cpp
     src/render_native.cpp
     src/render_chrome.cpp
+    src/xreal.cpp
+    src/canvas_algorithm.cpp
+    src/glasses_row.cpp
   )
   set_target_properties(omarchy-canvas PROPERTIES
     PREFIX ""
@@ -84,11 +94,16 @@ if(OMARCHY_CANVAS_BUILD_PLUGIN)
 
   include(GNUInstallDirs)
   # Paths are fixed because canvas.lua and the scripts refer to them:
-  #   /usr/lib/omarchy-canvas/omarchy-canvas.so, /usr/share/omarchy-canvas/canvas.lua, /usr/bin/*
+  #   /usr/lib/omarchy-canvas/omarchy-canvas.so, /usr/lib/omarchy-canvas/xreal-ultrawide,
+  #   /usr/share/omarchy-canvas/canvas.lua, /usr/bin/*
   install(TARGETS omarchy-canvas
     LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}/omarchy-canvas"
   )
-  install(FILES lua/canvas.lua DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-canvas")
+  install(FILES lua/canvas.lua config/canvas-glasses.lua DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-canvas")
+  install(FILES shell/notifications/manifest.json shell/notifications/Service.qml
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-canvas/notifications")
   install(PROGRAMS bin/omarchy-canvas bin/omarchy-canvas-layout-toggle
     DESTINATION "${CMAKE_INSTALL_BINDIR}")
+  # Started by the plugin when XREAL One-family glasses arrive in their regular mode.
+  install(PROGRAMS libexec/xreal-ultrawide DESTINATION "${CMAKE_INSTALL_LIBDIR}/omarchy-canvas")
 endif()

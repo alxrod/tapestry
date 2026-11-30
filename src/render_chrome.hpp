@@ -19,7 +19,7 @@ void renderCardChromeUnder(Render::CRenderContext& ctx, PHLMONITOR mon,
                            const CanvasTheme& theme);
 
 void renderCardChromeOver(Render::CRenderContext& ctx, PHLMONITOR mon,
-                          const holodesk::canvas::PresentedCard& card, bool active_in_dwindle,
+                          const holodesk::canvas::PresentedCard& card, bool highlight,
                           const holodesk::canvas::Bounds& draw_box_local,
                           const CanvasTheme& theme);
 

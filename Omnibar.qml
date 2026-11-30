@@ -44,6 +44,20 @@ Stock.Menu {
   property bool defaultsShown: false
   readonly property bool collapsed: mode === "menu" && activeMenu === "root" && !filterText.trim() && !defaultsShown
   Connections { target: bar; function onOpenedChanged() { if (!bar.opened) bar.defaultsShown = false } }
+  Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+  Text {                                 // right-aligned hint in the empty search line
+    id: shiftHint
+    textFormat: Text.PlainText
+    text: strings.t("shiftHint")
+    visible: !!bar.ui.header && bar.mode === "menu" && bar.activeMenu === "root" && !bar.filterText
+    anchors.right: parent ? parent.right : undefined
+    anchors.rightMargin: Style.space(12)
+    anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+    color: bar.foreground
+    opacity: 0.45
+    font.family: bar.fontFamily
+    font.pixelSize: bar.labelPx
+  }
   onDisplayRowsChanged: {
     var rows = bar.displayRows, out = bar.collapsed ? [] : bar.shape(rows.slice(), { mode: bar.mode, menu: bar.activeMenu, filter: bar.filterText.trim() })
     if (!Array.isArray(out)) { console.warn("omnibar: shape() must return an array"); return }
@@ -89,6 +103,7 @@ Stock.Menu {
       catch (e) { panel.screen = s }                      // newer: targetScreen is read-only and follows screen; null = focused
     })
     list.delegate = rowDelegate
+    shiftHint.parent = header
     ui = { panel: panel, card: card, list: list, input: input, header: header }
   }
   // Stock caps the list at the height it had on the first keystroke, which is 0 while

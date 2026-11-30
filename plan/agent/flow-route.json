@@ -1,38 +1,121 @@
 {
   "mode": "flow",
-  "title": "Enter: act, search, ask, or offer a choice",
+  "title": "Enter: stock activation of ordered rows; picker follow-up",
   "states": [
-    {"id": "Enter", "label": "Enter (no explicit row)", "group": "blue"},
-    {"id": "Url", "label": "URL: open in browser", "group": "teal", "metrics": ["no model"]},
-    {"id": "Route", "label": "Jev: act / search / ask / unclear", "group": "pink", "metrics": ["UNMEASURED"]},
-    {"id": "Choose", "label": "Unclear: rows Do it / Search / Ask agent", "group": "yellow"},
-    {"id": "Search", "label": "Google search in browser", "group": "teal"},
-    {"id": "Pick", "label": "Jev picks a current row or none", "group": "pink"},
-    {"id": "Confirm", "label": "Risky row: wait for Enter", "group": "yellow", "highlight": "risk"},
-    {"id": "Activate", "label": "Activate row (stock)", "group": "purple"},
-    {"id": "Ran", "label": "Action ran, omnibar closed", "group": "teal", "final": true},
-    {"id": "Ask", "label": "omarchy agent prompt", "group": "teal", "final": true}
+    {
+      "id": "Rows",
+      "label": "Rows: Jev pick / stock / Open URL / Search / Ask, ordered",
+      "group": "blue"
+    },
+    {
+      "id": "Wait",
+      "label": "Call in flight: wait <=300 ms",
+      "group": "yellow"
+    },
+    {
+      "id": "Guard",
+      "label": "Risky top row: select, don't run",
+      "group": "yellow",
+      "highlight": "risk"
+    },
+    {
+      "id": "Activate",
+      "label": "Stock activateIndex",
+      "group": "purple"
+    },
+    {
+      "id": "Picker",
+      "label": "Picker opened (select mode)",
+      "group": "blue"
+    },
+    {
+      "id": "Literal",
+      "label": "Option named in text: activate",
+      "group": "teal",
+      "metrics": [
+        "no model"
+      ]
+    },
+    {
+      "id": "JevPick",
+      "label": "Jev choice over options: preselect",
+      "group": "pink",
+      "metrics": [
+        "~78 ms warm MEASURED"
+      ]
+    },
+    {
+      "id": "Done",
+      "label": "Action ran / browser / agent window",
+      "group": "teal",
+      "final": true
+    }
   ],
   "transitions": [
-    {"from": "[*]", "to": "Enter"},
-    {"from": "Enter", "to": "Url", "guard": "text is a URL"},
-    {"from": "Enter", "to": "Route", "guard": "otherwise"},
-    {"from": "Url", "to": "[*]"},
-    {"from": "Route", "to": "Pick", "guard": "act"},
-    {"from": "Route", "to": "Search", "guard": "search"},
-    {"from": "Route", "to": "Ask", "guard": "ask"},
-    {"from": "Route", "to": "Choose", "guard": "unclear / deadline"},
-    {"from": "Choose", "to": "Pick", "event": "Do it"},
-    {"from": "Choose", "to": "Search", "event": "Search"},
-    {"from": "Choose", "to": "Ask", "event": "Ask agent"},
-    {"from": "Search", "to": "[*]"},
-    {"from": "Pick", "to": "Activate", "guard": "row picked"},
-    {"from": "Pick", "to": "Confirm", "guard": "risky row"},
-    {"from": "Confirm", "to": "Activate", "event": "Enter"},
-    {"from": "Pick", "to": "Ask", "guard": "no fitting row / step 4"},
-    {"from": "Activate", "to": "Pick", "event": "submenu or picker opened"},
-    {"from": "Activate", "to": "Ran", "event": "menu closed"},
-    {"from": "Ran", "to": "[*]"},
-    {"from": "Ask", "to": "[*]"}
+    {
+      "from": "[*]",
+      "to": "Rows"
+    },
+    {
+      "from": "Rows",
+      "to": "Activate",
+      "event": "Enter / click",
+      "guard": "answer current"
+    },
+    {
+      "from": "Rows",
+      "to": "Wait",
+      "event": "Enter",
+      "guard": "call in flight"
+    },
+    {
+      "from": "Wait",
+      "to": "Activate",
+      "event": "answer / deadline",
+      "guard": "top row safe"
+    },
+    {
+      "from": "Wait",
+      "to": "Guard",
+      "guard": "top row risky"
+    },
+    {
+      "from": "Guard",
+      "to": "Activate",
+      "event": "Enter again"
+    },
+    {
+      "from": "Activate",
+      "to": "Done",
+      "event": "menu closed"
+    },
+    {
+      "from": "Activate",
+      "to": "Picker",
+      "event": "row opened a picker"
+    },
+    {
+      "from": "Picker",
+      "to": "Literal",
+      "guard": "option label in typed text"
+    },
+    {
+      "from": "Picker",
+      "to": "JevPick",
+      "guard": "otherwise"
+    },
+    {
+      "from": "Literal",
+      "to": "Done"
+    },
+    {
+      "from": "JevPick",
+      "to": "Activate",
+      "event": "Enter"
+    },
+    {
+      "from": "Done",
+      "to": "[*]"
+    }
   ]
 }

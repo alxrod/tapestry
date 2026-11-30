@@ -6,6 +6,7 @@
 #include "chrome_layout.hpp"
 #include "session.hpp"
 
+#include <hyprland/src/config/ConfigValue.hpp>
 #include <hyprland/src/desktop/state/FocusState.hpp>
 #include <hyprland/src/desktop/state/ViewState.hpp>
 #include <hyprland/src/desktop/view/window/Window.hpp>
@@ -207,28 +208,118 @@ void onMouseAxis(IPointer::SAxisEvent event, Event::SCallbackInfo& info) {
   auto* st = g_session.activeMapStateForMonitor(mon);
   if (!st || !st->mapOpen()) return;
 
-  const double now = g_session.nowMs();
-  const bool is_finger = event.source == WL_POINTER_AXIS_SOURCE_FINGER;
-  if (is_finger && event.delta == 0.0) {
-    st->engine().ScrollLifted(now);
-  } else {
-    // Hyprland's InputManager applies natural_scroll directly inside libinput (InputManager.cpp:1448).
-    // Consume e.delta directly; normalize ~15.0 libinput pixels per notch for precise touchpad deltas.
-    constexpr double kPixelsPerNotch = 15.0;
-    const double notches = is_finger ? (event.delta / kPixelsPerNotch)
-                                     : (event.deltaDiscrete != 0
-                                            ? static_cast<double>(event.deltaDiscrete)
-                                            : (event.delta / kPixelsPerNotch));
-    const double dx = (event.axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL) ? -notches : 0.0;
-    const double dy = (event.axis == WL_POINTER_AXIS_VERTICAL_SCROLL) ? -notches : 0.0;
-    st->engine().Wheel(
-        dx, dy, now,
-        is_finger ? holodesk::canvas::WheelSource::kPrecise
-                  : holodesk::canvas::WheelSource::kNotched);
+  // The Map pans with three fingers (onSwipeUpdate); two-finger scrolling does nothing here, and
+  // reaches no window either, since the Map covers them. Mouse wheels still pan.
+  if (event.source == WL_POINTER_AXIS_SOURCE_FINGER) {
+    info.cancelled = true;
+    return;
   }
+  const double now = g_session.nowMs();
+  // Hyprland's InputManager applies natural_scroll directly inside libinput (InputManager.cpp:1448).
+  // ~15.0 libinput pixels per notch for wheels that report no discrete steps.
+  constexpr double kPixelsPerNotch = 15.0;
+  const double notches = event.deltaDiscrete != 0 ? static_cast<double>(event.deltaDiscrete)
+                                                  : (event.delta / kPixelsPerNotch);
+  const double dx = (event.axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL) ? -notches : 0.0;
+  const double dy = (event.axis == WL_POINTER_AXIS_VERTICAL_SCROLL) ? -notches : 0.0;
+  st->engine().Wheel(dx, dy, now, holodesk::canvas::WheelSource::kNotched);
 
   g_session.onMapInputMutated(mon, *st, now);
   info.cancelled = true;
+}
+
+// Three-finger swipes pan the Map, the way two-finger scrolling did, except one that starts out
+// straight down: that one leaves the Map when the fingers lift. Taken from the swipe's begin, so
+// none of Hyprland's three-finger gestures (workspace switch, the menu) starts while the Map is
+// open. Like Hyprland's gestures, a swipe is judged on its first few pixels.
+constexpr uint32_t kMapPanFingers = 3;
+// libinput pixels per notch of precise scrolling.
+constexpr double kSwipePixelsPerNotch = 15.0;
+// How far the fingers go before the swipe is judged as a pan or a swipe down.
+constexpr double kSwipeDecideDistance = 10.0;
+// Straight down: within about 25 degrees of vertical (tan 25 = 0.47).
+constexpr double kSwipeDownSlope = 0.47;
+// A swipe down shorter than this, when the fingers lift, leaves the Map open.
+constexpr double kSwipeDownCloseDistance = 50.0;
+
+// A sideways swipe drifts a little up or down, and an up-or-down one a little sideways; the
+// drift is damped, not locked, so the other direction still moves a little. Which way the swipe
+// is going is judged from its recent motion, so turning mid-swipe frees the other direction.
+constexpr double kSwipeDominance = 2.0;    // one direction this many times the other
+constexpr double kSwipeDriftShare = 0.2;   // what is left of the other direction then
+constexpr double kSwipeRecentWeight = 0.3; // the newest update's share of the recent motion
+
+enum class MapSwipe { kUndecided, kPan, kDown };
+
+PHLMONITOR g_swipe_mon;
+MapSwipe g_swipe_kind = MapSwipe::kUndecided;
+Vector2D g_swipe_total;
+Vector2D g_swipe_recent;
+
+// The update's motion with the drift across the swipe's direction damped.
+Vector2D dampSwipeDrift(Vector2D delta) {
+  g_swipe_recent = g_swipe_recent * (1.0 - kSwipeRecentWeight) + delta * kSwipeRecentWeight;
+  const double ax = std::abs(g_swipe_recent.x), ay = std::abs(g_swipe_recent.y);
+  if (ax > ay * kSwipeDominance) return {delta.x, delta.y * kSwipeDriftShare};
+  if (ay > ax * kSwipeDominance) return {delta.x * kSwipeDriftShare, delta.y};
+  return delta;
+}
+
+void panMap(WorkspaceCanvasState& st, Vector2D delta) {
+  // Hyprland applies natural scrolling inside libinput for scrolls but not for swipes, so the
+  // swipe follows the same setting here: the canvas moves the way two-finger scrolling moved it.
+  static auto PNATURAL = CConfigValue<Config::BOOL>("input:touchpad:natural_scroll");
+  const double sign = *PNATURAL ? 1.0 : -1.0;
+  const double now = g_session.nowMs();
+  const Vector2D d = dampSwipeDrift(delta);
+  st.engine().Wheel(sign * d.x / kSwipePixelsPerNotch, sign * d.y / kSwipePixelsPerNotch, now,
+                    holodesk::canvas::WheelSource::kPrecise);
+  g_session.onMapInputMutated(g_swipe_mon, st, now);
+}
+
+void onSwipeBegin(IPointer::SSwipeBeginEvent event, Event::SCallbackInfo& info) {
+  g_swipe_mon = nullptr;
+  g_swipe_kind = MapSwipe::kUndecided;
+  g_swipe_total = {};
+  g_swipe_recent = {};
+  if (event.fingers != kMapPanFingers || !g_session.anyMapOpen() || !g_pInputManager) return;
+  PHLMONITOR mon;
+  if (shouldYieldPointer(g_pInputManager->getMouseCoordsInternal(), mon)) return;
+  g_swipe_mon = mon;
+  info.cancelled = true;
+}
+
+void onSwipeUpdate(IPointer::SSwipeUpdateEvent event, Event::SCallbackInfo& info) {
+  if (!g_swipe_mon) return;
+  info.cancelled = true;
+  auto* st = g_session.activeMapStateForMonitor(g_swipe_mon);
+  if (!st || !st->mapOpen()) return;
+  g_swipe_total += event.delta;
+  if (g_swipe_kind == MapSwipe::kUndecided) {
+    if (g_swipe_total.size() < kSwipeDecideDistance) return;
+    const bool down = g_swipe_total.y > 0 && std::abs(g_swipe_total.x) <= g_swipe_total.y * kSwipeDownSlope;
+    g_swipe_kind = down ? MapSwipe::kDown : MapSwipe::kPan;
+    // The pan catches up with the motion it waited on.
+    if (g_swipe_kind == MapSwipe::kPan) panMap(*st, g_swipe_total);
+    return;
+  }
+  if (g_swipe_kind == MapSwipe::kPan) panMap(*st, event.delta);
+}
+
+void onSwipeEnd(IPointer::SSwipeEndEvent event, Event::SCallbackInfo& info) {
+  if (!g_swipe_mon) return;
+  info.cancelled = true;
+  const auto mon = g_swipe_mon;
+  g_swipe_mon = nullptr;
+  auto* st = g_session.activeMapStateForMonitor(mon);
+  if (!st || !st->mapOpen()) return;
+  if (g_swipe_kind == MapSwipe::kDown) {
+    if (!event.cancelled && g_swipe_total.y >= kSwipeDownCloseDistance) g_session.closeMap(mon);
+    return;
+  }
+  const double now = g_session.nowMs();
+  st->engine().ScrollLifted(now);
+  g_session.onMapInputMutated(mon, *st, now);
 }
 
 void onKeyboardKey(IKeyboard::SKeyEvent event, Event::SCallbackInfo& info) {
@@ -292,6 +383,10 @@ void installMapInput(HANDLE /*handle*/) {
   g_input_listeners.push_back(input.mouse.move.listen(onMouseMove));
   g_input_listeners.push_back(input.mouse.button.listen(onMouseButton));
   g_input_listeners.push_back(input.mouse.axis.listen(onMouseAxis));
+  auto& gesture = Event::bus()->m_events.gesture;
+  g_input_listeners.push_back(gesture.swipe.begin.listen(onSwipeBegin));
+  g_input_listeners.push_back(gesture.swipe.update.listen(onSwipeUpdate));
+  g_input_listeners.push_back(gesture.swipe.end.listen(onSwipeEnd));
   g_input_listeners.push_back(input.keyboard.key.listen(onKeyboardKey));
 }
 
@@ -299,6 +394,7 @@ void removeMapInput() {
   g_input_listeners.clear();
   g_clicks.reset();
   g_held_buttons = 0;
+  g_swipe_mon = nullptr;
 }
 
 }  // namespace omarchy::canvas

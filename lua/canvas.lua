@@ -130,11 +130,12 @@ if _G.omarchy_default_bindings ~= false and o and o.bind then
   end
 end
 
--- Touchpad: on a canvas workspace, three fingers up opens the Map, three fingers down returns
--- to the windows you were working with, and side swipes do nothing. Anywhere else they keep
--- Omarchy's meaning (up: the AI console, down: the Omarchy menu, sideways: switch workspace). Hyprland allows one gesture per finger count
--- and direction, so Omarchy's two are unset first. Users who turned Omarchy's default
--- gestures off keep their own.
+-- Touchpad: on a canvas workspace, three fingers up opens the Map and side swipes do nothing.
+-- Inside the Map, three fingers pan it, and a swipe straight down leaves it; the plugin takes
+-- those swipes before any gesture here sees them. Anywhere else they keep
+-- Omarchy's meaning (up: the AI console, down: the Omarchy menu, sideways: switch workspace).
+-- Hyprland allows one gesture per finger count and direction, so Omarchy's are unset first.
+-- Users who turned Omarchy's default gestures off keep their own.
 if _G.omarchy_default_gestures ~= false and hl.gesture then
   local function canvas_state()
     local canvas = hl.plugin and hl.plugin.omarchy_canvas
@@ -169,19 +170,6 @@ if _G.omarchy_default_gestures ~= false and hl.gesture then
       end,
     })
   end
-
-  hl.gesture({ fingers = 3, direction = "down", action = "unset" })
-  hl.gesture({
-    fingers = 3,
-    direction = "down",
-    action = function()
-      if canvas_state() == "map" then
-        hl.plugin.omarchy_canvas.map("close")
-      else
-        hl.dispatch(hl.dsp.global("omarchy:menu.root"))
-      end
-    end,
-  })
 end
 
 -- XREAL glasses stand in for the laptop panel and share its workspaces (the plugin puts them on

@@ -15,6 +15,7 @@
 // module decides when (glasses_row.hpp); the row's methods are in canvas_algorithm.cpp.
 #pragma once
 
+#include "glasses_row.hpp"
 #include "working_row.hpp"
 
 #include <hyprland/src/desktop/state/FocusState.hpp>
@@ -139,6 +140,8 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
   bool rowMode() const noexcept { return m_row; }
   // Into or out of row mode, as the glasses module wants for this workspace now.
   void syncRowMode();
+  // syncRowMode() would change the mode now.
+  bool rowModeStale() const;
   // Has room to scroll: any row except a window as wide as the view.
   bool rowScrollable() const;
   // A swipe starts scrolling the row: settleRow() moves on from where it is now.
@@ -192,12 +195,17 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
   // While the Map is open, dwindle's re-tiling (a tiled window closing, a monitor change) is
   // held back: the Map shows windows at their current sizes, and they only resize once the
   // user leaves the Map for the working set.
+  //
+  // A row-mode change is never made from here, only asked for: Hyprland recalculates from inside
+  // its own loops (CLayoutManager::invalidateMonitorGeometries walks the live workspace list), and
+  // entering or leaving the row takes every window out of the layout and puts it back, which can
+  // change that list under the loop. Until the change runs, the workspace keeps its current mode.
   void recalculate(Layout::eRecalculateReason reason = Layout::RECALCULATE_REASON_UNKNOWN) override {
     if (m_frozen) {
       m_recalcPending = true;
       return;
     }
-    syncRowMode();
+    if (rowModeStale()) syncGlassesRowsSoon();
     if (m_row) {
       rowRecalculate();
       return;

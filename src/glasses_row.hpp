@@ -24,6 +24,9 @@ std::optional<bool> glassesRowWanted(const PHLWORKSPACE& ws);
 
 // Every canvas workspace into or out of row mode, as wanted now.
 void syncGlassesRows();
+// The same, once the event being handled has finished. Safe from inside Hyprland's layout
+// passes; requests made before it runs are folded into one.
+void syncGlassesRowsSoon();
 
 void installGlassesRow(HANDLE handle);
 void removeGlassesRow();

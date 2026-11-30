@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Plugin entrypoints & 4 Map-only render hooks (R7').
+// Plugin entrypoints & 4 Map-only render hooks (R7'), plus one layout-safety hook.
 // 0 configure hooks, 0 input hooks, 0 draw hooks; working mode is Hyprland's own dwindle.
 
 #include "runtime.hpp"
@@ -13,11 +13,15 @@
 #include "xreal.hpp"
 
 #include <hyprland/src/desktop/view/WLSurface.hpp>
+#include <hyprland/src/layout/LayoutManager.hpp>
+#include <hyprland/src/layout/space/Space.hpp>
 #include <hyprland/src/managers/SessionLockManager.hpp>
 #include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
 #include <hyprland/src/render/Context.hpp>
 #include <hyprland/src/render/Renderer.hpp>
 #include <hyprland/src/state/MonitorState.hpp>
+#include <hyprland/src/state/WorkspaceState.hpp>
+#include <hyprland/src/workspace/HLWorkspace.hpp>
 
 #include <cmath>
 #include <stdexcept>
@@ -32,6 +36,7 @@ CFunctionHook* g_renderWindowHook = nullptr;
 CFunctionHook* g_damageSurfaceHook = nullptr;
 CFunctionHook* g_damageWindowHook = nullptr;
 CFunctionHook* g_solitaryHook = nullptr;
+CFunctionHook* g_invalidateGeometriesHook = nullptr;
 
 
 using RenderWindowFn = void (*)(Render::IHyprRenderer*, Render::CRenderContext&, PHLWINDOW,
@@ -77,6 +82,24 @@ void hookDamageWindow(Render::IHyprRenderer* self, PHLWINDOW w, bool force) noex
     if (shouldSuppressForMap(w, mon, /*standalone=*/false)) return;
   }
   reinterpret_cast<DamageWindowFn>(g_damageWindowHook->m_original)(self, w, force);
+}
+
+// Hyprland's CLayoutManager::invalidateMonitorGeometries, walking a copy of the workspace list.
+// Hyprland's own walks the live list (a filtered view of State's vector) and calls each layout's
+// recalculate() inside the loop; a workspace created or destroyed by anything that recalculate
+// sets off moves the vector under the iterator, which then reads freed memory. That is how
+// unplugging XREAL glasses with the laptop panel off crashed Hyprland as the panel came back
+// (Monitor::onConnect -> arrangeLayersForMonitor -> here). The copy keeps every workspace alive
+// until the walk ends; otherwise this does exactly what Hyprland 0.57.2's does.
+void hookInvalidateMonitorGeometries(Layout::CLayoutManager* /*self*/, PHLMONITOR mon) noexcept {
+  if (!State::workspaceState()) return;
+  for (const auto& ws : State::workspaceState()->workspacesCopy()) {
+    if (!ws || ws->m_monitor != mon) continue;
+    const auto space = ws->space();
+    if (!space) continue;
+    space->recheckWorkArea();
+    space->recalculate(Layout::RECALCULATE_REASON_INVALIDATE_MONITOR_GEOMETRIES);
+  }
 }
 
 void hookRecheckSolitary(Monitor::CMonitor* mon) noexcept {
@@ -127,6 +150,9 @@ void PluginRuntime::install(HANDLE h) {
       hook("Render::IHyprRenderer::damageWindow", reinterpret_cast<void*>(hookDamageWindow));
   g_solitaryHook =
       hook("Monitor::CMonitor::recheckSolitary", reinterpret_cast<void*>(hookRecheckSolitary));
+  g_invalidateGeometriesHook =
+      hook("Layout::CLayoutManager::invalidateMonitorGeometries",
+           reinterpret_cast<void*>(hookInvalidateMonitorGeometries));
 
 
   g_session.install(handle);

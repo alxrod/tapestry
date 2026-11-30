@@ -345,9 +345,13 @@ Stock.Menu {
   // the bridge, which releases the name and the glow returns to the window.
   // Superwhisper glows over the bottom 20% of the frame it is given, so the frame is five
   // search lines tall and ends at the card's bottom: the glow covers the whole search line.
+  // Its corners are square (Hyprland rounding), so pull them in by r - r/√2 (+1) from the
+  // sides and bottom, which puts them inside the card's rounded corners.
   readonly property string glowFrame: {
     var p = bar.ui.panel, c = bar.ui.card, line = bar.headerHeight + bar.contentMargin * 2
-    return p && c && p.contentRevealed && p.screen ? [p.screen.name, c.x, c.y + c.height - line * 5, c.width, line * 5].join(" ") : ""
+    var inset = Math.ceil(bar.radius * (1 - Math.SQRT1_2)) + 1
+    return p && c && p.contentRevealed && p.screen
+      ? [p.screen.name, c.x + inset, c.y + c.height - inset - line * 5, c.width - inset * 2, line * 5].join(" ") : ""
   }
   onGlowFrameChanged: if (glowFrame && glowBridge.running) glowBridge.write(glowFrame + "\n")
   Process {

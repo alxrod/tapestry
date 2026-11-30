@@ -1,5 +1,5 @@
 {
-  "title": "omarchy-omnibar — round 8 (converged) + implemented",
+  "title": "omarchy-omnibar — implemented + engineer tweaks",
   "subtitle": "Converged after auto-plan rounds 4-8 (rounds 7 and 8 non-material). Omnibar.qml (144 LOC) installed and enabled as alex.omnibar.",
   "architecture_components": [
     "keybind",
@@ -174,8 +174,7 @@
             },
             "basis": "manifest.json, BarWidget.qml.",
             "risk": "Stale component cache unless shell restarted (+5)."
-          },
-          "change": "changed"
+          }
         },
         {
           "id": "R33",
@@ -235,8 +234,19 @@
           "states": "window",
           "category": "ui",
           "status": "validated",
+          "kind": "assumption"
+        },
+        {
+          "id": "R52",
+          "story": "The omnibar floats 5% of the screen height above the bottom",
+          "short": "5% bottom gap",
+          "text": "offsetX/offsetY take px, or a fraction of the screen when between -1 and 1; offsetY defaults to -0.05.",
+          "backing": "USER; offscreen gapBelow=43 on 864px; live: card bottom ~44px above the bottom of the 3072x864 output",
+          "states": "window",
+          "category": "ui",
+          "status": "validated",
           "kind": "assumption",
-          "change": "changed"
+          "change": "added"
         }
       ]
     },
@@ -275,6 +285,18 @@
             "basis": "Block in Omnibar.qml.",
             "risk": "Low."
           }
+        },
+        {
+          "id": "R53",
+          "story": "The menu opens as just a text box; Shift shows the options",
+          "short": "Shift reveals defaults",
+          "text": "collapsed = root menu, empty filter, not toggled: shape hook returns [], rows box hidden, visibleRowsHeight and contentSpacing 0. A Shift tap (press+release with no other key) toggles defaultsShown on the root with an empty filter; reset on close. Typing searches regardless; submenus and dmenu prompts are unaffected. availableRowsHeight is capped by maxRowsFraction and card.height ignores the stock frozen top, since stock froze both at the collapsed size.",
+          "backing": "USER; offscreen probe with QtTest key events: 11 states (open, shift x2, type, clear, Shift+A, submenu, back, reopen, dmenu); live: wtype -k Shift_L shows then hides the 10 root rows",
+          "states": "results, view",
+          "category": "ui",
+          "status": "validated",
+          "kind": "assumption",
+          "change": "added"
         }
       ]
     },
@@ -368,8 +390,7 @@
           "states": "model",
           "category": "risk",
           "status": "unconfirmed",
-          "kind": "assumption",
-          "change": "changed"
+          "kind": "assumption"
         }
       ]
     },
@@ -462,8 +483,7 @@
             },
             "basis": "Live walk.",
             "risk": "Multi-monitor testable with a headless output."
-          },
-          "change": "changed"
+          }
         }
       ]
     }

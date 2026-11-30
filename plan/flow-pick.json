@@ -1,0 +1,126 @@
+{
+  "mode": "flow",
+  "title": "Keystroke to action (critical path)",
+  "states": [
+    {
+      "id": "Closed",
+      "label": "Closed",
+      "group": "teal"
+    },
+    {
+      "id": "Open",
+      "label": "Window mapped, input focused",
+      "group": "blue",
+      "metrics": [
+        "no open animation on a many-times-a-day key"
+      ]
+    },
+    {
+      "id": "Filtered",
+      "label": "Stock rebuildDisplay -> rows",
+      "group": "purple"
+    },
+    {
+      "id": "Shaped",
+      "label": "Results pipeline -> final rows",
+      "group": "blue",
+      "metrics": [
+        "< 2 ms for ~300 rows ASSUMED"
+      ]
+    },
+    {
+      "id": "Picked",
+      "label": "Row picked",
+      "group": "blue"
+    },
+    {
+      "id": "Stock",
+      "label": "Stock activate (submenu / action / dmenu)",
+      "group": "purple"
+    },
+    {
+      "id": "Custom",
+      "label": "Custom row action",
+      "group": "orange"
+    },
+    {
+      "id": "Fallback",
+      "label": "Adapter missing API: stock view",
+      "group": "pink",
+      "highlight": "risk"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "[*]",
+      "to": "Closed"
+    },
+    {
+      "from": "Closed",
+      "to": "Open",
+      "event": "toggle omarchy.menu"
+    },
+    {
+      "from": "Closed",
+      "to": "Fallback",
+      "event": "open",
+      "guard": "stock API changed"
+    },
+    {
+      "from": "Fallback",
+      "to": "Closed",
+      "event": "close"
+    },
+    {
+      "from": "Open",
+      "to": "Filtered",
+      "event": "type / navigate"
+    },
+    {
+      "from": "Filtered",
+      "to": "Shaped",
+      "event": "transform"
+    },
+    {
+      "from": "Shaped",
+      "to": "Filtered",
+      "event": "next key"
+    },
+    {
+      "from": "Shaped",
+      "to": "Picked",
+      "event": "Enter / click"
+    },
+    {
+      "from": "Picked",
+      "to": "Stock",
+      "event": "stock row",
+      "guard": "itemId in stock rows"
+    },
+    {
+      "from": "Picked",
+      "to": "Custom",
+      "event": "custom row"
+    },
+    {
+      "from": "Stock",
+      "to": "Filtered",
+      "event": "submenu / dmenu prompt"
+    },
+    {
+      "from": "Stock",
+      "to": "Closed",
+      "event": "action ran"
+    },
+    {
+      "from": "Custom",
+      "to": "Closed",
+      "event": "execDetached"
+    },
+    {
+      "from": "Open",
+      "to": "Closed",
+      "event": "Esc / click outside"
+    }
+  ]
+}

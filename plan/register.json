@@ -1,6 +1,6 @@
 {
-  "title": "omarchy-omnibar — round 4 (unconstrained: own placement, visuals, results)",
-  "subtitle": "Engineer asked for full control over placement, visuals and results while the system keeps treating the plugin as the Omarchy menu.",
+  "title": "omarchy-omnibar — round 4 (after question + delete)",
+  "subtitle": "One Stock.Menu subclass (~160 LOC): places the stock card anywhere in the stock fullscreen overlay, swaps in an own row delegate, owns skin tokens, and reshapes displayRows in place.",
   "architecture_components": [
     "keybind",
     "host",
@@ -15,31 +15,26 @@
   ],
   "scope_model": {
     "failure_multiplier": 1.3,
-    "reference": "Greenfield. Rounds 2-3 proved Stock.Menu subclass + clonedFrom live. Round 4 adds an owned window, view and results pipeline on top of the inherited model.",
+    "reference": "Round 4 offscreen spikes on Quickshell 0.3.2: placement x4, own delegate, in-place results hook (400/400 consistent rebuilds), injected action+link rows via stock activateIndex.",
     "confidence": "LOW_DATA_CONFIDENCE ±50%",
     "human_gates": [
       "Engineer looks at the live omnibar and approves the look"
     ],
     "rates": [
       {
-        "name": "QML/JS authoring",
+        "name": "QML authoring",
         "value": "10 LOC/min",
-        "evidence": "ASSUMED; calibrate on R37 actuals"
-      },
-      {
-        "name": "Live reload cycle (save + omarchy-shell shell reloadPlugins)",
-        "value": "0.5 min",
-        "evidence": "MEASURED round 3"
+        "evidence": "ASSUMED; 139-LOC candidate loaded clean first run (round 4), no timing taken"
       },
       {
         "name": "Offscreen probe run",
         "value": "10 s",
-        "evidence": "MEASURED round 3: real 0m10.078s"
+        "evidence": "MEASURED round 4: real 0m10.099s"
       },
       {
-        "name": "node unit test run",
-        "value": "0.2 min",
-        "evidence": "ASSUMED; /usr/bin/node present"
+        "name": "Live reload cycle (save in worktree, inotify hot reload)",
+        "value": "0.5 min",
+        "evidence": "MEASURED round 3 for reloadPlugins; worktree hot reload ASSUMED"
       }
     ]
   },
@@ -58,8 +53,7 @@
           "states": "omnibar",
           "category": "intent",
           "status": "user-specified",
-          "kind": "assumption",
-          "change": "changed"
+          "kind": "assumption"
         },
         {
           "id": "R2",
@@ -81,8 +75,7 @@
           "states": "skin",
           "category": "intent",
           "status": "user-specified",
-          "kind": "assumption",
-          "change": "changed"
+          "kind": "assumption"
         },
         {
           "id": "R4",
@@ -104,8 +97,7 @@
           "states": "omnibar",
           "category": "intent",
           "status": "user-specified",
-          "kind": "assumption",
-          "change": "changed"
+          "kind": "assumption"
         },
         {
           "id": "R34",
@@ -116,8 +108,7 @@
           "states": "window",
           "category": "intent",
           "status": "user-specified",
-          "kind": "assumption",
-          "change": "added"
+          "kind": "assumption"
         },
         {
           "id": "R35",
@@ -128,8 +119,7 @@
           "states": "results",
           "category": "intent",
           "status": "user-specified",
-          "kind": "assumption",
-          "change": "added"
+          "kind": "assumption"
         }
       ]
     },
@@ -164,18 +154,17 @@
           "states": "host, actions",
           "category": "arch",
           "status": "user-specified",
-          "kind": "assumption",
-          "change": "changed"
+          "kind": "assumption"
         },
         {
           "id": "R12",
           "story": "One command turns the omnibar on, one turns it off",
           "short": "manifest + enable",
-          "text": "manifest.json: id alex.omnibar, kinds [menu, bar-widget], keepLoaded, entryPoints {menu: Omnibar.qml, barWidget: BarWidget.qml}, omarchy.clonedFrom \"omarchy.menu\". BarWidget.qml = `Stock.BarWidget {}` so the bar menu button survives (enabling disables omarchy.menu and the shell skips disabled plugins' widgets, shell.qml:1515; bar entry is swapped in place, PluginRegistry.qml:565-570). Repo linked to ~/.config/omarchy/plugins/alex.omnibar (repo must contain no symlinks; validator prunes .git). `omarchy plugin enable alex.omnibar` / `disable` restores stock. The shell watches plugins with inotifywait -r, which does not follow a symlinked plugin folder, so after each save run `omarchy-shell shell reloadPlugins`.",
-          "backing": "Round 3 live: enable swapped bar entry (canvasGlasses kept), added disabledPlugins+cloneSourceRestores; disable restored shell.json byte-identical (cmp). Repo tree validates exit 0. PluginRegistry.qml:738-753 inotify; shell.qml:1609-1627 reloadPlugins.",
+          "text": "manifest.json: id alex.omnibar, kinds [menu, bar-widget], keepLoaded, entryPoints {menu: Omnibar.qml, barWidget: BarWidget.qml}, omarchy.clonedFrom \"omarchy.menu\". BarWidget.qml = `Stock.BarWidget {}` so the bar menu button survives (enabling disables omarchy.menu and the shell skips disabled plugins' widgets, shell.qml:1515; bar entry is swapped in place, PluginRegistry.qml:565-570). Repo linked to ~/.config/omarchy/plugins/alex.omnibar (repo must contain no symlinks; validator prunes .git). `omarchy plugin enable alex.omnibar` / `disable` restores stock. Install for development as a git worktree at ~/.config/omarchy/plugins/alex.omnibar (`git worktree add`): a real folder, so inotify hot-reloads on save; its .git file is ignored by validator and watcher. Repo must contain no symlinks.",
+          "backing": "Round 3 live: enable swapped bar entry (canvasGlasses kept), added disabledPlugins+cloneSourceRestores; disable restored shell.json byte-identical (cmp). Repo tree validates exit 0. PluginRegistry.qml:738-753 inotify; shell.qml:1609-1627 reloadPlugins.; PluginRegistry.qml:738-753,816-828; omarchy-plugin-add:120-147 installs as git clone",
           "states": "host",
           "category": "arch",
-          "status": "validated",
+          "status": "unconfirmed",
           "kind": "implementation",
           "scope": {
             "first_pass_min": 8,
@@ -196,7 +185,8 @@
             },
             "basis": "manifest.json, BarWidget.qml.",
             "risk": "Forgetting reloadPlugins after edits looks like 'my change did nothing' (+2 min)."
-          }
+          },
+          "change": "changed"
         },
         {
           "id": "R33",
@@ -214,75 +204,53 @@
     {
       "id": "window",
       "name": "Window",
-      "summary": "Where the omnibar is placed.",
+      "summary": "Placement of the stock card inside the stock fullscreen overlay.",
       "requirements": [
         {
           "id": "R37",
-          "story": "The omnibar draws in its own window placed where I say",
-          "short": "own layer window",
-          "text": "Own PanelWindow (layer-shell) with anchors/margins/size/screen/layer/keyboard focus from Skin+placement config, namespace \"omarchy-menu\" to keep Hyprland blur/no_anim rules. Stock OverlayWindow never maps.",
-          "backing": "Ui/OverlayWindow.qml (stock window is fullscreen, fixed anchors)",
+          "story": "I put the omnibar anywhere on screen",
+          "short": "place stock card",
+          "text": "Placement inside the stock fullscreen OverlayWindow: alignX/alignY (0..1) + offsetX/offsetY + widthSpec (px or fraction) bind card.x/y/width/height; scrim dims or not; optional named monitor via panel.targetScreen after stock onShownChanged; resultsUp moves the search line under the rows with BottomToTop list + Up/Down swap; optional height cap via availableRowsHeight() override.",
+          "backing": "Spike p4/PlaceProbe: bottom-centre card=420,604 bottom=10; top-left 20,20; top-right right=20; centre listH=400. BottomToTop+swap sel moves correctly. Monitor pick BLOCKED (one output, stub window).",
           "states": "window",
           "category": "arch",
-          "status": "unconfirmed",
+          "status": "validated",
           "kind": "implementation",
-          "change": "added",
           "scope": {
-            "first_pass_min": 30,
+            "first_pass_min": 9,
             "depends_on": [
-              "R12"
+              "R45"
             ],
             "breakdown": {
               "edit": {
-                "min": 12,
-                "why": "~120 LOC PanelWindow + screen pick + config bindings."
+                "min": 3,
+                "why": "~30 LOC, spiked."
               },
               "build_test": {
-                "min": 10,
-                "why": "~8 cycles at 0.5 min + focus edge cases."
+                "min": 2,
+                "why": "2 cycles."
               },
               "verify": {
-                "min": 8,
-                "why": "Place at 4 positions, 2 monitors if present."
+                "min": 4,
+                "why": "4 placements + resultsUp live."
               }
             },
-            "basis": "Window.qml.",
-            "risk": "Exclusive keyboard focus on a non-fullscreen layer surface; click-outside-to-close needs a fullscreen catcher (+15)."
-          }
+            "basis": "Placement block in Omnibar.qml.",
+            "risk": "Monitor pick relies on handler order; verify live (+10)."
+          },
+          "change": "changed"
         },
         {
           "id": "R38",
           "story": "The stock menu card never flashes on screen",
           "short": "suppress stock window",
           "text": "Keep the stock OverlayWindow unmapped (rebind panel.shown false) while the omnibar window shows; stock opened/rowsLoaded still drive state.",
-          "backing": "Menu.qml:1462-1466",
+          "backing": "DELETED round 4: the stock window is the omnibar window; nothing to suppress. Hide-with-visible:false breaks keyCatcher; use opacity if ever needed (spike p4/HideProbe)",
           "states": "window, adapter",
           "category": "arch",
           "status": "unconfirmed",
-          "kind": "implementation",
-          "change": "added",
-          "scope": {
-            "first_pass_min": 10,
-            "depends_on": [
-              "R12"
-            ],
-            "breakdown": {
-              "edit": {
-                "min": 4,
-                "why": "~20 LOC reach-in binding."
-              },
-              "build_test": {
-                "min": 4,
-                "why": "~4 cycles."
-              },
-              "verify": {
-                "min": 2,
-                "why": "Open/close 10x, no flash."
-              }
-            },
-            "basis": "Binding in Omnibar.qml.",
-            "risk": "Stock code re-sets shown (+10)."
-          }
+          "kind": "assumption",
+          "change": "deleted"
         },
         {
           "id": "R17",
@@ -304,395 +272,227 @@
       "requirements": [
         {
           "id": "R48",
-          "story": "My result rules apply everywhere results appear",
-          "short": "results pipeline",
-          "text": "Results.js pure transform(rows, ctx) -> rows: hide by id/pattern, pin/boost, re-rank, cap per section, group, rename/re-icon, inject custom rows; ctx = activeMenu, filterText, mode. Rules from omnibar.json and/or a user JS hook.",
-          "backing": "—",
+          "story": "A few lines of JS decide what shows and in what order",
+          "short": "shape(rows, ctx)",
+          "text": "function shape(rows, ctx) in Omnibar.qml (plain JS, no rule language/config file): hide, pin, re-rank, cap, regroup, rename, inject rows via row({...}). ctx = {mode, menu, filter}. Applied by a 5-line onDisplayRowsChanged hook that rewrites displayRows in place before stock appends it. Fixed extra entries can also go in ~/.config/omarchy/extensions/omarchy-menu.jsonc.",
+          "backing": "Spike p4/Hook: hide learn, pin system, cap search 5, inject top/bottom rows; 6.45 vs 6.71 ms per rebuild (noise) over 600 rebuilds",
           "states": "results",
           "category": "arch",
-          "status": "unconfirmed",
+          "status": "validated",
           "kind": "implementation",
-          "change": "added",
           "scope": {
-            "first_pass_min": 35,
+            "first_pass_min": 8,
             "depends_on": [
-              "R45"
+              "R12"
             ],
             "breakdown": {
               "edit": {
-                "min": 20,
-                "why": "~200 LOC transform + rule parsing."
+                "min": 3,
+                "why": "~25 LOC hook + helper."
               },
               "build_test": {
-                "min": 8,
-                "why": "~6 cycles incl node tests."
+                "min": 2,
+                "why": "4 probe/reload cycles."
               },
               "verify": {
-                "min": 7,
-                "why": "Apply 5 rules live."
+                "min": 3,
+                "why": "hide, pin, cap, inject action, inject link."
               }
             },
-            "basis": "Results.js.",
-            "risk": "Rule language creep (+30)."
-          }
+            "basis": "Results block in Omnibar.qml.",
+            "risk": "MenuModel.js:125-131 warns in-place var writes can drop; watched by R24."
+          },
+          "change": "changed"
         },
         {
           "id": "R49",
           "story": "My own rows run my own commands",
           "short": "custom row actions",
           "text": "Rows injected by the pipeline carry their own action; adapter runs it with Quickshell.execDetached and closes.",
-          "backing": "—",
+          "backing": "DELETED round 4: injected action rows run via stock activateIndex -> runAction (marker file created); link rows navigate (activeMenu=system)",
           "states": "results, actions",
           "category": "arch",
           "status": "unconfirmed",
-          "kind": "implementation",
-          "change": "added",
-          "scope": {
-            "first_pass_min": 10,
-            "depends_on": [
-              "R48",
-              "R45"
-            ],
-            "breakdown": {
-              "edit": {
-                "min": 5,
-                "why": "~40 LOC."
-              },
-              "build_test": {
-                "min": 3,
-                "why": "~3 cycles."
-              },
-              "verify": {
-                "min": 2,
-                "why": "Run 2 custom rows."
-              }
-            },
-            "basis": "Custom actions.",
-            "risk": "Low."
-          }
+          "kind": "assumption",
+          "change": "deleted"
         },
         {
           "id": "R50",
           "story": "Rule changes are checked before I see them",
           "short": "results tests",
           "text": "node unit tests for Results.js with fixtures of stock rows (root, search, apps).",
-          "backing": "—",
+          "backing": "DELETED round 4: no rule language to test; shape() is the engineer's own few lines; offscreen probe covered by R30",
           "states": "results",
           "category": "verify",
           "status": "unconfirmed",
-          "kind": "implementation",
-          "change": "added",
-          "scope": {
-            "first_pass_min": 15,
-            "depends_on": [
-              "R48"
-            ],
-            "breakdown": {
-              "edit": {
-                "min": 10,
-                "why": "~100 LOC tests + fixtures."
-              },
-              "build_test": {
-                "min": 3,
-                "why": "~5 runs at 0.2 min + fixes."
-              },
-              "verify": {
-                "min": 2,
-                "why": "Read output."
-              }
-            },
-            "basis": "tests/results.test.js.",
-            "risk": "Capturing realistic fixtures (+10)."
-          }
+          "kind": "assumption",
+          "change": "deleted"
         },
         {
           "id": "R46",
           "story": "A re-ordered row still opens the right thing",
           "short": "activate by id",
           "text": "Picking row N of the shaped list maps back to the stock displayModel index by itemId, so stock activateIndex runs the right entry and its cursor state stays consistent.",
-          "backing": "Menu.qml:908 activateIndex(index) reads displayModel.get(index)",
+          "backing": "DELETED round 4: in-place edit of displayRows in onDisplayRowsChanged keeps model, cursor and activate consistent (400/400 rebuilds); no index mapping",
           "states": "results, adapter",
           "category": "arch",
           "status": "unconfirmed",
           "kind": "assumption",
-          "change": "added"
+          "change": "deleted"
         },
         {
           "id": "R47",
           "story": "Re-ranking can happen inside the stock model",
           "short": "override rebuildDisplay",
           "text": "Alternative to view-side shaping: a subclass function rebuildDisplay() override replaces stock ranking so cursor/select/activate stay index-consistent. Needs proof QML dispatches root.rebuildDisplay() to the subclass.",
-          "backing": "QML method overriding semantics — unverified",
+          "backing": "DELETED round 4: override is dispatched but QML has no super call; shaping via rebuildDisplay would copy ~80 LOC of stock ranking",
           "states": "results, model",
           "category": "arch",
           "status": "unconfirmed",
           "kind": "assumption",
-          "change": "added"
+          "change": "deleted"
         }
       ]
     },
     {
       "id": "adapter",
       "name": "Stock adapter",
-      "summary": "The only code that touches stock menu internals.",
+      "summary": "Structural check that the stock pieces are where we expect.",
       "requirements": [
         {
           "id": "R45",
-          "story": "One small file is all that knows the stock menu internals",
-          "short": "adapter",
-          "text": "Adapter in Omnibar.qml (Stock.Menu subclass): exposes rows, title/prompt, mode, filter, selectedIndex, and setFilter/select/activate(row)/back/cancel/confirmDelete; on open checks every used stock member exists, else falls back to the stock view with console.warn.",
-          "backing": "Menu.qml function list (lines 23-1166)",
+          "story": "If an Omarchy update reshapes the menu, I get the stock look and a log line",
+          "short": "structural check",
+          "text": "Adapter = Component.onCompleted in the subclass: structural lookup (panel, card, column, header, input, list) + typeof check of 6 stock functions; on miss console.warn and return (stock look).",
+          "backing": "Every round 4 probe used the found path; fallback is a single return",
           "states": "adapter, model",
           "category": "arch",
-          "status": "unconfirmed",
+          "status": "validated",
           "kind": "implementation",
-          "change": "added",
           "scope": {
-            "first_pass_min": 30,
+            "first_pass_min": 7,
             "depends_on": [
               "R12"
             ],
             "breakdown": {
               "edit": {
-                "min": 15,
-                "why": "~150 LOC wrapper + existence check."
+                "min": 3,
+                "why": "~15 LOC."
               },
               "build_test": {
-                "min": 8,
-                "why": "~6 cycles."
+                "min": 2,
+                "why": "2 cycles."
               },
               "verify": {
-                "min": 7,
-                "why": "Root, search, submenu, dmenu through adapter; force fallback once."
+                "min": 2,
+                "why": "Rename one API once to force fallback."
               }
             },
-            "basis": "Omnibar.qml.",
-            "risk": "Hidden coupling (cursor/peek/layoutSerial) (+20)."
-          }
+            "basis": "onCompleted block.",
+            "risk": "Low."
+          },
+          "change": "changed"
         }
       ]
     },
     {
       "id": "view",
       "name": "Omnibar view",
-      "summary": "The input and result rows the engineer designs.",
+      "summary": "Own row delegate on the stock list; stock input and keys.",
       "requirements": [
-        {
-          "id": "R32",
-          "story": "The stock menu sits as a wide bar just above the bottom",
-          "short": "Stock.Menu subclass",
-          "text": "Omnibar.qml = `Stock.Menu {}` imported from file:///usr/share/omarchy/shell/plugins/menu; overrides cardWidth (barWidth, default Style.space(760)), rebinds card.y/height to sit bottomGap above the bottom edge, and moves the search line below the rows. Skin properties live in the same block. Also sets card.radius (R6) and console.warn when the view-tree lookup finds nothing (R24).",
-          "backing": "DELETED round 4: geometry reach-in into the stock card is superseded by an owned window and view (R37-R40)",
-          "states": "omnibar, model",
-          "category": "ui",
-          "status": "validated",
-          "kind": "assumption",
-          "change": "deleted"
-        },
         {
           "id": "R39",
           "story": "I type and steer with the keys I already know",
           "short": "input + keys",
           "text": "Own TextInput; keys map to adapter: text edits -> setFilter, Up/Down/PgUp/PgDn -> select, Enter/Right -> activate, Esc clears then closes, Backspace/Left on empty -> back, Alt variant hold, Delete -> uninstall confirm.",
-          "backing": "Menu.qml:1525-1575 stock key map",
+          "backing": "DELETED round 4: stock FilterInput + keyCatcher kept whole: typing, Esc, Backspace-back measured working; only an Up/Down swap (folded into R37)",
           "states": "view",
           "category": "ui",
           "status": "unconfirmed",
+          "kind": "assumption",
+          "change": "deleted"
+        },
+        {
+          "id": "R40",
+          "story": "Each result row looks exactly how I design it",
+          "short": "own row delegate",
+          "text": "list.delegate = own Component on the stock ListView (stock scrolling, peek row, revealCursor, scrims, empty state kept): glyph or app icon, label, detail, chevron, disabled, highlight, Alt variant, hover/click via selectFromPointer/activateIndex. All Text uses Text.PlainText. Grid layout later = hide list + GridView bound to selectedIndex.",
+          "backing": "Spike p4/ViewProbe: ownDelegate=true across root/search/submenu/back; render view.png",
+          "states": "view",
+          "category": "ui",
+          "status": "validated",
           "kind": "implementation",
-          "change": "added",
           "scope": {
-            "first_pass_min": 25,
+            "first_pass_min": 19,
             "depends_on": [
               "R45"
             ],
             "breakdown": {
               "edit": {
-                "min": 12,
-                "why": "~120 LOC input + key handler."
+                "min": 8,
+                "why": "~75 LOC delegate + pointer."
               },
               "build_test": {
-                "min": 8,
-                "why": "~8 cycles."
+                "min": 6,
+                "why": "~6 cycles at 1 min."
               },
               "verify": {
                 "min": 5,
-                "why": "Walk every key live."
+                "why": "Root, search, app search, submenu, dmenu live."
               }
             },
-            "basis": "Input in View.qml.",
-            "risk": "Alt variants/RTL readingKey (+10)."
-          }
-        },
-        {
-          "id": "R40",
-          "story": "Results render in my layout and row design",
-          "short": "results renderer",
-          "text": "Own ListView/GridView with layout (vertical up/down, horizontal, grid) and own delegate: icon (Nerd glyph or app icon), label, detail, checked mark, submenu chevron, disabled state, section divider, selection highlight.",
-          "backing": "Menu.qml:1600-1907 stock delegate for reference",
-          "states": "view",
-          "category": "ui",
-          "status": "unconfirmed",
-          "kind": "implementation",
-          "change": "added",
-          "scope": {
-            "first_pass_min": 45,
-            "depends_on": [
-              "R39",
-              "R48"
-            ],
-            "breakdown": {
-              "edit": {
-                "min": 25,
-                "why": "~250 LOC list/grid + delegate."
-              },
-              "build_test": {
-                "min": 12,
-                "why": "~12 cycles at 1 min."
-              },
-              "verify": {
-                "min": 8,
-                "why": "Root, search, apps, submenu, dmenu screenshots."
-              }
-            },
-            "basis": "Rows in View.qml / Row.qml.",
-            "risk": "App icon resolution and long-list scrolling (+20)."
-          }
+            "basis": "Row delegate in Omnibar.qml.",
+            "risk": "App icon edge cases (+5)."
+          },
+          "change": "changed"
         },
         {
           "id": "R41",
           "story": "I can hover and click results too",
           "short": "pointer",
           "text": "Hover selects, click activates, click outside closes.",
-          "backing": "Menu.qml selectUnderPointer/selectFromPointer",
+          "backing": "DELETED round 4: folded into R40; click-outside inherited (Menu.qml:1491-1494)",
           "states": "view",
           "category": "ui",
           "status": "unconfirmed",
-          "kind": "implementation",
-          "change": "added",
-          "scope": {
-            "first_pass_min": 10,
-            "depends_on": [
-              "R40"
-            ],
-            "breakdown": {
-              "edit": {
-                "min": 5,
-                "why": "~50 LOC MouseAreas."
-              },
-              "build_test": {
-                "min": 3,
-                "why": "~3 cycles."
-              },
-              "verify": {
-                "min": 2,
-                "why": "Hover/click live."
-              }
-            },
-            "basis": "Pointer handling.",
-            "risk": "Low."
-          }
+          "kind": "assumption",
+          "change": "deleted"
         },
         {
           "id": "R42",
           "story": "Pick-from-a-list prompts use my design too",
           "short": "dmenu render",
           "text": "select (single/multi with checks and Apply row), input (free text) and keybindings modes render via the same view from adapter rows and prompt text.",
-          "backing": "Menu.qml:671-746 rebuildDmenuDisplay, open() modes",
+          "backing": "DELETED round 4: dmenu rows flow through the same model and delegate (dmenu consistent=true count=3); delegate shows detail when kind===\"dmenu\"",
           "states": "view, adapter",
           "category": "ui",
           "status": "unconfirmed",
-          "kind": "implementation",
-          "change": "added",
-          "scope": {
-            "first_pass_min": 25,
-            "depends_on": [
-              "R40"
-            ],
-            "breakdown": {
-              "edit": {
-                "min": 12,
-                "why": "~120 LOC mode-specific bits."
-              },
-              "build_test": {
-                "min": 8,
-                "why": "~8 cycles."
-              },
-              "verify": {
-                "min": 5,
-                "why": "Font picker, an input prompt, SUPER+K."
-              }
-            },
-            "basis": "dmenu bits.",
-            "risk": "Multi-select apply contract (+15)."
-          }
+          "kind": "assumption",
+          "change": "deleted"
         },
         {
           "id": "R43",
           "story": "Uninstalling an app from the menu still asks first",
           "short": "delete confirm",
           "text": "Own confirm dialog when Delete is pressed on an app row; calls adapter confirm/cancel.",
-          "backing": "Menu.qml:968-997, 1577",
+          "backing": "DELETED round 4: stock ConfirmDialog stays in the visible card, styled from inherited color tokens (Menu.qml:1564-1581)",
           "states": "view",
           "category": "ui",
           "status": "unconfirmed",
-          "kind": "implementation",
-          "change": "added",
-          "scope": {
-            "first_pass_min": 15,
-            "depends_on": [
-              "R40"
-            ],
-            "breakdown": {
-              "edit": {
-                "min": 8,
-                "why": "~80 LOC dialog."
-              },
-              "build_test": {
-                "min": 4,
-                "why": "~4 cycles."
-              },
-              "verify": {
-                "min": 3,
-                "why": "Delete on an app, cancel."
-              }
-            },
-            "basis": "Dialog.",
-            "risk": "Low."
-          }
+          "kind": "assumption",
+          "change": "deleted"
         },
         {
           "id": "R44",
           "story": "It opens with a motion that matches my style",
           "short": "motion",
           "text": "Configurable open/close animation (fade/slide/scale) via Style.duration.",
-          "backing": "omarchy-make-plugin motion rules",
+          "backing": "DELETED round 4: plugin guide: no animation for many-times-a-day opens; Hyprland no_anim applies (R17)",
           "states": "view",
           "category": "ui",
           "status": "unconfirmed",
-          "kind": "implementation",
-          "change": "added",
-          "scope": {
-            "first_pass_min": 10,
-            "depends_on": [
-              "R40"
-            ],
-            "breakdown": {
-              "edit": {
-                "min": 5,
-                "why": "~40 LOC Behaviors."
-              },
-              "build_test": {
-                "min": 3,
-                "why": "~3 cycles."
-              },
-              "verify": {
-                "min": 2,
-                "why": "Look at open/close."
-              }
-            },
-            "basis": "Motion.",
-            "risk": "Plugin guide says don't animate many-times-a-day opens."
-          }
+          "kind": "assumption",
+          "change": "deleted"
         }
       ]
     },
@@ -705,7 +505,7 @@
           "id": "R24",
           "story": "An Omarchy update that renames menu internals is caught, not silent",
           "short": "adapter drift",
-          "text": "The owned view depends on stock internals (displayRows, setFilter, select, activateIndex, goBack, cancel, opened, mode, dmenu*). Only the adapter (R45) touches them; it checks they exist on open and falls back to the stock view with a console.warn if not.",
+          "text": "Coupling: structural lookups (panel, card, column, header, input, list), 6 stock functions, and the order contract \"displayRows assigned before displayModel.append\" (Menu.qml:819-820, 722-723). R45 check catches the first two; the order contract is caught only by seeing unshaped results. Menu.qml churns (69 commits 2026-05..11).",
           "backing": "69 commits to Menu.qml 2026-05..11 (round 3)",
           "states": "model",
           "category": "risk",
@@ -728,37 +528,37 @@
       "requirements": [
         {
           "id": "R6",
-          "story": "I restyle by editing one skin file",
-          "short": "skin tokens",
-          "text": "Skin.qml: one QtObject of tokens (colors defaulting to Commons.Color.menu, font family and sizes, row height, radii, spacing, borders, motion durations via Style.duration) used by window and view. Plus omnibar.json overrides watched live so restyling needs no QML.",
-          "backing": "Round 3: stock readonly/size props are not overridable, so own tokens are needed for full visual control",
+          "story": "All my look settings sit at the top of one file",
+          "short": "tokens in Omnibar.qml",
+          "text": "Tokens are properties at the top of Omnibar.qml: inherited writable ones (background, foreground, border, scrim, selected*, baseRowHeight, detailRowHeight, rowSpacing, contentMargin, headerHeight, fontFamily) plus own radius, inputPx, labelPx, detailPx, iconPx. Unset colors keep the theme's menu.* keys. No omnibar.json, no Skin.qml; saving hot-reloads.",
+          "backing": "Menu.qml:126-148 writable; round 3 cornerRadius readonly -> bind card.radius",
           "states": "skin",
           "category": "intent",
-          "status": "unconfirmed",
+          "status": "validated",
           "kind": "implementation",
-          "change": "changed",
           "scope": {
-            "first_pass_min": 25,
+            "first_pass_min": 6,
             "depends_on": [
-              "R39"
+              "R12"
             ],
             "breakdown": {
               "edit": {
-                "min": 12,
-                "why": "~120 LOC tokens + FileView merge."
+                "min": 2,
+                "why": "~20 LOC."
               },
               "build_test": {
-                "min": 8,
-                "why": "~5 reload cycles + 2 JSON edits."
+                "min": 1,
+                "why": "1 cycle."
               },
               "verify": {
-                "min": 5,
-                "why": "Change 5 tokens live, look."
+                "min": 3,
+                "why": "Change 3 tokens live."
               }
             },
-            "basis": "Skin.qml + omnibar.json.",
-            "risk": "Token set grows per idea."
-          }
+            "basis": "Token block.",
+            "risk": "Low."
+          },
+          "change": "changed"
         },
         {
           "id": "R27",
@@ -788,32 +588,31 @@
           "id": "R30",
           "story": "I can see it works before switching my keybind",
           "short": "verify",
-          "text": "node tests (R50); omarchy plugin validate; live walk: enable, SUPER+SPACE, 4 placements, search + app name, submenu route, font picker (dmenu), SUPER+K, Delete confirm, custom row, rule effects; disable restores stock.",
+          "text": "omarchy plugin validate; optional offscreen probe; live walk: enable, SUPER+SPACE, 2 placements, search + app name, submenu route, font picker (dmenu), Delete confirm on an app, shape() rules + injected row, disable restores stock.",
           "backing": "Round 3 live commands and journal geometry logs",
           "states": "—",
           "category": "verify",
           "status": "unconfirmed",
           "kind": "implementation",
           "scope": {
-            "first_pass_min": 15,
+            "first_pass_min": 11,
             "depends_on": [
+              "R37",
               "R40",
-              "R42",
-              "R48",
-              "R37"
+              "R48"
             ],
             "breakdown": {
               "edit": {
                 "min": 0,
-                "why": "No new code."
+                "why": "No code."
               },
               "build_test": {
-                "min": 3,
-                "why": "validate + node tests."
+                "min": 1,
+                "why": "validate + probe."
               },
               "verify": {
-                "min": 12,
-                "why": "~12 live checks at 1 min."
+                "min": 10,
+                "why": "10 live checks."
               }
             },
             "basis": "Live walk.",

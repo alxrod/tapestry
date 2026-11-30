@@ -22,10 +22,10 @@
     },
     {
       "id": "Shaped",
-      "label": "Results pipeline -> final rows",
+      "label": "shape() rewrites displayRows in place",
       "group": "blue",
       "metrics": [
-        "< 2 ms for ~300 rows ASSUMED"
+        "+0.3 ms/rebuild MEASURED (noise)"
       ]
     },
     {
@@ -40,12 +40,12 @@
     },
     {
       "id": "Custom",
-      "label": "Custom row action",
+      "label": "Injected row via stock runAction",
       "group": "orange"
     },
     {
       "id": "Fallback",
-      "label": "Adapter missing API: stock view",
+      "label": "Structural check failed: stock look",
       "group": "pink",
       "highlight": "risk"
     }

@@ -1,6 +1,6 @@
 {
-  "title": "omarchy-omnibar — round 6",
-  "subtitle": "138-line Omnibar.qml: theme colors by default, structural check owns all overrides, named monitor proven live.",
+  "title": "omarchy-omnibar — round 7 (non-material polish)",
+  "subtitle": "142-line Omnibar.qml; also verified offscreen against upstream HEAD (quattro 9c0ccf54).",
   "architecture_components": [
     "keybind",
     "host",
@@ -29,7 +29,7 @@
       {
         "name": "Offscreen probe run",
         "value": "0.6 s + 0.4 s/step",
-        "evidence": "MEASURED round 6: 2.36 s for 3 steps, 4.29 s for 8"
+        "evidence": "MEASURED rounds 6-7: 2.36 s/3 steps, 4.29 s/8, 4.20 s/9"
       },
       {
         "name": "Live code check (omarchy restart shell + reopen)",
@@ -108,8 +108,7 @@
           "states": "window",
           "category": "intent",
           "status": "user-specified",
-          "kind": "assumption",
-          "change": "changed"
+          "kind": "assumption"
         },
         {
           "id": "R35",
@@ -136,18 +135,6 @@
       "summary": "How the plugin is installed and loaded by omarchy-shell.",
       "requirements": [
         {
-          "id": "R10",
-          "story": "My plugin gets the same powers the built-in menu has",
-          "short": "menu kind for 3rd party",
-          "text": "A third-party manifest may declare kind `menu` and receive appLibrary and payload open/close like omarchy.menu.",
-          "backing": "DELETED round 6: covered by R11 (clone with kind menu routed live in rounds 3, 5, 6)",
-          "states": "host",
-          "category": "arch",
-          "status": "validated",
-          "kind": "assumption",
-          "change": "deleted"
-        },
-        {
           "id": "R11",
           "story": "The system treats the omnibar as the Omarchy menu everywhere",
           "short": "is the Omarchy menu",
@@ -156,8 +143,7 @@
           "states": "host, actions",
           "category": "arch",
           "status": "user-specified",
-          "kind": "assumption",
-          "change": "changed"
+          "kind": "assumption"
         },
         {
           "id": "R12",
@@ -188,8 +174,7 @@
             },
             "basis": "manifest.json, BarWidget.qml.",
             "risk": "Stale component cache unless shell restarted (+5)."
-          },
-          "change": "changed"
+          }
         },
         {
           "id": "R33",
@@ -238,20 +223,7 @@
             },
             "basis": "Block in Omnibar.qml.",
             "risk": "Low."
-          },
-          "change": "changed"
-        },
-        {
-          "id": "R17",
-          "story": "It keeps the blur and instant-open the stock menu has",
-          "short": "layer namespace",
-          "text": "Hyprland layer rules (no_anim, glassy blur) match namespace `omarchy-menu`; a different namespace loses them.",
-          "backing": "DELETED round 6: design inherits the stock window whose namespace is omarchy-menu (Menu.qml:1464); round 6 hyprctl layers confirms",
-          "states": "omnibar",
-          "category": "ui",
-          "status": "validated",
-          "kind": "assumption",
-          "change": "deleted"
+          }
         },
         {
           "id": "R51",
@@ -262,8 +234,7 @@
           "states": "window",
           "category": "ui",
           "status": "validated",
-          "kind": "assumption",
-          "change": "changed"
+          "kind": "assumption"
         }
       ]
     },
@@ -276,8 +247,8 @@
           "id": "R48",
           "story": "A few lines of JS decide what shows and in what order",
           "short": "shape(rows, ctx)",
-          "text": "function shape(rows, ctx) in Omnibar.qml (plain JS): hide/cap with filter/slice, pin with splice or index-tiebreak sort (QV4 sort unstable), rename on a copy, inject {itemId,label,icon,action} or {kind:\"link\",target} (the list model fills missing roles). ctx = {mode, menu, filter}; don't inject when mode is input (Menu.qml:676 never appends). Applied by a 5-line onDisplayRowsChanged hook rewriting displayRows in place before stock appends.",
-          "backing": "Spike p4/Hook: hide learn, pin system, cap search 5, inject top/bottom rows; 6.45 vs 6.71 ms per rebuild (noise) over 600 rebuilds; round 5 live: hide, pin, cap 5, injected action ran + closed, injected link opened system; unstable sort scrambled pin without tiebreak; round 6: row() helper deleted, injected action ran with partial fields (0 warnings), injection into empty search works (count=1)",
+          "text": "function shape(rows, ctx) in Omnibar.qml (plain JS): hide/cap with filter/slice, pin with splice or index-tiebreak sort (QV4 sort unstable), rename by setting fields (rows are rebuilt each time), inject {itemId,label,icon,action} or {kind:\"link\",target} only when ctx.mode is \"menu\" (dmenu modes return labels to the caller instead). A non-array return is ignored with a console.warn. Applied by an onDisplayRowsChanged hook rewriting displayRows in place before stock appends.",
+          "backing": "Spike p4/Hook: hide learn, pin system, cap search 5, inject top/bottom rows; 6.45 vs 6.71 ms per rebuild (noise) over 600 rebuilds; round 5 live: hide, pin, cap 5, injected action ran + closed, injected link opened system; unstable sort scrambled pin without tiebreak; round 6: row() helper deleted, injected action ran with partial fields (0 warnings), injection into empty search works (count=1); round 7: undefined return emptied menus before guard; MenuModel.js:422-441 fresh rows per rebuild; Menu.qml:910-940 dmenu activation",
           "states": "results",
           "category": "arch",
           "status": "validated",
@@ -315,8 +286,8 @@
           "id": "R45",
           "story": "If an Omarchy update reshapes the menu, I get the stock look and a log line",
           "short": "structural check",
-          "text": "Structural check in onCompleted: child() lookup (panel, card, column, header, input, list) + typeof check of 6 stock functions; on miss console.warn and return. All overrides incl. cardWidth are applied inside onCompleted, so a miss gives the true stock look.",
-          "backing": "Round 6 forced miss: cardWidth=300 (stock) vs 760 before the fix",
+          "text": "Structural check in onCompleted: child() lookup (panel, card, column, header, input, list) + typeof check of 6 stock functions; on a runtime miss console.warn and return, giving the stock layout (row-height, margin, scrim tokens still apply). Load-time coupling (import path, Stock.Menu, scrim, baseRowHeight, detailRowHeight, rowSpacing, contentMargin, displayRows) is not covered: a rename there means no menu, recovered with `omarchy plugin disable alex.omnibar`.",
+          "backing": "Round 7: forced miss cardW=300; simulated baseRowHeight rename -> load error; none of those names renamed in 69 Menu.qml commits since 2026-05",
           "states": "adapter, model",
           "category": "arch",
           "status": "validated",
@@ -354,8 +325,8 @@
           "id": "R40",
           "story": "Each result row looks exactly how I design it",
           "short": "own row delegate",
-          "text": "list.delegate = own Component on the stock ListView: glyph or app icon, label, detail, chevron, disabled, highlight, Alt variant, hover/click via selectFromPointer/activateIndex; every Text sets textFormat: Text.PlainText; placeholder size bound to inputPx. Still stock-drawn but recolored by tokens and reachable via the same lookup: drilldown divider, scroll fades, empty state, ConfirmDialog, caret.",
-          "backing": "Round 5 live: own rows in root/search/app search/submenu/dmenu; markup-shaped dmenu option rendered red before PlainText, literal after (dmenu.png vs crop_final_dmenu.png)",
+          "text": "list.delegate = own Component on the stock ListView: glyph or app icon, label, detail, chevron, disabled, highlight, Alt variant, hover/click via selectFromPointer/activateIndex; every Text sets textFormat: Text.PlainText; placeholder size bound to inputPx. Still stock-drawn but recolored by tokens and reachable via the same lookup: drilldown divider, scroll fades, empty state, ConfirmDialog, caret. Placeholder found by property (textFormat), not position; app icons decode at display size (sourceSize); Up/Down ignored while the uninstall confirm is open.",
+          "backing": "Round 5 live: own rows in root/search/app search/submenu/dmenu; markup-shaped dmenu option rendered red before PlainText, literal after (dmenu.png vs crop_final_dmenu.png); round 7: upstream d5bcf04 back button broke positional placeholder lookup; 512x512 icon decoded at 18x18 with sourceSize",
           "states": "view",
           "category": "ui",
           "status": "validated",
@@ -394,7 +365,7 @@
           "story": "An Omarchy update that renames menu internals is caught, not silent",
           "short": "adapter drift",
           "text": "Order contract: stock assigns displayRows before displayModel.append (Menu.qml:722-723, 819-820); the shape hook depends on it and no cheap check exists. Menu.qml churns (69 commits 2026-05..11).",
-          "backing": "69 commits to Menu.qml 2026-05..11 (round 3)",
+          "backing": "Order contract introduced 2026-11-23 (1010f2f0), intact at quattro 9c0ccf54; load-time coupling listed in R45",
           "states": "model",
           "category": "risk",
           "status": "unconfirmed",
@@ -443,20 +414,7 @@
             },
             "basis": "Block in Omnibar.qml.",
             "risk": "Low."
-          },
-          "change": "changed"
-        },
-        {
-          "id": "R27",
-          "story": "The theme can already recolor the menu",
-          "short": "theme menu.* keys",
-          "text": "colors.toml keys menu.background, menu.text, menu.border, menu.scrim(-alpha), menu.selected-* feed Commons.Color.menu, used by Menu.qml.",
-          "backing": "DELETED round 6: same fact as R6 \"unset colors keep the theme menu.* keys\" (Color.qml:102-109)",
-          "states": "skin",
-          "category": "ui",
-          "status": "validated",
-          "kind": "assumption",
-          "change": "deleted"
+          }
         }
       ]
     },
@@ -505,8 +463,7 @@
             },
             "basis": "Live walk.",
             "risk": "Multi-monitor testable with a headless output."
-          },
-          "change": "changed"
+          }
         }
       ]
     }

@@ -74,6 +74,12 @@ Swipe g_swipe;
 std::vector<CHyprSignalListener> g_listeners;
 // The scheduled syncGlassesRows(), so requests fold into one and an unload can cancel it.
 uint64_t g_syncSeq = 0;
+// Between installGlassesRow and removeGlassesRow. After removal the plugin is unloading, but
+// Hyprland still calls the canvas layout while it swaps each canvas workspace back to dwindle, and
+// by then the glasses module has forgotten the glasses: a row on them looked out of date, and the
+// sync scheduled for it ran after the plugin's code was gone (SIGSEGV in an idle callback,
+// Nov 30, twice, both with a row on the glasses). Once removed, nothing is wanted or scheduled.
+bool g_installed = false;
 
 // The workspace's canvas layout, special workspaces included.
 CCanvasAlgorithm* anyCanvasOf(const PHLWORKSPACE& ws) {
@@ -165,7 +171,7 @@ bool glassesCenterBar() {
 }
 
 std::optional<bool> glassesRowWanted(const PHLWORKSPACE& ws) {
-  if (!ws) return std::nullopt;
+  if (!g_installed || !ws) return std::nullopt;
   if (!glassesRowSettings().enabled) return false;
   const auto mon = ws->m_monitor.lock();
   if (!mon) return std::nullopt;
@@ -189,7 +195,7 @@ void syncGlassesRows() {
 void syncGlassesRowsSoon() {
   // After the event that prompted it has finished: the glasses module has seen the monitor
   // change, Hyprland has put the workspaces where they go, and no Hyprland loop is mid-walk.
-  if (g_syncSeq != 0 || !g_pEventLoopManager) return;
+  if (!g_installed || g_syncSeq != 0 || !g_pEventLoopManager) return;
   g_syncSeq = g_pEventLoopManager->doLater([] {
     g_syncSeq = 0;
     syncGlassesRows();
@@ -246,10 +252,12 @@ void installGlassesRow(HANDLE handle) {
   g_listeners.push_back(ev.gesture.swipe.begin.listen(onSwipeBegin));
   g_listeners.push_back(ev.gesture.swipe.update.listen(onSwipeUpdate));
   g_listeners.push_back(ev.gesture.swipe.end.listen(onSwipeEnd));
+  g_installed = true;
   syncGlassesRowsSoon();
 }
 
 void removeGlassesRow() {
+  g_installed = false;
   if (g_syncSeq != 0 && g_pEventLoopManager) g_pEventLoopManager->removeDoLater(g_syncSeq);
   g_syncSeq = 0;
   g_listeners.clear();

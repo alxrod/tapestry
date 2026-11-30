@@ -16,6 +16,12 @@ linked from `~/git/rstack`. Its always-applied rules:
   component IDs in `plan/arch.json`. Each state/question/delete round is a
   commit, so `git log -p plan/` is the round history.
 - Render it: `bash plan/render.sh` (writes `plan/out/`, which is gitignored).
+- rstack is used straight from one local clone at `~/git/rstack`, never copied
+  into this repo, so `git -C ~/git/rstack pull` updates it everywhere. This repo
+  keeps no skill links because the plugin root allows no symlinks. If
+  `~/git/rstack` is missing (a new device) or a rule or script above does not
+  resolve, do not copy rstack files in. Clone rstack on its own, outside this
+  repo: `git clone https://github.com/alxrod/rstack ~/git/rstack`.
 
 ## Plugin dev loop
 

@@ -1,5 +1,5 @@
 {
-  "title": "omnibar agent — round 3 (non-material polish, convergence 1/2)",
+  "title": "omnibar agent — converged (round 4 non-material, 2/2)",
   "subtitle": "One Jev call per typing pause carries destination + full-catalog picks; search/ask are injected rows; stock Enter executes; pickers resolved by literal match.",
   "architecture_components": [
     "keybind",
@@ -68,10 +68,11 @@
           "short": "fast actions",
           "text": "On Enter, actionable intent runs through a quick model (Jev): open webpages, apps, menus.",
           "backing": "USER",
-          "states": "router, stepper",
+          "states": "rowsinj, picker",
           "category": "intent",
           "status": "user-specified",
-          "kind": "assumption"
+          "kind": "assumption",
+          "change": "changed"
         },
         {
           "id": "R3",
@@ -79,10 +80,11 @@
           "short": "composite actions",
           "text": "Composite actions walk menu rows and pickers, e.g. 'screenshare cataca' -> Remote -> cataca.",
           "backing": "USER",
-          "states": "stepper",
+          "states": "picker",
           "category": "intent",
           "status": "user-specified",
-          "kind": "assumption"
+          "kind": "assumption",
+          "change": "changed"
         },
         {
           "id": "R4",
@@ -101,10 +103,11 @@
           "short": "search vs smart",
           "text": "Jev decides whether a simple question is a Google search or belongs to the smart model.",
           "backing": "USER",
-          "states": "router",
+          "states": "rowsinj",
           "category": "intent",
           "status": "user-specified",
-          "kind": "assumption"
+          "kind": "assumption",
+          "change": "changed"
         },
         {
           "id": "R6",
@@ -112,10 +115,11 @@
           "short": "low latency",
           "text": "Optimize for low latency across typing suggestions and Enter routing.",
           "backing": "USER",
-          "states": "suggester, router, jev",
+          "states": "suggester, rowsinj, jev",
           "category": "perf",
           "status": "user-specified",
-          "kind": "assumption"
+          "kind": "assumption",
+          "change": "changed"
         },
         {
           "id": "R7",
@@ -126,8 +130,7 @@
           "states": "jev",
           "category": "privacy",
           "status": "user-specified",
-          "kind": "assumption",
-          "change": "changed"
+          "kind": "assumption"
         }
       ]
     },
@@ -145,8 +148,7 @@
           "states": "jev",
           "category": "perf",
           "status": "validated",
-          "kind": "assumption",
-          "change": "changed"
+          "kind": "assumption"
         },
         {
           "id": "R9",
@@ -174,12 +176,13 @@
           "id": "R28",
           "story": "Running Jev on every typing pause stays affordable",
           "short": "token cost",
-          "text": "Full visible catalog every pause costs ~$0.0003 per call ($42/B input tokens; output price unpublished); worst case one call per keystroke ~ $1/day at 100 queries. No catalog shaping. Rate limits under per-keystroke calls untested.",
+          "text": "Full visible catalog every pause costs ~$0.0003 per call ($42/B input tokens; output price unpublished); worst case one call per keystroke ~ $1/day at 100 queries. No catalog shaping. Published ~1,200 RPM / 250k TPS (secondary sources); per-keystroke worst case ~420 RPM / 48k TPS; 429 falls back to stock rows.",
           "backing": "r2: shapes A/B/C identical picks; A 6.84k in / 5.43k out tokens; typesafe.ai pricing; Dhakal et al. CHI 2018 mean IKI 239 ms",
           "states": "jev",
           "category": "cost",
           "status": "validated",
-          "kind": "assumption"
+          "kind": "assumption",
+          "change": "changed"
         }
       ]
     },
@@ -203,8 +206,8 @@
           "id": "R12",
           "story": "Every Jev call is bounded and uses the pinned model",
           "short": "Jev client",
-          "text": "jevclient: build systemOne request (state + choice questions), POST with key from ~/.config/alex.omnibar/typesafe-key, model from jev-model, deadline, abort on newer edit, parse choice + probabilities, verify response model. Check the request serial before the status so an abort (status 0, synchronous DONE) is never an error and never resolves a pending Enter.",
-          "backing": "holodesk-agent decisions/jev.ts (60 LOC) as reference; r3 P1.qml: HTTP/2 connection stays warm after 51 s idle (103 ms)",
+          "text": "jevclient: build systemOne request (state + choice questions), POST with key from ~/.config/alex.omnibar/typesafe-key, model from jev-model, deadline, abort on newer edit, parse choice + probabilities, verify response model. Check the request serial before the status so an abort (status 0, synchronous DONE) is never an error and never resolves a pending Enter. An HTTP error or 429 resolves a pending Enter at once on the top row; stock + search/ask rows stay.",
+          "backing": "holodesk-agent decisions/jev.ts (60 LOC) as reference; r3 P1.qml: HTTP/2 connection stays warm after 51 s idle (103 ms); SDK maps 429 to RateLimitError",
           "states": "jevclient, config",
           "category": "arch",
           "status": "validated",
@@ -269,8 +272,7 @@
             },
             "basis": "Suggester in Omnibar.qml.",
             "risk": "Token cost per pause (R28)."
-          },
-          "change": "changed"
+          }
         }
       ]
     },
@@ -283,9 +285,9 @@
           "id": "R14",
           "story": "Enter on a URL opens it right away",
           "short": "URL fast path",
-          "text": "URL text injects a top \"Open <url>\" row (omarchy-launch-browser / Qt.openUrlExternally); stock Enter opens it. For URL text skip the Jev call and the Enter deferral.",
+          "text": "URL text injects a top \"Open <url>\" row (omarchy-launch-browser, which focuses the browser); stock Enter opens it. For URL text skip the Jev call and the Enter deferral.",
           "backing": "holodesk-agent explicitWebUrl",
-          "states": "router",
+          "states": "rowsinj",
           "category": "arch",
           "status": "unconfirmed",
           "kind": "implementation",
@@ -317,7 +319,7 @@
           "short": "rows, not a router",
           "text": "No separate route call, no Enter interception except: Enter when the current text has no Jev answer fires the call at once (skipping the debounce) and waits up to ~300 ms, then activates the top row. shape() always appends \"Search Google for X\" and \"Ask agent: X\"; when Jev answers, the Jev pick or the search/ask row is ordered on top by destination probability. Row order after an answer: the destination row on top (Jev best pick when act, else Search or Ask), then stock rows in stock order, then remaining Jev picks, then remaining search/ask rows. Defer Enter only when selectedIndex is 0, mode is menu, activeMenu is root and no URL row is present; reuse an in-flight call; drop the pending Enter on text change, close or click; on an answer rebuild keep the cursor on the same itemId when selectedIndex > 0.",
           "backing": "r1 J.qml: injected action rows run through stock activateIndex; r2: answer lands ~265 ms after the last key while mean inter-key interval is 239 ms (140 ms fast typists), so Enter usually precedes it; r3 O.qml: cancel() mid-wait left stale rows that would run; cursor drifted from Ask to Search on rebuild; deferred Enter 155-181 ms",
-          "states": "router, jev",
+          "states": "rowsinj, jev",
           "category": "arch",
           "status": "unconfirmed",
           "kind": "implementation",
@@ -351,7 +353,7 @@
           "short": "search route",
           "text": "\"Search Google for X\" row: action omarchy-launch-browser with the encoded google.com/search URL (Util.shellQuote).",
           "backing": "holodesk-agent preferred_ai fallback URL",
-          "states": "router",
+          "states": "rowsinj",
           "category": "arch",
           "status": "unconfirmed",
           "kind": "implementation",
@@ -374,7 +376,8 @@
             },
             "basis": "Search row.",
             "risk": "Low."
-          }
+          },
+          "change": "changed"
         },
         {
           "id": "R17",
@@ -382,7 +385,7 @@
           "short": "ask route",
           "text": "\"Ask agent: X\" row: action omarchy agent prompt <shellQuoted text>; the script joins \"$*\" and passes it after -- to claude.",
           "backing": "omarchy-agent-prompt:22; omarchy-agent:155-157",
-          "states": "router, ask",
+          "states": "rowsinj, ask",
           "category": "arch",
           "status": "unconfirmed",
           "kind": "implementation",
@@ -405,7 +408,8 @@
             },
             "basis": "Ask row.",
             "risk": "Low."
-          }
+          },
+          "change": "changed"
         },
         {
           "id": "R18",
@@ -417,6 +421,40 @@
           "category": "arch",
           "status": "validated",
           "kind": "assumption"
+        },
+        {
+          "id": "R21",
+          "story": "Risky options never run without my Enter",
+          "short": "risky guard",
+          "text": "Only a deferred Enter can run a row the user has not seen settle: if the top row then is install.*, remove.*, update.*, or system.* other than lock/screensaver/about, select it instead of activating. Explicit Enter on a visible row behaves as stock. Guard when Enter was deferred or the top row changed <300 ms before Enter; guarded ids: install.*, remove.*, update.*, setup.plugin.{remove,disable}, system.* except lock/screensaver/about. Also guard setup.network.dns.* (passwordless system-wide DNS change).",
+          "backing": "r2: \"shut down the computer\" -> System > Shutdown 0.99-1.00; install pick for \"open slack\" unstable (0.86 / none / 0.39) and only visible while Slack is missing; r3 E2.qml: \"restart\" puts system.reboot on top 156 ms into the call; setup.plugin.remove/disable open unconfirmed pickers; omarchy-dns:58-65",
+          "states": "picker",
+          "category": "security",
+          "status": "unconfirmed",
+          "kind": "implementation",
+          "scope": {
+            "first_pass_min": 5,
+            "depends_on": [
+              "R15"
+            ],
+            "breakdown": {
+              "edit": {
+                "min": 3,
+                "why": "~10 LOC id patterns."
+              },
+              "build_test": {
+                "min": 1,
+                "why": "1 cycle."
+              },
+              "verify": {
+                "min": 1,
+                "why": "Deferred Enter on reboot / install rows."
+              }
+            },
+            "basis": "Guard.",
+            "risk": "Missed risky ids (+5)."
+          },
+          "change": "changed"
         }
       ]
     },
@@ -431,7 +469,7 @@
           "short": "picker follow-up (overrides your decision)",
           "text": "overrides your decision: no model-driven loop. Menus are flattened so Jev picks the leaf; the only second step is a picker. Keep the typed text for 5 s after activation; if the omnibar enters select mode and an option label appears as a word in the text, activate it. Otherwise leave the picker open for one keystroke. Detect activation in onOpenedChanged(false) via applySerial === requestSerial; run the follow-up from onDisplayRowsChanged + Qt.callLater; skip multi-select and input modes; after a guarded row select the option instead of activating; clear the saved text on any menu-mode open and after the first select-mode open.",
           "backing": "overrides your decision (composite via a stepper loop): r1 Jev picked leaves directly (Lock 0.97, Nightlight On 0.82, Remote 0.73 with description); picker protocol proven offscreen (R20.qml); r3 O.qml: full loop offscreen, selection file got cataca; image picker and font providers never enter select mode",
-          "states": "stepper, rows",
+          "states": "picker, rows",
           "category": "arch",
           "status": "needs-you",
           "kind": "implementation",
@@ -463,52 +501,13 @@
           "short": "pickers are rows",
           "text": "mac-connect pick uses omarchy-menu-select, which opens a dmenu-mode prompt inside the same omnibar, so its options are displayRows.",
           "backing": "r1 R20.qml: select open in 5 ms, displayRows = 4 options; activateIndex(1) wrote \"cataca\\tuser@...\" to the selection file and touched the done file; omarchy-menu-select is routed to the clone (PluginRegistry.qml:175-186)",
-          "states": "stepper, rows",
+          "states": "picker, rows",
           "category": "arch",
           "status": "validated",
-          "kind": "assumption"
-        },
-        {
-          "id": "R21",
-          "story": "Risky options never run without my Enter",
-          "short": "risky guard",
-          "text": "Only a deferred Enter can run a row the user has not seen settle: if the top row then is install.*, remove.*, update.*, or system.* other than lock/screensaver/about, select it instead of activating. Explicit Enter on a visible row behaves as stock. Guard when Enter was deferred or the top row changed <300 ms before Enter; guarded ids: install.*, remove.*, update.*, setup.plugin.{remove,disable}, system.* except lock/screensaver/about.",
-          "backing": "r2: \"shut down the computer\" -> System > Shutdown 0.99-1.00; install pick for \"open slack\" unstable (0.86 / none / 0.39) and only visible while Slack is missing; r3 E2.qml: \"restart\" puts system.reboot on top 156 ms into the call; setup.plugin.remove/disable open unconfirmed pickers",
-          "states": "stepper",
-          "category": "security",
-          "status": "unconfirmed",
-          "kind": "implementation",
-          "scope": {
-            "first_pass_min": 5,
-            "depends_on": [
-              "R15"
-            ],
-            "breakdown": {
-              "edit": {
-                "min": 3,
-                "why": "~10 LOC id patterns."
-              },
-              "build_test": {
-                "min": 1,
-                "why": "1 cycle."
-              },
-              "verify": {
-                "min": 1,
-                "why": "Deferred Enter on reboot / install rows."
-              }
-            },
-            "basis": "Guard.",
-            "risk": "Missed risky ids (+5)."
-          },
+          "kind": "assumption",
           "change": "changed"
         }
       ]
-    },
-    {
-      "id": "omnibar",
-      "name": "Omnibar view",
-      "summary": "Visible state while Jev works.",
-      "requirements": []
     },
     {
       "id": "rows",
@@ -519,13 +518,12 @@
           "id": "R23",
           "story": "Every menu item and app is a possible action",
           "short": "rows are the catalog",
-          "text": "Catalog = visible, enabled root.items (isVisible && !isDisabled): ~352 menu rows + 87 apps (apps.*), 2-3 choice questions (provider rows load on first search). Activation is stock.",
+          "text": "Catalog = visible, enabled root.items (isVisible && !isDisabled): ~352 menu rows + 87 apps (apps.*), 2 catalog chunks today (3 past 500 labels) + destination; provider rows load on first search (409 + 87 apps = 496). Activation is stock.",
           "backing": "r2 D.qml: total=478 hidden=114 disabled=12 kept=352",
           "states": "rows",
           "category": "arch",
           "status": "validated",
-          "kind": "assumption",
-          "change": "changed"
+          "kind": "assumption"
         },
         {
           "id": "R27",
@@ -600,8 +598,7 @@
             },
             "basis": "Probes.",
             "risk": "Low."
-          },
-          "change": "changed"
+          }
         }
       ]
     }

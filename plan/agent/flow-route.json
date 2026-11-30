@@ -51,19 +51,31 @@
     {
       "from": "Rows",
       "to": "Activate",
+      "event": "Enter",
+      "guard": "URL row (no Jev)"
+    },
+    {
+      "from": "Rows",
+      "to": "Activate",
       "event": "Enter / click",
       "guard": "answer current"
     },
     {
       "from": "Rows",
+      "to": "Guard",
+      "event": "Enter",
+      "guard": "top row changed <300 ms ago"
+    },
+    {
+      "from": "Rows",
       "to": "Wait",
       "event": "Enter",
-      "guard": "call in flight"
+      "guard": "no answer for current text (fire now / reuse)"
     },
     {
       "from": "Wait",
       "to": "Activate",
-      "event": "answer / deadline",
+      "event": "answer / deadline / error",
       "guard": "top row safe"
     },
     {

@@ -642,8 +642,10 @@ bool MapSession::openMap(PHLMONITOR mon) {
 
   st->engine().SetViewport(workingAreaLocal(mon), now);
   publishNativeSizes(ws_id, *st, now);
-  // The working set's cards sit together the way dwindle tiles them, others pushed aside.
+  // The working set's cards sit together the way dwindle tiles them, others pushed aside, and the
+  // Map opens scrolled to them: centered on the average of their cards, wherever it was before.
   arrangeWorkingSet(*st, now, /*force=*/false);
+  st->centerOnWorkingSet(now);
   if (auto* algo = canvasAlgorithmFor(mon->m_activeWorkspace)) algo->setFrozen(true);
   st->setMapOpen(true);
 

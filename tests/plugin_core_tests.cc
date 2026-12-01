@@ -142,6 +142,31 @@ void TestChromeLayoutAndControlHits() {
   CHECK(rounded[0].x > cues[0].x && rounded[1].right() < cues[1].right());
 }
 
+void TestMapOpensOnWorkingSet() {
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  for (WindowId w : {2001, 2002, 2003}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
+  const auto center_of = [&](WindowId w) {
+    const auto* card = holodesk::canvas::WindowCard(ws.engine().layout(), w);
+    return card ? card->bounds.x + card->bounds.width / 2 : 0.0;
+  };
+  const auto view = ws.engine().viewport();
+  const double half_view = view.width / 2 / holodesk::canvas::MapScale(view);
+  const double expected =
+      (center_of(2001) + center_of(2002) + center_of(2003)) / 3 - half_view;
+
+  // Scrolled far away in the Map before: opening it again comes back to the working set.
+  auto far = ws.engine().layout();
+  far.camera_x = expected + 5000;
+  CHECK(ws.engine().ObserveLayout(far, 20, holodesk::canvas::MotionReason::kTile));
+  ws.engine().AdvanceCamera(10000);
+  CHECK(ws.centerOnWorkingSet(30));
+  ws.engine().AdvanceCamera(20000);
+  CHECK(std::abs(ws.engine().layout().camera_x - expected) < 1.0);
+  // Already there: nothing to do.
+  CHECK(!ws.centerOnWorkingSet(40));
+}
+
 void TestWorkingSetLifecycle() {
   WorkspaceCanvasManager mgr;
   auto* ws1 = &mgr.ensureState(1, {0, 32, 1920, 1048});
@@ -1092,6 +1117,7 @@ void TestIslandReportsAndCut() {
 }
 
 int main() {
+  TestMapOpensOnWorkingSet();
   TestSwipeAxis();
   TestRowEverywhereKeepsWidths();
   TestIslandReportsAndCut();

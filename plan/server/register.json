@@ -1,15 +1,11 @@
 {
-  "title": "Jev server — round 1 (unconstrained)",
-  "subtitle": "Move the omnibar's Jev calls into an edge server we deploy, latency first.",
+  "title": "Jev server — round 2 (thin pass-through)",
+  "subtitle": "A ~25-line Cloudflare Worker holds the key, checks device tokens, pins the model and forwards systemOne unchanged.",
   "architecture_components": [
     "omnibar",
     "token",
     "worker",
-    "catalog",
-    "answers",
-    "shortlist",
     "secrets",
-    "logs",
     "typesafe"
   ],
   "scope_model": {
@@ -17,7 +13,8 @@
     "reference": "omarchy-omnibar work this session.",
     "confidence": "LOW_DATA_CONFIDENCE ±50%",
     "human_gates": [
-      "Cloudflare account + wrangler login (R6)",
+      "R2 latency target (overrides your decision)",
+      "Cloudflare account + API token (R6/R20)",
       "Engineer tries the omnibar through the server"
     ],
     "rates": [
@@ -27,9 +24,9 @@
         "evidence": "ASSUMED"
       },
       {
-        "name": "Jev warm, 496 rows single call",
-        "value": "134 ms p50",
-        "evidence": "MEASURED 2026-12-01 /tmp/claude-1000/jev-server-spikes/fan.mjs"
+        "name": "Jev warm, real 484-row catalog, single call",
+        "value": "111-116 ms p50",
+        "evidence": "MEASURED 2026-12-01 bench1/bench2 n=20/12 (question round 1 (/tmp/claude-1000/jev-server-q1))"
       },
       {
         "name": "Live cycle (push, plugin update, restart shell)",
@@ -53,20 +50,19 @@
           "states": "omnibar, worker, typesafe",
           "category": "intent",
           "status": "user-specified",
-          "kind": "assumption",
-          "change": "added"
+          "kind": "assumption"
         },
         {
           "id": "R2",
           "story": "Suggestions arrive no slower than today, ideally faster",
           "short": "latency first",
-          "text": "Server path p50 <= today's direct p50 (134 ms single call, 496-row catalog, warm), target <= 120 ms; latency wins over every other trade-off.",
-          "backing": "USER (\"minimizes latency\"); baseline MEASURED 2026-12-01 /tmp/claude-1000/jev-server-spikes/fan.mjs: single 500 rows p50 134 ms, min 126",
+          "text": "Server path p50 <= direct p50 + 10 ms, measured in one session, interleaved, n >= 20, real catalog (direct today 111-116 ms p50). A proxy cannot beat the same request sent direct, because the client already terminates at the same EWR edge; the hop must be as thin as possible.",
+          "backing": "USER (\"minimizes latency\"); overrides your decision (\"no slower than today\" is impossible for any proxy): real catalog direct p50 116/111 ms, floor dest-only 98 ms isolated; TypeSafe docs: mean round trip 103 ms (question round 1 (/tmp/claude-1000/jev-server-q1))",
           "states": "omnibar, worker, typesafe",
           "category": "perf",
-          "status": "user-specified",
+          "status": "needs-you",
           "kind": "assumption",
-          "change": "added"
+          "change": "changed"
         },
         {
           "id": "R3",
@@ -77,32 +73,31 @@
           "states": "secrets, token",
           "category": "security",
           "status": "unconfirmed",
-          "kind": "assumption",
-          "change": "added"
+          "kind": "assumption"
         },
         {
           "id": "R4",
           "story": "Prompt tweaks ship without a plugin update",
           "short": "prompts on server",
-          "text": "Destination criteria, pick instructions, thresholds (pickMin) and the model pin live in the Worker.",
-          "backing": "Inferred motive; today prompts are in Omnibar.qml requestJev()",
+          "text": "Default: pass-through. The omnibar keeps building the questions (prompts stay in Omnibar.qml); the server only pins the model. Moving the question builder (~25 LOC, 0.25 ms CPU) into the Worker is the alternative if prompt tweaks should ship without plugin updates — latency is equal either way.",
+          "backing": "Inferred motive, engineer to confirm; catalog-in-body costs ~0 ms (R11 spike); question build CPU 0.25 ms p50 / 0.88 ms p99 (question round 1 (/tmp/claude-1000/jev-server-q1))",
           "states": "worker",
           "category": "intent",
           "status": "unconfirmed",
           "kind": "assumption",
-          "change": "added"
+          "change": "changed"
         },
         {
           "id": "R5",
           "story": "Every machine of mine can use the same server",
           "short": "multi-device",
-          "text": "Catalogs differ per machine (apps, menus), so the server keys everything by catalog hash.",
-          "backing": "Inferred; tailscale lists 4 Linux machines",
+          "text": "Any of my machines can use the server; it is stateless (catalog/questions in the body), so nothing is keyed per device.",
+          "backing": "Inferred, engineer to confirm; R11 spike shows no state needed",
           "states": "omnibar, catalog",
           "category": "intent",
           "status": "unconfirmed",
           "kind": "assumption",
-          "change": "added"
+          "change": "changed"
         }
       ]
     },
@@ -115,13 +110,13 @@
           "id": "R6",
           "story": "The server runs in the Cloudflare PoP my requests already hit",
           "short": "host: CF Workers",
-          "text": "Cloudflare Workers: TypeSafe is behind Cloudflare (cf-ray ...-EWR, server: cloudflare), so client->PoP leg is unchanged and the Worker->TypeSafe subrequest stays inside Cloudflare. Needs the engineer's Cloudflare account and a wrangler login.",
-          "backing": "curl 2026-12-01: api.typesafe.ai 104.18.24.46 server: cloudflare, cf-ray a634dd618f7e99bb-EWR; no wrangler/fly/vercel CLIs installed; no always-on tailnet server",
+          "text": "Cloudflare Workers, default placement (no Smart Placement, no hints): the client already reaches TypeSafe through Cloudflare's EWR edge, and TypeSafe's origin sits ~11 ms behind that edge, so a Worker at the edge adds the least. Needs the engineer's Cloudflare account + API token.",
+          "backing": "Triangulation (question round 1 (/tmp/claude-1000/jev-server-q1)): edge-only TTFB /cdn-cgi/trace p50 28.6 ms, origin 403 TTFB p50 39.8 ms -> origin ~11 ms behind EWR; Smart Placement helps only multi-round-trip Workers (developers.cloudflare.com/workers/configuration/placement/); Fly cold start ~2 s; Vercel defaults to iad1 off Cloudflare; Deno Deploy coarse regions; AI Gateway custom providers: no documented stored-key (BYOK) for custom providers + account-wide token -> fails R3/R13",
           "states": "worker, typesafe",
           "category": "arch",
           "status": "needs-you",
           "kind": "assumption",
-          "change": "added"
+          "change": "changed"
         },
         {
           "id": "R7",
@@ -132,104 +127,103 @@
           "states": "worker",
           "category": "perf",
           "status": "unconfirmed",
-          "kind": "assumption",
-          "change": "added"
+          "kind": "assumption"
         },
         {
           "id": "R8",
           "story": "Jev answers faster when the catalog is split into parallel calls",
           "short": "fan-out",
           "text": "The Worker sends destination + each 250-row chunk as parallel Jev calls and merges.",
-          "backing": "MEASURED 2026-12-01 /tmp/claude-1000/jev-server-spikes/fan.mjs: single 500 rows p50 134 ms; parallel 2x250 116 ms; dest + 2x250 119 ms; dest + 5x100 115 ms; dest + 10x50 133 ms",
+          "backing": "DELETED: real 484-row catalog single call p50 116/111 ms vs 3 parallel 122/112 ms (n=20/12, bench1/bench2), same top picks 20/20; the 134 ms baseline was synthetic labels (question round 1 (/tmp/claude-1000/jev-server-q1)) — MEASURED 2026-12-01 /tmp/claude-1000/jev-server-spikes/fan.mjs: single 500 rows p50 134 ms; parallel 2x250 116 ms; dest + 2x250 119 ms; dest + 5x100 115 ms; dest + 10x50 133 ms",
           "states": "worker, typesafe",
           "category": "perf",
           "status": "validated",
           "kind": "assumption",
-          "change": "added"
+          "change": "deleted"
         },
         {
           "id": "R9",
           "story": "A 50-row shortlist answers in ~85 ms",
           "short": "embedding shortlist",
           "text": "Workers AI embeds the text and keeps the 50 nearest catalog rows (catalog embeddings cached by hash) before one Jev call.",
-          "backing": "MEASURED 2026-12-01 /tmp/claude-1000/jev-server-spikes/fan.mjs: one call dest + 50 rows p50 85 ms; embedding latency and recall unmeasured",
+          "backing": "DELETED: stock searchScore found Jev's best pick 2/16; BM25 top-50 lost the semantic picks (inbox->HEY, wallpaper->Background, spanish->es-MX); max win ~17-22 ms (50-row call 94 ms) before embedding cost (question round 1 (/tmp/claude-1000/jev-server-q1)) — MEASURED 2026-12-01 /tmp/claude-1000/jev-server-spikes/fan.mjs: one call dest + 50 rows p50 85 ms; embedding latency and recall unmeasured",
           "states": "shortlist, typesafe",
           "category": "perf",
           "status": "unconfirmed",
           "kind": "assumption",
-          "change": "added"
+          "change": "deleted"
         },
         {
           "id": "R10",
           "story": "Repeated queries come back almost instantly",
           "short": "answer cache",
           "text": "Per-PoP Cache API keyed by (prompt version, model, catalog hash, normalized text), TTL 1 day.",
-          "backing": "Unmeasured; Cache API is per data center",
+          "backing": "DELETED: TypeSafe does no caching (6 identical calls 92-120 ms); a per-PoP hit still pays edge TTFB 28.6 ms p50; Cache API is single-data-center (question round 1 (/tmp/claude-1000/jev-server-q1)) — Unmeasured; Cache API is per data center",
           "states": "answers",
           "category": "perf",
           "status": "unconfirmed",
           "kind": "assumption",
-          "change": "added"
+          "change": "deleted"
         },
         {
           "id": "R11",
           "story": "The catalog is not re-uploaded on every keystroke",
           "short": "catalog by hash",
           "text": "Client sends sha-256 of its catalog; the Worker caches catalogs per PoP; unknown hash -> 409 -> client resends with the catalog once.",
-          "backing": "Catalog request body ~32 KB per keystroke today (dest_2x250 body 31796 B, synthetic)",
+          "backing": "DELETED: real body 21.5 KB; upload p50 0.4 KB 49.1 ms vs 21.5 KB 49.1 ms vs 44 KB 52.1 ms (25 interleaved rounds, upload.mjs); Qt never compresses request bodies (question round 1 (/tmp/claude-1000/jev-server-q1)) — Catalog request body ~32 KB per keystroke today (dest_2x250 body 31796 B, synthetic)",
           "states": "catalog, omnibar",
           "category": "perf",
           "status": "unconfirmed",
           "kind": "assumption",
-          "change": "added"
+          "change": "deleted"
         },
         {
           "id": "R12",
           "story": "Search vs Ask order lands before the row picks",
           "short": "stream dest first",
           "text": "The Worker streams the destination answer (SSE) as soon as its call returns, then picks.",
-          "backing": "dest-only call 62-81 ms vs picks 113+ ms (MEASURED 2026-12-01 /tmp/claude-1000/jev-server-spikes/fan.mjs)",
+          "backing": "DELETED: QML XHR does expose partial responseText (qml6 spike: readyState 3 at t+7 ms) but dest-first needs no server: two parallel client calls give dest at p50 82 ms vs full 111-116 (question round 1 (/tmp/claude-1000/jev-server-q1)); see R26 — dest-only call 62-81 ms vs picks 113+ ms (MEASURED 2026-12-01 /tmp/claude-1000/jev-server-spikes/fan.mjs)",
           "states": "worker, omnibar",
           "category": "perf",
           "status": "unconfirmed",
           "kind": "assumption",
-          "change": "added"
+          "change": "deleted"
         },
         {
           "id": "R13",
           "story": "Only my devices can call it",
           "short": "auth",
-          "text": "Bearer device token checked in constant time against a secret list; per-token rate limit binding.",
-          "backing": "Design",
+          "text": "Bearer device token from a comma-separated DEVICE_TOKENS secret, constant-time compare; one lost laptop is revoked alone. No rate-limit binding.",
+          "backing": "Same code as a single token; rate limiting dropped (R24) (question round 1 (/tmp/claude-1000/jev-server-q1))",
           "states": "secrets, worker",
           "category": "security",
           "status": "unconfirmed",
           "kind": "assumption",
-          "change": "added"
+          "change": "changed"
         },
         {
           "id": "R14",
           "story": "Nothing I type is stored on the server",
           "short": "no text logs",
           "text": "Worker logs latency, status and cache hit only; never the text or catalog.",
-          "backing": "Design",
+          "backing": "DELETED as a separate requirement: folded into R19 (no console.log of body/headers; Workers log nothing by default) — Design",
           "states": "logs",
           "category": "security",
           "status": "unconfirmed",
           "kind": "assumption",
-          "change": "added"
+          "change": "deleted"
         },
         {
           "id": "R15",
           "story": "The answer format is small and versioned",
           "short": "contract",
           "text": "Response {v, dest, web, picks:[{id,p}], ms, cache}; request {v, text, catalogHash, catalog?}.",
-          "backing": "Mirrors Omnibar.qml jevAnswered(text, dest, web, picks)",
+          "backing": "DELETED: pass-through keeps TypeSafe's own systemOne request/response; the client parser is unchanged — Mirrors Omnibar.qml jevAnswered(text, dest, web, picks)",
           "states": "omnibar, worker",
           "category": "arch",
           "status": "unconfirmed",
           "kind": "assumption",
-          "change": "added"
+          "change": "deleted"
         }
       ]
     },
@@ -247,54 +241,65 @@
           "states": "omnibar",
           "category": "arch",
           "status": "validated",
-          "kind": "assumption",
-          "change": "added"
+          "kind": "assumption"
         },
         {
           "id": "R17",
           "story": "The first suggestion of a session is not slow",
           "short": "warm connection",
-          "text": "Prewarm the server connection when the omnibar opens so the first call reuses a warm HTTP/2 connection.",
-          "backing": "plan/agent R12 backing: HTTP/2 stays warm after 51 s idle; first call per process 243-381 ms",
+          "text": "On omnibar open, prewarm GET <server>/health (204, no upstream call) so the first call reuses a warm HTTP/2 connection to the Worker.",
+          "backing": "plan/agent R12: HTTP/2 stays warm after 51 s idle; first call per process 243-381 ms; endpoint must be the Worker now (question round 1 (/tmp/claude-1000/jev-server-q1))",
           "states": "omnibar, worker",
           "category": "perf",
           "status": "validated",
           "kind": "assumption",
-          "change": "added"
+          "change": "changed"
         },
         {
           "id": "R18",
           "story": "Omnibar calls the server instead of TypeSafe",
           "short": "client swap",
-          "text": "requestJev posts {v, text, catalogHash[, catalog]} to server-url with the device token; handles 409; drops question building, model pin and typesafe-key file.",
+          "text": "requestJev and prewarm read the server URL from ~/.config/alex.omnibar/server-url and send Authorization: Bearer <device token from ~/.config/alex.omnibar/server-token>; the request/response stay TypeSafe's systemOne shape; ~6 LOC changed.",
           "backing": "Omnibar.qml requestJev ~50 LOC today",
           "states": "omnibar, token",
           "category": "arch",
           "status": "unconfirmed",
           "kind": "implementation",
-          "change": "added",
           "scope": {
-            "first_pass_min": 20,
+            "first_pass_min": 13,
             "depends_on": [
-              "R19"
+              "R20"
             ],
             "breakdown": {
               "edit": {
-                "min": 10,
-                "why": "Replace ~50 LOC of question building with ~35 LOC POST + 409 retry; FileViews for server-url/token."
+                "min": 3,
+                "why": "URL + token FileViews, swap URL/header in requestJev and prewarm (~6 LOC)."
               },
               "build_test": {
                 "min": 5,
-                "why": "Offscreen/live restart twice."
+                "why": "push, plugin update, restart shell."
               },
               "verify": {
                 "min": 5,
-                "why": "Live typing of 6 queries, compare ordering with today."
+                "why": "Live typing of 6 queries; same ordering as direct."
               }
             },
-            "basis": "Omnibar.qml requestJev/jevAnswered",
+            "basis": "Omnibar.qml requestJev/prewarm",
             "risk": "Low."
-          }
+          },
+          "change": "changed"
+        },
+        {
+          "id": "R26",
+          "story": "Search vs Ask order could land ~30 ms sooner",
+          "short": "dest-first split (deferred)",
+          "text": "Optional, independent of the server: split the client's call into dest-only and picks calls in parallel over one HTTP/2 connection (~10 LOC); dest arrives p50 82 ms vs 111-116 ms. Not in this plan; offer to the engineer.",
+          "backing": "Parallel spike in question round 1 (/tmp/claude-1000/jev-server-q1)",
+          "states": "omnibar",
+          "category": "perf",
+          "status": "unconfirmed",
+          "kind": "assumption",
+          "change": "added"
         }
       ]
     },
@@ -307,45 +312,44 @@
           "id": "R19",
           "story": "The server is a small Worker in this repo",
           "short": "worker code",
-          "text": "server/src/index.js: auth, catalog cache, prompts, fan-out, merge, answer cache (~150 LOC), wrangler.toml; no node_modules in the repo (plugin validator refuses symlinks; run wrangler via npx).",
+          "text": "server/src/index.js (~25 LOC) + wrangler.toml (no [placement]): GET /health -> 204; POST /v1/systemone -> token check (R13), force model from env MODEL, forward body with TYPESAFE_KEY, return the response as-is. Never console.log the body, text, catalog or headers. No node_modules in the repo (run wrangler via npx).",
           "backing": "omarchy plugin validate passes with a server/ folder (spike vtest 2026-12-01)",
           "states": "worker, catalog, answers, secrets",
           "category": "arch",
           "status": "unconfirmed",
           "kind": "implementation",
-          "change": "added",
           "scope": {
-            "first_pass_min": 35,
+            "first_pass_min": 20,
             "depends_on": [],
             "breakdown": {
               "edit": {
-                "min": 20,
-                "why": "~150 LOC JS."
+                "min": 8,
+                "why": "~25 LOC JS + 6-line wrangler.toml."
               },
               "build_test": {
-                "min": 10,
-                "why": "wrangler dev locally with real Jev, 3 runs."
+                "min": 8,
+                "why": "wrangler dev against a mock upstream + one real call."
               },
               "verify": {
-                "min": 5,
-                "why": "curl contract checks."
+                "min": 4,
+                "why": "curl: 401 without token, 204 health, 200 pass-through with model forced."
               }
             },
             "basis": "New code",
             "risk": "Low."
-          }
+          },
+          "change": "changed"
         },
         {
           "id": "R20",
           "story": "Deploying is one command",
           "short": "deploy",
-          "text": "npx wrangler deploy from server/; secrets via wrangler secret put (TYPESAFE_KEY, DEVICE_TOKENS); workers.dev URL.",
+          "text": "Deploy with npx wrangler deploy from server/ using a Cloudflare API token (CLOUDFLARE_API_TOKEN + account id from the engineer); secrets TYPESAFE_KEY and DEVICE_TOKENS via wrangler secret put; workers.dev URL.",
           "backing": "Needs engineer's Cloudflare login (R6)",
           "states": "worker, secrets",
           "category": "ops",
           "status": "unconfirmed",
           "kind": "implementation",
-          "change": "added",
           "scope": {
             "first_pass_min": 15,
             "depends_on": [
@@ -367,53 +371,53 @@
             },
             "basis": "Wrangler",
             "risk": "Low."
-          }
+          },
+          "change": "changed"
         },
         {
           "id": "R21",
           "story": "We can prove it is not slower",
           "short": "latency bench",
-          "text": "server/bench.mjs measures p50/p95 for direct vs server on the real catalog shape, warm, 20 calls each.",
+          "text": "server/bench.mjs: direct vs server, same session, interleaved, n >= 20, real catalog body; p50/p90 recorded in R2/R7.",
           "backing": "fan.mjs spike",
           "states": "worker, typesafe",
           "category": "perf",
           "status": "unconfirmed",
           "kind": "implementation",
-          "change": "added",
           "scope": {
-            "first_pass_min": 15,
+            "first_pass_min": 10,
             "depends_on": [
               "R20"
             ],
             "breakdown": {
               "edit": {
-                "min": 8,
-                "why": "Adapt fan.mjs."
+                "min": 3,
+                "why": "Adapt bench1.mjs (already builds the real catalog and interleaves)."
               },
               "build_test": {
                 "min": 4,
-                "why": "Run against local + deployed."
+                "why": "2 runs."
               },
               "verify": {
                 "min": 3,
-                "why": "Record numbers in R2/R7."
+                "why": "Record numbers."
               }
             },
-            "basis": "Spike script",
+            "basis": "bench1.mjs",
             "risk": "Low."
-          }
+          },
+          "change": "changed"
         },
         {
           "id": "R22",
           "story": "Embedding shortlist built",
           "short": "shortlist impl",
           "text": "Workers AI binding, catalog embeddings per hash, top-50 select, recall check against Jev full-catalog picks.",
-          "backing": "R9",
+          "backing": "DELETED with R9 — R9",
           "states": "shortlist",
           "category": "perf",
           "status": "unconfirmed",
           "kind": "implementation",
-          "change": "added",
           "scope": {
             "first_pass_min": 55,
             "depends_on": [
@@ -435,19 +439,19 @@
             },
             "basis": "New",
             "risk": "Medium: recall loss hides right rows."
-          }
+          },
+          "change": "deleted"
         },
         {
           "id": "R23",
           "story": "Streaming dest first built",
           "short": "SSE impl",
           "text": "Worker SSE + QML XHR progressive parsing (readyState LOADING).",
-          "backing": "R12",
+          "backing": "DELETED with R12 — R12",
           "states": "worker, omnibar",
           "category": "perf",
           "status": "unconfirmed",
           "kind": "implementation",
-          "change": "added",
           "scope": {
             "first_pass_min": 40,
             "depends_on": [
@@ -470,19 +474,19 @@
             },
             "basis": "New",
             "risk": "Medium: QML XHR partial responseText support unverified."
-          }
+          },
+          "change": "deleted"
         },
         {
           "id": "R24",
           "story": "Rate limiting and observability set up",
           "short": "rate limit + logs",
           "text": "Workers rate-limit binding per token; Workers Logs with timing fields.",
-          "backing": "R13, R14",
+          "backing": "DELETED: rate-limit binding is per-location and plan support unclear; free plan 100k req/day caps a leaked token at ~$30/day; TypeSafe rate-limits per org; R21 measures timing from the client — R13, R14",
           "states": "logs, secrets",
           "category": "ops",
           "status": "unconfirmed",
           "kind": "implementation",
-          "change": "added",
           "scope": {
             "first_pass_min": 20,
             "depends_on": [
@@ -504,7 +508,8 @@
             },
             "basis": "Config",
             "risk": "Low."
-          }
+          },
+          "change": "deleted"
         },
         {
           "id": "R25",
@@ -516,7 +521,6 @@
           "category": "security",
           "status": "unconfirmed",
           "kind": "implementation",
-          "change": "added",
           "scope": {
             "first_pass_min": 3,
             "depends_on": [

@@ -1,31 +1,90 @@
 {
   "mode": "flow",
-  "title": "Keystroke to suggestions through the server (critical latency path)",
+  "title": "Keystroke to suggestions through the Worker (critical latency path)",
   "states": [
-    { "id": "Typed", "label": "Debounced edit", "group": "blue", "metrics": ["150 ms debounce"] },
-    { "id": "Sent", "label": "POST text + catalog hash", "group": "blue", "metrics": ["~15 ms to PoP"] },
-    { "id": "Auth", "label": "Token check", "group": "orange" },
-    { "id": "Hit", "label": "Answer cache hit", "group": "purple", "metrics": ["target ~20 ms total"] },
-    { "id": "NeedCatalog", "label": "Catalog unknown at this PoP: 409", "group": "yellow" },
-    { "id": "FanOut", "label": "Parallel Jev calls (dest + chunks)", "group": "pink", "metrics": ["116 ms p50 MEASURED direct"] },
-    { "id": "Merged", "label": "dest, web, picks merged", "group": "orange" },
-    { "id": "Shown", "label": "Omnibar reorders rows", "group": "blue" },
-    { "id": "Fallback", "label": "Timeout or error: stock rows + Search/Ask", "group": "yellow" }
+    {
+      "id": "Typed",
+      "label": "Debounced edit",
+      "group": "blue",
+      "metrics": [
+        "150 ms debounce"
+      ]
+    },
+    {
+      "id": "Sent",
+      "label": "POST systemOne body + token",
+      "group": "blue",
+      "metrics": [
+        "warm HTTP/2 to EWR"
+      ]
+    },
+    {
+      "id": "Auth",
+      "label": "Token check, model pin",
+      "group": "orange",
+      "metrics": [
+        "~1 ms CPU"
+      ]
+    },
+    {
+      "id": "Jev",
+      "label": "Jev answers",
+      "group": "pink",
+      "metrics": [
+        "111-116 ms p50 direct MEASURED"
+      ]
+    },
+    {
+      "id": "Shown",
+      "label": "Omnibar reorders rows",
+      "group": "blue"
+    },
+    {
+      "id": "Fallback",
+      "label": "401, error or 2 s deadline: stock rows + Search/Ask",
+      "group": "yellow"
+    }
   ],
   "transitions": [
-    { "from": "[*]", "to": "Typed" },
-    { "from": "Typed", "to": "Sent" },
-    { "from": "Sent", "to": "Auth" },
-    { "from": "Auth", "to": "Fallback", "guard": "bad token" },
-    { "from": "Auth", "to": "Hit", "guard": "cached answer" },
-    { "from": "Auth", "to": "NeedCatalog", "guard": "hash not cached" },
-    { "from": "NeedCatalog", "to": "Sent", "event": "resend with catalog" },
-    { "from": "Auth", "to": "FanOut", "guard": "catalog known" },
-    { "from": "FanOut", "to": "Merged" },
-    { "from": "FanOut", "to": "Fallback", "guard": "Jev error or deadline" },
-    { "from": "Hit", "to": "Shown" },
-    { "from": "Merged", "to": "Shown" },
-    { "from": "Fallback", "to": "[*]" },
-    { "from": "Shown", "to": "[*]" }
+    {
+      "from": "[*]",
+      "to": "Typed"
+    },
+    {
+      "from": "Typed",
+      "to": "Sent"
+    },
+    {
+      "from": "Sent",
+      "to": "Auth"
+    },
+    {
+      "from": "Auth",
+      "to": "Fallback",
+      "guard": "bad token"
+    },
+    {
+      "from": "Auth",
+      "to": "Jev",
+      "event": "forward"
+    },
+    {
+      "from": "Jev",
+      "to": "Shown",
+      "event": "response as-is"
+    },
+    {
+      "from": "Jev",
+      "to": "Fallback",
+      "guard": "error or deadline"
+    },
+    {
+      "from": "Shown",
+      "to": "[*]"
+    },
+    {
+      "from": "Fallback",
+      "to": "[*]"
+    }
   ]
 }

@@ -1,5 +1,5 @@
 {
-  "title": "dictation glow — live; glow rounded to the card",
+  "title": "dictation glow \u2014 live; glow rounded to the card",
   "subtitle": "A 25-line bridge serves Frame (siiii) = (output, x, y, w, h) in output-local logical px while the omnibar is open.",
   "architecture_components": [
     "daemon",
@@ -12,7 +12,7 @@
   "scope_model": {
     "failure_multiplier": 1.3,
     "reference": "omarchy-omnibar work this session.",
-    "confidence": "LOW_DATA_CONFIDENCE ±50%",
+    "confidence": "LOW_DATA_CONFIDENCE \u00b150%",
     "human_gates": [
       "One real dictation with the engineer for R4/R15"
     ],
@@ -238,8 +238,8 @@
           "id": "R17",
           "story": "The glow's corners match the omnibar's rounded corners",
           "short": "rounding swap",
-          "text": "While the card is on screen the omnibar saves decoration:rounding to $XDG_RUNTIME_DIR/alex.omnibar-rounding, adds window rule omnibar-glow-windows (class .*, rounding = saved) and raises decoration:rounding to the card radius via hyprctl eval; closing restores the value and disables the rule. A crash mid-open is undone by the next close or shell start. Omarchy's Style only re-reads rounding on configreloaded, so shell UI is unaffected.",
-          "backing": "Superwhisper indicator polls getoption decoration:rounding every ~150 ms (r2 hypr-ipc.log); Style.qml:518-519; LIVE: rounding 0 closed / 14 open / 0 after close, file removed; window corner unchanged with the rule active; on/off scripts idempotent",
+          "text": "While the card is on screen the omnibar saves decoration:rounding to $XDG_RUNTIME_DIR/alex.omnibar-rounding, adds window rule omnibar-glow-windows (class .*, rounding = saved) and raises decoration:rounding to the card radius via hyprctl eval; closing restores the value and disables the rule. A crash mid-open is undone by the next close or shell start. Omarchy's Style only re-reads rounding on configreloaded, so shell UI is unaffected. Skipped on Map-mode workspaces (tiledLayout canvas): omarchy-canvas draws window borders from the global rounding and ignores window rules, so the glow keeps square corners there.",
+          "backing": "Superwhisper indicator polls getoption decoration:rounding every ~150 ms (r2 hypr-ipc.log); Style.qml:518-519; LIVE: rounding 0 closed / 14 open / 0 after close, file removed; window corner unchanged with the rule active; on/off scripts idempotent; LIVE 2026-11-30 engineer: Map mode rounded every window -> skip on canvas; LIVE: workspace 1 (canvas) open -> rounding 0, no runtime file",
           "states": "omnibar, indicator, tile",
           "category": "ui",
           "status": "validated",
@@ -280,7 +280,7 @@
           "story": "It works on my real desktop",
           "short": "live check",
           "text": "Open the omnibar over a text field, dictate a short phrase: glow on the omnibar (above the card); note how the text was delivered (fcitx5 commit into the omnibar, or the panel notification + clipboard); close: glow back on the window. Also open the omnibar mid-dictation and close it mid-dictation.",
-          "backing": "—",
+          "backing": "\u2014",
           "states": "omnibar, indicator",
           "category": "verify",
           "status": "unconfirmed",

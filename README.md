@@ -47,8 +47,9 @@ omarchy-canvas disable    # undo; canvas workspaces tile like dwindle, and the e
 ## Canvas Lupine theme
 
 The package bundles a light theme, Canvas Lupine, in `/usr/share/omarchy-canvas/themes/canvas-lupine`.
-Its palette is Omarchy's Lupine, and its wallpapers and intros are Lupine's own, linked rather than
-copied. It also sets the Map's colors, which a stock theme can't: a light dotted ground and white
+Its palette is Omarchy's Lupine. Its first wallpaper is Omarchy's Starship launch photo (the Starship
+theme's `1-starbase`) in greyscale, with deeper shadows and more contrast, in place of Lupine's
+cherry blossom bokeh; the rest are Lupine's own, linked rather than copied. It also sets the Map's colors, which a stock theme can't: a light dotted ground and white
 card titlebars, where every other theme gets the dark ground.
 
 `enable` links the theme into `~/.config/omarchy/themes/` and applies it with `omarchy theme set`,

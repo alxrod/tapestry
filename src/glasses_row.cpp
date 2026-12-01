@@ -61,7 +61,7 @@ struct RowConfig {
   SP<CBoolValue> laptop;
 };
 
-enum class SwipeAxis { kUndecided, kSideways, kOther };
+using row::SwipeAxis;
 
 struct Swipe {
   bool tracking = false;
@@ -126,20 +126,19 @@ void onSwipeUpdate(IPointer::SSwipeUpdateEvent e, Event::SCallbackInfo& info) {
     return;
   }
   g_swipe.total += e.delta;
-  if (std::abs(g_swipe.total.x) < kSwipeDecideAt && std::abs(g_swipe.total.y) < kSwipeDecideAt) return;
-  if (std::abs(g_swipe.total.x) <= std::abs(g_swipe.total.y)) {
-    g_swipe.axis = SwipeAxis::kOther;
-    return;
-  }
-  g_swipe.axis = SwipeAxis::kSideways;
+  g_swipe.axis = row::swipeAxis(g_swipe.total.x, g_swipe.total.y, kSwipeDecideAt);
+  if (g_swipe.axis != SwipeAxis::kSideways) return;
   info.cancelled = true;
   if (auto* algo = swipeTarget()) algo->beginRowScroll();
   scrollBy(g_swipe.total.x);
 }
 
-void onSwipeEnd(IPointer::SSwipeEndEvent /*e*/, Event::SCallbackInfo& info) {
+// The end always goes on to Hyprland. It saw the swipe begin, and its gesture stays active until it
+// sees the end: hiding the end left every later three-finger swipe undetected and the touchpad
+// stuck until some other swipe happened to finish it. On a canvas workspace the sideways gesture
+// it finishes does nothing (canvas.lua).
+void onSwipeEnd(IPointer::SSwipeEndEvent /*e*/, Event::SCallbackInfo& /*info*/) {
   if (g_swipe.tracking && g_swipe.axis == SwipeAxis::kSideways) {
-    info.cancelled = true;
     if (auto* algo = swipeTarget()) algo->settleRow();
   }
   g_swipe = {};

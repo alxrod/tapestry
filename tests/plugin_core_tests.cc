@@ -1011,6 +1011,18 @@ void TestGlassesTimeLog() {
   CHECK((edited.at("2026-11-30") == gt::DayTotals{3630000, 1830000}));
 }
 
+void TestSwipeAxis() {
+  namespace row = omarchy::canvas::row;
+  using row::SwipeAxis;
+  CHECK(row::swipeAxis(3, 2, 5) == SwipeAxis::kUndecided);
+  CHECK(row::swipeAxis(12, 1, 5) == SwipeAxis::kSideways);
+  CHECK(row::swipeAxis(-12, 3, 5) == SwipeAxis::kSideways);
+  // A swipe down that starts askew is not a scroll of the row.
+  CHECK(row::swipeAxis(6, 4, 5) == SwipeAxis::kOther);
+  CHECK(row::swipeAxis(5, 5, 5) == SwipeAxis::kOther);
+  CHECK(row::swipeAxis(1, 9, 5) == SwipeAxis::kOther);
+}
+
 void TestRowEverywhereKeepsWidths() {
   namespace row = omarchy::canvas::row;
   row::Settings s;
@@ -1080,6 +1092,7 @@ void TestIslandReportsAndCut() {
 }
 
 int main() {
+  TestSwipeAxis();
   TestRowEverywhereKeepsWidths();
   TestIslandReportsAndCut();
   TestGlassesTimeLog();

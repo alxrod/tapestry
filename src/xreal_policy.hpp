@@ -186,7 +186,8 @@ class Connection {
     if (plugged) {
       connected_ = true;
       panel_handled_ = false;
-      if (s.wear_switch && a.kind == Kind::kUltrawideGlasses) out.start_wear_watch = true;
+      // Watched even with the switch off: the time with the glasses counts only while they are worn.
+      if (a.kind == Kind::kUltrawideGlasses) out.start_wear_watch = true;
     }
     parked_ = false;
     present_ = true;

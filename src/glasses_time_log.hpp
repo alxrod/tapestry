@@ -3,7 +3,7 @@
 // (glasses_time.cpp keeps it up to date):
 //
 //   # XREAL glasses time per day, in local time (hours:minutes:seconds).
-//   # connected: plugged in and showing. in_use: connected, unlocked, with the glasses' display on.
+//   # connected: plugged in. in_use: connected, unlocked, and worn.
 //   date        connected  in_use
 //   2026-11-30  3:12:05    2:40:11
 //
@@ -30,7 +30,7 @@ using Days = std::map<std::string, DayTotals>;
 
 inline constexpr std::string_view kHeader =
     "# XREAL glasses time per day, in local time (hours:minutes:seconds).\n"
-    "# connected: plugged in and showing. in_use: connected, unlocked, with the glasses' display on.\n"
+    "# connected: plugged in. in_use: connected, unlocked, and worn.\n"
     "date\tconnected\tin_use\n";
 
 inline std::string formatDuration(int64_t ms) {

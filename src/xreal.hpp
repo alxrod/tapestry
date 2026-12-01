@@ -18,8 +18,10 @@ bool xrealGlassesOn(const std::string& connector);
 // FALLBACK output now is on its way to or from them.
 bool xrealInTransition();
 // The glasses are plugged in and showing (or blinking out to change mode).
+// Plugged in: showing, or switched off for the panel while not worn.
 bool xrealGlassesConnected();
-// Connected, the session unlocked, and a glasses screen lit (not blanked by idle).
+// Connected, the session unlocked, and worn by xreal-wear's last word; without a watcher, a
+// glasses screen lit (not blanked by idle).
 bool xrealGlassesInUse();
 // One line, with a millisecond clock, in ~/.local/state/omarchy-canvas/xreal-plug.log: what the
 // plugin saw from the plug until the glasses were shown. Started afresh at each plug.

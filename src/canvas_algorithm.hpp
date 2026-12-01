@@ -64,7 +64,7 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
     remember(target);
     syncRowMode();
     if (m_row) {
-      rowAdd(target, std::nullopt);
+      rowAdd(target, std::nullopt, true);
       return;
     }
     CDwindleAlgorithm::newTarget(target);
@@ -138,6 +138,9 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
   // --- Row mode, on XREAL glasses and the laptop (canvas_algorithm.cpp) ---
 
   bool rowMode() const noexcept { return m_row; }
+  // SUPER+F in the row: the focused window's column to full width, or back to its width before.
+  // False when there is nothing here for it to do (not a row, no focused window in it).
+  bool toggleFullWidth();
   // This layout's workspace, for the row's settings on its screen.
   PHLWORKSPACE rowWorkspace() const;
   // Into or out of row mode, as the glasses module wants for this workspace now.
@@ -267,10 +270,14 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
     std::vector<WP<Layout::ITarget>> windows;  // top to bottom
     std::optional<double> width;               // a fraction of the view, once sized by hand
     double split = 0.5;                        // the top window's share of two
+    bool full = false;                         // SUPER+F: full width (row::fullWidth)
+    std::optional<double> width_before_full{}; // `width` to go back to from full width
+    double offset_before_full = 0;             // and the row's scroll then
   };
 
   bool rowContains(const SP<Layout::ITarget>& target) const;
-  void rowAdd(const SP<Layout::ITarget>& target, std::optional<Vector2D> focal);
+  // `opened`: a window just opened, rather than one moved here or picked back from the Map.
+  void rowAdd(const SP<Layout::ITarget>& target, std::optional<Vector2D> focal, bool opened = false);
   void rowRemove(const SP<Layout::ITarget>& target);
   void rowRecalculate();
   void rowResize(const Vector2D& delta, const SP<Layout::ITarget>& target, Layout::eRectCorner corner);

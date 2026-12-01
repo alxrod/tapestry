@@ -181,6 +181,19 @@ double rowWidthBasis(const PHLWORKSPACE& ws, double view_w) {
   return row::widthBasis(glasses, view_w, mon ? mon->logicalBox().w : view_w, g_glassesViewW, kGlassesScreenW);
 }
 
+bool rowOnGlasses(const PHLWORKSPACE& ws) {
+  const auto mon = ws ? ws->m_monitor.lock() : nullptr;
+  return mon && xrealGlassesOn(mon->m_name);
+}
+
+bool toggleFocusedFullWidth() {
+  if (!g_installed || !Desktop::focusState()) return false;
+  const auto mon = Desktop::focusState()->monitor();
+  if (!mon || mon->m_activeSpecialWorkspace || g_session.isMapOpenOn(mon)) return false;
+  auto* algo = canvasOf(mon->m_activeWorkspace);
+  return algo && algo->rowMode() && algo->toggleFullWidth();
+}
+
 bool glassesCenterBar() {
   return !g_cfg.centerBar || g_cfg.centerBar->value();
 }

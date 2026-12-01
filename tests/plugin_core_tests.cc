@@ -1083,6 +1083,78 @@ void TestWorkingRowOpensWhereTheMapHadIt() {
   CHECK(near(row::anchoredOffset(w5, std::vector<int>(5, 1), std::nan(""), view), 0));
 }
 
+void TestLoneWindowCenteredOffTheGlasses() {
+  const row::Settings s;
+  const auto w1 = rowWidths(1, s, 1000);
+  const auto w2 = rowWidths(2, s, 1000);
+  // A window alone on the laptop stays centered; on the glasses it can sit anywhere.
+  CHECK(row::centeredAlone(w1, false));
+  CHECK(!row::centeredAlone(w1, true));
+  // Two or more scroll as before, on either screen.
+  CHECK(!row::centeredAlone(w2, false));
+  CHECK(!row::centeredAlone(std::span<const double>{}, false));
+}
+
+void TestLaptopNewWindowsHalfTheView() {
+  // Half the laptop's 1260 px view, as a share of the glasses' 3052 px: 630 px on either screen.
+  const double share = row::laptopNewWidth(1260, 3052);
+  CHECK(near(share * 3052, 630));
+  // Kept to the widths the row allows, and a sane share without a basis.
+  CHECK(near(row::laptopNewWidth(1260, 100), row::kMaxWidth));
+  CHECK(near(row::laptopNewWidth(1260, 0), row::kLaptopNewShare));
+  // A new window alone is centered there.
+  const row::Settings s;
+  const auto w = row::columnWidths(std::vector<std::optional<double>>{share}, s, 3052);
+  CHECK(row::centeredAlone(w, false));
+  CHECK(near(row::columnLefts(w, 10, 1260, 0)[0], 10 + 315));
+}
+
+void TestFocusedShrinksBesideNew() {
+  // On the 1260 px laptop view: a 30% glasses column (about 916 px) or a lone 40% one shrinks to
+  // half; one already at half, or narrower, stays.
+  CHECK(row::shrinksBesideNew(916, 1260));
+  CHECK(row::shrinksBesideNew(1221, 1260));
+  CHECK(!row::shrinksBesideNew(630, 1260));
+  CHECK(!row::shrinksBesideNew(400, 1260));
+}
+
+void TestLaptopSettlesOnWholeWindows() {
+  const double view = 1260;
+  // Two wide windows (as in the bug: both cut off with the row centered): each settles centered.
+  const std::vector<double> wide{1206, 1206};
+  const auto stops = row::snapStops(wide, view, true);
+  CHECK(std::ranges::none_of(stops, [](double s) { return near(s, 0); }));
+  CHECK(near(row::snapToward(wide, 200, 0, view, true), row::centeringOffset(wide, 1)));
+  // Leaving the first window centered goes to the second, never in between.
+  const double first = row::centeringOffset(wide, 0);
+  CHECK(near(row::snapToward(wide, first + 300, first, view, true), row::centeringOffset(wide, 1)));
+  // The glasses keep their stops, the row centered among them.
+  CHECK(std::ranges::any_of(row::snapStops(wide, view, false), [](double s) { return near(s, 0); }));
+  // Three half-width windows: a pair side by side at either end, no window cut in half.
+  const std::vector<double> halves{630, 630, 630};
+  const auto h = row::snapStops(halves, view, true);
+  CHECK(h.size() == 2);
+  CHECK(std::ranges::any_of(h, [](double s) { return near(s, -315); }));
+  CHECK(std::ranges::any_of(h, [](double s) { return near(s, 315); }));
+  // A glasses-sized window before a pair of halves: it alone, then the pair.
+  const std::vector<double> mixed{902, 630, 630};
+  const auto m = row::snapStops(mixed, view, true);
+  CHECK(m.size() == 2);
+  CHECK(std::ranges::any_of(m, [&](double s) { return near(s, row::clampOffset(row::centeringOffset(mixed, 0), mixed, view)); }));
+  // A row that fits settles centered.
+  CHECK(row::snapStops(std::vector<double>{630, 630}, view, true) == std::vector<double>{0.0});
+}
+
+void TestFullWidth() {
+  // The laptop's whole 1260 px view, as a share of the glasses' 3052 px.
+  CHECK(near(row::fullWidth(false, 1260, 3052) * 3052, 1260));
+  // Half the glasses' view, whose own width is the basis there.
+  CHECK(near(row::fullWidth(true, 3052, 3052), row::kGlassesFullShare));
+  // Never wider than the row allows.
+  CHECK(near(row::fullWidth(false, 1260, 100), row::kMaxWidth));
+  CHECK(near(row::fullWidth(false, 0, 3052), row::kMaxWidth));
+}
+
 void TestWorkingRowPlacesNewWindows() {
   row::Settings s;
   // Like dwindle: under a window taller than wide, beside one wider than tall.
@@ -1274,6 +1346,11 @@ int main() {
   TestMapCardsDontStack();
   TestAspectTags();
   TestWorkingRowOpensWhereTheMapHadIt();
+  TestLoneWindowCenteredOffTheGlasses();
+  TestLaptopNewWindowsHalfTheView();
+  TestFullWidth();
+  TestFocusedShrinksBesideNew();
+  TestLaptopSettlesOnWholeWindows();
   TestWorkingRowPlacesNewWindows();
   TestWorkingRowFromTheMap();
   TestXrealSharesThePanelsWorkspaces();

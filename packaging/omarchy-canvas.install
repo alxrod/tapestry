@@ -1,5 +1,6 @@
 post_install() {
-  echo "omarchy-canvas: run 'omarchy-canvas enable' as your user to turn on the canvas layout."
+  echo "omarchy-canvas: run 'omarchy-canvas enable' as your user to turn on the canvas layout"
+  echo "  and switch the desktop to the light Canvas Lupine theme."
   echo "  Then SUPER+L cycles a workspace onto canvas, and SUPER+E opens its Map."
 }
 
@@ -9,6 +10,6 @@ post_upgrade() {
 
 pre_remove() {
   echo "omarchy-canvas: run 'omarchy-canvas disable' as each user first to remove the toggle and menu row,"
-  echo "  and to give notifications back to Omarchy's own."
+  echo "  to give notifications back to Omarchy's own, and to go back to the theme you had."
   echo "  If you forget, canvas workspaces simply tile like dwindle once the plugin is gone."
 }

@@ -19,7 +19,58 @@ struct DotGroundTokens {
   static constexpr double kSecondStepBelowZoom = 0.25;
   static constexpr uint32_t kDefaultDeskRgba = 0x121110FFu;
   static constexpr uint32_t kDefaultDotRgba = 0x2F2B28FFu;
+  // On XREAL glasses black is unlit, see-through: the ground there is pure black, so it reads as
+  // nothing at all, and its dots are brighter, bigger and further apart than the laptop's, so the
+  // few that show hold the space without cluttering it.
+  static constexpr uint32_t kGlassesDeskRgba = 0x000000FFu;
+  static constexpr uint32_t kGlassesDotRgba = 0x6E6964FFu;
+  static constexpr double kGlassesGridPitchDip = 36.0;
+  static constexpr double kGlassesDotSolidRadiusDip = 1.5;
+  static constexpr double kGlassesDotFadeRadiusDip = 2.25;
+  // The glasses' dots fade out toward the screen's sides and bottom over this share of its height,
+  // and over a shorter one at the top, where the bar's island is: the dots are faint beside it and
+  // full strength soon under it. The clear middle's corners are rounded by this share of the fade.
+  static constexpr double kGlassesEdgeFade = 0.40;
+  static constexpr double kGlassesEdgeFadeTop = 0.10;
+  static constexpr double kEdgeFadeCornerShare = 0.25;
 };
+
+// The grid's spacing and dot size, in DIPs at zoom 1.
+struct DotStyle {
+  double pitch_dip = DotGroundTokens::kGridPitchDip;
+  double solid_dip = DotGroundTokens::kDotSolidRadiusDip;
+  double fade_dip = DotGroundTokens::kDotFadeRadiusDip;
+  // Fade the dots out toward the screen's edges over this share of its height, and toward the top
+  // over `edge_fade_top` (0: no fade). The ground's own color is laid over them in a gradient, so
+  // it suits a plain ground.
+  double edge_fade = 0.0;
+  double edge_fade_top = 0.0;
+};
+
+// How much of the ground's color covers the dots at (x, y) on a w x h screen, the fade `f` wide at
+// the sides and bottom and `top` wide at the top: none in the clear middle, all of it at the
+// edges, easing in: the dots stay well visible most of the way out and go only near the edge. The
+// clear middle is the screen inset by the fades, its corners rounded by a quarter of `f`, so the
+// fade follows a rounded screen. The top edge is the screen's own, through
+// the bar: the dots beside the bar's island fade on into the ones below it.
+inline double edgeFadeCover(double x, double y, double w, double h, double f, double top) noexcept {
+  if (!(f > 0.0) || !(w > 0.0) || !(h > 0.0)) return 0.0;
+  // The top fade, stretched to `f` so one rounded rectangle with even insets serves for all four
+  // edges; below it, the screen goes on as it is.
+  top = std::clamp(top, 0.0, h);
+  const double ys = y < top ? y * f / top : f + (y - top);
+  const double hs = h - top + f;
+  const double half_w = std::max(0.0, w / 2.0 - f);
+  const double half_h = std::max(0.0, hs / 2.0 - f);
+  const double r = std::min({f * DotGroundTokens::kEdgeFadeCornerShare, half_w, half_h});
+  const double qx = std::abs(x - w / 2.0) - half_w + r;
+  const double qy = std::abs(ys - hs / 2.0) - half_h + r;
+  // How far outside the clear rounded rectangle (x, y) is.
+  const double outside =
+      std::hypot(std::max(qx, 0.0), std::max(qy, 0.0)) + std::min(std::max(qx, qy), 0.0) - r;
+  const double u = std::clamp(outside / f, 0.0, 1.0);
+  return u * u;
+}
 
 struct DotGroundParams {
   int tile_px = 24;
@@ -64,12 +115,13 @@ inline DotGroundParams computeDotGround(const holodesk::canvas::Bounds& map_view
                                         const holodesk::canvas::Bounds& draw_box,
                                         double camera_x,
                                         double camera_y,
-                                        double mon_scale) noexcept {
+                                        double mon_scale,
+                                        const DotStyle& style = {}) noexcept {
   DotGroundParams out;
   const double scale = (std::isfinite(mon_scale) && mon_scale > 0.0) ? mon_scale : 1.0;
   const double zoom = holodesk::canvas::MapScale(map_viewport);
   const double gscale = canvasGridScale(zoom);
-  const double pitch_dip = DotGroundTokens::kGridPitchDip * gscale;
+  const double pitch_dip = style.pitch_dip * gscale;
 
   // Snap tile size to an integer physical pixel count so repeating tiles stay crisp
   // on 1x, 1.25x, 1.5x, and 2x HiDPI displays without shimmer.
@@ -90,8 +142,8 @@ inline DotGroundParams computeDotGround(const holodesk::canvas::Bounds& map_view
 
   out.tile_px = tile_px;
   out.grid_scale = gscale;
-  out.dot_solid_px = DotGroundTokens::kDotSolidRadiusDip * gscale * scale;
-  out.dot_fade_px = DotGroundTokens::kDotFadeRadiusDip * gscale * scale;
+  out.dot_solid_px = style.solid_dip * gscale * scale;
+  out.dot_fade_px = style.fade_dip * gscale * scale;
   out.phase_px_x = phase_x;
   out.phase_px_y = phase_y;
   // Matches canvas_ground.cc:158-163: tile origin shifted by +phase -> UV starts at -phase / tile.

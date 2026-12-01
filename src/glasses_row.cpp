@@ -58,6 +58,7 @@ struct RowConfig {
   SP<CBoolValue> snapToCenter;
   SP<CBoolValue> followFocus;
   SP<CBoolValue> centerBar;
+  SP<CBoolValue> laptop;
 };
 
 enum class SwipeAxis { kUndecided, kSideways, kOther };
@@ -152,6 +153,11 @@ void onWindowActive(PHLWINDOW w) {
 
 }  // namespace
 
+// The glasses' row view as last laid out, for the laptop's widths. Before the glasses have been
+// seen this session, their screen in ultrawide at the default 125%: 3840 / 1.25.
+std::optional<double> g_glassesViewW;
+constexpr double kGlassesScreenW = 3072.0;
+
 row::Settings glassesRowSettings() {
   row::Settings s;
   if (g_cfg.enabled) s.enabled = g_cfg.enabled->value();
@@ -163,7 +169,17 @@ row::Settings glassesRowSettings() {
   if (g_cfg.scrollSpeed) s.scroll_speed = g_cfg.scrollSpeed->value();
   if (g_cfg.snapToCenter) s.snap_to_center = g_cfg.snapToCenter->value();
   if (g_cfg.followFocus) s.follow_focus = g_cfg.followFocus->value();
+  if (g_cfg.laptop) s.laptop = g_cfg.laptop->value();
   return row::sanitized(s);
+}
+
+double rowWidthBasis(const PHLWORKSPACE& ws, double view_w) {
+  const auto mon = ws ? ws->m_monitor.lock() : nullptr;
+  // Hyprland's stand-in output while the glasses change mode counts as elsewhere: it keeps the
+  // widths the glasses had.
+  const bool glasses = mon && xrealGlassesOn(mon->m_name);
+  if (glasses && view_w > 0.0) g_glassesViewW = view_w;
+  return row::widthBasis(glasses, view_w, mon ? mon->logicalBox().w : view_w, g_glassesViewW, kGlassesScreenW);
 }
 
 bool glassesCenterBar() {
@@ -172,13 +188,14 @@ bool glassesCenterBar() {
 
 std::optional<bool> glassesRowWanted(const PHLWORKSPACE& ws) {
   if (!g_installed || !ws) return std::nullopt;
-  if (!glassesRowSettings().enabled) return false;
+  const auto s = glassesRowSettings();
+  if (!s.enabled) return false;
   const auto mon = ws->m_monitor.lock();
   if (!mon) return std::nullopt;
   if (xrealGlassesOn(mon->m_name)) return true;
   // Hyprland's stand-in output while the glasses change mode, or just after they went.
   if (mon->m_name == "FALLBACK" && xrealInTransition()) return std::nullopt;
-  return false;
+  return row::wantedOn(s, false);
 }
 
 void syncGlassesRows() {
@@ -234,12 +251,14 @@ void installGlassesRow(HANDLE handle) {
                                               "On lifting the fingers, settle with the nearest window centered", true);
   g_cfg.followFocus = makeShared<CBoolValue>("plugin:omarchy_canvas:glasses_follow_focus",
                                              "Scroll the row to show a window focused off screen", true);
+  g_cfg.laptop = makeShared<CBoolValue>("plugin:omarchy_canvas:glasses_laptop",
+                                        "Lay canvas Working mode out as the row on the laptop too, not just on XREAL glasses", true);
   g_cfg.centerBar = makeShared<CBoolValue>("plugin:omarchy_canvas:glasses_center_bar",
                                            "While XREAL glasses are plugged in, put the bar's side widgets beside the clock and notifications under it", true);
   for (const auto& value : std::initializer_list<SP<Config::Values::IValue>>{
            g_cfg.enabled, g_cfg.singleWindowWidth, g_cfg.windowWidth, g_cfg.maxStack,
            g_cfg.newWindow, g_cfg.scrollFingers, g_cfg.scrollSpeed, g_cfg.snapToCenter, g_cfg.followFocus,
-           g_cfg.centerBar}) {
+           g_cfg.centerBar, g_cfg.laptop}) {
     HyprlandAPI::addConfigValueV2(handle, value);
   }
 

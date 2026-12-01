@@ -2,8 +2,9 @@
 
 # omarchy-canvas: turn the canvas layout on or off for the current user.
 #
-#   omarchy-canvas enable          Load the canvas plugin, bind SUPER+E / SUPER+L, add the menu row
-#   omarchy-canvas disable         Undo enable; canvas workspaces fall back to tiling
+#   omarchy-canvas enable          Load the canvas plugin, bind SUPER+E / SUPER+L, add the menu row,
+#                                  and switch the desktop to the light Canvas Lupine theme (once)
+#   omarchy-canvas disable         Undo enable: canvas workspaces tile, the earlier theme comes back
 #   omarchy-canvas status          Show what is installed, enabled, and loaded
 #   omarchy-canvas default MODE    Default layout for workspaces without their own (adds "canvas")
 #   omarchy-canvas xreal           Read plugged-in XREAL glasses' mode; changes nothing
@@ -12,6 +13,7 @@
 #
 # Nothing under /usr/share/omarchy is touched. enable writes one stub file that Omarchy already
 # loads (~/.local/state/omarchy/toggles/hypr/) and one row in the user's own menu extension file.
+# It also links the bundled Canvas Lupine theme into ~/.config/omarchy/themes and applies it.
 
 set -euo pipefail
 
@@ -27,6 +29,11 @@ GLASSES_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/canvas-glasses.lua"
 NOTIFICATIONS_SRC=${OMARCHY_CANVAS_NOTIFICATIONS:-/usr/share/omarchy-canvas/notifications}
 NOTIFICATIONS_ID=omarchy-canvas.notifications
 NOTIFICATIONS_DIR="$HOME/.config/omarchy/plugins/$NOTIFICATIONS_ID"
+# The two ends of the bar's island on XREAL glasses: a bar widget `bar glasses` puts at each outer
+# end of the widgets it gathers, which tells the plugin where the island is. Copied like the
+# notifications; a bar widget needs no enabling.
+ISLAND_SRC=${OMARCHY_CANVAS_ISLAND:-/usr/share/omarchy-canvas/island}
+ISLAND_DIR="$HOME/.config/omarchy/plugins/omarchy-canvas.island"
 STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
 STUB="$STATE_HOME/omarchy/toggles/hypr/omarchy-canvas.lua"
 MENU_FILE="$HOME/.config/omarchy/extensions/omarchy-menu.jsonc"
@@ -37,9 +44,17 @@ MENU_MARK='  // omarchy-canvas: added by `omarchy-canvas enable`, removed by `om
 # shellcheck disable=SC2016
 MENU_ROW='  "appearance.workspace-layout.canvas": {"icon":"󰹑","label":"Canvas","when":"[[ -f /usr/lib/omarchy-canvas/omarchy-canvas.so ]]","checked":"[[ $(omarchy-hyprland-workspace-layout-default) == \"canvas\" ]]","action":"omarchy-canvas default canvas"},'
 MODES_DIR="$STATE_HOME/omarchy/workspace-layouts"
+# Canvas Lupine: Lupine's light palette plus the Map's own colors. Linked, not copied, so a
+# package update reaches it. THEME_BEFORE holds the theme enable switched away from; while it
+# exists, enable leaves the theme alone, so a theme picked since is kept.
+THEME_SRC=${OMARCHY_CANVAS_THEME:-/usr/share/omarchy-canvas/themes/canvas-lupine}
+THEME_NAME=canvas-lupine
+THEME_LINK="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/themes/$THEME_NAME"
+THEME_CURRENT="$STATE_HOME/omarchy/current/theme.name"
+THEME_BEFORE="$STATE_HOME/omarchy-canvas/theme-before"
 
 usage() {
-  sed -n '3,11p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '3,12p' "$0" | sed 's/^# \{0,1\}//'
   exit "${1:-0}"
 }
 
@@ -111,6 +126,61 @@ notifications_remove() {
   fi
 }
 
+current_theme() {
+  cat "$THEME_CURRENT" 2>/dev/null || true
+}
+
+theme_add() {
+  [[ -f $THEME_SRC/colors.toml ]] || return 0
+  if [[ -e $THEME_LINK && ! -L $THEME_LINK ]]; then
+    echo "omarchy-canvas: $THEME_LINK is a folder of your own, so it was left as it is" >&2
+  else
+    mkdir -p "$(dirname "$THEME_LINK")"
+    ln -sfn "$THEME_SRC" "$THEME_LINK"
+  fi
+  [[ -f $THEME_BEFORE ]] && return 0
+
+  # Already showing (picked by hand): nothing to apply, and nothing for disable to give back.
+  local before
+  before=$(current_theme)
+  mkdir -p "$(dirname "$THEME_BEFORE")"
+  if [[ $before == "$THEME_NAME" ]]; then
+    : >"$THEME_BEFORE"
+  elif omarchy theme set "$THEME_NAME"; then
+    printf '%s\n' "${before:-lupine}" >"$THEME_BEFORE"
+  else
+    echo "omarchy-canvas: could not apply the $THEME_NAME theme; pick it in Style > Theme" >&2
+  fi
+}
+
+# Only a theme enable applied is given back, and only while it is still the one showing.
+# The link stays while the theme is in use, so Omarchy can still find it.
+theme_remove() {
+  if [[ -f $THEME_BEFORE ]]; then
+    local before
+    before=$(<"$THEME_BEFORE")
+    if [[ $(current_theme) == "$THEME_NAME" && -n $before && $before != "$THEME_NAME" ]]; then
+      omarchy theme set "$before" ||
+        echo "omarchy-canvas: could not switch back to the $before theme" >&2
+    fi
+    rm -f "$THEME_BEFORE"
+  fi
+  if [[ -L $THEME_LINK && $(readlink "$THEME_LINK") == "$THEME_SRC" && $(current_theme) != "$THEME_NAME" ]]; then
+    rm -f "$THEME_LINK"
+  fi
+}
+
+island_add() {
+  [[ -f $ISLAND_SRC/manifest.json ]] || return 0
+  mkdir -p "$ISLAND_DIR"
+  cp -f "$ISLAND_SRC/manifest.json" "$ISLAND_SRC/Island.qml" "$ISLAND_DIR/"
+}
+
+# A bar already gathered for the glasses gets its island ends now, not at the next plug.
+bar_gathered() {
+  [[ -f $SHELL_JSON ]] && jq -e '[.bar.layout // {} | .[]? | arrays | .[] | objects | select(has("canvasGlasses"))] | length > 0' "$SHELL_JSON" >/dev/null 2>&1
+}
+
 require_installed() {
   if [[ ! -f $PLUGIN || ! -f $CANVAS_LUA ]]; then
     echo "omarchy-canvas: the package is not fully installed ($PLUGIN, $CANVAS_LUA)" >&2
@@ -128,7 +198,10 @@ cmd_enable() {
     cp "$GLASSES_DEFAULTS" "$GLASSES_FILE"
   fi
   notifications_add
+  island_add
+  if bar_gathered; then (cmd_bar glasses) || true; fi
   menu_add
+  theme_add
   reload
   refresh_shell
   echo "Canvas enabled. Press SUPER+L until the workspace shows canvas, then SUPER+E for the Map."
@@ -139,8 +212,12 @@ cmd_disable() {
   # still fully running, so unloading it touches no window. A moment lets that settle first.
   if hyprctl canvas-aspect release >/dev/null 2>&1; then sleep 0.3; fi
   rm -f "$STUB"
+  # The bar as it was before the glasses, without the island's ends, whose widget goes next.
+  (cmd_bar laptop) || true
+  rm -rf "$ISLAND_DIR"
   notifications_remove
   menu_remove
+  theme_remove
   # A canvas default would otherwise stay saved for a layout that no longer loads.
   if [[ -f $MODES_DIR/default.lua ]] && grep -q 'default = "canvas"' "$MODES_DIR/default.lua"; then
     rm -f "$MODES_DIR/default.lua"
@@ -161,6 +238,15 @@ cmd_status() {
   echo "enabled:   $enabled"
   echo "loaded:    $loaded"
   echo "default:   $(omarchy-hyprland-workspace-layout-default 2>/dev/null || echo unknown)"
+  local theme
+  theme=$(current_theme)
+  if [[ -f $THEME_BEFORE ]]; then
+    local before
+    before=$(<"$THEME_BEFORE")
+    echo "theme:     ${theme:-unknown}${before:+ (disable goes back to $before)}"
+  else
+    echo "theme:     ${theme:-unknown}"
+  fi
   local saved=()
   if [[ -d $MODES_DIR ]]; then
     for f in "$MODES_DIR"/[0-9]*.lua; do
@@ -261,6 +347,7 @@ cmd_bar() {
         def tag($m): if type == "object" then . + {canvasGlasses: $m}
           else {id: ., canvasGlasses: $m, canvasGlassesString: true} end;
         def spacer: {id: "omarchy.spacer", size: 24, canvasGlasses: "spacer"};
+        def island($edge): {id: "omarchy-canvas.island", edge: $edge, canvasGlasses: "island"};
         .bar = (.bar // {})
         | .bar.layout = (.bar.layout // $defaults.bar.layout // {})
         | if (marks | length) > 0 then .
@@ -270,7 +357,11 @@ cmd_bar() {
             | .bar.layout.centerEnd = ([spacer] + ($l.centerEnd // []) + (($l.right // []) | map(tag("right"))))
             | .bar.layout.left = []
             | .bar.layout.right = []
-          end'
+          end
+        | if $island and ([marks[] | select(.canvasGlasses == "island")] | length) == 0 then
+            .bar.layout.centerBegin = [island("start")] + (.bar.layout.centerBegin // [])
+            | .bar.layout.centerEnd = (.bar.layout.centerEnd // []) + [island("end")]
+          else . end'
       ;;
     laptop)
       # shellcheck disable=SC2016
@@ -295,7 +386,9 @@ cmd_bar() {
   local current defaults next
   current=$(cat "$SHELL_JSON" 2>/dev/null || echo '{}')
   defaults=$(cat "$SHELL_DEFAULTS" 2>/dev/null || echo '{}')
-  next=$(jq --indent 2 --argjson defaults "$defaults" "$program" <<<"$current") || {
+  local island=false
+  [[ -f $ISLAND_DIR/manifest.json ]] && island=true
+  next=$(jq --indent 2 --argjson defaults "$defaults" --argjson island "$island" "$program" <<<"$current") || {
     echo "omarchy-canvas: could not read $SHELL_JSON, so the bar was left as it is" >&2
     exit 1
   }

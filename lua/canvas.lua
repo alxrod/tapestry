@@ -57,13 +57,22 @@ local function theme_colors()
     titlebar = colors.selection or background
   end
 
-  return { titlebar = titlebar, foreground = colors.foreground or "rgb(c0caf5)" }
+  -- A theme can set the Map itself with canvas_* keys, as the bundled Canvas Lupine does.
+  -- The ground is always set, so switching to a theme without them gives the dark default back.
+  return {
+    map_bg = colors.canvas_map_bg or "rgb(121110)",
+    map_dot = colors.canvas_map_dot or "rgb(2f2b28)",
+    titlebar = colors.canvas_titlebar_bg or titlebar,
+    foreground = colors.canvas_titlebar_fg or colors.foreground or "rgb(c0caf5)",
+  }
 end
 
 local colors = theme_colors()
 hl.config({
   plugin = {
     omarchy_canvas = {
+      map_bg = colors.map_bg,
+      map_dot = colors.map_dot,
       titlebar_bg = colors.titlebar,
       titlebar_fg = colors.foreground,
     },
@@ -85,6 +94,9 @@ local GLASSES_SETTINGS = {
   snap_to_center = "boolean",
   follow_focus = "boolean",
   center_bar = "boolean",
+  laptop = "boolean",
+  island = "boolean",
+  dark_ground = "boolean",
 }
 
 local function glasses_settings()

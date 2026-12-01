@@ -2,6 +2,7 @@
 // Map-only scrolling black dotted ground (9 KB 1-tile GL_REPEAT) + native Omarchy chrome (R12'', R14').
 #pragma once
 
+#include "island.hpp"
 #include "session.hpp"
 
 #include <hyprland/src/desktop/view/window/Window.hpp>
@@ -25,6 +26,11 @@ void renderCardChromeOver(Render::CRenderContext& ctx, PHLMONITOR mon,
 
 void renderMapOverlays(Render::CRenderContext& ctx, PHLMONITOR mon, const MonitorMapFrame& frame,
                        const CanvasTheme& theme);
+
+// The dotted ground over the bar either side of the island, its dots continuing `phase`'s, with
+// round ends in the ground's color.
+void renderIslandStrip(Render::CRenderContext& ctx, PHLMONITOR mon, const MonitorMapFrame& phase,
+                       const island::Cut& cut, const CanvasTheme& theme, float alpha);
 
 void resetChromeCaches() noexcept;
 

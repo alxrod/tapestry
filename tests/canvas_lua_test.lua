@@ -56,6 +56,8 @@ local second = run_pass({ loaded = true })
 check("pass 2 still requests the plugin", #second.loads == 1)
 local cfg = second.configs[1] and second.configs[1].plugin and second.configs[1].plugin.omarchy_canvas
 check("pass 2 pushes theme titlebar colors", cfg ~= nil and cfg.titlebar_bg ~= nil and cfg.titlebar_fg ~= nil)
+check("pass 2 pushes the Map ground", cfg ~= nil and cfg.map_bg ~= nil and cfg.map_dot ~= nil)
+
 check("SUPER+E toggles the Map", second.binds["SUPER + E"] == "hyprctl canvas-map toggle")
 check("SUPER+L uses the four-way cycle", second.rebinds["SUPER + L"] == "omarchy-canvas-layout-toggle")
 check("SUPER+ALT+L cycles back", second.rebinds["SUPER + ALT + L"] == "omarchy-canvas-layout-toggle back")
@@ -162,5 +164,32 @@ check("glasses file values reach the plugin", with_file ~= nil and with_file.gla
 check("glasses integers are integers", with_file ~= nil and math.type(with_file.glasses_max_stack) == "integer")
 check("a setting of the wrong type is left out", with_file ~= nil and with_file.glasses_single_window_width == nil)
 check("pass 1 sets no glasses options", glasses_config(run_pass({ loaded = false, glasses = { enabled = false } })) == nil)
+
+-- A theme with canvas_* keys (Canvas Lupine) sets the Map; one without gets the dark ground.
+do
+  local home = os.tmpname()
+  os.remove(home)
+  local dir = home .. "/.local/state/omarchy/current/theme"
+  assert(os.execute("mkdir -p '" .. dir .. "'"))
+  local getenv = os.getenv
+  os.getenv = function(name) if name == "HOME" then return home end return getenv(name) end
+  local function themed(colors)
+    local f = assert(io.open(dir .. "/colors.toml", "w"))
+    f:write(colors)
+    f:close()
+    local c = run_pass({ loaded = true })
+    return c.configs[1].plugin.omarchy_canvas
+  end
+  local lupine = themed('background = "#fafafa"\nforeground = "#212121"\nlighter_background = "#f5f5f5"\n'
+    .. 'canvas_map_bg = "#ececec"\ncanvas_map_dot = "#c6c6c6"\ncanvas_titlebar_bg = "#ffffff"\n')
+  check("canvas_* keys set the Map ground", lupine.map_bg == "rgb(ececec)" and lupine.map_dot == "rgb(c6c6c6)")
+  check("canvas_titlebar_bg wins over the theme surface", lupine.titlebar_bg == "rgb(ffffff)")
+  check("titlebar text falls back to the foreground", lupine.titlebar_fg == "rgb(212121)")
+  local plain = themed('background = "#1a1b26"\nforeground = "#c0caf5"\nlighter_background = "#24283b"\n')
+  check("a theme without them gets the dark ground", plain.map_bg == "rgb(121110)" and plain.map_dot == "rgb(2f2b28)")
+  check("a theme without them keeps its titlebar", plain.titlebar_bg == "rgb(24283b)")
+  os.getenv = getenv
+  os.execute("rm -rf '" .. home .. "'")
+end
 
 os.exit(failures == 0 and 0 or 1)

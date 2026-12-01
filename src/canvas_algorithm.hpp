@@ -135,9 +135,11 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
     CDwindleAlgorithm::moveTargetInDirection(t, dir, silent);
   }
 
-  // --- Row mode, for XREAL glasses (canvas_algorithm.cpp) ---
+  // --- Row mode, on XREAL glasses and the laptop (canvas_algorithm.cpp) ---
 
   bool rowMode() const noexcept { return m_row; }
+  // This layout's workspace, for the row's settings on its screen.
+  PHLWORKSPACE rowWorkspace() const;
   // Into or out of row mode, as the glasses module wants for this workspace now.
   void syncRowMode();
   // syncRowMode() would change the mode now.

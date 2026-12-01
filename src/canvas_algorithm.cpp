@@ -74,21 +74,27 @@ std::optional<CBox> CCanvasAlgorithm::rowArea() const {
   return area;
 }
 
+PHLWORKSPACE CCanvasAlgorithm::rowWorkspace() const {
+  return m_parent && m_parent->space() ? m_parent->space()->workspace() : nullptr;
+}
+
 std::vector<double> CCanvasAlgorithm::rowWidths(double view_w) const {
   const auto area = rowArea();
+  // Fractions of the glasses' view on either screen, so plugging them in or out keeps widths.
+  const double basis = rowWidthBasis(rowWorkspace(), view_w);
   std::vector<std::optional<double>> sized;
   sized.reserve(m_columns.size());
   for (const auto& c : m_columns) {
     std::optional<double> width = c.width;
     // A window alone in its column that keeps a fixed shape (an aspect tag) gets a column of that
     // shape, as tall as the row, unless it was sized by hand.
-    if (!width && c.windows.size() == 1 && area && view_w > 0) {
+    if (!width && c.windows.size() == 1 && area && basis > 0) {
       const auto t = c.windows.front().lock();
-      if (const auto ratio = t ? windowAspect(t->window()) : std::nullopt) width = area->h * *ratio / view_w;
+      if (const auto ratio = t ? windowAspect(t->window()) : std::nullopt) width = area->h * *ratio / basis;
     }
     sized.push_back(width);
   }
-  return row::columnWidths(sized, glassesRowSettings(), view_w);
+  return row::clampToView(row::columnWidths(sized, glassesRowSettings(), basis), view_w);
 }
 
 void CCanvasAlgorithm::rowPrune() {
@@ -323,7 +329,8 @@ void CCanvasAlgorithm::rowResize(const Vector2D& delta, const SP<Layout::ITarget
   if (delta.x != 0) {
     const auto widths = rowWidths(area->w);
     const double width = widths[at->column] + (left ? -delta.x : delta.x);
-    col.width = std::clamp(width / area->w, row::kMinWidth, row::kMaxWidth);
+    const double basis = rowWidthBasis(rowWorkspace(), area->w);
+    col.width = std::clamp(width / basis, row::kMinWidth, row::kMaxWidth);
   }
   if (delta.y != 0 && col.windows.size() == 2) {
     const double dy = delta.y / area->h;
@@ -392,7 +399,7 @@ std::optional<Vector2D> CCanvasAlgorithm::rowPredictSize() {
   if (!area) return std::nullopt;
   const auto s = glassesRowSettings();
   const double share = m_columns.empty() ? s.single_window_width : s.window_width;
-  return Vector2D{share * area->w, area->h};
+  return Vector2D{std::min(share * rowWidthBasis(rowWorkspace(), area->w), area->w), area->h};
 }
 
 void CCanvasAlgorithm::rowSwap(const SP<Layout::ITarget>& a, const SP<Layout::ITarget>& b) {

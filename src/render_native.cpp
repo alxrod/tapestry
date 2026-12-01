@@ -2,7 +2,9 @@
 // Zero-draw-hook stock CSurfacePassElement Map card renderer (R13').
 
 #include "render_native.hpp"
+#include "canvas_rounding.hpp"
 
+#include <hyprland/src/config/ConfigValue.hpp>
 #include <hyprland/src/desktop/view/WLSurface.hpp>
 #include <hyprland/src/protocols/core/Compositor.hpp>
 #include <hyprland/src/render/Renderer.hpp>
@@ -10,6 +12,7 @@
 #include <hyprutils/utils/ScopeGuard.hpp>
 
 #include <algorithm>
+#include <cmath>
 
 namespace omarchy::canvas {
 
@@ -54,6 +57,12 @@ void renderNativeCardSurface(Render::CRenderContext& ctx, PHLMONITOR mon, PHLWIN
   const Vector2D root_global{mon->m_position.x + content.x - geom.x * scale,
                              mon->m_position.y + content.y - geom.y * scale};
 
+  // The window's corners, as the card's (canvas_rounding.hpp). Only the main surface is rounded:
+  // subsurfaces and popups sit inside it.
+  static auto PROUNDINGPOWER = CConfigValue<Config::FLOAT>("decoration:rounding_power");
+  const double radius = std::min({canvasCornerRadius(), content.width / 2.0, content.height / 2.0});
+  const int round_px = std::max(0, static_cast<int>(std::llround(radius * mon->m_scale)));
+
   const auto now = Time::steadyNow();
   root->breadthfirst(
       [&](SP<CWLSurfaceResource> surf, const Vector2D& offset, void*) {
@@ -72,7 +81,9 @@ void renderNativeCardSurface(Render::CRenderContext& ctx, PHLMONITOR mon, PHLWIN
         data.squishOversized = false;  // preserve aspect inside clipBox
         data.alpha = static_cast<float>(std::clamp(card.opacity, 0.0, 1.0));
         data.clipBox = clip_px;
-        data.dontRound = true;
+        data.dontRound = surf != root || round_px <= 0;
+        data.rounding = surf == root ? round_px : 0;
+        data.roundingPower = static_cast<float>(*PROUNDINGPOWER);
 
         auto elem = makeUnique<CSurfacePassElement>(data);
         // 4-line RAII guard: pre-populate m_cachedTexBox with m_fillIgnoreSmall=true so

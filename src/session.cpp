@@ -7,6 +7,7 @@
 #include "aspect_lock.hpp"
 #include "canvas_algorithm.hpp"
 #include "dot_ground.hpp"
+#include "glasses_island.hpp"
 #include "render_chrome.hpp"
 #include "render_native.hpp"
 
@@ -532,7 +533,44 @@ void MapSession::drawWorkingGround(Render::CRenderContext& ctx, PHLMONITOR mon) 
     ground.camera_x = holodesk::canvas::Layout{}.camera_x;
     ground.camera_y = holodesk::canvas::Layout{}.camera_y;
   }
-  renderDotGroundPass(ctx, mon, ground, theme_);
+  renderDotGroundPass(ctx, mon, ground, themeFor(mon));
+}
+
+MonitorMapFrame MapSession::groundPhase(PHLMONITOR mon) {
+  MonitorMapFrame ground;
+  ground.draw_box = workingAreaLocal(mon);
+  if (mon && (isMapOpenOn(mon) || close_holds_.contains(mon.get()))) {
+    if (const auto it = frames_.find(mon.get()); it != frames_.end() && it->second.valid) {
+      ground.map_viewport = it->second.map_viewport;
+      ground.camera_x = it->second.camera_x;
+      ground.camera_y = it->second.camera_y;
+      return ground;
+    }
+  }
+  // As drawWorkingGround places them.
+  ground.map_viewport =
+      holodesk::canvas::AllocateCanvasViewport(ground.draw_box, holodesk::canvas::Mode::kMap).bounds;
+  const auto ws_id = mon ? activeNumberedWorkspaceId(mon) : std::nullopt;
+  if (const auto* st = ws_id ? manager_.findState(*ws_id) : nullptr) {
+    ground.camera_x = st->engine().layout().camera_x;
+    ground.camera_y = st->engine().layout().camera_y;
+  } else {
+    ground.camera_x = holodesk::canvas::Layout{}.camera_x;
+    ground.camera_y = holodesk::canvas::Layout{}.camera_y;
+  }
+  return ground;
+}
+
+CanvasTheme MapSession::themeFor(PHLMONITOR mon) const noexcept {
+  auto theme = theme_;
+  if (glassesDarkGround(mon)) {
+    theme.map_bg = DotGroundTokens::kGlassesDeskRgba;
+    theme.map_dot = DotGroundTokens::kGlassesDotRgba;
+    theme.dots = {DotGroundTokens::kGlassesGridPitchDip, DotGroundTokens::kGlassesDotSolidRadiusDip,
+                  DotGroundTokens::kGlassesDotFadeRadiusDip, DotGroundTokens::kGlassesEdgeFade,
+                  DotGroundTokens::kGlassesEdgeFadeTop};
+  }
+  return theme;
 }
 
 void MapSession::refreshMonitor(PHLMONITOR mon) {
@@ -812,6 +850,8 @@ void MapSession::damageMapViewport(PHLMONITOR mon) {
   CBox px{b.x, b.y, b.width, b.height};
   px.scale(mon->m_scale).round();
   mon->addDamage(px);
+  // The island's strip carries the same dots.
+  damageIslandStrip(mon);
 }
 
 void MapSession::damageNativeSurfaceInMap(PHLMONITOR mon, PHLWINDOW w,
@@ -1115,7 +1155,8 @@ void MapSession::onRenderStage(Event::SRenderStageEvent event) {
 
     // 4-phase single-pass Map draw:
     // 1) Scrolling black dotted ground (opaqueRegion culls wallpaper underneath)
-    renderDotGroundPass(ctx, mon, it->second, theme_);
+    const auto theme = themeFor(mon);
+    renderDotGroundPass(ctx, mon, it->second, theme);
     // 2) Per-card interleaved back-to-front: stack edges -> Omarchy header -> native surface -> border
     for (const auto& card : it->second.presentation.cards) {
       auto w = findWindowById(card.window);
@@ -1123,7 +1164,7 @@ void MapSession::onRenderStage(Event::SRenderStageEvent event) {
       if (!w || !w->mapped()) continue;
       const bool is_active_in_dwindle = st->activeWindows().contains(card.window);
       const bool is_hidden = st->isHiddenWindow(card.window);
-      renderCardChromeUnder(ctx, mon, card, w, is_active_in_dwindle, it->second.draw_box, theme_);
+      renderCardChromeUnder(ctx, mon, card, w, is_active_in_dwindle, it->second.draw_box, theme);
       if (w && w->mapped()) {
         // Hidden windows stay idle in Map unless they still owe a card-shaped buffer.
         renderNativeCardSurface(ctx, mon, w, card, it->second.draw_box, !is_hidden);
@@ -1131,10 +1172,10 @@ void MapSession::onRenderStage(Event::SRenderStageEvent event) {
       // The windows of the latest working set (what leaving the Map returns to), plus whatever
       // the Map has selected.
       const bool highlight = card.selected || is_active_in_dwindle;
-      renderCardChromeOver(ctx, mon, card, highlight, it->second.draw_box, theme_);
+      renderCardChromeOver(ctx, mon, card, highlight, it->second.draw_box, theme);
     }
     // 3) Front overlays: selection marquee & drop highlight
-    renderMapOverlays(ctx, mon, it->second, theme_);
+    renderMapOverlays(ctx, mon, it->second, theme);
     return;
   }
 

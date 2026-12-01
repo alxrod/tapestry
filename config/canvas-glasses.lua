@@ -1,7 +1,7 @@
 -- omarchy-canvas: how things look while XREAL glasses are plugged in.
 --
--- Working mode tiles the windows you picked in the Map. On the laptop that is dwindle; on the
--- glasses it is the row described here. Normal workspaces (dwindle, scrolling, floating) and the
+-- Working mode tiles the windows you picked in the Map as the row described here, on the glasses
+-- and on the laptop alike (`laptop`). Normal workspaces (dwindle, scrolling, floating) and the
 -- Map itself are never changed by this file. The bar's widgets gather beside the clock (the last
 -- setting).
 --
@@ -15,7 +15,9 @@
 -- hl.dsp.layout("center") centers the focused window, "reset-width" undoes a resize by hand.
 --
 -- Widths are fractions of the glasses' usable width, inside Omarchy's outer gaps: 1.0 is the
--- whole view. Windows sit side by side in columns. Leaving the Map, the row opens where the
+-- whole view. The laptop uses the same pixel widths, so plugging the glasses in or out leaves every
+-- window as wide as it was (as tall as the screen allows); a column wider than the laptop's view is
+-- held to it. Windows sit side by side in columns. Leaving the Map, the row opens where the
 -- windows you picked sat across it: pick a card on the right of the Map and its window opens on
 -- the right of the glasses. A window alone gets `single_window_width`. From two on, every column gets `window_width`, so each
 -- new window widens the row by that much, past the edges of the view if need be.
@@ -32,8 +34,11 @@
 -- enough to bring its leftmost or rightmost window to the center.
 
 return {
-  -- Lay canvas Working mode out this way on the glasses. Off: dwindle, as on the laptop.
+  -- Lay canvas Working mode out as the row. Off: dwindle, on the glasses and the laptop.
   enabled = true,
+
+  -- The row on the laptop too, at the glasses' window widths. Off: dwindle on the laptop.
+  laptop = true,
 
   -- How wide a window is when it is the only one on the workspace.
   single_window_width = 0.40,
@@ -76,4 +81,17 @@ return {
   -- to the bar meanwhile is kept. `omarchy-canvas bar glasses` / `bar laptop` does the same by
   -- hand, to try it on the laptop. Off: the bar and notifications stay as they are.
   center_bar = true,
+
+  -- With the widgets gathered (center_bar), the bar shows only around them, as an island with
+  -- round ends, and the dotted ground carries on up either side of it. Off: the bar
+  -- stays a full-width strip.
+  island = true,
+
+  -- The ground (behind canvas workspaces, the Map, and either side of the island) is pure black
+  -- on the glasses, with bigger, brighter dots further apart that fade out toward the screen's
+  -- edges (at the top over a short distance, through the bar's height, beside its island),
+  -- whatever the theme: black pixels stay unlit and
+  -- see-through on XREAL glasses, so a light theme's ground would light up everything behind your
+  -- windows. Off: the theme's ground, as on the laptop.
+  dark_ground = true,
 }

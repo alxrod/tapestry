@@ -187,7 +187,6 @@ Stock.Menu {
         })
         picks.sort(function(p, q) { return q.p - p.p })
       } catch (err) { console.warn("omnibar: Jev unavailable: " + err.message) }
-      console.info("omnibar-calib " + JSON.stringify({ t: text, d: dest, w: web, dp: (x.status === 200 ? JSON.parse(x.responseText).answers.destination.probabilities : null), p: picks }))
       bar.jevAnswered(text, dest, web, picks)
     }
     x.open("POST", bar.jevUrl + "/v1/systemone")

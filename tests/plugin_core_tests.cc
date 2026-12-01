@@ -856,6 +856,70 @@ void TestXrealVeil() {
   CHECK(!airs.arrived(air, on, 0).veil);
 }
 
+void TestXrealWear() {
+  using namespace omarchy::canvas::xreal;
+  const Settings on;
+  Arrival wide;
+  wide.kind = Kind::kUltrawideGlasses;
+  wide.offers_ultrawide = wide.showing_ultrawide = true;
+  wide.scale = 1.25;
+
+  // Plugged in: the wear watcher starts.
+  Connection c;
+  Actions a = c.arrived(wide, on, 0);
+  CHECK(a.start_wear_watch);
+  // Off the head: parked, and the panel black while it takes over. Said twice, once.
+  a = c.worn(false, on, 0);
+  CHECK(a.park && c.parked() && a.veil && c.veilOnPanel() && c.settling());
+  CHECK(c.veilDeadline() == std::optional<int64_t>(kParkVeilMs));
+  CHECK(!c.worn(false, on, 0).park);
+  // Their output goes: no hold, the connection pauses, nothing for Omarchy to recover, and the
+  // panel's veil stays up until the panel has settled.
+  a = c.removed(true, 1000);
+  CHECK(!a.begin_hold && !a.recover_panel && !c.connected() && !c.holding());
+  CHECK(!a.unveil && c.veiled() && c.veilOnPanel());
+  CHECK(c.settled().unveil && !c.veiled());
+  // Back on: unparked, black until they settle in ultrawide as after a plug, no second watcher.
+  a = c.worn(true, on, 4000);
+  CHECK(a.unpark && !c.parked() && a.veil && !c.veilOnPanel() && !c.settling());
+  wide.panel_enabled = true;
+  a = c.arrived(wide, on, 5000);
+  CHECK(c.connected() && a.disable_panel && !a.start_ultrawide_switch && a.veil && c.settling());
+  CHECK(c.settled().unveil);
+  CHECK(!c.worn(true, on, 0).unpark);
+
+  // Back on before the panel settled: the panel's veil gives way to the glasses' own.
+  Connection quick;
+  quick.arrived(wide, on, 0);
+  quick.worn(false, on, 100);
+  quick.removed(true, 200);
+  quick.worn(true, on, 900);
+  CHECK(quick.veiled() && !quick.veilOnPanel());
+  // Unplugged while parked: their output rule goes, the panel stays.
+  c.worn(false, on, 0);
+  c.removed(true, 6000);
+  a = c.gone();
+  CHECK(a.forget_park && !c.parked());
+  CHECK(!c.gone().forget_park);
+
+  // Off the head while not showing (between a mode change's re-plug): nothing.
+  Connection between;
+  between.arrived(wide, on, 0);
+  between.removed(true, 100);
+  CHECK(!between.worn(false, on, 0).park);
+  // The setting off: no watcher, no parking.
+  Settings off;
+  off.wear_switch = false;
+  Connection quiet;
+  CHECK(!quiet.arrived(wide, off, 0).start_wear_watch);
+  CHECK(!quiet.worn(false, off, 0).park);
+  // The Air line has no motion stream to watch.
+  Arrival air = wide;
+  air.kind = Kind::kGlasses;
+  Connection airs;
+  CHECK(!airs.arrived(air, on, 0).start_wear_watch);
+}
+
 void TestXrealSavedScale() {
   using namespace omarchy::canvas::xreal;
   const std::string settings =
@@ -1216,6 +1280,7 @@ int main() {
   TestXrealGlassesAreRecognised();
   TestXrealConnection();
   TestXrealVeil();
+  TestXrealWear();
   TestXrealSavedScale();
   TestMapFollowsFourTileLayout();
   TestMapFollowsStackedTiling();

@@ -24,6 +24,17 @@ mkdir -p "$tmp/notifications"
 echo '{"id":"omarchy-canvas.notifications"}' >"$tmp/notifications/manifest.json"
 echo 'Service {}' >"$tmp/notifications/Service.qml"
 export OMARCHY_CANVAS_NOTIFICATIONS="$tmp/notifications"
+mkdir -p "$tmp/island"
+echo '{"id":"omarchy-canvas.island"}' >"$tmp/island/manifest.json"
+echo 'BarWidget {}' >"$tmp/island/Island.qml"
+export OMARCHY_CANVAS_ISLAND="$tmp/island"
+island="$HOME/.config/omarchy/plugins/omarchy-canvas.island"
+mkdir -p "$tmp/canvas-lupine"
+echo 'mode = "light"' >"$tmp/canvas-lupine/colors.toml"
+export OMARCHY_CANVAS_THEME="$tmp/canvas-lupine"
+theme_name="$HOME/.local/state/omarchy/current/theme.name"
+mkdir -p "$(dirname "$theme_name")"
+echo tokyo-night >"$theme_name"
 log="$tmp/calls.log"
 : >"$log"
 
@@ -45,9 +56,14 @@ for cmd in omarchy-restart-hyprctl omarchy-shell omarchy-notification-send; do
 done
 printf '#!/usr/bin/env bash\necho "$1"\n' >"$stubs/omarchy-i18n"
 # omarchy plugin enable|disable: logged; fails while $OMARCHY_PLUGIN_FAILS is set.
+# omarchy theme set: logged, and recorded as the current theme like the real one.
 cat >"$stubs/omarchy" <<'EOF'
 #!/usr/bin/env bash
 echo "omarchy $*" >>"$CALLS"
+if [[ $1 == theme && $2 == set ]]; then
+  echo "$3" >"$HOME/.local/state/omarchy/current/theme.name"
+  exit 0
+fi
 [[ -z ${OMARCHY_PLUGIN_FAILS:-} ]]
 EOF
 
@@ -116,6 +132,7 @@ check "enable keeps the user's glasses settings" 'grep -q "0.25" "$glasses"'
 notif="$HOME/.config/omarchy/plugins/omarchy-canvas.notifications"
 check "enable copies the notifications plugin" 'cmp -s "$notif/Service.qml" "$OMARCHY_CANVAS_NOTIFICATIONS/Service.qml" && [[ ! -L $notif ]]'
 check "enable switches notifications over" 'grep -q "omarchy plugin enable omarchy-canvas.notifications" "$log"'
+check "enable copies the island widget" 'cmp -s "$island/Island.qml" "$OMARCHY_CANVAS_ISLAND/Island.qml" && [[ ! -L $island ]]'
 parse_menu() {
   python3 -I - "$1" <<'PY'
 import json, re, sys
@@ -130,6 +147,11 @@ check "menu keeps user entries and adds canvas" '[[ $(parse_menu "$menu") == "ap
 "$cli" enable >/dev/null
 check "enabling twice adds one row" '[[ $(grep -c "appearance.workspace-layout.canvas" "$menu") == 1 ]]'
 check "enable reloads Hyprland" 'grep -q "omarchy-restart-hyprctl" "$log"'
+theme_link="$HOME/.config/omarchy/themes/canvas-lupine"
+check "enable links the bundled theme" '[[ $(readlink "$theme_link") == "$OMARCHY_CANVAS_THEME" ]]'
+check "enable applies Canvas Lupine" '[[ $(<"$theme_name") == canvas-lupine ]]'
+check "enable applies the theme once" '[[ $(grep -c "omarchy theme set canvas-lupine" "$log") == 1 ]]'
+check "status names the theme to go back to" '"$cli" status >"$tmp/status" && grep -qx "theme:     canvas-lupine (disable goes back to tokyo-night)" "$tmp/status"'
 
 "$cli" default canvas >/dev/null
 check "default canvas is saved" 'grep -qx "o.workspace_mode({ default = \"canvas\" })" "$modes/default.lua"'
@@ -141,7 +163,26 @@ check "disable releases kept shapes before reloading" \
   '(( $(grep -n "hyprctl canvas-aspect release" "$log" | tail -1 | cut -d: -f1) < $(grep -n "omarchy-restart-hyprctl" "$log" | tail -1 | cut -d: -f1) ))'
 check "disable gives notifications back" 'grep -q "omarchy plugin disable omarchy-canvas.notifications" "$log" && [[ ! -e $notif ]]'
 check "disable restores the user menu exactly" 'cmp -s "$menu" "$tmp/menu.orig"'
+check "disable removes the island widget" '[[ ! -e $island ]]'
 check "disable drops a canvas default" '[[ ! -f $modes/default.lua ]]'
+check "disable gives the earlier theme back" '[[ $(<"$theme_name") == tokyo-night ]]'
+check "disable removes the theme link" '[[ ! -e $theme_link && ! -L $theme_link ]]'
+
+# A theme picked after enable is kept: enable doesn't apply its own again, disable leaves it.
+"$cli" enable >/dev/null
+omarchy theme set rose-pine
+"$cli" enable >/dev/null
+check "enable again keeps a theme picked since" '[[ $(<"$theme_name") == rose-pine ]]'
+"$cli" disable >/dev/null
+check "disable keeps a theme picked since" '[[ $(<"$theme_name") == rose-pine ]]'
+# Picked by hand, Canvas Lupine stays through disable, and so does its link.
+"$cli" enable >/dev/null
+"$cli" disable >/dev/null
+omarchy theme set canvas-lupine
+"$cli" enable >/dev/null
+"$cli" disable >/dev/null
+check "disable keeps a Canvas Lupine picked by hand" '[[ $(<"$theme_name") == canvas-lupine && -L $theme_link ]]'
+echo tokyo-night >"$theme_name"
 
 # A user with no menu file gets a valid one.
 rm -f "$menu"
@@ -163,12 +204,19 @@ cp "$shell_json" "$tmp/shell.orig"
 ids() { jq -r --arg s "$1" '[.bar.layout[$s][] | if type == "object" then .id else . end] | join(" ")' "$shell_json"; }
 "$cli" bar glasses
 check "bar glasses empties the sides" '[[ -z $(ids left) && -z $(ids right) ]]'
-check "left widgets sit before the clock" '[[ $(ids centerBegin) == "omarchy.menu omarchy.workspaces omarchy.indicators omarchy.spacer" ]]'
-check "right widgets sit after the clock" '[[ $(ids centerEnd) == "omarchy.spacer omarchy.weather omarchy.network omarchy.power" ]]'
+check "left widgets sit before the clock" '[[ $(ids centerBegin) == "omarchy-canvas.island omarchy.menu omarchy.workspaces omarchy.indicators omarchy.spacer" ]]'
+check "right widgets sit after the clock" '[[ $(ids centerEnd) == "omarchy.spacer omarchy.weather omarchy.network omarchy.power omarchy-canvas.island" ]]'
+check "the island ends are start and end" '[[ $(jq -c "[.bar.layout[][] | objects | select(.id == \"omarchy-canvas.island\") | .edge]" "$shell_json") == "[\"start\",\"end\"]" ]]'
 check "the spacers are 24 px" '[[ $(jq "[.bar.layout[][] | objects | select(.id == \"omarchy.spacer\") | .size] | unique" -c "$shell_json") == "[24]" ]]'
 inode=$(stat -c %i "$shell_json")
 "$cli" bar glasses
 check "bar glasses twice leaves the file alone" '[[ $(stat -c %i "$shell_json") == "$inode" ]]'
+# A bar gathered before the island widget existed gets its ends, once.
+jq '.bar.layout |= map_values(if type == "array" then map(select((type == "object" and .canvasGlasses == "island") | not)) else . end)' "$shell_json" >"$tmp/s" && mv "$tmp/s" "$shell_json"
+"$cli" enable >/dev/null
+check "enable adds the island ends to a gathered bar" '[[ $(grep -c "omarchy-canvas.island" "$shell_json") == 2 ]]'
+"$cli" bar glasses
+check "bar glasses keeps one pair of ends" '[[ $(grep -c "omarchy-canvas.island" "$shell_json") == 2 ]]'
 # A widget added meanwhile stays where it was put.
 jq '.bar.layout.centerEnd += [{"id":"omarchy.camera"}]' "$shell_json" >"$tmp/s" && mv "$tmp/s" "$shell_json"
 "$cli" bar laptop

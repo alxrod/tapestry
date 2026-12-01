@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "omarchy-canvas.island",
+  "name": "Island edge (omarchy-canvas)",
+  "version": "1.0.0",
+  "author": "omarchy-canvas",
+  "license": "BSD-3-Clause",
+  "description": "Marks an end of the bar's island on XREAL glasses, where the bar shows around its widgets",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Island.qml"
+  },
+  "barWidget": {
+    "displayName": "Island edge",
+    "description": "An end of the bar's island on XREAL glasses",
+    "category": "Layout",
+    "allowMultiple": true
+  }
+}

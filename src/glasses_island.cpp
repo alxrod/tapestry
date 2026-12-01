@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// The bar as an island on XREAL glasses (see glasses_island.hpp).
+
+#include "glasses_island.hpp"
+
+#include "island.hpp"
+#include "render_chrome.hpp"
+#include "session.hpp"
+#include "xreal.hpp"
+
+#include <hyprland/src/config/values/types/BoolValue.hpp>
+#include <hyprland/src/ipc/s1/S1.hpp>
+#include <hyprland/src/render/Renderer.hpp>
+#include <hyprland/src/state/MonitorState.hpp>
+
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace omarchy::canvas {
+
+namespace {
+
+using Config::Values::CBoolValue;
+
+// The layer namespace Omarchy's bar maps its surfaces under.
+constexpr std::string_view kBarNamespace = "omarchy-bar";
+
+struct Edges {
+  std::optional<double> start;
+  std::optional<double> end;
+};
+
+struct {
+  SP<CBoolValue> island;
+  SP<CBoolValue> darkGround;
+} g_cfg;
+
+bool g_installed = false;
+SP<IPC::Socket1::SCommand> g_command;
+// The island's ends per monitor, as the bar widgets last reported them.
+std::map<std::string, Edges> g_edges;
+// Where the island was last drawn per monitor, monitor-local physical pixels, for damage.
+std::map<std::string, CBox> g_drawn;
+
+PHLMONITOR monitorNamed(const std::string& name) {
+  if (!State::monitorState()) return nullptr;
+  for (const auto& mon : State::monitorState()->monitors()) {
+    if (mon && mon->m_name == name) return mon;
+  }
+  return nullptr;
+}
+
+bool islandWanted(const PHLMONITOR& mon) {
+  return g_installed && mon && (!g_cfg.island || g_cfg.island->value()) && xrealGlassesOn(mon->m_name);
+}
+
+void damageMonitorStrip(const PHLMONITOR& mon) {
+  if (!mon || !g_pHyprRenderer) return;
+  if (const auto it = g_drawn.find(mon->m_name); it != g_drawn.end()) {
+    mon->addDamage(it->second);
+  } else {
+    // Not drawn yet: the bar is at the top, inside the area it reserves.
+    CBox top{0, 0, mon->logicalBox().w, std::max(1.0, mon->m_reservedArea.top())};
+    mon->addDamage(top.scale(mon->m_scale).round());
+  }
+}
+
+std::string onCommand(const IPC::Socket1::SRequest& req) {
+  std::string_view args = req.command;
+  if (args.starts_with("canvas-island")) args.remove_prefix(13);
+  const auto report = island::parseReport(args);
+  if (!report) return "usage: canvas-island <monitor> <start|end> <x|none>";
+  auto& edges = g_edges[report->monitor];
+  (report->edge == island::Edge::kStart ? edges.start : edges.end) = report->x;
+  if (!edges.start && !edges.end) g_edges.erase(report->monitor);
+  damageMonitorStrip(monitorNamed(report->monitor));
+  return "ok";
+}
+
+}  // namespace
+
+void damageIslandStrip(const PHLMONITOR& mon) {
+  if (mon && g_drawn.contains(mon->m_name) && islandWanted(mon)) damageMonitorStrip(mon);
+}
+
+bool glassesDarkGround(const PHLMONITOR& mon) noexcept {
+  return g_installed && mon && (!g_cfg.darkGround || g_cfg.darkGround->value()) &&
+         xrealGlassesOn(mon->m_name);
+}
+
+void drawGlassesIsland(Render::CRenderContext& ctx, const PHLLS& layer, const PHLMONITOR& mon,
+                       bool popups, bool lockscreen) {
+  if (popups || lockscreen || !layer || layer->m_namespace != kBarNamespace || !islandWanted(mon)) return;
+  const auto it = g_edges.find(mon->m_name);
+  if (it == g_edges.end() || !it->second.start || !it->second.end) return;
+
+  // A bar along the top or bottom; on a side the widgets aren't in a row to wrap.
+  const auto logical = mon->logicalBox();
+  const auto& geo = layer->m_geometry;
+  if (geo.w < logical.w * 0.5 || geo.h <= 0 || geo.h >= geo.w) return;
+  const holodesk::canvas::Bounds strip{geo.x - logical.x, geo.y - logical.y, geo.w, geo.h};
+  const auto cut = island::cutStrip(strip, *it->second.start, *it->second.end);
+  if (!cut) return;
+
+  const float alpha = std::clamp(layer->alpha().getTotal(), 0.0f, 1.0f);
+  renderIslandStrip(ctx, mon, g_session.groundPhase(mon), *cut, g_session.themeFor(mon), alpha);
+  g_drawn[mon->m_name] = CBox{strip.x, strip.y, strip.width, strip.height}.scale(mon->m_scale).round();
+}
+
+void installGlassesIsland(HANDLE handle) {
+  // Set from ~/.config/hypr/canvas-glasses.lua by canvas.lua.
+  g_cfg.island = makeShared<CBoolValue>(
+      "plugin:omarchy_canvas:glasses_island",
+      "On XREAL glasses, show the bar only around its widgets, with the dotted ground either side", true);
+  g_cfg.darkGround = makeShared<CBoolValue>(
+      "plugin:omarchy_canvas:glasses_dark_ground",
+      "On XREAL glasses, keep the dark dotted ground whatever the theme (black is see-through on them)", true);
+  HyprlandAPI::addConfigValueV2(handle, g_cfg.island);
+  HyprlandAPI::addConfigValueV2(handle, g_cfg.darkGround);
+
+  g_command = HyprlandAPI::registerHyprCtlCommand(
+      handle, IPC::Socket1::SCommand{
+                  "canvas-island",
+                  IPC::Socket1::COMMAND_MATCH_PREFIX,
+                  [](const IPC::Socket1::SRequest& req) -> IPC::Socket1::SResponse { return onCommand(req); },
+              });
+  g_installed = true;
+}
+
+void removeGlassesIsland(HANDLE handle) {
+  g_installed = false;
+  if (g_command) HyprlandAPI::unregisterHyprCtlCommand(handle, g_command);
+  g_command.reset();
+  g_edges.clear();
+  g_drawn.clear();
+  g_cfg = {};
+}
+
+}  // namespace omarchy::canvas

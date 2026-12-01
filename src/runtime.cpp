@@ -8,9 +8,11 @@
 #include "dispatch.hpp"
 #include "input.hpp"
 #include "canvas_algorithm.hpp"
+#include "canvas_rounding.hpp"
 #include "render_chrome.hpp"
 #include "session.hpp"
 #include "aspect_lock.hpp"
+#include "glasses_island.hpp"
 #include "glasses_row.hpp"
 #include "glasses_time.hpp"
 #include "load_log.hpp"
@@ -43,6 +45,7 @@ CFunctionHook* g_damageWindowHook = nullptr;
 CFunctionHook* g_solitaryHook = nullptr;
 CFunctionHook* g_invalidateGeometriesHook = nullptr;
 CFunctionHook* g_setWindowPositionHook = nullptr;
+CFunctionHook* g_renderLayerHook = nullptr;
 
 
 using RenderWindowFn = void (*)(Render::IHyprRenderer*, Render::CRenderContext&, PHLWINDOW,
@@ -53,6 +56,8 @@ using DamageSurfaceFn = void (*)(Render::IHyprRenderer*, SP<CWLSurfaceResource>,
 using DamageWindowFn = void (*)(Render::IHyprRenderer*, PHLWINDOW, bool);
 using RecheckSolitaryFn = void (*)(Monitor::CMonitor*);
 using SetWindowPositionFn = void (*)(Layout::CWindowTarget*, const Layout::STargetBox&, uint8_t);
+using RenderLayerFn = void (*)(Render::IHyprRenderer*, Render::CRenderContext&, PHLLS, PHLMONITOR,
+                               const Time::steady_tp&, bool, bool, bool);
 
 bool shouldSuppressForMap(PHLWINDOW w, PHLMONITOR mon, bool standalone) noexcept {
   if (standalone || !w || !mon) return false;
@@ -64,6 +69,7 @@ void hookRenderWindow(Render::IHyprRenderer* self, Render::CRenderContext& ctx, 
                       const Time::steady_tp& now, bool decorate, Render::eRenderPassMode mode,
                       bool ignore, bool standalone) noexcept {
   if (shouldSuppressForMap(w, mon, standalone)) return;
+  applyCanvasRounding(w);
   reinterpret_cast<RenderWindowFn>(g_renderWindowHook->m_original)(
       self, ctx, w, mon, presentation, now, decorate, mode, ignore, standalone);
 }
@@ -127,6 +133,15 @@ void hookSetWindowPosition(Layout::CWindowTarget* self, const Layout::STargetBox
   original(self, box, flags);
 }
 
+// The bar island on XREAL glasses goes right over the bar, under anything drawn after it.
+void hookRenderLayer(Render::IHyprRenderer* self, Render::CRenderContext& ctx, PHLLS layer,
+                     PHLMONITOR mon, const Time::steady_tp& now, bool popups, bool lockscreen,
+                     bool workspaceScene) noexcept {
+  reinterpret_cast<RenderLayerFn>(g_renderLayerHook->m_original)(self, ctx, layer, mon, now, popups,
+                                                                 lockscreen, workspaceScene);
+  drawGlassesIsland(ctx, layer, mon, popups, lockscreen);
+}
+
 void hookRecheckSolitary(Monitor::CMonitor* mon) noexcept {
   reinterpret_cast<RecheckSolitaryFn>(g_solitaryHook->m_original)(mon);
   if (!mon) return;
@@ -181,6 +196,8 @@ void PluginRuntime::install(HANDLE h) {
   g_setWindowPositionHook = hook("Layout::CWindowTarget::setPositionGlobal",
                                  reinterpret_cast<void*>(hookSetWindowPosition),
                                  "Layout::STargetBox const&");
+  g_renderLayerHook =
+      hook("Render::IHyprRenderer::renderLayer", reinterpret_cast<void*>(hookRenderLayer));
 
 
   g_session.install(handle);
@@ -188,6 +205,8 @@ void PluginRuntime::install(HANDLE h) {
   installMapInput(handle);
   installXreal(handle);
   installGlassesRow(handle);
+  installGlassesIsland(handle);
+  installCanvasRounding(handle);
   installAspectLock(handle);
   installGlassesTime();
 }
@@ -195,6 +214,8 @@ void PluginRuntime::install(HANDLE h) {
 void PluginRuntime::uninstall() {
   removeGlassesTime();
   removeAspectLock(handle);
+  removeCanvasRounding();
+  removeGlassesIsland(handle);
   removeGlassesRow();
   removeXreal(handle);
   removeMapInput();

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// A canvas workspace's Working mode on XREAL glasses: the windows picked in the Map as a row of
-// columns that scrolls sideways.
+// A canvas workspace's Working mode as a row: the windows picked in the Map as a row of columns
+// that scrolls sideways. On XREAL glasses, and on the laptop too unless `laptop` is off. Widths are
+// fractions of the glasses' view on either screen, so a window keeps its width when they come or go.
 //
 // - A window alone is `single_window_width` of the view. From two on, every column is
 //   `window_width`, so each new window widens the row by that much, past the view's edges.
@@ -35,6 +36,8 @@ struct Settings {
   double scroll_speed = 1.0;
   bool snap_to_center = true;
   bool follow_focus = true;
+  // The row on other screens than the glasses (the laptop) too.
+  bool laptop = true;
 };
 
 // A width set by hand can go narrower than the defaults, but not away.
@@ -58,6 +61,28 @@ inline Settings sanitized(Settings s) {
   s.scroll_fingers = std::clamp(s.scroll_fingers, 3, 5);
   s.scroll_speed = std::isfinite(s.scroll_speed) ? std::clamp(s.scroll_speed, 0.1, 10.0) : 1.0;
   return s;
+}
+
+// Whether a canvas workspace's Working mode is the row on this screen.
+inline bool wantedOn(const Settings& s, bool glasses) {
+  return s.enabled && (glasses || s.laptop);
+}
+
+// What the row's width fractions are of, in pixels. On the glasses, their own view. Elsewhere
+// (the laptop), the glasses' view too, so a window keeps its width when the glasses come or go:
+// as last seen, or else estimated from the glasses' screen width with this screen's margins.
+// A column can still be no wider than the view it is in (see clampToView).
+inline double widthBasis(bool glasses, double view_w, double screen_w,
+                         std::optional<double> glasses_view_w, double glasses_screen_w) {
+  if (glasses || !(view_w > 0.0)) return view_w;
+  if (glasses_view_w && *glasses_view_w > 0.0) return *glasses_view_w;
+  const double estimate = glasses_screen_w - std::max(0.0, screen_w - view_w);
+  return estimate > 0.0 ? estimate : view_w;
+}
+
+inline std::vector<double> clampToView(std::vector<double> widths, double view_w) {
+  for (auto& w : widths) w = std::min(w, view_w);
+  return widths;
 }
 
 // Each column's width in pixels. `explicit_widths` holds a fraction of the view for a column

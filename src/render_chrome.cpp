@@ -2,6 +2,7 @@
 // Map-only 9 KB 1-tile GL_REPEAT scrolling dotted ground + native Omarchy chrome (R12'', R14').
 
 #include "render_chrome.hpp"
+#include "canvas_rounding.hpp"
 #include "chrome_layout.hpp"
 #include "dot_ground.hpp"
 
@@ -16,6 +17,7 @@
 #include <hyprutils/utils/ScopeGuard.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <list>
 #include <string>
@@ -106,7 +108,144 @@ struct DotTileCache {
   }
 };
 
-DotTileCache g_dot_cache;
+// The laptop and the glasses draw the ground in different colors (themeFor); two tiles, so
+// moving between them never rebuilds one every frame.
+struct DotTileCaches {
+  std::array<DotTileCache, 2> slots;
+  size_t last = 0;
+
+  SP<Render::ITexture> getOrBuild(const DotGroundParams& p, uint32_t desk, uint32_t dot) {
+    const int s_m = static_cast<int>(std::llround(p.dot_solid_px * 1000.0));
+    const int f_m = static_cast<int>(std::llround(p.dot_fade_px * 1000.0));
+    for (size_t i = 0; i < slots.size(); ++i) {
+      const auto& c = slots[i];
+      if (c.tex && c.tile_px == p.tile_px && c.desk_rgba == desk && c.dot_rgba == dot &&
+          c.solid_milli == s_m && c.fade_milli == f_m) {
+        last = i;
+        return c.tex;
+      }
+    }
+    last = (last + 1) % slots.size();
+    return slots[last].getOrBuild(p, desk, dot);
+  }
+
+  void clear() noexcept {
+    for (auto& c : slots) c.clear();
+  }
+};
+
+DotTileCaches g_dot_cache;
+
+// An end of the island: the ground's color, less a half disc as tall as the bar, so the island's
+// ends are round. Built at the exact pixel size it is drawn at.
+struct IslandCapCache {
+  int w_px = 0;
+  int h_px = 0;
+  uint32_t desk_rgba = 0;
+  bool left = true;
+  SP<Render::ITexture> tex;
+};
+
+std::array<IslandCapCache, 2> g_cap_cache;
+
+// The ground's color over the dots near the screen's edges (edgeFadeCover), computed once at a
+// fraction of the screen's size and stretched over it: the gradient is smooth enough for that.
+constexpr int kEdgeFadeWidth = 1024;
+
+struct EdgeFadeCache {
+  uint32_t desk_rgba = 0;
+  int w = 0;
+  int h = 0;
+  double fade = 0.0;
+  double top = 0.0;
+  SP<Render::ITexture> tex;
+};
+
+EdgeFadeCache g_edge_fade;
+
+SP<Render::ITexture> edgeFade(const CBox& screen, double fade, double top_fade, uint32_t desk) {
+  const int w = kEdgeFadeWidth;
+  const int h = std::max(16, static_cast<int>(std::lround(kEdgeFadeWidth * screen.h / std::max(1.0, screen.w))));
+  // The fades as shares of the screen's height, which is what the texture is scaled by.
+  const double share = fade / std::max(1.0, screen.h);
+  const double top = top_fade / std::max(1.0, screen.h);
+  auto& c = g_edge_fade;
+  if (c.tex && c.desk_rgba == desk && c.w == w && c.h == h && c.fade == share && c.top == top) return c.tex;
+  if (!g_pHyprRenderer) return nullptr;
+
+  cairo_surface_t* surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+  if (!surf || cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS) {
+    if (surf) cairo_surface_destroy(surf);
+    return nullptr;
+  }
+  cairo_surface_flush(surf);
+  auto* data = cairo_image_surface_get_data(surf);
+  const int stride = cairo_image_surface_get_stride(surf);
+  const double r = static_cast<double>((desk >> 24) & 0xFFu);
+  const double g = static_cast<double>((desk >> 16) & 0xFFu);
+  const double b = static_cast<double>((desk >> 8) & 0xFFu);
+  for (int y = 0; y < h; ++y) {
+    auto* row = reinterpret_cast<uint32_t*>(data + y * stride);
+    for (int x = 0; x < w; ++x) {
+      const double a = edgeFadeCover(x + 0.5, y + 0.5, w, h, share * h, top * h);
+      // Cairo's ARGB32 is premultiplied.
+      const auto ch = [a](double v) { return static_cast<uint32_t>(std::lround(v * a)); };
+      row[x] = (static_cast<uint32_t>(std::lround(a * 255.0)) << 24) | (ch(r) << 16) | (ch(g) << 8) | ch(b);
+    }
+  }
+  cairo_surface_mark_dirty(surf);
+  c = {.desk_rgba = desk, .w = w, .h = h, .fade = share, .top = top, .tex = g_pHyprRenderer->createTexture(surf)};
+  cairo_surface_destroy(surf);
+  return c.tex;
+}
+
+// Right after the dots: the ground's color over them near the screen's edges.
+void renderEdgeFade(Render::CRenderContext& ctx, PHLMONITOR mon, const holodesk::canvas::Bounds& draw_box,
+                    const CanvasTheme& theme) {
+  const auto& d = theme.dots;
+  if (!(d.edge_fade > 0.0)) return;
+  const auto screen = mon->logicalBox();
+  auto tex = edgeFade(screen, std::clamp(d.edge_fade, 0.0, 0.5) * screen.h,
+                      std::clamp(d.edge_fade_top, 0.0, 0.5) * screen.h, theme.map_bg);
+  if (!tex) return;
+  CTexPassElement::SRenderData td;
+  td.tex = std::move(tex);
+  td.box = toMonitorPxBox({0, 0, screen.w, screen.h}, mon->m_scale);
+  td.clipBox = toMonitorPxBox(draw_box, mon->m_scale);
+  td.a = 1.0f;
+  g_pHyprRenderer->addPassElement(ctx, makeUnique<CTexPassElement>(td));
+}
+
+SP<Render::ITexture> islandCap(int w_px, int h_px, uint32_t desk, bool left) {
+  auto& c = g_cap_cache[left ? 0 : 1];
+  if (c.tex && c.w_px == w_px && c.h_px == h_px && c.desk_rgba == desk) return c.tex;
+  if (w_px <= 0 || h_px <= 0 || !g_pHyprRenderer) return nullptr;
+
+  cairo_surface_t* surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w_px, h_px);
+  if (!surf || cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS) {
+    if (surf) cairo_surface_destroy(surf);
+    return nullptr;
+  }
+  cairo_t* cr = cairo_create(surf);
+  cairo_set_source_rgb(cr, static_cast<double>((desk >> 24) & 0xFFu) / 255.0,
+                       static_cast<double>((desk >> 16) & 0xFFu) / 255.0,
+                       static_cast<double>((desk >> 8) & 0xFFu) / 255.0);
+  cairo_paint(cr);
+  cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
+  const double r = static_cast<double>(h_px) / 2.0;
+  cairo_arc(cr, left ? static_cast<double>(w_px) : 0.0, r, r, 0.0, 2.0 * M_PI);
+  cairo_fill(cr);
+  cairo_destroy(cr);
+  cairo_surface_flush(surf);
+
+  c.tex = g_pHyprRenderer->createTexture(surf);
+  cairo_surface_destroy(surf);
+  c.w_px = w_px;
+  c.h_px = h_px;
+  c.desk_rgba = desk;
+  c.left = left;
+  return c.tex;
+}
 
 // Custom pass element for the 1-tile GL_REPEAT dotted ground (R12'').
 // Overrides BOTH boundingBox(ctx) and opaqueRegion(ctx) so Pass.cpp:55-59 culls occluded wallpaper.
@@ -118,6 +257,7 @@ class CDotGroundPassElement final : public IPassElement {
     CBox pixel_box;    // monitor-local physical pixels (for renderTexture)
     Vector2D uv_tl;
     Vector2D uv_br;
+    float alpha = 1.0f;
   };
 
   explicit CDotGroundPassElement(SData data) : m_data(std::move(data)) {}
@@ -131,7 +271,7 @@ class CDotGroundPassElement final : public IPassElement {
     rd.wrapY = WRAP_REPEAT;
     rd.primarySurfaceUVTopLeft = m_data.uv_tl;
     rd.primarySurfaceUVBottomRight = m_data.uv_br;
-    rd.a = 1.0f;
+    rd.a = m_data.alpha;
     Render::GL::g_pHyprOpenGL->renderTexture(ctx, m_data.tex, m_data.pixel_box, rd);
     return {};
   }
@@ -142,7 +282,9 @@ class CDotGroundPassElement final : public IPassElement {
   ePassElementType type() override { return EK_CUSTOM; }
 
   std::optional<CBox> boundingBox(Render::CRenderContext&) override { return m_data.logical_box; }
-  CRegion opaqueRegion(Render::CRenderContext&) override { return CRegion{m_data.logical_box}; }
+  CRegion opaqueRegion(Render::CRenderContext&) override {
+    return m_data.alpha >= 1.0f ? CRegion{m_data.logical_box} : CRegion{};
+  }
 
  private:
   SData m_data;
@@ -285,7 +427,7 @@ void renderDotGroundPass(Render::CRenderContext& ctx, PHLMONITOR mon, const Moni
                          const CanvasTheme& theme) {
   if (!mon || !g_pHyprRenderer) return;
   const auto params = computeDotGround(frame.map_viewport, frame.draw_box, frame.camera_x,
-                                       frame.camera_y, mon->m_scale);
+                                       frame.camera_y, mon->m_scale, theme.dots);
   auto tex = g_dot_cache.getOrBuild(params, theme.map_bg, theme.map_dot);
   if (!tex) return;
 
@@ -297,6 +439,7 @@ void renderDotGroundPass(Render::CRenderContext& ctx, PHLMONITOR mon, const Moni
   data.uv_tl = Vector2D{params.uv_left, params.uv_top};
   data.uv_br = Vector2D{params.uv_right, params.uv_bottom};
   g_pHyprRenderer->addPassElement(ctx, makeUnique<CDotGroundPassElement>(std::move(data)));
+  renderEdgeFade(ctx, mon, frame.draw_box, theme);
 }
 
 void renderCardChromeUnder(Render::CRenderContext& ctx, PHLMONITOR mon,
@@ -316,12 +459,27 @@ void renderCardChromeUnder(Render::CRenderContext& ctx, PHLMONITOR mon,
     emitRect(ctx, edge, clip_px, scale, rgbaToHyprColor(theme.titlebar_bg, alpha * shade));
   }
 
-  // Card content backdrop (prevents transparent terminals bleeding dot grid before surface draws).
-  emitRect(ctx, card.hits.content, clip_px, scale, rgbaToHyprColor(theme.map_bg, alpha));
-
-  // Flat 30 px native Omarchy titlebar header (matches omarchy-hyprland-titlebars look).
+  // Rounded corners (canvas_rounding.hpp): the card's top two on the header, its bottom two on the
+  // content. Each is a rounded rect running `radius` past its edge into the other, clipped back to
+  // its own part, so only the card's outer corners are round.
+  const double radius = std::min({canvasCornerRadius(), card.bounds.width / 2.0, card.bounds.height / 2.0});
+  const int round_px = std::max(0, static_cast<int>(std::llround(radius * scale)));
   const auto header = computeCardHeaderLayout(card);
-  emitRect(ctx, header.bar, clip_px, scale, rgbaToHyprColor(theme.titlebar_bg, alpha));
+  const auto clipTo = [&](const holodesk::canvas::Bounds& part) {
+    return toMonitorPxBox(part, scale).intersection(clip_px);
+  };
+
+  // Card content backdrop (prevents transparent terminals bleeding dot grid before surface draws).
+  const auto& content = card.hits.content;
+  emitRect(ctx, {content.x, content.y - radius, content.width, content.height + radius},
+           clipTo(content), scale, rgbaToHyprColor(theme.map_bg, alpha), round_px);
+
+  // Flat 30 px native Omarchy titlebar header (matches omarchy-hyprland-titlebars look). It runs
+  // `radius` down behind the window too, so the window's own rounded top corners show the header.
+  const holodesk::canvas::Bounds header_reach{header.bar.x, header.bar.y, header.bar.width,
+                                              header.bar.height + radius};
+  emitRect(ctx, {header.bar.x, header.bar.y, header.bar.width, header.bar.height + 2.0 * radius},
+           clipTo(header_reach), scale, rgbaToHyprColor(theme.titlebar_bg, alpha), round_px);
 
   const std::string title = (w && !w->metadata().title().empty()) ? w->metadata().title() : "Window";
   emitText(ctx, title, header.title_text, clip_px, scale, theme.titlebar_fg, 12, false);
@@ -346,15 +504,16 @@ void renderCardChromeOver(Render::CRenderContext& ctx, PHLMONITOR mon,
   const double scale = mon->m_scale;
   const CBox clip_px = toMonitorPxBox(draw_box_local, scale);
 
-  // Read live native Omarchy Hyprland border_size, active/inactive border gradients, and rounding.
+  // Read live native Omarchy Hyprland border_size and active/inactive border gradients; the
+  // corners are the canvas rounding's.
   static auto PBORDERSIZE = CConfigValue<Config::INTEGER>("general:border_size");
-  static auto PROUNDING = CConfigValue<Config::INTEGER>("decoration:rounding");
   static auto PACTIVEBORDER = CConfigValue<Config::IComplexConfigValue>("general:col.active_border");
   static auto PINACTIVEBORDER =
       CConfigValue<Config::IComplexConfigValue>("general:col.inactive_border");
 
   const int border_px = std::max(1, static_cast<int>(std::llround(*PBORDERSIZE * scale)));
-  const int round_px = std::max(0, static_cast<int>(std::llround(*PROUNDING * scale)));
+  const double radius = std::min({canvasCornerRadius(), card.bounds.width / 2.0, card.bounds.height / 2.0});
+  const int round_px = std::max(0, static_cast<int>(std::llround(radius * scale)));
   const auto* grad_ptr = static_cast<const Config::CGradientValueData*>(
       highlight ? PACTIVEBORDER.ptr() : PINACTIVEBORDER.ptr());
 
@@ -372,7 +531,7 @@ void renderCardChromeOver(Render::CRenderContext& ctx, PHLMONITOR mon,
   }
 
   // Subtle bottom-left and bottom-right corner resize cues.
-  for (const auto& cue : computeCornerCues(card)) {
+  for (const auto& cue : computeCornerCues(card, radius)) {
     emitRect(ctx, cue, clip_px, scale,
              rgbaToHyprColor(theme.titlebar_fg,
                              static_cast<float>(std::clamp(card.opacity, 0.0, 1.0)) * 0.35f));
@@ -413,8 +572,51 @@ void renderMapOverlays(Render::CRenderContext& ctx, PHLMONITOR mon, const Monito
   }
 }
 
+void renderIslandStrip(Render::CRenderContext& ctx, PHLMONITOR mon, const MonitorMapFrame& phase,
+                       const island::Cut& cut, const CanvasTheme& theme, float alpha) {
+  if (!mon || !g_pHyprRenderer || !(alpha > 0.0f)) return;
+  const double scale = mon->m_scale;
+  // Every edge in whole pixels, from the same rounding, so the ground and the caps meet exactly.
+  const auto px = [scale](const holodesk::canvas::Bounds& b) {
+    const double x0 = std::round(b.x * scale), y0 = std::round(b.y * scale);
+    return CBox{x0, y0, std::round(b.right() * scale) - x0, std::round(b.bottom() * scale) - y0};
+  };
+
+  for (const auto& piece : {cut.left_ground, cut.right_ground}) {
+    const auto box = px(piece);
+    if (box.w <= 0 || box.h <= 0) continue;
+    // The dots of the ground below, carried on up to the island: same viewport and camera.
+    const auto params = computeDotGround(phase.map_viewport, piece, phase.camera_x, phase.camera_y, scale, theme.dots);
+    auto tex = g_dot_cache.getOrBuild(params, theme.map_bg, theme.map_dot);
+    if (!tex) continue;
+    CDotGroundPassElement::SData data;
+    data.tex = std::move(tex);
+    data.logical_box = CBox{piece.x, piece.y, piece.width, piece.height};
+    data.pixel_box = box;
+    data.uv_tl = Vector2D{params.uv_left, params.uv_top};
+    data.uv_br = Vector2D{params.uv_right, params.uv_bottom};
+    data.alpha = alpha;
+    g_pHyprRenderer->addPassElement(ctx, makeUnique<CDotGroundPassElement>(std::move(data)));
+    renderEdgeFade(ctx, mon, piece, theme);
+  }
+
+  for (const bool left : {true, false}) {
+    const auto box = px(left ? cut.left_cap : cut.right_cap);
+    if (box.w <= 0 || box.h <= 0) continue;
+    auto tex = islandCap(static_cast<int>(box.w), static_cast<int>(box.h), theme.map_bg, left);
+    if (!tex) continue;
+    CTexPassElement::SRenderData td;
+    td.tex = std::move(tex);
+    td.box = box;
+    td.a = alpha;
+    g_pHyprRenderer->addPassElement(ctx, makeUnique<CTexPassElement>(td));
+  }
+}
+
 void resetChromeCaches() noexcept {
   g_dot_cache.clear();
+  for (auto& c : g_cap_cache) c.tex.reset();
+  g_edge_fade = {};
   g_text_lru.clear();
 }
 

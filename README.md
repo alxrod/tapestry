@@ -7,19 +7,23 @@ Hyprland plugin. No Omarchy files are modified.
   canvas. Pan (three-finger swipe or a mouse wheel), drag, resize, and marquee-select windows.
   Every window keeps a card of its own: dropping one card on another doesn't stack them. Leave
   it with a three-finger swipe straight down, `SUPER+E`, Esc, or by picking a card.
-- **Working mode**: the windows you select in Map are tiled by Hyprland's own dwindle; the rest stay
-  on the workspace, hidden, until you pick them in Map again. Three fingers up opens the Map;
-  three-finger swipes down or sideways do nothing on a canvas workspace (elsewhere they keep
-  Omarchy's meaning: the Omarchy menu, switching workspace).
+- **Working mode**: the windows you select in Map are laid out as a row of columns that scrolls
+  sideways with three fingers (below); the rest stay on the workspace, hidden, until you pick them
+  in Map again. Three fingers up opens the Map; three fingers down do nothing on a canvas
+  workspace (elsewhere they keep Omarchy's meaning: the Omarchy menu, switching workspace). With
+  `laptop = false` in `canvas-glasses.lua`, the laptop tiles Working mode with dwindle instead.
+- **Rounded corners**: every window on a canvas workspace has rounded corners (12 px), in
+  Working mode and as a card in the Map, while the rest of Omarchy stays square. Set
+  `hl.config({ plugin = { omarchy_canvas = { rounding = 16 } } })` for another radius, 0 for square;
+  a window rule's own rounding wins.
 - **Fourth layout**: `SUPER+L` cycles dwindle → scrolling → floating → canvas per workspace, saved
   in Omarchy's own layout files. Each workspace has its own canvas.
 
 - **XREAL glasses**: plugging in XREAL glasses makes them the only display. The laptop panel turns
   off, and One, One Pro and 1S glasses switch to their 32:9 ultrawide mode (3840x1080 at 125%).
   Unplug them and the panel comes back.
-- **Working mode on the glasses**: a canvas workspace's Working mode tiles as a row that opens
-  where you picked the windows in the Map and scrolls sideways with three fingers, instead of
-  dwindle across the whole ultrawide view.
+- **Working mode on the glasses**: the same row, at the same window widths, so plugging the
+  glasses in or out leaves every window as wide as it was.
 
 ## Requirements
 
@@ -30,9 +34,31 @@ ships Hyprland 0.56.2, whose internal plugin API differs; switch with `omarchy-c
 
 ```sh
 cd packaging && makepkg -si
-omarchy-canvas enable     # once per user: loads the plugin, binds keys, adds Appearance > Workspace Layout > Canvas
+omarchy-canvas enable     # once per user: loads the plugin, binds keys, adds Appearance > Workspace Layout > Canvas,
+                          # and switches the desktop to the light Canvas Lupine theme
 omarchy-canvas status
-omarchy-canvas disable    # undo; canvas workspaces tile like dwindle
+omarchy-canvas disable    # undo; canvas workspaces tile like dwindle, and the earlier theme comes back
+```
+
+## Canvas Lupine theme
+
+The package bundles a light theme, Canvas Lupine, in `/usr/share/omarchy-canvas/themes/canvas-lupine`.
+Its palette is Omarchy's Lupine, and its wallpapers and intros are Lupine's own, linked rather than
+copied. It also sets the Map's colors, which a stock theme can't: a light dotted ground and white
+card titlebars, where every other theme gets the dark ground.
+
+`enable` links the theme into `~/.config/omarchy/themes/` and applies it with `omarchy theme set`,
+which retints everything Omarchy themes: the bar, menus, notifications, GTK and Qt apps, the
+browser, terminals and editors. It only does so once: pick another theme afterwards and a later
+`enable` keeps it. `disable` goes back to the theme you had before, unless you've changed it since.
+
+Any theme can set the Map the same way, with these keys in its `colors.toml`:
+
+```toml
+canvas_map_bg = "#ececec"       # the ground (default: dark, #121110)
+canvas_map_dot = "#c6c6c6"      # its dots (default: #2f2b28)
+canvas_titlebar_bg = "#ffffff"  # card titlebars (default: the theme's lighter_background)
+canvas_titlebar_fg = "#212121"  # their text (default: the theme's foreground)
 ```
 
 The plugin only loads into the exact Hyprland build it was compiled against, so rebuild it after
@@ -85,15 +111,19 @@ hl.config({ plugin = { omarchy_canvas = {
 `omarchy-canvas xreal` reads the glasses' current mode without changing anything. The switch logs
 to `journalctl --user -t omarchy-canvas-xreal`.
 
-### Working mode on the glasses
+### Working mode as a row
 
-On the glasses, a canvas workspace's Working mode lays out the windows you picked in the Map as a
-row of columns instead of dwindle. Normal workspaces (dwindle, scrolling, floating), the Map, and
-Working mode on the laptop are unchanged.
+A canvas workspace's Working mode lays out the windows you picked in the Map as a row of columns,
+on the glasses and on the laptop alike (`laptop = false` gives the laptop dwindle back). Normal
+workspaces (dwindle, scrolling, floating) and the Map are unchanged.
 
-- **Widths**: a window alone is 40% of the view. From two on, each window is 30%, so two
+- **Widths**: a window alone is 40% of the glasses' view. From two on, each window is 30%, so two
   make a 60% row, three 90%, four 120%, and so on with no limit. A window you resize by hand keeps
-  its width.
+  its width. The laptop uses the same widths in pixels (about 920 for a 30% window), not shares
+  of its own narrower view, so plugging the glasses in or out leaves every window as wide as it
+  was; only the height follows the screen. A column wider than the laptop's view is held to it.
+  Before the glasses have been plugged in since login, the laptop assumes their ultrawide view
+  at 125%.
 - **Where it opens**: leaving the Map, the row opens where the windows you picked sat across it,
   their average center at the same share of the glasses' width. Pick a card on the right of the
   Map and its window opens on the right. A row narrower than the view opens wholly on it. An app
@@ -106,9 +136,10 @@ Working mode on the laptop are unchanged.
 - **Stacking**: at most two windows share a column. New windows go like dwindle's: beside the
   focused one, or under it when that one is taller than wide. `hl.dsp.window.move({ direction = "l" })`
   takes a window out of a shared column or into the neighbor's.
-- **From and back to the laptop**: the Map's arrangement carries over (side by side becomes
-  columns, one above the other shares a column), and unplugging hands the row back to dwindle in
-  the same order. The row stays in place through the ultrawide re-plug.
+- **From and back to the laptop**: the row moves with the workspace, its windows at the same
+  widths. With `laptop = false`, the Map's arrangement carries over from dwindle (side by side
+  becomes columns, one above the other shares a column), and unplugging hands the row back to
+  dwindle in the same order. The row stays in place through the ultrawide re-plug.
 
 - **The bar and notifications**: while the glasses are plugged in, the bar's left widgets (menu,
   workspaces) move in just before the clock and its right ones (tray, network, battery and the rest)
@@ -118,6 +149,18 @@ Working mode on the laptop are unchanged.
   do the same by hand, to try it without the glasses. The notifications are Omarchy's own: `enable`
   installs `omarchy-canvas.notifications`, a shell plugin that subclasses the built-in one and only
   moves the deck while the bar is gathered; `disable` gives Omarchy's back.
+- **The bar as an island**: with the widgets gathered, the bar shows only around them, a pill with
+  round ends, and the dotted ground carries on up either side of it. `bar glasses` puts
+  an `omarchy-canvas.island` widget at each outer end of the group (a little padding), which
+  reports where it is (`hyprctl canvas-island DP-3 start 1310`), and the plugin fills the bar
+  beyond them right after Hyprland draws it. The bar keeps its own colors, text and popups.
+  `enable` installs the widget; `disable` puts the bar back and removes it.
+- **A dark ground**: on the glasses the ground is pure black (`#000000`, unlit and see-through on
+  them) with bigger, brighter dots further apart (`#6e6964`, 36 px apart), whatever the theme; a
+  light theme like Canvas Lupine still lightens the laptop's Map. The dots fade out toward the
+  screen's edges, easing in so they stay visible most of the way out: over 40% of its height at
+  the sides and bottom, around slightly rounded corners, and over 10% at the top, through the bar,
+  so they show faintly beside its island and fade on into the ones below it.
 - **Time with the glasses**: `~/.local/state/omarchy-canvas/glasses-time.tsv` keeps, per day in
   local time, how long the glasses were connected (plugged in and showing) and in use (connected,
   unlocked, with their display on, so idle blanking and the lock screen don't count). Sleep

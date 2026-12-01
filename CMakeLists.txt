@@ -71,6 +71,8 @@ if(OMARCHY_CANVAS_BUILD_PLUGIN)
     src/xreal.cpp
     src/canvas_algorithm.cpp
     src/glasses_row.cpp
+    src/glasses_island.cpp
+    src/canvas_rounding.cpp
     src/aspect_lock.cpp
     src/load_log.cpp
     src/glasses_time.cpp
@@ -110,6 +112,11 @@ if(OMARCHY_CANVAS_BUILD_PLUGIN)
   install(FILES lua/canvas.lua config/canvas-glasses.lua DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-canvas")
   install(FILES shell/notifications/manifest.json shell/notifications/Service.qml
           DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-canvas/notifications")
+  install(FILES shell/island/manifest.json shell/island/Island.qml
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-canvas/island")
+  # The light theme `enable` applies. Its backgrounds and preview.png stay symlinks into
+  # Omarchy's own Lupine (install(DIRECTORY) copies links as links).
+  install(DIRECTORY themes/canvas-lupine DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-canvas/themes")
   install(PROGRAMS bin/omarchy-canvas bin/omarchy-canvas-layout-toggle
     DESTINATION "${CMAKE_INSTALL_BINDIR}")
   # Started by the plugin when XREAL One-family glasses arrive in their regular mode.

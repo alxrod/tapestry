@@ -3,6 +3,7 @@
 // RENDER_PRE/POST loop, and polite close (R8'').
 #pragma once
 
+#include "dot_ground.hpp"
 #include "working_set.hpp"
 
 #include <hyprland/src/Compositor.hpp>
@@ -30,6 +31,8 @@ struct CanvasTheme {
   uint32_t map_dot = 0x2F2B28FFu;
   uint32_t titlebar_bg = 0x24283BFFu;
   uint32_t titlebar_fg = 0xC0CAF5FFu;
+  // The ground's grid (themeFor sets the glasses' own).
+  DotStyle dots;
 };
 
 struct MonitorMapFrame {
@@ -88,6 +91,11 @@ class MapSession {
   // Theme config owned by dispatch.cpp via addConfigValueV2.
   CanvasTheme& theme() noexcept { return theme_; }
   const CanvasTheme& theme() const noexcept { return theme_; }
+  // The theme as one monitor draws it: XREAL glasses keep the dark ground (glasses_island.cpp).
+  CanvasTheme themeFor(PHLMONITOR mon) const noexcept;
+  // Where the dots sit on this monitor now: its map_viewport and camera (draw_box is the working
+  // area). The bar island's strip carries the ground on with it, so the dots line up across it.
+  MonitorMapFrame groundPhase(PHLMONITOR mon);
 
   // Helper to compute monitor working area excluding reserved bar insets (global & local).
   static holodesk::canvas::Bounds workingAreaLocal(PHLMONITOR mon) noexcept;

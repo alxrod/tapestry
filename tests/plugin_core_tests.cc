@@ -4,8 +4,9 @@
 #include "aspect.hpp"
 #include "build_identity.hpp"
 #include "chrome_layout.hpp"
-#include "glasses_time_log.hpp"
 #include "dot_ground.hpp"
+#include "glasses_time_log.hpp"
+#include "island.hpp"
 #include "working_row.hpp"
 #include "working_set.hpp"
 #include "xreal_policy.hpp"
@@ -49,6 +50,38 @@ void TestDotGroundWorldLockAndUvSign() {
   // Check UV bounds never hit Hyprland's (-1, -1) sentinel and shift cleanly with camera pan.
   const auto p0 = computeDotGround(map_vp, draw_box, -80.0, 0.0, 2.0);
   const auto p1 = computeDotGround(map_vp, draw_box, 120.0, 45.0, 2.0);
+  // The glasses' grid: further apart, bigger dots, at the same world lock.
+  const DotStyle glasses{DotGroundTokens::kGlassesGridPitchDip, DotGroundTokens::kGlassesDotSolidRadiusDip,
+                         DotGroundTokens::kGlassesDotFadeRadiusDip};
+  const auto pg = computeDotGround(map_vp, draw_box, -80.0, 0.0, 2.0, glasses);
+  CHECK(pg.tile_px > p0.tile_px && pg.dot_solid_px > p0.dot_solid_px && pg.dot_fade_px > p0.dot_fade_px);
+  CHECK(pg.dot_fade_px * 2.0 < pg.tile_px);
+
+  // Edge fade on a 3072 x 864 screen, 40% of its height in from the sides and bottom and 10% from
+  // the top: clear in the middle, solid at the edges (the top one through the bar), easing in
+  // between, and round in the corners.
+  const double W = 3072, H = 864, F = 0.40 * H, T = 0.10 * H;
+  CHECK(edgeFadeCover(W / 2, H / 2, W, H, F, T) == 0.0);
+  CHECK(edgeFadeCover(F + 1, H / 2, W, H, F, T) == 0.0);
+  CHECK(edgeFadeCover(W / 2, T + 1, W, H, F, T) == 0.0);
+  CHECK(edgeFadeCover(0, H / 2, W, H, F, T) > 1.0 - 1e-9);
+  CHECK(edgeFadeCover(W / 2, 0, W, H, F, T) > 1.0 - 1e-9);
+  CHECK(edgeFadeCover(W / 2, H, W, H, F, T) > 1.0 - 1e-9);
+  // Beside the island (in the 26 px bar) the dots show faintly; just under it, at about half.
+  const double in_bar = edgeFadeCover(W / 2, 13, W, H, F, T);
+  const double under_bar = edgeFadeCover(W / 2, 40, W, H, F, T);
+  CHECK(in_bar > 0.4 && in_bar < 1.0 && under_bar < in_bar && under_bar > 0.1 && under_bar < 0.6);
+  // Halfway across the side fade the dots are still three quarters there; most of the fade is
+  // near the edge.
+  CHECK(std::abs(edgeFadeCover(F / 2, H / 2, W, H, F, T) - 0.25) < 1e-9);
+  CHECK(edgeFadeCover(F * 0.1, H / 2, W, H, F, T) > 0.8);
+  // A corner, as far in from both edges as halfway across each fade: more covered than one edge
+  // alone, but not all, as a round corner half the fade's width would leave it.
+  const double edge = edgeFadeCover(F / 2, H / 2, W, H, F, T);
+  const double corner = edgeFadeCover(F / 2, H - F / 2, W, H, F, T);
+  CHECK(corner > edge && corner < 1.0);
+  CHECK(edgeFadeCover(0, 0, W, H, F, T) > 1.0 - 1e-9);
+  CHECK(edgeFadeCover(0, 0, W, H, 0, 0) == 0.0);
   CHECK(p0.tile_px == p1.tile_px);
   CHECK(p0.tile_px >= 2);
   CHECK(p0.uv_left > -1.0 && p0.uv_left <= 0.0);
@@ -101,6 +134,12 @@ void TestChromeLayoutAndControlHits() {
   const auto cues = computeCornerCues(card);
   CHECK(cues[0].width > 0 && cues[1].width > 0);
   CHECK(cues[0].x >= card.bounds.x && cues[1].right() <= card.bounds.right());
+  // With rounded corners the cues move in, so each stays inside its corner's arc.
+  const double r = 8.0;
+  const auto rounded = computeCornerCues(card, r);
+  const double cx = card.bounds.x + r, cy = card.bounds.bottom() - r;
+  CHECK(std::hypot(rounded[0].x - cx, rounded[0].bottom() - cy) <= r + 1e-9);
+  CHECK(rounded[0].x > cues[0].x && rounded[1].right() < cues[1].right());
 }
 
 void TestWorkingSetLifecycle() {
@@ -938,6 +977,7 @@ void TestWorkingRowFromTheMap() {
   CHECK(crowded.size() == 2);
 }
 
+// The per-day glasses time file: durations, adding time, and reading back what was written.
 void TestGlassesTimeLog() {
   namespace gt = omarchy::canvas::glasses_time;
   CHECK(gt::formatDuration(0) == "0:00:00");
@@ -971,7 +1011,77 @@ void TestGlassesTimeLog() {
   CHECK((edited.at("2026-11-30") == gt::DayTotals{3630000, 1830000}));
 }
 
+void TestRowEverywhereKeepsWidths() {
+  namespace row = omarchy::canvas::row;
+  row::Settings s;
+  CHECK(row::wantedOn(s, true) && row::wantedOn(s, false));
+  s.laptop = false;
+  CHECK(row::wantedOn(s, true) && !row::wantedOn(s, false));
+  s.enabled = false;
+  CHECK(!row::wantedOn(s, true) && !row::wantedOn(s, false));
+
+  // On the glasses the fractions are of their own view.
+  CHECK(row::widthBasis(true, 3040, 3072, std::nullopt, 3072) == 3040);
+  // On the laptop (1280 wide, a 1248 view): of the glasses' view as last seen...
+  CHECK(row::widthBasis(false, 1248, 1280, 3040.0, 3072) == 3040);
+  // ...or before they were seen, their screen with the laptop's margins.
+  CHECK(row::widthBasis(false, 1248, 1280, std::nullopt, 3072) == 3040);
+  CHECK(row::widthBasis(false, 0, 1280, 3040.0, 3072) == 0);
+
+  // Two 30% windows are the same pixel width on both screens; wider than the laptop's view is
+  // held to it.
+  const std::vector<std::optional<double>> two(2);
+  const auto glasses = row::clampToView(row::columnWidths(two, row::Settings{}, 3040), 3040);
+  const auto laptop = row::clampToView(row::columnWidths(two, row::Settings{}, 3040), 1248);
+  CHECK(glasses == laptop && std::abs(glasses[0] - 912.0) < 1e-9);
+  const std::vector<std::optional<double>> wide{0.6};
+  CHECK(row::clampToView(row::columnWidths(wide, row::Settings{}, 3040), 1248)[0] == 1248);
+}
+
+void TestIslandReportsAndCut() {
+  using omarchy::canvas::island::Edge;
+  using omarchy::canvas::island::cutStrip;
+  using omarchy::canvas::island::parseReport;
+
+  const auto start = parseReport(" DP-3 start 1310");
+  CHECK(start && start->monitor == "DP-3" && start->edge == Edge::kStart && start->x == 1310.0);
+  const auto end = parseReport("DP-3 end 1873.5");
+  CHECK(end && end->edge == Edge::kEnd && end->x == 1873.5);
+  const auto gone = parseReport("DP-3 end none");
+  CHECK(gone && gone->edge == Edge::kEnd && !gone->x);
+  CHECK(!parseReport(""));
+  CHECK(!parseReport("DP-3 start"));
+  CHECK(!parseReport("DP-3 middle 10"));
+  CHECK(!parseReport("DP-3 start 10px"));
+  CHECK(!parseReport("DP-3 start nan"));
+  CHECK(!parseReport("DP-3 start 10 extra"));
+
+  // The bar across a 3072-wide screen, 26 tall; the island from 1310 to 1873.
+  const holodesk::canvas::Bounds strip{0, 0, 3072, 26};
+  const auto cut = cutStrip(strip, 1310, 1873);
+  CHECK(cut.has_value());
+  if (cut) {
+    CHECK((cut->left_ground == holodesk::canvas::Bounds{0, 0, 1310, 26}));
+    CHECK((cut->right_ground == holodesk::canvas::Bounds{1873, 0, 1199, 26}));
+    // Round ends: a cap as wide as half the bar's height inside each end of the island.
+    CHECK((cut->left_cap == holodesk::canvas::Bounds{1310, 0, 13, 26}));
+    CHECK((cut->right_cap == holodesk::canvas::Bounds{1860, 0, 13, 26}));
+  }
+  // Ends past the bar are held to it; an island too narrow to round off leaves the bar alone.
+  const auto wide = cutStrip(strip, -40, 4000);
+  CHECK(wide && wide->left_ground.width == 0.0 && wide->right_ground.width == 0.0);
+  CHECK(!cutStrip(strip, 1000, 1020));
+  CHECK(!cutStrip(strip, 1500, 1400));
+  CHECK(!cutStrip({0, 0, 3072, 0}, 10, 500));
+  // A bar not at the screen's left edge: ends are from the bar's own left.
+  const auto offset = cutStrip({100, 838, 2000, 26}, 50, 300);
+  CHECK(offset && offset->left_ground.x == 100.0 && offset->left_ground.width == 50.0 &&
+        offset->right_ground.x == 400.0 && offset->left_cap.y == 838.0);
+}
+
 int main() {
+  TestRowEverywhereKeepsWidths();
+  TestIslandReportsAndCut();
   TestGlassesTimeLog();
   TestWorkingRowWidths();
   TestWorkingRowScrolls();

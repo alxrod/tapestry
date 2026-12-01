@@ -191,8 +191,10 @@ workspaces (dwindle, scrolling, floating) and the Map are unchanged.
   Put it on the bar with `omarchy bar put omarchy-canvas.glasses-time`; `"show": false` on its
   entry in `~/.config/omarchy/shell.json` hides it and keeps its place, `true` brings it back.
 - **Time with the glasses**: `~/.local/state/omarchy-canvas/glasses-time.tsv` keeps, per day in
-  local time, how long the glasses were connected (plugged in and showing) and in use (connected,
-  unlocked, with their display on, so idle blanking and the lock screen don't count). Sleep
+  local time, how long the glasses were connected (plugged in, also while switched off because
+  they're not worn) and in use (worn, by `xreal-wear`'s reading of their wear and motion sensors,
+  with the session unlocked; glasses on the desk and the lock screen don't count). Glasses without
+  the wear watcher count in use while their display is on. Sleep
   doesn't count either. It's a tab-separated file, one line a day (`date  connected  in_use`, as
   `h:mm:ss`), rewritten about once a minute while the glasses are in, so a crash loses at most a
   minute. Nothing leaves the computer.

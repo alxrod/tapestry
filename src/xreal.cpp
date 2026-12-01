@@ -131,6 +131,9 @@ struct XrealState {
   CHyprSignalListener panelModeListener;
   // Back on the head: the workspace the panel showed goes back to the glasses.
   bool unparking = false;
+  // What xreal-wear last said: worn or not. Unknown without a watcher (the Air line, or before its
+  // first word); cleared when the glasses go.
+  std::optional<bool> worn;
   // Off the head: the glasses painted black until a few black frames have gone out, before their
   // output goes. Glasses keep showing the last frame they got, so this is what they come back to.
   bool parkBlackout = false;
@@ -771,8 +774,7 @@ void onWearCheck() {
   const bool ultrawide = std::ranges::any_of(g_xreal.glasses, [](const auto& g) {
     return g.second == Kind::kUltrawideGlasses;
   });
-  const bool wanted = settings().wear_switch &&
-                      (g_xreal.connection.parked() || (g_xreal.connection.connected() && ultrawide));
+  const bool wanted = g_xreal.connection.parked() || (g_xreal.connection.connected() && ultrawide);
   if (wanted && !wearWatcherRunning()) {
     LOG(Hyprutils::CLI::LOG_DEBUG, "omarchy-canvas: xreal: wear watcher not running; starting it");
     spawn({"python3", "-I", kWearWatch});
@@ -1010,12 +1012,17 @@ bool xrealInTransition() {
 }
 
 bool xrealGlassesConnected() {
-  return g_xreal.connection.connected();
+  // Plugged in: showing, or switched off while not worn.
+  return g_xreal.connection.connected() || g_xreal.connection.parked();
 }
 
 bool xrealGlassesInUse() {
-  if (!g_xreal.connection.connected()) return false;
+  if (!xrealGlassesConnected()) return false;
   if (g_pSessionLockManager && g_pSessionLockManager->isSessionLocked()) return false;
+  // Worn, as xreal-wear decides from the glasses' wear and motion sensors: on the head counts,
+  // lying on the desk doesn't, whether or not the panel took over.
+  if (g_xreal.worn) return *g_xreal.worn;
+  if (!g_xreal.connection.connected()) return false;
   // Blinking out to change mode: still in use, though no screen shows them for a moment.
   if (g_xreal.connection.holding()) return true;
   if (!State::monitorState()) return false;
@@ -1090,8 +1097,10 @@ void installXreal(HANDLE handle) {
                     if (arg == "status") {
                       // What a watcher starting up should assume: the panel showing means off.
                     } else if (arg == "on" || arg == "off") {
+                      g_xreal.worn = arg == "on";
                       apply(g_xreal.connection.worn(arg == "on", settings(), nowMs()), nullptr);
                     } else if (arg == "gone") {
+                      g_xreal.worn.reset();
                       apply(g_xreal.connection.gone(), nullptr);
                     } else {
                       return std::string("usage: canvas-xreal-worn <on|off|gone|status>");

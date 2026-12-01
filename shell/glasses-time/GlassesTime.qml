@@ -7,8 +7,8 @@ import qs.Ui
 
 // Today's time in the XREAL glasses, from the log omarchy-canvas keeps:
 // ~/.local/state/omarchy-canvas/glasses-time.tsv, one tab-separated line a day,
-// `date  connected  in_use` as h:mm:ss in local time. "In use" is connected, unlocked, with the
-// glasses' display on. The plugin rewrites the file about once a minute while the glasses are in,
+// `date  connected  in_use` as h:mm:ss in local time. "In use" is the glasses worn (by their wear
+// and motion sensors) with the session unlocked; "connected" is plugged in. The plugin rewrites the file about once a minute while the glasses are in,
 // and the widget reloads on each change; a timer only rolls it over to the new day at midnight.
 BarWidget {
   id: root

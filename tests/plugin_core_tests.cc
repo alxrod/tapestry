@@ -907,11 +907,11 @@ void TestXrealWear() {
   between.arrived(wide, on, 0);
   between.removed(true, 100);
   CHECK(!between.worn(false, on, 0).park);
-  // The setting off: no watcher, no parking.
+  // The setting off: still watched (worn time counts only while worn), but never parked.
   Settings off;
   off.wear_switch = false;
   Connection quiet;
-  CHECK(!quiet.arrived(wide, off, 0).start_wear_watch);
+  CHECK(quiet.arrived(wide, off, 0).start_wear_watch);
   CHECK(!quiet.worn(false, off, 0).park);
   // The Air line has no motion stream to watch.
   Arrival air = wide;

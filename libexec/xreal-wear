@@ -207,6 +207,7 @@ def watch(trace):
     worn = not plugin_parked()
     classifier = WearClassifier(worn=worn)
     trace.write('start: ' + ('on (the glasses are showing)' if worn else 'off (the panel stands in)'))
+    tell_plugin('on' if worn else 'off')
     imu_buffer = control_buffer = b''
     window, window_start, last_data = [], time.monotonic(), time.monotonic()
     off_due = None  # when a "taken off" from the wear sensor counts, unless "put on" comes first
@@ -261,10 +262,13 @@ def watch(trace):
         if now >= next_resync:
             next_resync = now + RESYNC_S
             status = plugin_status()
+            state = 'on' if classifier.worn else 'off'
             if status and (status == 'parked') == classifier.worn:
-                # The plugin was reloaded, or missed a word: say again what this decided.
-                state = 'on' if classifier.worn else 'off'
+                # The plugin was reloaded, or missed a word.
                 trace.write(f'resync: plugin {status}, telling it {state}')
+            # Said every time: the plugin counts the time with the glasses only while worn, and a
+            # word it already acted on changes nothing.
+            if status:
                 tell_plugin(state)
         if off_due and now >= off_due:
             off_due = None

@@ -23,6 +23,15 @@ bool glassesDarkGround(const PHLMONITOR& mon) noexcept;
 // Redraw the island's strip on this monitor (the Map moved the dots it carries on).
 void damageIslandStrip(const PHLMONITOR& mon);
 
+// The island is in place on this monitor, or not wanted there: drawn since the monitor came, and
+// its ends unmoved for `quiet_ms`. A new bar first reports where its widgets sit before it has
+// its full width, then where they end up.
+bool glassesIslandSettled(const PHLMONITOR& mon, int64_t quiet_ms) noexcept;
+
+// A monitor went: its bar's reported ends belong to a bar that is gone. Glasses that come back
+// (from a mode change, at another size) report afresh.
+void forgetGlassesIsland(const std::string& monitor);
+
 // Called by the renderLayer hook (runtime.cpp) right after Hyprland drew a layer surface.
 void drawGlassesIsland(Render::CRenderContext& ctx, const PHLLS& layer, const PHLMONITOR& mon,
                        bool popups, bool lockscreen);

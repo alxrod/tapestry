@@ -11,25 +11,30 @@ has no setting to start ultrawide. This one-shot then:
    picks later is left alone), or if another run is still going;
 2. waits for the glasses' USB device, which can appear just after their
    DisplayPort signal, their USB network link (CDC NCM) and for Hyprland to
-   drive their DisplayPort connector: the glasses change their EDID only
-   while they receive video;
-3. reads, over the glasses' control port (TCP 52999 on 169.254.2.1, reached
-   from the glasses' own link), their software and DSP versions, their
-   display configuration, their input mode and their ultrawide flag;
-4. sends the display-configuration setter with the ultrawide value, only when
-   every read succeeded, the current value is one of the known regular-mode
-   values, the ultrawide flag is 0 or 1 and the input mode is the known flat
-   (2D) one;
-5. waits for the connector to offer 3840x1080 while Hyprland drives it, lets
-   the glasses settle for a few seconds, then turns the ultrawide flag on: the
-   display configuration only makes the glasses accept the 3840x1080 signal,
-   and the flag makes them show it at 32:9. Their own menu sets both. Each
-   setter is sent at most once per attach, and nothing else is ever sent.
+   drive their DisplayPort connector: the glasses start up, and change their
+   EDID, only while they receive video;
+3. waits until the glasses have started: they announce it on their control
+   port (TCP 52999 on 169.254.2.1, reached from the glasses' own link), and
+   a mode change before that can leave them without working buttons;
+4. reads their software and DSP versions, their display configuration, their
+   input mode and their ultrawide flag, and goes on only when every read
+   succeeded, the display configuration is a known one, the ultrawide flag
+   is 0 or 1 and the input mode is the known flat (2D) one;
+5. on software 2 and later, turns the ultrawide flag on, and the glasses
+   change to their curved 3840x1080 signal in one step. On software 1.x it
+   sends the display-configuration setter with the ultrawide value, waits for
+   the connector to offer 3840x1080, lets the glasses settle for a few
+   seconds, then turns the flag on: there the display configuration only
+   makes the glasses accept the 3840x1080 signal, and the flag makes them
+   show it at 32:9. Their own menu sets both. Each setter is sent at most
+   once per attach, and nothing else is ever sent.
 
 The glasses then re-plug their DisplayPort side for about 1.6 s with the
-ultrawide EDID. Before the display-configuration setter, this asks the plugin
-to keep the laptop panel off through that gap (`hyprctl canvas-xreal-hold`)
-and waits until it does.
+ultrawide EDID. Before the mode change, this asks the plugin to keep the
+laptop panel off through that gap (`hyprctl canvas-xreal-hold`) and waits
+until it does. The plugin keeps the glasses black from the plug until they
+come back in ultrawide; a run that ends without a mode change tells it so
+(`hyprctl canvas-xreal-unveil`).
 
 Ported from HoloDesk (holodesk-os services/xreal-glasses/ultrawide.py), where
 it was proven on a One Pro (software 1.4.0) in November 2026. The wire format
@@ -96,6 +101,18 @@ SWITCH_WAIT = 8.0
 # about 1 s after the compositor drove it, the One Pro went black; 3 s or more later
 # it worked (folino, November 12, 2026).
 FLAG_SETTLE = 5.0
+# The glasses announce they have started with this notice, about 0.9 s after
+# their USB device appears. On a One Pro with software 2.1.0 (DSP 15.A.01.103),
+# a mode change about 1 s after the plug left its buttons dead, or dropped it
+# off USB until re-plugged; the flag 2 s after the notice worked every time
+# (folino, December 1, 2026). Without video the glasses never send it.
+READY_NOTICE = 0x2802
+READY_SETTLE = 2.0
+# A run that connects after the notice went by (the plugin starts it as Hyprland
+# shows the glasses, often after the notice) waits this long from when it first
+# saw them, about when they were plugged in: as long as the notice plus the
+# settle took.
+READY_WAIT = 3.0
 # How long to wait for the plugin to hold Omarchy's monitor watcher before the
 # mode change; the watcher is often still busy with the plug itself.
 HOLD_WAIT = 5.0
@@ -242,6 +259,22 @@ class Control:
                     struct.unpack('>I', payload[:4])[0] == transaction:
                 return parse_reply(payload[4:])
 
+    def wait_notice(self, message_id, seconds):
+        """Read until the glasses send `message_id` on their own; False after
+        `seconds` without it."""
+        deadline = time.monotonic() + seconds
+        try:
+            while True:
+                notice_id, length = struct.unpack('>HI', self._read_exact(6, deadline))
+                if length > MAX_FRAME:
+                    raise ConnectionError(f'frame of {length} bytes')
+                # A frame begun is read whole, or the stream would be lost.
+                self._read_exact(length, time.monotonic() + self.timeout)
+                if notice_id == message_id:
+                    return True
+        except TimeoutError:
+            return False
+
     def get(self, name):
         message_id, kind = GETTERS[name]
         status, number, text = self._exchange(message_id, getter_body())
@@ -374,6 +407,14 @@ def open_control(machine, device, address, source_of):
     return control
 
 
+def one_step(software_version):
+    """Software 2.x (2.1.0 on a One Pro) changes to ultrawide with the flag
+    alone; 1.x needs the display configuration first. Versions numbered
+    otherwise (15.1.x, read from other X1 glasses) keep the two steps."""
+    major = (software_version or '').split('.', 1)[0]
+    return major.isdigit() and 2 <= int(major) <= 9
+
+
 def read_all(control):
     state = {}
     for name in GETTERS:
@@ -415,7 +456,21 @@ def switch(machine, address=GLASSES_ADDRESS, source_of=ipv4, method='display_con
         log('another ultrawide switch is running')
         return 'busy'
     with held:
-        return _switch(machine, address, source_of, method, value)
+        outcome = _switch(machine, address, source_of, method, value)
+    if outcome != 'switched':
+        unveil()
+    return outcome
+
+
+def unveil():
+    """No mode change is coming: let the plugin show the glasses now instead
+    of keeping them black until its timeout."""
+    if not os.environ.get('HYPRLAND_INSTANCE_SIGNATURE'):
+        return
+    try:
+        subprocess.run(['hyprctl', 'canvas-xreal-unveil'], capture_output=True, timeout=2)
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 def _switch(machine, address, source_of, method, value):
@@ -425,6 +480,7 @@ def _switch(machine, address, source_of, method, value):
     if device is None:
         log('no XREAL One-family glasses attached')
         return 'absent'
+    seen = time.monotonic()
     try:
         stamp = machine.stamp(device)
     except OSError:
@@ -450,6 +506,8 @@ def _switch(machine, address, source_of, method, value):
     if control is None:
         return 'no-control'
     try:
+        if control.wait_notice(READY_NOTICE, max(0.0, READY_WAIT - (time.monotonic() - seen))):
+            time.sleep(READY_SETTLE)
         state = read_all(control)
         log('glasses: ' + json.dumps(state, sort_keys=True))
         if state['input_mode'] == SIDE_BY_SIDE:
@@ -487,6 +545,24 @@ def _switch(machine, address, source_of, method, value):
         if current != ULTRAWIDE_CONFIGURATION and current not in REGULAR_CONFIGURATIONS:
             log(f'unknown display configuration {current}; not switching')
             return 'unknown'
+        if one_step(state['software_version']):
+            if flag == FLAG_ON:
+                log(f'ultrawide flag on at display configuration {current}; not switching')
+                return 'unknown'
+            log(f'panel hold: {arm_hold()}')
+            stamp.parent.mkdir(parents=True, exist_ok=True)
+            stamp.touch()
+            log(f'setting ultrawide_enable {flag} -> {FLAG_ON}')
+            result = control.set('ultrawide_enable', FLAG_ON)
+            if result:
+                log(f'the glasses refused ultrawide_enable={FLAG_ON} with status {result}')
+                return 'refused'
+            if not wait(lambda: (lambda c: c and c[1] and ULTRAWIDE_MODE in c[2])(machine.connector()),
+                        SWITCH_WAIT):
+                log('accepted, but no 3840x1080 mode appeared')
+                return 'no-change'
+            log('the glasses now offer 3840x1080')
+            return 'switched'
         if current != ULTRAWIDE_CONFIGURATION:
             log(f'panel hold: {arm_hold()}')
         # Stamp before the first hardware write, so a crash or refusal is never retried.

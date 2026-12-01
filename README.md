@@ -73,13 +73,25 @@ where they were measured on a One Pro.
 - **Detection**: a monitor whose EDID says manufacturer `MRG` (Nreal, XREAL's former name). One,
   One Pro and 1S are told apart by product code (`0x4100`-`0x4102`) or a name starting
   `XREAL One` or `XREAL 1S`. Other XREAL glasses, such as the Air line, only turn the panel off.
-- **Panel off**: Omarchy's own `omarchy-hyprland-monitor-internal off`, once per plug, so turning
-  the panel back on from Omarchy's menu sticks until you plug the glasses in again. Unplugging
-  gives the panel back through Omarchy's monitor watcher.
+- **Panel off**: what Omarchy's `omarchy-hyprland-monitor-internal off` does (its toggle file and a
+  reload), once per plug, without its "Laptop display disabled" notice, which would sit on the
+  glasses as they come up. Turning the panel back on from Omarchy's menu sticks until you plug the
+  glasses in again. Unplugging gives the panel back through Omarchy's monitor watcher. With the
+  panel mirrored, Omarchy's own command decides.
 - **Ultrawide**: the glasses start in 1920x1080 on every plug. `/usr/lib/omarchy-canvas/xreal-ultrawide`
-  asks them for ultrawide over their USB network link (TCP 52999), once per plug. It only sends
-  the two settings their own menu uses, and only from a known regular mode. It never opens their
-  HID interface, which carries firmware updates. Plug to 32:9 takes about 9 seconds.
+  asks them for ultrawide over their USB network link (TCP 52999), once per plug. It waits until
+  the glasses announce they have started (a mode change before that left a One Pro on software
+  2.1.0 without working buttons, or off USB), then on software 2.x turns on the ultrawide flag,
+  which takes them to curved 32:9 in one step. On software 1.x it sends the display configuration
+  first, then the flag. It only sends settings their own menu uses, and only from a known regular
+  mode. It never opens their HID interface, which carries firmware updates. Plug to 32:9 takes
+  about 5 seconds on software 2.1.0.
+- **Black until ready**: from the plug, the glasses stay black, cursor included, until they are
+  back in ultrawide with the 125% scale applied and the bar's island in place, so the 1920x1080
+  desktop, the bar finding its shape and the scale change happen out of sight. The glasses need a
+  picture to start, so black is what can be hidden; without one they show their own "no signal"
+  screen. It lifts after 12 s whatever happens, or at once when the switch has nothing to do.
+  What happened at the last plug is in `~/.local/state/omarchy-canvas/xreal-plug.log`.
 - **The re-plug**: changing mode drops the glasses' display for about 1.6 s while their USB stays.
   The plugin holds Omarchy's monitor-watcher lock until they come back, their USB goes, or 4 s pass,
   so the panel doesn't flash on in between. The ultrawide switch asks for that hold first
@@ -105,6 +117,7 @@ hl.config({ plugin = { omarchy_canvas = {
   xreal_ultrawide = true,          -- switch One-family glasses to ultrawide
   xreal_ultrawide_scale = 1.25,    -- 0 leaves the scale to Omarchy
   xreal_share_workspaces = true,   -- the glasses use the laptop panel's workspaces
+  xreal_veil = true,               -- keep the glasses black from the plug until ultrawide is ready
 } } })
 ```
 

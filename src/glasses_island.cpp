@@ -13,6 +13,8 @@
 #include <hyprland/src/render/Renderer.hpp>
 #include <hyprland/src/state/MonitorState.hpp>
 
+#include <format>
+#include <chrono>
 #include <map>
 #include <optional>
 #include <string>
@@ -43,6 +45,14 @@ SP<IPC::Socket1::SCommand> g_command;
 std::map<std::string, Edges> g_edges;
 // Where the island was last drawn per monitor, monitor-local physical pixels, for damage.
 std::map<std::string, CBox> g_drawn;
+// When each monitor's island last moved, steady-clock milliseconds.
+std::map<std::string, int64_t> g_moved;
+
+int64_t steadyMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
 
 PHLMONITOR monitorNamed(const std::string& name) {
   if (!State::monitorState()) return nullptr;
@@ -74,6 +84,10 @@ std::string onCommand(const IPC::Socket1::SRequest& req) {
   if (!report) return "usage: canvas-island <monitor> <start|end> <x|none>";
   auto& edges = g_edges[report->monitor];
   (report->edge == island::Edge::kStart ? edges.start : edges.end) = report->x;
+  g_moved[report->monitor] = steadyMs();
+  xrealTrace(std::format("island {} {} {}", report->monitor,
+                         report->edge == island::Edge::kStart ? "start" : "end",
+                         report->x ? std::to_string(static_cast<int>(*report->x)) : "none"));
   if (!edges.start && !edges.end) g_edges.erase(report->monitor);
   damageMonitorStrip(monitorNamed(report->monitor));
   return "ok";
@@ -83,6 +97,19 @@ std::string onCommand(const IPC::Socket1::SRequest& req) {
 
 void damageIslandStrip(const PHLMONITOR& mon) {
   if (mon && g_drawn.contains(mon->m_name) && islandWanted(mon)) damageMonitorStrip(mon);
+}
+
+bool glassesIslandSettled(const PHLMONITOR& mon, int64_t quiet_ms) noexcept {
+  if (!islandWanted(mon)) return true;
+  if (!g_drawn.contains(mon->m_name)) return false;
+  const auto moved = g_moved.find(mon->m_name);
+  return moved == g_moved.end() || steadyMs() - moved->second >= quiet_ms;
+}
+
+void forgetGlassesIsland(const std::string& monitor) {
+  g_edges.erase(monitor);
+  g_drawn.erase(monitor);
+  g_moved.erase(monitor);
 }
 
 bool glassesDarkGround(const PHLMONITOR& mon) noexcept {
@@ -106,6 +133,7 @@ void drawGlassesIsland(Render::CRenderContext& ctx, const PHLLS& layer, const PH
 
   const float alpha = std::clamp(layer->alpha().getTotal(), 0.0f, 1.0f);
   renderIslandStrip(ctx, mon, g_session.groundPhase(mon), *cut, g_session.themeFor(mon), alpha);
+  if (!g_drawn.contains(mon->m_name)) xrealTrace(std::format("island drawn on {}", mon->m_name));
   g_drawn[mon->m_name] = CBox{strip.x, strip.y, strip.width, strip.height}.scale(mon->m_scale).round();
 }
 
@@ -135,6 +163,7 @@ void removeGlassesIsland(HANDLE handle) {
   g_command.reset();
   g_edges.clear();
   g_drawn.clear();
+  g_moved.clear();
   g_cfg = {};
 }
 

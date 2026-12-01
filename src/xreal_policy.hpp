@@ -13,6 +13,13 @@
 //   watcher's lock until the glasses come back, their USB device goes, or 4 s pass. The one-shot
 //   asks for that hold before it changes their mode (`arm`), since the watcher is often still
 //   busy with the plug itself when the switch fires.
+// - From the plug until they show ultrawide, the glasses are kept black (the veil): their regular
+//   mode only lasts until the switch, about 3 s on software 2.1.0, and a desktop laid out at
+//   1920x1080 for that long only to jump to 32:9 is a flash of the wrong screen. Back in
+//   ultrawide, it stays a moment longer (settling) while the desktop finds its final shape: the
+//   125% scale, the bar, the bar's island. It lifts once those are in place, when the one-shot says
+//   no mode change is coming, or after its deadline whatever happens. The cursor is hidden with it. The glasses need video to start, so black is the most that can be
+//   hidden: without a signal they show their own "no signal" screen instead.
 // - Should the panel light anyway, it goes back off when the glasses return, as long as Omarchy's
 //   "laptop display off" toggle is still on: turning the panel on from Omarchy's menu clears it.
 // - The glasses stand in for the panel, so they share its workspaces: Omarchy gives each monitor
@@ -49,6 +56,16 @@ inline constexpr double kUltrawideScale = 1.25;
 inline constexpr int64_t kReplugHoldMs = 4000;
 // From the one-shot's request to the re-plug: the setter, then the glasses dropping their signal.
 inline constexpr int64_t kArmedHoldMs = 8000;
+// The longest the glasses stay black after a plug, if the switch never answers.
+inline constexpr int64_t kVeilMs = 12000;
+// Back in ultrawide: the longest to wait for the scale, the bar and its island.
+inline constexpr int64_t kVeilSettleMs = 3000;
+// The island has settled once it hasn't moved for this long: a new bar reports where its widgets
+// sit before it has its full width (600 ms later on a One Pro), and the bar's widget looks for a
+// move twice a second.
+inline constexpr int64_t kIslandQuietMs = 600;
+// How often to look whether the desktop has settled.
+inline constexpr int64_t kSettleCheckMs = 100;
 
 struct Edid {
   std::string manufacturer;
@@ -110,6 +127,7 @@ struct Settings {
   bool ultrawide = true;
   double ultrawide_scale = kUltrawideScale;
   bool share_workspaces = true;
+  bool veil = true;  // black from the plug until ultrawide
 };
 
 // Glasses as Hyprland shows them when they arrive or the config reloads.
@@ -130,19 +148,22 @@ struct Actions {
   bool begin_hold = false;
   bool end_hold = false;
   bool recover_panel = false;  // the hold ended without the glasses: let Omarchy light the panel
+  bool veil = false;           // keep the glasses black until the veil's deadline
+  bool unveil = false;         // show them again
 };
 
 // One connection of glasses, from plug to unplug, spanning their mode-change re-plugs.
 class Connection {
  public:
   // The glasses appeared, or came back from a mode-change re-plug.
-  Actions arrived(const Arrival& a, const Settings& s) {
+  Actions arrived(const Arrival& a, const Settings& s, int64_t now_ms) {
     Actions out;
     if (hold_deadline_ms_) {
       hold_deadline_ms_.reset();
       out.end_hold = true;
     }
-    if (!connected_) {
+    const bool plugged = !connected_;
+    if (plugged) {
       connected_ = true;
       panel_handled_ = false;
     }
@@ -155,8 +176,42 @@ class Connection {
     if (s.panel_off) panel_handled_ = true;
     if (a.kind == Kind::kUltrawideGlasses && s.ultrawide && !a.offers_ultrawide) {
       out.start_ultrawide_switch = true;  // the one-shot itself runs once per USB attach
+      // Only on the plug: a later return to regular mode is the wearer's, from their menu.
+      if (plugged && s.veil) {
+        veil_deadline_ms_ = now_ms + kVeilMs;
+        out.veil = true;
+      }
     }
     out.apply_ultrawide_scale = wantsScale(a, s);
+    if (veil_deadline_ms_ && a.showing_ultrawide && !settling_) {
+      veil_deadline_ms_ = now_ms + kVeilSettleMs;
+      settling_ = true;
+      out.veil = true;
+    }
+    return out;
+  }
+
+  // Back in ultrawide, the scale, the bar and its island are in place: show the glasses.
+  Actions settled() {
+    if (!settling_) return {};
+    return unveil();
+  }
+
+  // The one-shot ended without a mode change: nothing more to hide.
+  Actions unveil() {
+    Actions out;
+    settling_ = false;
+    if (veil_deadline_ms_) {
+      veil_deadline_ms_.reset();
+      out.unveil = true;
+    }
+    return out;
+  }
+
+  // The veil's deadline passed.
+  Actions veilTick(int64_t now_ms) {
+    Actions out;
+    if (veil_deadline_ms_ && now_ms >= *veil_deadline_ms_) return unveil();
     return out;
   }
 
@@ -189,6 +244,7 @@ class Connection {
       hold_deadline_ms_.reset();
       out.end_hold = true;
     }
+    out.unveil = unveil().unveil;
     return out;
   }
 
@@ -208,17 +264,23 @@ class Connection {
     connected_ = false;
     out.end_hold = true;
     out.recover_panel = true;
+    out.unveil = unveil().unveil;
     return out;
   }
 
   bool connected() const { return connected_; }
   bool holding() const { return hold_deadline_ms_.has_value(); }
+  bool veiled() const { return veil_deadline_ms_.has_value(); }
+  bool settling() const { return settling_; }
+  std::optional<int64_t> veilDeadline() const { return veil_deadline_ms_; }
 
  private:
   bool connected_ = false;
   bool present_ = false;
   bool panel_handled_ = false;
   std::optional<int64_t> hold_deadline_ms_;
+  std::optional<int64_t> veil_deadline_ms_;
+  bool settling_ = false;
 };
 
 // Omarchy's saved monitor settings (~/.local/state/omarchy/monitors/settings): one line per

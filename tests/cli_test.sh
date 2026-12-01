@@ -28,6 +28,12 @@ mkdir -p "$tmp/island"
 echo '{"id":"omarchy-canvas.island"}' >"$tmp/island/manifest.json"
 echo 'BarWidget {}' >"$tmp/island/Island.qml"
 export OMARCHY_CANVAS_ISLAND="$tmp/island"
+mkdir -p "$tmp/glasses-time/i18n"
+echo '{"id":"omarchy-canvas.glasses-time"}' >"$tmp/glasses-time/manifest.json"
+echo 'BarWidget {}' >"$tmp/glasses-time/GlassesTime.qml"
+echo '{}' >"$tmp/glasses-time/i18n/en.json"
+export OMARCHY_CANVAS_GLASSES_TIME="$tmp/glasses-time"
+glasses_time="$HOME/.config/omarchy/plugins/omarchy-canvas.glasses-time"
 island="$HOME/.config/omarchy/plugins/omarchy-canvas.island"
 mkdir -p "$tmp/canvas-lupine"
 echo 'mode = "light"' >"$tmp/canvas-lupine/colors.toml"
@@ -132,6 +138,7 @@ check "enable keeps the user's glasses settings" 'grep -q "0.25" "$glasses"'
 notif="$HOME/.config/omarchy/plugins/omarchy-canvas.notifications"
 check "enable copies the notifications plugin" 'cmp -s "$notif/Service.qml" "$OMARCHY_CANVAS_NOTIFICATIONS/Service.qml" && [[ ! -L $notif ]]'
 check "enable switches notifications over" 'grep -q "omarchy plugin enable omarchy-canvas.notifications" "$log"'
+check "enable copies the glasses-time widget" 'cmp -s "$glasses_time/GlassesTime.qml" "$OMARCHY_CANVAS_GLASSES_TIME/GlassesTime.qml" && [[ -f $glasses_time/i18n/en.json ]]'
 check "enable copies the island widget" 'cmp -s "$island/Island.qml" "$OMARCHY_CANVAS_ISLAND/Island.qml" && [[ ! -L $island ]]'
 parse_menu() {
   python3 -I - "$1" <<'PY'
@@ -164,6 +171,7 @@ check "disable releases kept shapes before reloading" \
 check "disable gives notifications back" 'grep -q "omarchy plugin disable omarchy-canvas.notifications" "$log" && [[ ! -e $notif ]]'
 check "disable restores the user menu exactly" 'cmp -s "$menu" "$tmp/menu.orig"'
 check "disable removes the island widget" '[[ ! -e $island ]]'
+check "disable removes the glasses-time widget" '[[ ! -e $glasses_time ]]'
 check "disable drops a canvas default" '[[ ! -f $modes/default.lua ]]'
 check "disable gives the earlier theme back" '[[ $(<"$theme_name") == tokyo-night ]]'
 check "disable removes the theme link" '[[ ! -e $theme_link && ! -L $theme_link ]]'

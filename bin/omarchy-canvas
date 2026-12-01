@@ -34,6 +34,11 @@ NOTIFICATIONS_DIR="$HOME/.config/omarchy/plugins/$NOTIFICATIONS_ID"
 # notifications; a bar widget needs no enabling.
 ISLAND_SRC=${OMARCHY_CANVAS_ISLAND:-/usr/share/omarchy-canvas/island}
 ISLAND_DIR="$HOME/.config/omarchy/plugins/omarchy-canvas.island"
+# Today's time in the glasses, from glasses-time.tsv, as a bar widget. Installed, not placed:
+# `omarchy bar put omarchy-canvas.glasses-time` puts it on the bar, and "show": false on its entry
+# in shell.json hides it again.
+GLASSES_TIME_SRC=${OMARCHY_CANVAS_GLASSES_TIME:-/usr/share/omarchy-canvas/glasses-time}
+GLASSES_TIME_DIR="$HOME/.config/omarchy/plugins/omarchy-canvas.glasses-time"
 STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
 STUB="$STATE_HOME/omarchy/toggles/hypr/omarchy-canvas.lua"
 MENU_FILE="$HOME/.config/omarchy/extensions/omarchy-menu.jsonc"
@@ -176,6 +181,13 @@ island_add() {
   cp -f "$ISLAND_SRC/manifest.json" "$ISLAND_SRC/Island.qml" "$ISLAND_DIR/"
 }
 
+glasses_time_add() {
+  [[ -f $GLASSES_TIME_SRC/manifest.json ]] || return 0
+  mkdir -p "$GLASSES_TIME_DIR/i18n"
+  cp -f "$GLASSES_TIME_SRC/manifest.json" "$GLASSES_TIME_SRC/GlassesTime.qml" "$GLASSES_TIME_DIR/"
+  cp -f "$GLASSES_TIME_SRC/i18n/en.json" "$GLASSES_TIME_DIR/i18n/"
+}
+
 # A bar already gathered for the glasses gets its island ends now, not at the next plug.
 bar_gathered() {
   [[ -f $SHELL_JSON ]] && jq -e '[.bar.layout // {} | .[]? | arrays | .[] | objects | select(has("canvasGlasses"))] | length > 0' "$SHELL_JSON" >/dev/null 2>&1
@@ -199,6 +211,7 @@ cmd_enable() {
   fi
   notifications_add
   island_add
+  glasses_time_add
   if bar_gathered; then (cmd_bar glasses) || true; fi
   menu_add
   theme_add
@@ -214,7 +227,7 @@ cmd_disable() {
   rm -f "$STUB"
   # The bar as it was before the glasses, without the island's ends, whose widget goes next.
   (cmd_bar laptop) || true
-  rm -rf "$ISLAND_DIR"
+  rm -rf "$ISLAND_DIR" "$GLASSES_TIME_DIR"
   notifications_remove
   menu_remove
   theme_remove

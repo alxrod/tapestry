@@ -114,6 +114,10 @@ if(OMARCHY_CANVAS_BUILD_PLUGIN)
           DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-canvas/notifications")
   install(FILES shell/island/manifest.json shell/island/Island.qml
           DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-canvas/island")
+  install(FILES shell/glasses-time/manifest.json shell/glasses-time/GlassesTime.qml
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-canvas/glasses-time")
+  install(FILES shell/glasses-time/i18n/en.json
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-canvas/glasses-time/i18n")
   # The light theme `enable` applies. Its backgrounds and preview.png stay symlinks into
   # Omarchy's own Lupine (install(DIRECTORY) copies links as links).
   install(DIRECTORY themes/canvas-lupine DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-canvas/themes")

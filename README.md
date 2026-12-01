@@ -161,6 +161,10 @@ workspaces (dwindle, scrolling, floating) and the Map are unchanged.
   screen's edges, easing in so they stay visible most of the way out: over 40% of its height at
   the sides and bottom, around slightly rounded corners, and over 10% at the top, through the bar,
   so they show faintly beside its island and fade on into the ones below it.
+- **Glasses time in the bar**: `enable` installs `omarchy-canvas.glasses-time`, a bar widget
+  showing today's time in the glasses (in use; the tooltip adds connected) from the log below.
+  Put it on the bar with `omarchy bar put omarchy-canvas.glasses-time`; `"show": false` on its
+  entry in `~/.config/omarchy/shell.json` hides it and keeps its place, `true` brings it back.
 - **Time with the glasses**: `~/.local/state/omarchy-canvas/glasses-time.tsv` keeps, per day in
   local time, how long the glasses were connected (plugged in and showing) and in use (connected,
   unlocked, with their display on, so idle blanking and the lock screen don't count). Sleep

@@ -3,7 +3,9 @@
 //
 // Everything the plugin changes goes through Omarchy's own commands, so Omarchy's menu and its
 // monitor watcher stay in charge of the panel:
-// - panel off: `omarchy-hyprland-monitor-internal off`, the same as "Laptop display off";
+// - panel off: what `omarchy-hyprland-monitor-internal off` does ("Laptop display off"): its
+//   toggle file and a reload, without its "Laptop display disabled" notice, which would sit on the
+//   glasses as they come up. With the panel mirrored, or no plain panel name, Omarchy's command;
 // - panel back after a hold that ended without the glasses: `... recover`, as Omarchy's watcher
 //   does on an unplug;
 // - during the mode-change re-plug: Omarchy's watcher lock, $XDG_RUNTIME_DIR/
@@ -22,6 +24,7 @@
 
 #include "xreal.hpp"
 #include "xreal_policy.hpp"
+#include "glasses_island.hpp"
 #include "glasses_row.hpp"
 
 #include <hyprland/src/config/values/types/BoolValue.hpp>
@@ -33,6 +36,9 @@
 #include <hyprland/src/managers/eventLoop/EventLoopTimer.hpp>
 #include <hyprland/src/managers/SessionLockManager.hpp>
 #include <hyprland/src/output/Monitor.hpp>
+#include <hyprland/src/pointer/PointerManager.hpp>
+#include <hyprland/src/render/Renderer.hpp>
+#include <hyprland/src/render/pass/RectPassElement.hpp>
 #include <hyprland/src/state/MonitorState.hpp>
 #include <hyprland/src/state/WorkspaceState.hpp>
 #include <hyprland/src/workspace/HLWorkspace.hpp>
@@ -40,7 +46,9 @@
 
 #include <aquamarine/output/Output.hpp>
 
+#include <algorithm>
 #include <cerrno>
+#include <cmath>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -82,6 +90,7 @@ struct XrealConfig {
   SP<Config::Values::CBoolValue> ultrawide;
   SP<Config::Values::CFloatValue> ultrawideScale;
   SP<Config::Values::CBoolValue> shareWorkspaces;
+  SP<Config::Values::CBoolValue> veil;
 };
 
 struct XrealState {
@@ -92,6 +101,12 @@ struct XrealState {
   std::vector<CHyprSignalListener> listeners;
   SP<CEventLoopTimer> holdTimer;
   SP<IPC::Socket1::SCommand> holdCommand;
+  SP<IPC::Socket1::SCommand> unveilCommand;
+  SP<CEventLoopTimer> veilTimer;
+  // Glasses whose cursor is drawn in software while veiled, so the veil covers it too.
+  std::vector<PHLMONITORREF> cursorLocked;
+  // The scale the glasses settle at, when the plugin set one on their return in ultrawide.
+  std::optional<double> settleScale;
   int watcherLock = -1;
   SP<CEventLoopTimer> startupTimer;
   SP<CEventLoopTimer> focusTimer;
@@ -122,6 +137,7 @@ xreal::Settings settings() {
   if (g_xreal.cfg.ultrawide) s.ultrawide = g_xreal.cfg.ultrawide->value();
   if (g_xreal.cfg.ultrawideScale) s.ultrawide_scale = g_xreal.cfg.ultrawideScale->value();
   if (g_xreal.cfg.shareWorkspaces) s.share_workspaces = g_xreal.cfg.shareWorkspaces->value();
+  if (g_xreal.cfg.veil) s.veil = g_xreal.cfg.veil->value();
   return s;
 }
 
@@ -401,13 +417,136 @@ void endHold() {
   releaseWatcherLock();
 }
 
+// --- The veil: the glasses black from the plug until they show ultrawide ------------------
+
+void damageGlasses() {
+  if (!g_pHyprRenderer || !State::monitorState()) return;
+  for (const auto& mon : State::monitorState()->monitors()) {
+    if (mon && g_xreal.glasses.contains(mon->m_name)) g_pHyprRenderer->damageMonitor(mon);
+  }
+}
+
+void onVeilTick();
+
+// Wake at the veil's deadline, or not at all once it's lifted.
+void scheduleVeil() {
+  const auto deadline = g_xreal.connection.veilDeadline();
+  if (!deadline) {
+    if (g_xreal.veilTimer) g_xreal.veilTimer->updateTimeout(std::nullopt);
+    return;
+  }
+  int64_t wait_ms = std::max<int64_t>(0, *deadline - nowMs());
+  // Settling: look every so often whether the desktop is in place, frames or not.
+  if (g_xreal.connection.settling()) wait_ms = std::min(wait_ms, xreal::kSettleCheckMs);
+  const auto wait = std::chrono::milliseconds(wait_ms);
+  if (!g_xreal.veilTimer && g_pEventLoopManager) {
+    g_xreal.veilTimer = makeShared<CEventLoopTimer>(
+        wait, [](SP<CEventLoopTimer>, void*) { onVeilTick(); }, nullptr);
+    g_pEventLoopManager->addTimer(g_xreal.veilTimer);
+  } else if (g_xreal.veilTimer) {
+    g_xreal.veilTimer->updateTimeout(wait);
+  }
+}
+
+bool glassesSettled(const PHLMONITOR& mon);
+
+void onVeilTick() {
+  if (g_xreal.connection.settling() && State::monitorState()) {
+    for (const auto& mon : State::monitorState()->monitors()) {
+      if (!mon || !g_xreal.glasses.contains(mon->m_name) || !glassesSettled(mon)) continue;
+      xrealTrace(std::format("settled: scale {:.3f}", mon->m_scale));
+      apply(g_xreal.connection.settled(), nullptr);
+      return;
+    }
+  }
+  const auto deadline = g_xreal.connection.veilDeadline();
+  if (deadline && nowMs() >= *deadline) xrealTrace("deadline reached");
+  const auto act = g_xreal.connection.veilTick(nowMs());
+  if (act.unveil) {
+    apply(act, nullptr);
+  } else {
+    scheduleVeil();
+  }
+}
+
+// A hardware cursor is its own plane, out of reach of anything drawn in the frame: while veiled,
+// the glasses draw theirs in software, under the veil.
+void hideCursors() {
+  if (!State::monitorState() || !Pointer::mgr()) return;
+  for (const auto& mon : State::monitorState()->monitors()) {
+    if (!mon || !g_xreal.glasses.contains(mon->m_name)) continue;
+    if (std::ranges::any_of(g_xreal.cursorLocked, [&](const auto& ref) { return ref.lock() == mon; })) continue;
+    Pointer::mgr()->lockSoftwareForMonitor(mon);
+    g_xreal.cursorLocked.emplace_back(mon);
+  }
+}
+
+void showCursors() {
+  for (const auto& ref : g_xreal.cursorLocked) {
+    if (const auto mon = ref.lock(); mon && Pointer::mgr()) Pointer::mgr()->unlockSoftwareForMonitor(mon);
+  }
+  g_xreal.cursorLocked.clear();
+}
+
+// Back in ultrawide: the scale the plugin asked for has landed and the bar's island is drawn.
+bool glassesSettled(const PHLMONITOR& mon) {
+  if (g_xreal.settleScale && std::abs(mon->m_scale - *g_xreal.settleScale) > 0.001) return false;
+  return glassesIslandSettled(mon, xreal::kIslandQuietMs);
+}
+
+// Last in every frame of veiled glasses, over windows, layers and the cursor alike.
+void onRenderStage(const Event::SRenderStageEvent& event) {
+  if (event.stage != RENDER_LAST_MOMENT || !event.context || !event.monitor || !g_pHyprRenderer) return;
+  if (!g_xreal.connection.veiled() || !g_xreal.glasses.contains(event.monitor->m_name)) return;
+  auto& ctx = event.context->get();
+  if (ctx.m_mode != Render::RENDER_MODE_NORMAL) return;
+  CRectPassElement::SRectData rd;
+  rd.box = CBox{0, 0, event.monitor->m_pixelSize.x, event.monitor->m_pixelSize.y};
+  rd.color = CHyprColor(0.0, 0.0, 0.0, 1.0);
+  g_pHyprRenderer->addPassElement(ctx, makeUnique<CRectPassElement>(rd));
+}
+
+// Omarchy's "laptop display off" without its notice: the toggle file its off writes, in the same
+// form, then the reload it runs. False when Omarchy's own command should decide (the panel
+// mirrored, no single plain panel), which then notifies as usual.
+bool quietPanelOff() {
+  std::error_code ec;
+  const fs::path toggles = stateHome() / "omarchy/toggles/hypr";
+  if (fs::exists(toggles / "internal-monitor-mirror.lua", ec)) return false;
+  const auto panel = builtInMonitor();
+  if (!panel || !plainName(panel->m_name)) return false;
+  fs::create_directories(toggles, ec);
+  {
+    std::ofstream out(toggles / "internal-monitor-disable.lua", std::ios::trunc);
+    if (!out) return false;
+    out << std::format("hl.monitor({{ output = \"{}\", disabled = true }})\n", panel->m_name);
+    if (!out) return false;
+  }
+  spawn({"omarchy-restart-hyprctl"});
+  return true;
+}
+
 void apply(const xreal::Actions& act, const PHLMONITOR& mon) {
+  if (act.veil || act.unveil) {
+    if (act.veil && !g_xreal.connection.settling()) xrealTrace("veil: black until ultrawide", true);
+    else if (act.veil) xrealTrace(std::format("veil: settling on {}", mon ? mon->m_name : "?"));
+    else xrealTrace("veil: lifted");
+    scheduleVeil();
+    if (act.unveil) {
+      showCursors();
+      g_xreal.settleScale.reset();
+    } else {
+      hideCursors();
+    }
+    damageGlasses();
+    LOG(Hyprutils::CLI::LOG_DEBUG, "omarchy-canvas: xreal: glasses {}", act.unveil ? "shown" : "kept black");
+  }
   if (act.begin_hold) beginHold();
   if (act.end_hold) endHold();
   if (act.recover_panel) spawn({"omarchy-hyprland-monitor-internal", "recover"});
   if (act.disable_panel) {
     if (!panelOffToggle()) {
-      spawn({"omarchy-hyprland-monitor-internal", "off"});
+      if (!quietPanelOff()) spawn({"omarchy-hyprland-monitor-internal", "off"});
     } else if (State::monitorState()) {
       // Omarchy's off would see its toggle on and do nothing.
       for (const auto& panel : State::monitorState()->monitors()) {
@@ -422,6 +561,7 @@ void apply(const xreal::Actions& act, const PHLMONITOR& mon) {
   }
   if (act.start_ultrawide_switch) spawn({"python3", "-I", kUltrawideSwitch, "switch"});
   if (act.apply_ultrawide_scale && mon && plainName(mon->m_name)) {
+    if (g_xreal.connection.settling()) g_xreal.settleScale = settings().ultrawide_scale;
     const std::string rule = std::format(
         "hl.monitor({{ output = \"{}\", mode = \"preferred\", position = \"auto\", scale = {:.3f} }})",
         mon->m_name, settings().ultrawide_scale);
@@ -448,7 +588,9 @@ void onMonitorAdded(const PHLMONITOR& mon) {
   if (shared) {
     if (const auto panel = builtInMonitor()) restoreMergedWorkspaces(describedAs(panel));
   }
-  const xreal::Actions act = g_xreal.connection.arrived(observe(mon, kind), s);
+  const xreal::Actions act = g_xreal.connection.arrived(observe(mon, kind), s, nowMs());
+  xrealTrace(std::format("monitor added: {} {}x{} scale {:.3f}", mon->m_name, mon->m_pixelSize.x,
+                         mon->m_pixelSize.y, mon->m_scale));
   // Omarchy's own panel-off reloads the config, which reads the shared block too.
   const bool off_reloads = act.disable_panel && !panelOffToggle();
   apply(act, mon);
@@ -486,6 +628,8 @@ void onMonitorRemoved(const PHLMONITOR& mon) {
   const auto it = g_xreal.glasses.find(mon->m_name);
   if (it == g_xreal.glasses.end()) return;
   g_xreal.glasses.erase(it);
+  forgetGlassesIsland(mon->m_name);
+  xrealTrace(std::format("monitor removed: {}", mon->m_name));
   if (!g_xreal.glasses.empty()) return;  // other glasses still show
   const bool was_connected = g_xreal.connection.connected();
   apply(g_xreal.connection.removed(usbGlassesAttached(), nowMs()), nullptr);
@@ -507,6 +651,7 @@ void onConfigPreReload() {
 
 // A reload re-applies the monitor rules, which puts the glasses back at Omarchy's scale.
 void onConfigReloaded() {
+  if (g_xreal.connection.veiled()) xrealTrace("config reloaded");
   updateBar();  // the settings may have changed
   if (!State::monitorState()) return;
   for (const auto& mon : State::monitorState()->monitors()) {
@@ -520,6 +665,17 @@ void onConfigReloaded() {
 }
 
 }  // namespace
+
+void xrealTrace(const std::string& line, bool fresh) {
+  if (!fresh && !g_xreal.connection.veiled()) return;
+  static int64_t start = 0;
+  if (fresh) start = nowMs();
+  std::error_code ec;
+  const fs::path dir = stateHome() / "omarchy-canvas";
+  fs::create_directories(dir, ec);
+  std::ofstream out(dir / "xreal-plug.log", fresh ? std::ios::trunc : std::ios::app);
+  out << std::format("{:6} {}\n", nowMs() - start, line);
+}
 
 bool xrealGlassesOn(const std::string& connector) {
   return g_xreal.glasses.contains(connector);
@@ -564,6 +720,10 @@ void installXreal(HANDLE handle) {
       "Give XREAL glasses the laptop panel's workspaces, as if they were the same screen", true);
   HyprlandAPI::addConfigValueV2(handle, g_xreal.cfg.ultrawideScale);
   HyprlandAPI::addConfigValueV2(handle, g_xreal.cfg.shareWorkspaces);
+  g_xreal.cfg.veil = makeShared<Config::Values::CBoolValue>(
+      "plugin:omarchy_canvas:xreal_veil",
+      "Keep XREAL glasses black from the plug until they show ultrawide", true);
+  HyprlandAPI::addConfigValueV2(handle, g_xreal.cfg.veil);
   HyprlandAPI::addLuaFunction(handle, "omarchy_canvas", "xreal_transition", luaXrealTransition);
 
   // The one-shot's request before it changes the glasses' mode. "held" once the watcher lock is.
@@ -578,7 +738,20 @@ void installXreal(HANDLE handle) {
                   },
               });
 
+  // The one-shot ended without a mode change: show the glasses now.
+  g_xreal.unveilCommand = HyprlandAPI::registerHyprCtlCommand(
+      handle, IPC::Socket1::SCommand{
+                  "canvas-xreal-unveil",
+                  IPC::Socket1::COMMAND_MATCH_EXACT,
+                  [](const IPC::Socket1::SRequest&) -> IPC::Socket1::SResponse {
+                    xrealTrace("the one-shot says no mode change is coming");
+                    apply(g_xreal.connection.unveil(), nullptr);
+                    return std::string("ok");
+                  },
+              });
+
   auto& ev = Event::bus()->m_events;
+  g_xreal.listeners.push_back(ev.render.stage.listen([](Event::SRenderStageEvent e) { onRenderStage(e); }));
   g_xreal.listeners.push_back(ev.monitor.preAdded.listen([](PHLMONITOR mon) { onMonitorPreAdded(mon); }));
   g_xreal.listeners.push_back(ev.monitor.added.listen([](PHLMONITOR mon) { onMonitorAdded(mon); }));
   g_xreal.listeners.push_back(ev.monitor.preRemoved.listen([](PHLMONITOR mon) { onMonitorPreRemoved(mon); }));
@@ -608,6 +781,9 @@ void installXreal(HANDLE handle) {
 
 void removeXreal(HANDLE handle) {
   if (g_xreal.holdCommand) HyprlandAPI::unregisterHyprCtlCommand(handle, g_xreal.holdCommand);
+  if (g_xreal.unveilCommand) HyprlandAPI::unregisterHyprCtlCommand(handle, g_xreal.unveilCommand);
+  if (g_xreal.veilTimer && g_pEventLoopManager) g_pEventLoopManager->removeTimer(g_xreal.veilTimer);
+  showCursors();
   if (g_xreal.startupTimer && g_pEventLoopManager) g_pEventLoopManager->removeTimer(g_xreal.startupTimer);
   if (g_xreal.holdTimer && g_pEventLoopManager) g_pEventLoopManager->removeTimer(g_xreal.holdTimer);
   if (g_xreal.focusTimer && g_pEventLoopManager) g_pEventLoopManager->removeTimer(g_xreal.focusTimer);

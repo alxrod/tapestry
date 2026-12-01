@@ -18,8 +18,9 @@ ROOT = Path(__file__).resolve().parents[1]
 ultrawide = runpy.run_path(str(ROOT / 'libexec/xreal-ultrawide'))
 # Never ask a live Hyprland for a hold from the tests.
 ultrawide['switch'].__globals__['arm_hold'] = lambda: 'held'
+ultrawide['switch'].__globals__['unveil'] = lambda: None
 for name, seconds in (('LINK_WAIT', 1.0), ('DRIVEN_WAIT', 1.0), ('SWITCH_WAIT', 2.0), ('REPLY_TIMEOUT', 2.0),
-                      ('FLAG_SETTLE', 0.0)):
+                      ('FLAG_SETTLE', 0.0), ('READY_WAIT', 0.0), ('READY_SETTLE', 0.0)):
     # The module's functions read their own globals, not run_path's copy.
     ultrawide['switch'].__globals__[name] = seconds
 
@@ -42,11 +43,14 @@ class FakeGlasses:
     """The glasses' control port: answers the getters and records setters."""
 
     def __init__(self, machine_root, configuration=3, input_mode=0, refuse=0, refuse_getters=(), flag=0,
-                 refuse_flag=0, port=0):
+                 refuse_flag=0, port=0, software='15.1.02.509', started_notice=False):
         self.values = {0x275E: configuration, 0x2821: input_mode, 0x2825: flag}
         self.refuse_flag = refuse_flag
         self.refuse_getters = set(refuse_getters)
-        self.texts = {0x271D: '15.1.02.509', 0x272D: '1.0.0'}
+        self.texts = {0x271D: software, 0x272D: '1.0.0'}
+        # Software 2 and later go to ultrawide on the flag alone.
+        self.one_step = int(software.split('.')[0]) == 2
+        self.started_notice = started_notice
         self.refuse = refuse
         self.requests = []
         self.connector = machine_root / 'class/drm/card0-DP-3'
@@ -64,6 +68,8 @@ class FakeGlasses:
             with connection:
                 # A notification the glasses send on their own: no transaction id.
                 connection.sendall(struct.pack('>HI', 0x278A, 2) + b'\x18\x01')
+                if self.started_notice:
+                    connection.sendall(struct.pack('>HI', 0x2802, 2) + b'\x18\x01')
                 while True:
                     header = connection.recv(10)
                     if len(header) < 10:
@@ -90,6 +96,9 @@ class FakeGlasses:
                         fields = b'\x08' + bytes(ultrawide['varint'](self.refuse_flag))
                     elif message == 0x2826:
                         self.values[0x2825] = body[-1]
+                        if self.one_step and body[-1] == 1:
+                            self.values[0x275E] = 5
+                            (self.connector / 'modes').write_text('3840x1080\n')
                         fields = b''
                     else:
                         fields = b'\x08\x01'
@@ -223,6 +232,53 @@ class UltrawideTest(unittest.TestCase):
         glasses.values[0x275E] = 3
         glasses.values[0x2825] = 0
         self.assertEqual(self.switch(glasses), 'switched')
+
+    def test_software_2_switches_with_the_flag_alone(self):
+        # A One Pro on software 2.1.0 changes to curved ultrawide on the flag, in one re-plug.
+        glasses = self.glasses(configuration=9, software='2.1.0.20261111160643')
+        self.assertEqual(self.switch(glasses), 'switched')
+        setters = [(message, body) for message, _, body in glasses.requests if message in (0x275F, 0x2826)]
+        self.assertEqual(setters, [(0x2826, b'\x1a\x02\x08\x01')])
+        self.assertEqual(self.switch(glasses), 'done-before')
+        # The flag already on at a regular configuration is no known state: only read.
+        machine = Machine()
+        self.addCleanup(machine.close)
+        odd = FakeGlasses(machine.root, configuration=9, flag=1, software='2.1.0.20261111160643')
+        self.addCleanup(odd.close)
+        self.assertEqual(ultrawide['switch'](machine.machine, odd.address, lambda _: '127.0.0.1'), 'unknown')
+        self.assertFalse({0x275F, 0x2826} & {message for message, _, _ in odd.requests})
+
+    def test_nothing_is_set_until_the_glasses_have_started(self):
+        glasses = self.glasses(configuration=9, software='2.1.0.20261111160643', started_notice=True)
+        sleeps = []
+        def sleep(seconds):
+            sleeps.append((seconds, [m for m, _, _ in glasses.requests if m in (0x275F, 0x2826)]))
+        started = ultrawide['switch'].__globals__['time'].monotonic()
+        with patch.dict(ultrawide['switch'].__globals__, READY_WAIT=5.0, READY_SETTLE=2.0), \
+                patch.object(ultrawide['switch'].__globals__['time'], 'sleep', sleep):
+            self.assertEqual(self.switch(glasses), 'switched')
+        # The notice came at once: no waiting out READY_WAIT, then the settle before any setter.
+        self.assertLess(ultrawide['switch'].__globals__['time'].monotonic() - started, 4.0)
+        self.assertIn((2.0, []), sleeps)
+        # Glasses that started before the run connected: READY_WAIT from the plug, then on.
+        machine = Machine()
+        self.addCleanup(machine.close)
+        late = FakeGlasses(machine.root, configuration=9, software='2.1.0.20261111160643')
+        self.addCleanup(late.close)
+        started = ultrawide['switch'].__globals__['time'].monotonic()
+        with patch.dict(ultrawide['switch'].__globals__, READY_WAIT=0.5, READY_SETTLE=2.0):
+            self.assertEqual(ultrawide['switch'](machine.machine, late.address, lambda _: '127.0.0.1'),
+                             'switched')
+        self.assertLess(ultrawide['switch'].__globals__['time'].monotonic() - started, 2.0)
+
+    def test_the_plugin_is_told_when_no_mode_change_comes(self):
+        told = []
+        with patch.dict(ultrawide['switch'].__globals__, unveil=lambda: told.append(True)):
+            glasses = self.glasses(configuration=9, software='2.1.0.20261111160643')
+            self.assertEqual(self.switch(glasses), 'switched')
+            self.assertEqual(told, [])
+            self.assertEqual(self.switch(glasses), 'done-before')
+            self.assertEqual(told, [True])
 
     def test_the_one_pros_regular_value_switches(self):
         # The One Pro (software 1.4.0) reads 9 in its regular mode.

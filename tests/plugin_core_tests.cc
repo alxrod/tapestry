@@ -695,7 +695,7 @@ void TestXrealConnection() {
 
   // Plugged in, regular mode: panel off and the ultrawide switch started.
   Connection c;
-  Actions a = c.arrived(regular, on);
+  Actions a = c.arrived(regular, on, 0);
   CHECK(a.disable_panel && a.start_ultrawide_switch && !a.apply_ultrawide_scale && !a.begin_hold);
   CHECK(c.connected());
 
@@ -704,20 +704,20 @@ void TestXrealConnection() {
   CHECK(a.begin_hold && c.holding() && c.connected());
   CHECK(!c.tick(true, 1000 + kReplugHoldMs - 1).end_hold);
   // Back with the ultrawide EDID: the hold ends, at 125%, and the panel isn't touched again.
-  a = c.arrived(wide, on);
+  a = c.arrived(wide, on, 0);
   CHECK(a.end_hold && !a.disable_panel && !a.start_ultrawide_switch && a.apply_ultrawide_scale);
   CHECK(!c.holding());
 
   // The user turned the panel back on: a later re-plug of the same connection leaves it on.
   wide.panel_enabled = true;
   c.removed(true, 5000);
-  a = c.arrived(wide, on);
+  a = c.arrived(wide, on, 0);
   CHECK(a.end_hold && !a.disable_panel);
 
   // Lit by Omarchy's watcher during the re-plug, with its "laptop off" toggle still on: back off.
   wide.panel_off_toggle = true;
   c.removed(true, 5500);
-  a = c.arrived(wide, on);
+  a = c.arrived(wide, on, 0);
   CHECK(a.end_hold && a.disable_panel);
   wide.panel_off_toggle = false;
 
@@ -727,7 +727,7 @@ void TestXrealConnection() {
   CHECK(!c.tick(true, 5600 + kArmedHoldMs - 1).end_hold);  // the glasses are still showing
   a = c.removed(true, 6000);
   CHECK(!a.begin_hold && c.holding());
-  a = c.arrived(wide, on);
+  a = c.arrived(wide, on, 0);
   CHECK(a.end_hold && !c.holding());
   // Armed, but the glasses refused the change: the hold ends on its own, still connected.
   c.arm(7000);
@@ -747,7 +747,7 @@ void TestXrealConnection() {
   // Unplugged: DP and USB go together. No hold, and the next plug is a new connection.
   a = c.removed(false, 16000);
   CHECK(!a.begin_hold && !c.connected() && !c.holding());
-  a = c.arrived(regular, on);
+  a = c.arrived(regular, on, 0);
   CHECK(a.disable_panel && a.start_ultrawide_switch);
 
   // USB lingered at the DP removal, then went: the hold ends and Omarchy lights the panel.
@@ -755,7 +755,7 @@ void TestXrealConnection() {
   a = c.tick(false, 17100);
   CHECK(a.end_hold && a.recover_panel && !c.connected());
   // Held too long without the glasses back: the same.
-  c.arrived(regular, on);
+  c.arrived(regular, on, 0);
   c.removed(true, 18000);
   a = c.tick(true, 18000 + kReplugHoldMs);
   CHECK(a.end_hold && a.recover_panel && !c.connected());
@@ -764,13 +764,96 @@ void TestXrealConnection() {
   Settings off;
   off.panel_off = off.ultrawide = false;
   Connection quiet;
-  a = quiet.arrived(regular, off);
+  a = quiet.arrived(regular, off, 0);
   CHECK(!a.disable_panel && !a.start_ultrawide_switch);
   Arrival air = regular;
   air.kind = Kind::kGlasses;
   Connection airs;
-  a = airs.arrived(air, on);
+  a = airs.arrived(air, on, 0);
   CHECK(a.disable_panel && !a.start_ultrawide_switch);
+}
+
+void TestXrealVeil() {
+  using namespace omarchy::canvas::xreal;
+  const Settings on;
+  Arrival regular;
+  regular.kind = Kind::kUltrawideGlasses;
+  regular.panel_enabled = true;
+  Arrival wide = regular;
+  wide.offers_ultrawide = wide.showing_ultrawide = true;
+  wide.scale = 1.25;  // already at the ultrawide scale
+
+  // Plugged in at regular size: black until they come back in ultrawide.
+  Connection c;
+  Actions a = c.arrived(regular, on, 1000);
+  CHECK(a.veil && a.start_ultrawide_switch && c.veiled());
+  CHECK(c.veilDeadline() == std::optional<int64_t>(1000 + kVeilMs));
+  // The switch re-plugs them: still black through the gap.
+  a = c.removed(true, 4000);
+  CHECK(!a.unveil && c.veiled() && !c.settling());
+  // Back in ultrawide: black while the scale, the bar and its island settle, shown once they have.
+  a = c.arrived(wide, on, 5500);
+  CHECK(!a.unveil && c.veiled() && c.settling());
+  CHECK(c.veilDeadline() == std::optional<int64_t>(5500 + kVeilSettleMs));
+  // A later arrival in the same settling (a config reload) doesn't push the deadline out.
+  c.arrived(wide, on, 6000);
+  CHECK(c.veilDeadline() == std::optional<int64_t>(5500 + kVeilSettleMs));
+  a = c.settled();
+  CHECK(a.unveil && !c.veiled() && !c.settling());
+  CHECK(!c.settled().unveil);
+
+  // Settled never comes: shown at the settling deadline.
+  Connection slow;
+  slow.arrived(regular, on, 0);
+  slow.arrived(wide, on, 3000);
+  CHECK(!slow.veilTick(3000 + kVeilSettleMs - 1).unveil);
+  CHECK(slow.veilTick(3000 + kVeilSettleMs).unveil && !slow.veiled() && !slow.settling());
+  // Not settling yet (still at regular size): nothing to settle.
+  Connection early;
+  early.arrived(regular, on, 0);
+  CHECK(!early.settled().unveil && early.veiled());
+
+  // The wearer goes back to regular size from their menu later: no veil, that's their choice.
+  a = c.arrived(regular, on, 9000);
+  CHECK(!a.veil && !c.veiled());
+
+  // The one-shot says no mode change is coming (refused, already done, side by side).
+  Connection told;
+  told.arrived(regular, on, 0);
+  CHECK(told.unveil().unveil && !told.veiled());
+  CHECK(!told.unveil().unveil);
+
+  // The switch never answers: shown after kVeilMs anyway.
+  Connection stuck;
+  stuck.arrived(regular, on, 0);
+  CHECK(!stuck.veilTick(kVeilMs - 1).unveil);
+  CHECK(stuck.veilTick(kVeilMs).unveil && !stuck.veiled());
+
+  // Unplugged while black: the veil ends with the connection, now or when the hold gives up.
+  Connection gone;
+  gone.arrived(regular, on, 0);
+  CHECK(gone.removed(false, 1000).unveil && !gone.veiled());
+  gone.arrived(regular, on, 2000);
+  gone.removed(true, 3000);
+  a = gone.tick(false, 3100);
+  CHECK(a.unveil && !gone.veiled());
+
+  // Already ultrawide, the setting off, or the Air line: never black.
+  Connection already;
+  CHECK(!already.arrived(wide, on, 0).veil);
+  Settings no_veil;
+  no_veil.veil = false;
+  Connection plain;
+  a = plain.arrived(regular, no_veil, 0);
+  CHECK(a.start_ultrawide_switch && !a.veil);
+  Settings no_switch;
+  no_switch.ultrawide = false;
+  Connection manual;
+  CHECK(!manual.arrived(regular, no_switch, 0).veil);
+  Arrival air = regular;
+  air.kind = Kind::kGlasses;
+  Connection airs;
+  CHECK(!airs.arrived(air, on, 0).veil);
 }
 
 void TestXrealSavedScale() {
@@ -1132,6 +1215,7 @@ int main() {
   TestXrealSharesThePanelsWorkspaces();
   TestXrealGlassesAreRecognised();
   TestXrealConnection();
+  TestXrealVeil();
   TestXrealSavedScale();
   TestMapFollowsFourTileLayout();
   TestMapFollowsStackedTiling();

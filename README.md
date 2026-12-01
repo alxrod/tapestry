@@ -98,6 +98,17 @@ where they were measured on a One Pro.
   (`hyprctl canvas-xreal-hold`), since the watcher is often still busy with the plug itself. If the
   panel lights anyway, it goes back off when the glasses return, as long as Omarchy's "laptop
   display off" toggle is still on. A logind lid-switch inhibitor covers the same gap.
+- **Off the head, the laptop takes over**: `/usr/lib/omarchy-canvas/xreal-wear`, started by the
+  plugin while One-family glasses are in, reads the glasses' wear sensor (on their control port) and
+  motion sensor (TCP 52998, which streams with their display off), and tells the plugin
+  `hyprctl canvas-xreal-worn on|off`. The sensor's "taken off" counts after a second, "put on" at
+  once; motion is a slower safety net (still for a minute, or turned over, is off). Off, the plugin
+  turns the glasses' output off and the panel on; on, the reverse, with your workspace carried
+  across and the bar left as it is. Both screens are painted black before they go off, since each
+  keeps showing its last frame and shows it again as it next lights, and the screen taking over is
+  black until it has settled. The plugin restarts the watcher if it stops, and the watcher checks
+  every 10 s that the plugin shows what it decided. Each second it saw is in
+  `~/.local/state/omarchy-canvas/xreal-wear.log`.
 - **Scale**: 125% in ultrawide, unless you saved a scale for the glasses in Omarchy's monitor panel.
 - **Same workspaces as the laptop**: Omarchy gives each monitor its own block of ten workspace
   numbers. The plugin gives the glasses the panel's block in Omarchy's monitor state, so the
@@ -118,6 +129,7 @@ hl.config({ plugin = { omarchy_canvas = {
   xreal_ultrawide_scale = 1.25,    -- 0 leaves the scale to Omarchy
   xreal_share_workspaces = true,   -- the glasses use the laptop panel's workspaces
   xreal_veil = true,               -- keep the glasses black from the plug until ultrawide is ready
+  xreal_wear_switch = true,        -- the laptop panel while the glasses are off the head
 } } })
 ```
 

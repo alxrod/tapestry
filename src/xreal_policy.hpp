@@ -20,6 +20,14 @@
 //   125% scale, the bar, the bar's island. It lifts once those are in place, when the one-shot says
 //   no mode change is coming, or after its deadline whatever happens. The cursor is hidden with it. The glasses need video to start, so black is the most that can be
 //   hidden: without a signal they show their own "no signal" screen instead.
+// - Off the head, the laptop panel takes over: /usr/lib/omarchy-canvas/xreal-wear watches the
+//   glasses' motion sensor and says when they come off and go back on. Off, the plugin turns their
+//   output off and the panel on (park), which Hyprland and Omarchy handle as the glasses going: their
+//   workspace shows on the panel, the bar goes back to the laptop's. Back on, the reverse (unpark),
+//   and the glasses come back as from a plug, still in ultrawide. Their motion sensor streams with
+//   their output off. Either way the screen that takes over is kept black (veil_panel_ says which)
+//   until it has settled: the panel for a moment while its workspace and bar land, the glasses as
+//   after a plug.
 // - Should the panel light anyway, it goes back off when the glasses return, as long as Omarchy's
 //   "laptop display off" toggle is still on: turning the panel on from Omarchy's menu clears it.
 // - The glasses stand in for the panel, so they share its workspaces: Omarchy gives each monitor
@@ -58,6 +66,8 @@ inline constexpr int64_t kReplugHoldMs = 4000;
 inline constexpr int64_t kArmedHoldMs = 8000;
 // The longest the glasses stay black after a plug, if the switch never answers.
 inline constexpr int64_t kVeilMs = 12000;
+// The panel taking over from glasses off the head: the longest it stays black.
+inline constexpr int64_t kParkVeilMs = 3000;
 // Back in ultrawide: the longest to wait for the scale, the bar and its island.
 inline constexpr int64_t kVeilSettleMs = 3000;
 // The island has settled once it hasn't moved for this long: a new bar reports where its widgets
@@ -128,6 +138,7 @@ struct Settings {
   double ultrawide_scale = kUltrawideScale;
   bool share_workspaces = true;
   bool veil = true;  // black from the plug until ultrawide
+  bool wear_switch = true;  // the panel while the glasses are off the head
 };
 
 // Glasses as Hyprland shows them when they arrive or the config reloads.
@@ -150,6 +161,10 @@ struct Actions {
   bool recover_panel = false;  // the hold ended without the glasses: let Omarchy light the panel
   bool veil = false;           // keep the glasses black until the veil's deadline
   bool unveil = false;         // show them again
+  bool start_wear_watch = false;  // run xreal-wear (one per session; it exits when they unplug)
+  bool park = false;           // off the head: their output off, the panel on
+  bool unpark = false;         // back on: their output on, the panel off
+  bool forget_park = false;    // unplugged while parked: their output rule goes, the panel stays
 };
 
 // One connection of glasses, from plug to unplug, spanning their mode-change re-plugs.
@@ -158,6 +173,11 @@ class Connection {
   // The glasses appeared, or came back from a mode-change re-plug.
   Actions arrived(const Arrival& a, const Settings& s, int64_t now_ms) {
     Actions out;
+    if (veil_panel_) {
+      // Glasses back while the panel's veil was up: it was the panel's, not theirs.
+      veil_panel_ = false;
+      out.unveil = unveil().unveil;
+    }
     if (hold_deadline_ms_) {
       hold_deadline_ms_.reset();
       out.end_hold = true;
@@ -166,7 +186,9 @@ class Connection {
     if (plugged) {
       connected_ = true;
       panel_handled_ = false;
+      if (s.wear_switch && a.kind == Kind::kUltrawideGlasses) out.start_wear_watch = true;
     }
+    parked_ = false;
     present_ = true;
     if (s.panel_off && a.panel_enabled) {
       // Once per connection; after that only while Omarchy's toggle still says off, so a panel the
@@ -197,10 +219,48 @@ class Connection {
     return unveil();
   }
 
+  // The wear watcher decided the glasses are on (true) or off the head.
+  Actions worn(bool on, const Settings& s, int64_t now_ms) {
+    Actions out;
+    if (on && parked_) {
+      parked_ = false;
+      out.unpark = true;
+      // The glasses come back as from a plug: black until they have settled in ultrawide.
+      veil_panel_ = false;
+      settling_ = false;
+      if (s.veil) {
+        veil_deadline_ms_ = now_ms + kVeilMs;
+        out.veil = true;
+      }
+    } else if (!on && connected_ && present_ && !parked_ && s.wear_switch) {
+      parked_ = true;
+      out.park = true;
+      // The panel: black from the moment it lights until its workspace and bar are in place.
+      if (s.veil) {
+        veil_panel_ = true;
+        settling_ = true;
+        veil_deadline_ms_ = now_ms + kParkVeilMs;
+        out.veil = true;
+      }
+    }
+    return out;
+  }
+
+  // The wear watcher's stream ended: the glasses were unplugged.
+  Actions gone() {
+    Actions out;
+    if (parked_) {
+      parked_ = false;
+      out.forget_park = true;
+    }
+    return out;
+  }
+
   // The one-shot ended without a mode change: nothing more to hide.
   Actions unveil() {
     Actions out;
     settling_ = false;
+    veil_panel_ = false;
     if (veil_deadline_ms_) {
       veil_deadline_ms_.reset();
       out.unveil = true;
@@ -234,6 +294,16 @@ class Connection {
   Actions removed(bool usb_attached, int64_t now_ms) {
     Actions out;
     present_ = false;
+    if (parked_) {
+      // Turned off for the panel: the connection pauses here, and the glasses come back as from a
+      // plug when they go back on. No hold: the panel is meant to light.
+      connected_ = false;
+      if (hold_deadline_ms_) {
+        hold_deadline_ms_.reset();
+        out.end_hold = true;
+      }
+      return out;  // the panel's veil carries on
+    }
     if (connected_ && usb_attached) {
       if (!hold_deadline_ms_) out.begin_hold = true;
       hold_deadline_ms_ = std::max(hold_deadline_ms_.value_or(0), now_ms + kReplugHoldMs);
@@ -272,6 +342,9 @@ class Connection {
   bool holding() const { return hold_deadline_ms_.has_value(); }
   bool veiled() const { return veil_deadline_ms_.has_value(); }
   bool settling() const { return settling_; }
+  bool parked() const { return parked_; }
+  // The veil is on the panel taking over (parking), not on the glasses.
+  bool veilOnPanel() const { return veil_panel_; }
   std::optional<int64_t> veilDeadline() const { return veil_deadline_ms_; }
 
  private:
@@ -281,6 +354,8 @@ class Connection {
   std::optional<int64_t> hold_deadline_ms_;
   std::optional<int64_t> veil_deadline_ms_;
   bool settling_ = false;
+  bool parked_ = false;
+  bool veil_panel_ = false;
 };
 
 // Omarchy's saved monitor settings (~/.local/state/omarchy/monitors/settings): one line per

@@ -33,6 +33,8 @@ if(BUILD_TESTING)
   if(Python3_Interpreter_FOUND)
     add_test(NAME omarchy_canvas_xreal_ultrawide
       COMMAND "${Python3_EXECUTABLE}" -B -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/xreal_ultrawide_test.py")
+    add_test(NAME omarchy_canvas_xreal_wear
+      COMMAND "${Python3_EXECUTABLE}" -B -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/xreal_wear_test.py")
   endif()
 endif()
 
@@ -125,4 +127,6 @@ if(OMARCHY_CANVAS_BUILD_PLUGIN)
     DESTINATION "${CMAKE_INSTALL_BINDIR}")
   # Started by the plugin when XREAL One-family glasses arrive in their regular mode.
   install(PROGRAMS libexec/xreal-ultrawide DESTINATION "${CMAKE_INSTALL_LIBDIR}/omarchy-canvas")
+  # Started by the plugin when XREAL One-family glasses arrive; tells it when they come off the head.
+  install(PROGRAMS libexec/xreal-wear DESTINATION "${CMAKE_INSTALL_LIBDIR}/omarchy-canvas")
 endif()

@@ -1,0 +1,309 @@
+#!/usr/bin/env python3
+"""Tell the omarchy-canvas plugin whether XREAL One-family glasses are on the head.
+
+The plugin starts `xreal-wear` when the glasses arrive; one runs per session (a
+lock in the session's runtime directory). It reads the glasses' motion sensor,
+which they stream over their USB network link (TCP 52998 on 169.254.2.1, about
+1000 gyroscope and accelerometer records a second, also while their display is
+off), and tells the plugin `hyprctl canvas-xreal-worn on|off` when it decides
+the glasses went on or came off. When the stream ends (the glasses unplugged)
+it says `gone` and exits.
+
+The decision (WearClassifier):
+
+- The glasses' own wear sensor, message 0x273D on their control port (TCP
+  52999): `18 01` put on, `18 02` taken off. On a One Pro with software 2.1.0
+  both came as the glasses went on and off (dev laptop, December 1, 2026). Put on
+  counts at once; taken off after SENSOR_OFF_S, unless put on comes first (it
+  has been seen flicker around menu use).
+- The motion sensor, from one-second windows: off once the gyroscope's RMS has
+  been below STILL_RADS for STILL_S in a row, or the glasses turned over (more
+  than FLIPPED_DEG from upright) for FLIPPED_S. Worn, even sitting still, a head
+  is never that still: the quietest worn second measured 0.013 rad/s, glasses on
+  a desk 0.004. On once roughly upright (within WORN_DEG) and moving a little
+  (at least WORN_RADS) for WORN_S in a row.
+- Once the wear sensor has spoken, it says on (handling glasses the right way
+  up would look like a head), and the motion sensor is a slower safety net in
+  case the sensor misses one: off after STILL_WITH_SENSOR_S of stillness or the
+  glasses turned over, on after WORN_WITH_SENSOR_S upright and moving.
+  Glasses whose sensor never speaks (older software) go by motion both ways.
+
+It starts from what the plugin shows: the panel standing in for the glasses
+means off, anything else on (`hyprctl canvas-xreal-worn status`). The plugin
+starts it again if it stops while it should run. Every second's numbers and the
+state go to ~/.local/state/omarchy-canvas/xreal-wear.log (the last two hours
+or so), so a wrong decision can be looked at afterwards. It only reads from the
+glasses; it never sends them anything.
+"""
+import fcntl
+import math
+import os
+from pathlib import Path
+import select
+import socket
+import struct
+import subprocess
+import sys
+import time
+
+GLASSES = '169.254.2.1'
+IMU_PORT = 52998
+CONTROL_PORT = 52999
+IMU_RECORD = 0x0B      # gyroscope (rad/s) and accelerometer (m/s^2), six floats at offset 34
+WEAR_NOTICE = 0x273D   # the glasses' wear sensor: 18 01 put on, 18 02 taken off
+
+STILL_RADS = 0.008
+STILL_S = 10
+FLIPPED_DEG = 100.0
+FLIPPED_S = 2
+WORN_DEG = 60.0
+WORN_RADS = 0.010
+WORN_S = 3
+STILL_WITH_SENSOR_S = 60
+WORN_WITH_SENSOR_S = 20
+SENSOR_OFF_S = 1.0
+
+CONNECT_WAIT = 20.0
+STREAM_TIMEOUT = 5.0
+LOG_LIMIT = 2 << 20
+# How often to make sure the plugin shows what this decided (it may have been reloaded since).
+RESYNC_S = 10.0
+
+
+def log(message):
+    print(f'xreal-wear: {message}', file=sys.stderr, flush=True)
+
+
+class WearClassifier:
+    """On or off the head, from one second of motion at a time."""
+
+    def __init__(self, worn=True):
+        self.worn = worn
+        self.still = self.flipped = self.upright = 0
+        self.sensor = False  # the glasses' wear sensor has spoken
+
+    @staticmethod
+    def features(samples):
+        """(gyro RMS in rad/s, tilt from upright in degrees) of (gx, gy, gz, ax, ay, az) samples.
+        Upright is gravity along the glasses' -Y axis, as when worn looking ahead."""
+        n = len(samples)
+        rms = math.sqrt(sum(s[0] ** 2 + s[1] ** 2 + s[2] ** 2 for s in samples) / n)
+        ax, ay, az = (sum(s[3 + i] for s in samples) / n for i in range(3))
+        norm = math.sqrt(ax * ax + ay * ay + az * az) or 1.0
+        tilt = math.degrees(math.acos(max(-1.0, min(1.0, -ay / norm))))
+        return rms, tilt
+
+    def second(self, rms, tilt):
+        """Feed one second; returns 'on', 'off' or None (no change), with the reason."""
+        self.still = self.still + 1 if rms < STILL_RADS else 0
+        self.flipped = self.flipped + 1 if tilt > FLIPPED_DEG else 0
+        self.upright = self.upright + 1 if tilt < WORN_DEG and rms >= WORN_RADS else 0
+        if self.worn:
+            if self.flipped >= FLIPPED_S:
+                self.worn = False
+                return 'off', f'turned over ({tilt:.0f} deg) for {self.flipped} s'
+            if self.still >= (STILL_WITH_SENSOR_S if self.sensor else STILL_S):
+                self.worn = False
+                return 'off', f'still (gyro under {STILL_RADS} rad/s) for {self.still} s'
+        elif self.upright >= (WORN_WITH_SENSOR_S if self.sensor else WORN_S):
+            self.worn = True
+            return 'on', f'upright and moving for {self.upright} s'
+        return None, None
+
+    def put_on(self):
+        """The glasses' wear sensor saw them go on."""
+        self.sensor = True
+        if self.worn:
+            return None, None
+        self.worn = True
+        self.still = self.flipped = 0
+        return 'on', 'the glasses\' wear sensor'
+
+    def taken_off(self):
+        """The glasses' wear sensor saw them come off (and nothing undid it since)."""
+        self.sensor = True
+        if not self.worn:
+            return None, None
+        self.worn = False
+        self.upright = 0
+        return 'off', 'the glasses\' wear sensor'
+
+
+class Trace:
+    """~/.local/state/omarchy-canvas/xreal-wear.log, started over when it grows too long."""
+
+    def __init__(self, path):
+        self.path = path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.out = open(path, 'a')
+
+    def write(self, line):
+        if self.out.tell() > LOG_LIMIT:
+            self.out.close()
+            os.replace(self.path, self.path.with_suffix('.log.1'))
+            self.out = open(self.path, 'a')
+        self.out.write(time.strftime('%H:%M:%S ') + line + '\n')
+        self.out.flush()
+
+
+def plugin_status():
+    """'parked' (the panel stands in for the glasses), 'shown', or None without the plugin."""
+    if not os.environ.get('HYPRLAND_INSTANCE_SIGNATURE'):
+        return None
+    try:
+        answer = subprocess.run(['hyprctl', 'canvas-xreal-worn', 'status'], capture_output=True, text=True,
+                                timeout=3).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return answer if answer in ('parked', 'shown') else None
+
+
+def plugin_parked():
+    return plugin_status() == 'parked'
+
+
+def tell_plugin(state):
+    if not os.environ.get('HYPRLAND_INSTANCE_SIGNATURE'):
+        return
+    try:
+        subprocess.run(['hyprctl', 'canvas-xreal-worn', state], capture_output=True, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def frames(buffer):
+    out = []
+    while len(buffer) >= 6:
+        message, length = struct.unpack('>HI', buffer[:6])
+        if length > 1 << 20:
+            raise ConnectionError(f'frame of {length} bytes')
+        if len(buffer) < 6 + length:
+            break
+        out.append((message, buffer[:6 + length]))
+        buffer = buffer[6 + length:]
+    return out, buffer
+
+
+def connect(port):
+    deadline = time.monotonic() + CONNECT_WAIT
+    while True:
+        try:
+            return socket.create_connection((GLASSES, port), timeout=2)
+        except OSError:
+            if time.monotonic() >= deadline:
+                return None
+            time.sleep(0.5)
+
+
+def watch(trace):
+    imu = connect(IMU_PORT)
+    if imu is None:
+        log('the glasses\' motion stream did not open')
+        return
+    control = connect(CONTROL_PORT)
+    imu.setblocking(False)
+    if control:
+        control.setblocking(False)
+    worn = not plugin_parked()
+    classifier = WearClassifier(worn=worn)
+    trace.write('start: ' + ('on (the glasses are showing)' if worn else 'off (the panel stands in)'))
+    imu_buffer = control_buffer = b''
+    window, window_start, last_data = [], time.monotonic(), time.monotonic()
+    off_due = None  # when a "taken off" from the wear sensor counts, unless "put on" comes first
+    next_resync = time.monotonic() + RESYNC_S
+
+    def decided(state, reason):
+        trace.write(f'{state.upper()}: {reason}')
+        log(f'{state}: {reason}')
+        tell_plugin(state)
+
+    while True:
+        sockets = [s for s in (imu, control) if s]
+        ready, _, _ = select.select(sockets, [], [], 0.5)
+        now = time.monotonic()
+        if imu in ready:
+            data = imu.recv(1 << 16)
+            if not data:
+                return
+            last_data = now
+            records, imu_buffer = frames(imu_buffer + data)
+            for _, frame in records:
+                if len(frame) >= 58 and struct.unpack_from('<I', frame, 30)[0] == IMU_RECORD:
+                    window.append(struct.unpack_from('<6f', frame, 34))
+        elif now - last_data > STREAM_TIMEOUT:
+            return
+        if control and control in ready:
+            data = control.recv(1 << 16)
+            if not data:
+                control = None
+            else:
+                notices, control_buffer = frames(control_buffer + data)
+                for message, frame in notices:
+                    if message != WEAR_NOTICE:
+                        continue
+                    # Every reading goes in the trace: whether "taken off" comes reliably on
+                    # this firmware is still being found out; only "put on" is acted on.
+                    value = frame[6:8]
+                    trace.write('wear sensor: ' + {b'\x18\x01': 'put on', b'\x18\x02': 'taken off'}
+                                .get(value, 'reading ' + value.hex(' ')))
+                    if value == b'\x18\x02':
+                        classifier.sensor = True
+                        off_due = off_due or now + SENSOR_OFF_S
+                    if value == b'\x18\x01':
+                        off_due = None
+                        state, reason = classifier.put_on()
+                        if state:
+                            decided(state, reason)
+                        else:
+                            # Already on here; the plugin may not be (this watcher started while
+                            # it had the panel showing). It ignores an "on" it doesn't need.
+                            tell_plugin('on')
+        if now >= next_resync:
+            next_resync = now + RESYNC_S
+            status = plugin_status()
+            if status and (status == 'parked') == classifier.worn:
+                # The plugin was reloaded, or missed a word: say again what this decided.
+                state = 'on' if classifier.worn else 'off'
+                trace.write(f'resync: plugin {status}, telling it {state}')
+                tell_plugin(state)
+        if off_due and now >= off_due:
+            off_due = None
+            state, reason = classifier.taken_off()
+            if state:
+                decided(state, reason)
+        if now - window_start >= 1.0:
+            if window:
+                rms, tilt = WearClassifier.features(window)
+                state, reason = classifier.second(rms, tilt)
+                trace.write(f'{"on " if classifier.worn else "off"} gyro {rms:.4f} tilt {tilt:5.1f}')
+                if state:
+                    decided(state, reason)
+            window, window_start = [], now
+
+
+def main():
+    runtime = os.environ.get('XDG_RUNTIME_DIR')
+    if not runtime:
+        log('no runtime directory; not watching')
+        return 1
+    lock_path = Path(runtime) / 'omarchy-canvas/xreal-glasses/wear.lock'
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    lock = open(lock_path, 'w')
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return 0  # already watching
+    state_home = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state')
+    trace = Trace(state_home / 'omarchy-canvas/xreal-wear.log')
+    try:
+        watch(trace)
+    except (OSError, ConnectionError) as error:
+        log(f'motion stream: {error}')
+    trace.write('gone: the glasses\' stream ended')
+    log('gone')
+    tell_plugin('gone')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

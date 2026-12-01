@@ -353,8 +353,11 @@ Stock.Menu {
   // it to the card's radius so the glow matches the rounded card, and hold every window at
   // the saved value with a named rule so windows don't change. The saved value lives in a
   // runtime file, so a crash mid-open is undone by the next close or shell start.
+  // Map mode (omarchy-canvas, tiledLayout "canvas") draws window borders from the global
+  // rounding and ignores window rules, so there the swap is skipped: no window changes,
+  // and the glow keeps square corners.
   readonly property string roundingFile: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/alex.omnibar-rounding"
-  readonly property string roundOn: 'f="$0"; [ -f "$f" ] || hyprctl -j getoption decoration:rounding | jq -r .int > "$f"; r=$(cat "$f"); ' +
+  readonly property string roundOn: 'f="$0"; [ "$(hyprctl -j activeworkspace | jq -r .tiledLayout)" = canvas ] && exit 0; [ -f "$f" ] || hyprctl -j getoption decoration:rounding | jq -r .int > "$f"; r=$(cat "$f"); ' +
     'case "$r" in ""|*[!0-9]*) rm -f "$f"; exit 1;; esac; ' +
     'hyprctl eval "hl.window_rule({ name = \'omnibar-glow-windows\', match = { class = \'.*\' }, rounding = $r }); hl.config({ decoration = { rounding = $1 } })" >/dev/null'
   readonly property string roundOff: 'f="$0"; [ -f "$f" ] || exit 0; r=$(cat "$f"); case "$r" in ""|*[!0-9]*) rm -f "$f"; exit 0;; esac; ' +

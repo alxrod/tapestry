@@ -1,0 +1,547 @@
+{
+  "title": "Jev server — round 1 (unconstrained)",
+  "subtitle": "Move the omnibar's Jev calls into an edge server we deploy, latency first.",
+  "architecture_components": [
+    "omnibar",
+    "token",
+    "worker",
+    "catalog",
+    "answers",
+    "shortlist",
+    "secrets",
+    "logs",
+    "typesafe"
+  ],
+  "scope_model": {
+    "failure_multiplier": 1.3,
+    "reference": "omarchy-omnibar work this session.",
+    "confidence": "LOW_DATA_CONFIDENCE ±50%",
+    "human_gates": [
+      "Cloudflare account + wrangler login (R6)",
+      "Engineer tries the omnibar through the server"
+    ],
+    "rates": [
+      {
+        "name": "JS/QML authoring",
+        "value": "10 LOC/min",
+        "evidence": "ASSUMED"
+      },
+      {
+        "name": "Jev warm, 496 rows single call",
+        "value": "134 ms p50",
+        "evidence": "MEASURED 2026-12-01 /tmp/claude-1000/jev-server-spikes/fan.mjs"
+      },
+      {
+        "name": "Live cycle (push, plugin update, restart shell)",
+        "value": "2 min",
+        "evidence": "ASSUMED"
+      }
+    ]
+  },
+  "sections": [
+    {
+      "id": "intent",
+      "name": "Intent",
+      "summary": "What the engineer asked for and what it implies.",
+      "requirements": [
+        {
+          "id": "R1",
+          "story": "Every omnibar Jev call goes through one server we deploy",
+          "short": "centralize",
+          "text": "The omnibar posts text to our server; only the server calls TypeSafe.",
+          "backing": "USER (/auto-plan centralizing the jev use in a server we deploy somewhere)",
+          "states": "omnibar, worker, typesafe",
+          "category": "intent",
+          "status": "user-specified",
+          "kind": "assumption",
+          "change": "added"
+        },
+        {
+          "id": "R2",
+          "story": "Suggestions arrive no slower than today, ideally faster",
+          "short": "latency first",
+          "text": "Server path p50 <= today's direct p50 (134 ms single call, 496-row catalog, warm), target <= 120 ms; latency wins over every other trade-off.",
+          "backing": "USER (\"minimizes latency\"); baseline MEASURED 2026-12-01 /tmp/claude-1000/jev-server-spikes/fan.mjs: single 500 rows p50 134 ms, min 126",
+          "states": "omnibar, worker, typesafe",
+          "category": "perf",
+          "status": "user-specified",
+          "kind": "assumption",
+          "change": "added"
+        },
+        {
+          "id": "R3",
+          "story": "My TypeSafe key is not on every laptop",
+          "short": "key off devices",
+          "text": "The TypeSafe key lives only in Worker secrets; devices hold a revocable device token.",
+          "backing": "Inferred motive for centralizing; not stated",
+          "states": "secrets, token",
+          "category": "security",
+          "status": "unconfirmed",
+          "kind": "assumption",
+          "change": "added"
+        },
+        {
+          "id": "R4",
+          "story": "Prompt tweaks ship without a plugin update",
+          "short": "prompts on server",
+          "text": "Destination criteria, pick instructions, thresholds (pickMin) and the model pin live in the Worker.",
+          "backing": "Inferred motive; today prompts are in Omnibar.qml requestJev()",
+          "states": "worker",
+          "category": "intent",
+          "status": "unconfirmed",
+          "kind": "assumption",
+          "change": "added"
+        },
+        {
+          "id": "R5",
+          "story": "Every machine of mine can use the same server",
+          "short": "multi-device",
+          "text": "Catalogs differ per machine (apps, menus), so the server keys everything by catalog hash.",
+          "backing": "Inferred; tailscale lists 4 Linux machines",
+          "states": "omnibar, catalog",
+          "category": "intent",
+          "status": "unconfirmed",
+          "kind": "assumption",
+          "change": "added"
+        }
+      ]
+    },
+    {
+      "id": "worker",
+      "name": "Worker",
+      "summary": "The edge server: where it runs and what it does per call.",
+      "requirements": [
+        {
+          "id": "R6",
+          "story": "The server runs in the Cloudflare PoP my requests already hit",
+          "short": "host: CF Workers",
+          "text": "Cloudflare Workers: TypeSafe is behind Cloudflare (cf-ray ...-EWR, server: cloudflare), so client->PoP leg is unchanged and the Worker->TypeSafe subrequest stays inside Cloudflare. Needs the engineer's Cloudflare account and a wrangler login.",
+          "backing": "curl 2026-12-01: api.typesafe.ai 104.18.24.46 server: cloudflare, cf-ray a634dd618f7e99bb-EWR; no wrangler/fly/vercel CLIs installed; no always-on tailnet server",
+          "states": "worker, typesafe",
+          "category": "arch",
+          "status": "needs-you",
+          "kind": "assumption",
+          "change": "added"
+        },
+        {
+          "id": "R7",
+          "story": "The extra hop costs under 10 ms",
+          "short": "hop cost",
+          "text": "Worker overhead (isolate start + subrequest within CF) adds <= 10 ms p50 vs direct.",
+          "backing": "Unmeasured until deployed",
+          "states": "worker",
+          "category": "perf",
+          "status": "unconfirmed",
+          "kind": "assumption",
+          "change": "added"
+        },
+        {
+          "id": "R8",
+          "story": "Jev answers faster when the catalog is split into parallel calls",
+          "short": "fan-out",
+          "text": "The Worker sends destination + each 250-row chunk as parallel Jev calls and merges.",
+          "backing": "MEASURED 2026-12-01 /tmp/claude-1000/jev-server-spikes/fan.mjs: single 500 rows p50 134 ms; parallel 2x250 116 ms; dest + 2x250 119 ms; dest + 5x100 115 ms; dest + 10x50 133 ms",
+          "states": "worker, typesafe",
+          "category": "perf",
+          "status": "validated",
+          "kind": "assumption",
+          "change": "added"
+        },
+        {
+          "id": "R9",
+          "story": "A 50-row shortlist answers in ~85 ms",
+          "short": "embedding shortlist",
+          "text": "Workers AI embeds the text and keeps the 50 nearest catalog rows (catalog embeddings cached by hash) before one Jev call.",
+          "backing": "MEASURED 2026-12-01 /tmp/claude-1000/jev-server-spikes/fan.mjs: one call dest + 50 rows p50 85 ms; embedding latency and recall unmeasured",
+          "states": "shortlist, typesafe",
+          "category": "perf",
+          "status": "unconfirmed",
+          "kind": "assumption",
+          "change": "added"
+        },
+        {
+          "id": "R10",
+          "story": "Repeated queries come back almost instantly",
+          "short": "answer cache",
+          "text": "Per-PoP Cache API keyed by (prompt version, model, catalog hash, normalized text), TTL 1 day.",
+          "backing": "Unmeasured; Cache API is per data center",
+          "states": "answers",
+          "category": "perf",
+          "status": "unconfirmed",
+          "kind": "assumption",
+          "change": "added"
+        },
+        {
+          "id": "R11",
+          "story": "The catalog is not re-uploaded on every keystroke",
+          "short": "catalog by hash",
+          "text": "Client sends sha-256 of its catalog; the Worker caches catalogs per PoP; unknown hash -> 409 -> client resends with the catalog once.",
+          "backing": "Catalog request body ~32 KB per keystroke today (dest_2x250 body 31796 B, synthetic)",
+          "states": "catalog, omnibar",
+          "category": "perf",
+          "status": "unconfirmed",
+          "kind": "assumption",
+          "change": "added"
+        },
+        {
+          "id": "R12",
+          "story": "Search vs Ask order lands before the row picks",
+          "short": "stream dest first",
+          "text": "The Worker streams the destination answer (SSE) as soon as its call returns, then picks.",
+          "backing": "dest-only call 62-81 ms vs picks 113+ ms (MEASURED 2026-12-01 /tmp/claude-1000/jev-server-spikes/fan.mjs)",
+          "states": "worker, omnibar",
+          "category": "perf",
+          "status": "unconfirmed",
+          "kind": "assumption",
+          "change": "added"
+        },
+        {
+          "id": "R13",
+          "story": "Only my devices can call it",
+          "short": "auth",
+          "text": "Bearer device token checked in constant time against a secret list; per-token rate limit binding.",
+          "backing": "Design",
+          "states": "secrets, worker",
+          "category": "security",
+          "status": "unconfirmed",
+          "kind": "assumption",
+          "change": "added"
+        },
+        {
+          "id": "R14",
+          "story": "Nothing I type is stored on the server",
+          "short": "no text logs",
+          "text": "Worker logs latency, status and cache hit only; never the text or catalog.",
+          "backing": "Design",
+          "states": "logs",
+          "category": "security",
+          "status": "unconfirmed",
+          "kind": "assumption",
+          "change": "added"
+        },
+        {
+          "id": "R15",
+          "story": "The answer format is small and versioned",
+          "short": "contract",
+          "text": "Response {v, dest, web, picks:[{id,p}], ms, cache}; request {v, text, catalogHash, catalog?}.",
+          "backing": "Mirrors Omnibar.qml jevAnswered(text, dest, web, picks)",
+          "states": "omnibar, worker",
+          "category": "arch",
+          "status": "unconfirmed",
+          "kind": "assumption",
+          "change": "added"
+        }
+      ]
+    },
+    {
+      "id": "omnibar",
+      "name": "Omnibar client",
+      "summary": "What changes in Omnibar.qml.",
+      "requirements": [
+        {
+          "id": "R16",
+          "story": "If the server is down the omnibar still works",
+          "short": "fallback",
+          "text": "On error or the 2 s deadline the omnibar keeps stock rows + Search/Ask (today's no-Jev behaviour); no direct TypeSafe fallback (it would need the key on the device).",
+          "backing": "Omnibar.qml jevDeadline + catch path",
+          "states": "omnibar",
+          "category": "arch",
+          "status": "validated",
+          "kind": "assumption",
+          "change": "added"
+        },
+        {
+          "id": "R17",
+          "story": "The first suggestion of a session is not slow",
+          "short": "warm connection",
+          "text": "Prewarm the server connection when the omnibar opens so the first call reuses a warm HTTP/2 connection.",
+          "backing": "plan/agent R12 backing: HTTP/2 stays warm after 51 s idle; first call per process 243-381 ms",
+          "states": "omnibar, worker",
+          "category": "perf",
+          "status": "validated",
+          "kind": "assumption",
+          "change": "added"
+        },
+        {
+          "id": "R18",
+          "story": "Omnibar calls the server instead of TypeSafe",
+          "short": "client swap",
+          "text": "requestJev posts {v, text, catalogHash[, catalog]} to server-url with the device token; handles 409; drops question building, model pin and typesafe-key file.",
+          "backing": "Omnibar.qml requestJev ~50 LOC today",
+          "states": "omnibar, token",
+          "category": "arch",
+          "status": "unconfirmed",
+          "kind": "implementation",
+          "change": "added",
+          "scope": {
+            "first_pass_min": 20,
+            "depends_on": [
+              "R19"
+            ],
+            "breakdown": {
+              "edit": {
+                "min": 10,
+                "why": "Replace ~50 LOC of question building with ~35 LOC POST + 409 retry; FileViews for server-url/token."
+              },
+              "build_test": {
+                "min": 5,
+                "why": "Offscreen/live restart twice."
+              },
+              "verify": {
+                "min": 5,
+                "why": "Live typing of 6 queries, compare ordering with today."
+              }
+            },
+            "basis": "Omnibar.qml requestJev/jevAnswered",
+            "risk": "Low."
+          }
+        }
+      ]
+    },
+    {
+      "id": "cross",
+      "name": "Build, deploy, verify",
+      "summary": "Code, deploy and checks.",
+      "requirements": [
+        {
+          "id": "R19",
+          "story": "The server is a small Worker in this repo",
+          "short": "worker code",
+          "text": "server/src/index.js: auth, catalog cache, prompts, fan-out, merge, answer cache (~150 LOC), wrangler.toml; no node_modules in the repo (plugin validator refuses symlinks; run wrangler via npx).",
+          "backing": "omarchy plugin validate passes with a server/ folder (spike vtest 2026-12-01)",
+          "states": "worker, catalog, answers, secrets",
+          "category": "arch",
+          "status": "unconfirmed",
+          "kind": "implementation",
+          "change": "added",
+          "scope": {
+            "first_pass_min": 35,
+            "depends_on": [],
+            "breakdown": {
+              "edit": {
+                "min": 20,
+                "why": "~150 LOC JS."
+              },
+              "build_test": {
+                "min": 10,
+                "why": "wrangler dev locally with real Jev, 3 runs."
+              },
+              "verify": {
+                "min": 5,
+                "why": "curl contract checks."
+              }
+            },
+            "basis": "New code",
+            "risk": "Low."
+          }
+        },
+        {
+          "id": "R20",
+          "story": "Deploying is one command",
+          "short": "deploy",
+          "text": "npx wrangler deploy from server/; secrets via wrangler secret put (TYPESAFE_KEY, DEVICE_TOKENS); workers.dev URL.",
+          "backing": "Needs engineer's Cloudflare login (R6)",
+          "states": "worker, secrets",
+          "category": "ops",
+          "status": "unconfirmed",
+          "kind": "implementation",
+          "change": "added",
+          "scope": {
+            "first_pass_min": 15,
+            "depends_on": [
+              "R19"
+            ],
+            "breakdown": {
+              "edit": {
+                "min": 5,
+                "why": "wrangler.toml + README lines."
+              },
+              "build_test": {
+                "min": 5,
+                "why": "First deploy + secrets."
+              },
+              "verify": {
+                "min": 5,
+                "why": "curl from laptop."
+              }
+            },
+            "basis": "Wrangler",
+            "risk": "Low."
+          }
+        },
+        {
+          "id": "R21",
+          "story": "We can prove it is not slower",
+          "short": "latency bench",
+          "text": "server/bench.mjs measures p50/p95 for direct vs server on the real catalog shape, warm, 20 calls each.",
+          "backing": "fan.mjs spike",
+          "states": "worker, typesafe",
+          "category": "perf",
+          "status": "unconfirmed",
+          "kind": "implementation",
+          "change": "added",
+          "scope": {
+            "first_pass_min": 15,
+            "depends_on": [
+              "R20"
+            ],
+            "breakdown": {
+              "edit": {
+                "min": 8,
+                "why": "Adapt fan.mjs."
+              },
+              "build_test": {
+                "min": 4,
+                "why": "Run against local + deployed."
+              },
+              "verify": {
+                "min": 3,
+                "why": "Record numbers in R2/R7."
+              }
+            },
+            "basis": "Spike script",
+            "risk": "Low."
+          }
+        },
+        {
+          "id": "R22",
+          "story": "Embedding shortlist built",
+          "short": "shortlist impl",
+          "text": "Workers AI binding, catalog embeddings per hash, top-50 select, recall check against Jev full-catalog picks.",
+          "backing": "R9",
+          "states": "shortlist",
+          "category": "perf",
+          "status": "unconfirmed",
+          "kind": "implementation",
+          "change": "added",
+          "scope": {
+            "first_pass_min": 55,
+            "depends_on": [
+              "R19"
+            ],
+            "breakdown": {
+              "edit": {
+                "min": 25,
+                "why": "Embedding cache + cosine top-k."
+              },
+              "build_test": {
+                "min": 15,
+                "why": "Recall eval on 40 queries."
+              },
+              "verify": {
+                "min": 15,
+                "why": "Latency bench."
+              }
+            },
+            "basis": "New",
+            "risk": "Medium: recall loss hides right rows."
+          }
+        },
+        {
+          "id": "R23",
+          "story": "Streaming dest first built",
+          "short": "SSE impl",
+          "text": "Worker SSE + QML XHR progressive parsing (readyState LOADING).",
+          "backing": "R12",
+          "states": "worker, omnibar",
+          "category": "perf",
+          "status": "unconfirmed",
+          "kind": "implementation",
+          "change": "added",
+          "scope": {
+            "first_pass_min": 40,
+            "depends_on": [
+              "R19",
+              "R18"
+            ],
+            "breakdown": {
+              "edit": {
+                "min": 20,
+                "why": "SSE writer + QML incremental parse."
+              },
+              "build_test": {
+                "min": 10,
+                "why": "Local runs."
+              },
+              "verify": {
+                "min": 10,
+                "why": "Live."
+              }
+            },
+            "basis": "New",
+            "risk": "Medium: QML XHR partial responseText support unverified."
+          }
+        },
+        {
+          "id": "R24",
+          "story": "Rate limiting and observability set up",
+          "short": "rate limit + logs",
+          "text": "Workers rate-limit binding per token; Workers Logs with timing fields.",
+          "backing": "R13, R14",
+          "states": "logs, secrets",
+          "category": "ops",
+          "status": "unconfirmed",
+          "kind": "implementation",
+          "change": "added",
+          "scope": {
+            "first_pass_min": 20,
+            "depends_on": [
+              "R20"
+            ],
+            "breakdown": {
+              "edit": {
+                "min": 10,
+                "why": "Binding config + log line."
+              },
+              "build_test": {
+                "min": 5,
+                "why": "Deploy."
+              },
+              "verify": {
+                "min": 5,
+                "why": "Dashboard check."
+              }
+            },
+            "basis": "Config",
+            "risk": "Low."
+          }
+        },
+        {
+          "id": "R25",
+          "story": "The key comes off the laptop after cutover",
+          "short": "remove device key",
+          "text": "After the omnibar works through the server for a day, delete ~/.config/alex.omnibar/typesafe-key and jev-model.",
+          "backing": "R3",
+          "states": "token",
+          "category": "security",
+          "status": "unconfirmed",
+          "kind": "implementation",
+          "change": "added",
+          "scope": {
+            "first_pass_min": 3,
+            "depends_on": [
+              "R18",
+              "R20"
+            ],
+            "breakdown": {
+              "edit": {
+                "min": 1,
+                "why": "rm two files."
+              },
+              "build_test": {
+                "min": 0,
+                "why": "—"
+              },
+              "verify": {
+                "min": 2,
+                "why": "Omnibar still suggests."
+              }
+            },
+            "basis": "Ops",
+            "risk": "Low."
+          }
+        }
+      ]
+    }
+  ]
+}

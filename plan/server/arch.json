@@ -1,0 +1,31 @@
+{
+  "mode": "architecture",
+  "title": "Omnibar Jev calls centralized in an edge server",
+  "direction": "LR",
+  "boundaries": [
+    { "id": "device", "label": "Each Omarchy machine" },
+    { "id": "edge", "label": "Cloudflare edge PoP (same PoP the client already reaches)" },
+    { "id": "vendor", "label": "TypeSafe (behind Cloudflare)" }
+  ],
+  "components": [
+    { "id": "omnibar", "label": "Omnibar (QML): text + catalog hash", "boundary": "device", "shape": "client", "group": "blue", "metrics": ["~496-row catalog, 2 chunks today"] },
+    { "id": "token", "label": "Device token + server URL files", "boundary": "device", "shape": "store", "group": "blue" },
+    { "id": "worker", "label": "omnibar-jev Worker: auth, prompts, fan-out, merge", "boundary": "edge", "shape": "service", "group": "orange", "metrics": ["hop target <= 10 ms"] },
+    { "id": "catalog", "label": "Catalog by hash (per-PoP Cache API)", "boundary": "edge", "shape": "store", "group": "purple" },
+    { "id": "answers", "label": "Answer cache (per-PoP Cache API)", "boundary": "edge", "shape": "store", "group": "purple", "metrics": ["hit target ~20 ms end to end"] },
+    { "id": "shortlist", "label": "Embedding shortlist (Workers AI)", "boundary": "edge", "shape": "service", "group": "pink", "metrics": ["50-row Jev call 85 ms p50 MEASURED"] },
+    { "id": "secrets", "label": "Worker secrets: TypeSafe key, device tokens", "boundary": "edge", "shape": "store", "group": "yellow" },
+    { "id": "logs", "label": "Worker logs: latency, status, cache hit (no text)", "boundary": "edge", "shape": "store", "group": "yellow" },
+    { "id": "typesafe", "label": "Jev systemOne API", "boundary": "vendor", "shape": "external", "group": "teal", "metrics": ["dest only 81 ms, 1x250 113 ms, 2x250 134-160 ms MEASURED"] }
+  ],
+  "edges": [
+    { "from": "omnibar", "to": "worker", "protocol": "HTTPS/2 POST, warm", "label": "text, catalog hash (+catalog on miss)", "metrics": ["client to EWR ~15 ms MEASURED"] },
+    { "from": "token", "to": "omnibar", "protocol": "FileView", "label": "bearer token, URL" },
+    { "from": "worker", "to": "catalog", "protocol": "caches.default", "label": "get/put by hash" },
+    { "from": "worker", "to": "answers", "protocol": "caches.default", "label": "get/put (prompt, model, catalog, text)" },
+    { "from": "worker", "to": "shortlist", "protocol": "AI binding", "label": "query embedding, top 50" },
+    { "from": "worker", "to": "secrets", "protocol": "env", "label": "key, tokens" },
+    { "from": "worker", "to": "logs", "protocol": "console / analytics", "label": "per-call timing" },
+    { "from": "worker", "to": "typesafe", "protocol": "HTTPS fetch, parallel", "label": "dest + chunks fan-out", "metrics": ["2x250 parallel 116 ms vs 134 ms single MEASURED"] }
+  ]
+}

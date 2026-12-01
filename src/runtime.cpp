@@ -12,6 +12,7 @@
 #include "session.hpp"
 #include "aspect_lock.hpp"
 #include "glasses_row.hpp"
+#include "glasses_time.hpp"
 #include "load_log.hpp"
 #include "xreal.hpp"
 
@@ -188,9 +189,11 @@ void PluginRuntime::install(HANDLE h) {
   installXreal(handle);
   installGlassesRow(handle);
   installAspectLock(handle);
+  installGlassesTime();
 }
 
 void PluginRuntime::uninstall() {
+  removeGlassesTime();
   removeAspectLock(handle);
   removeGlassesRow();
   removeXreal(handle);

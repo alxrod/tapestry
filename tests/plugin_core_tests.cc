@@ -4,6 +4,7 @@
 #include "aspect.hpp"
 #include "build_identity.hpp"
 #include "chrome_layout.hpp"
+#include "glasses_time_log.hpp"
 #include "dot_ground.hpp"
 #include "working_row.hpp"
 #include "working_set.hpp"
@@ -937,7 +938,41 @@ void TestWorkingRowFromTheMap() {
   CHECK(crowded.size() == 2);
 }
 
+void TestGlassesTimeLog() {
+  namespace gt = omarchy::canvas::glasses_time;
+  CHECK(gt::formatDuration(0) == "0:00:00");
+  CHECK(gt::formatDuration(3 * 3600000 + 12 * 60000 + 5999) == "3:12:05");
+  CHECK(gt::formatDuration(30 * 3600000LL) == "30:00:00");
+  CHECK(gt::parseDuration("3:12:05") == 11525000);
+  CHECK(gt::parseDuration("0:00:00") == 0);
+  CHECK(!gt::parseDuration("3:60:00"));
+  CHECK(!gt::parseDuration("12:05"));
+  CHECK(!gt::parseDuration("a:00:00"));
+  CHECK(!gt::parseDuration(""));
+
+  gt::Days days;
+  gt::add(days, "2026-11-30", 5000, /*connected=*/true, /*in_use=*/true);
+  gt::add(days, "2026-11-30", 5000, true, false);
+  gt::add(days, "2026-11-30", 5000, false, false);  // unplugged: not counted
+  gt::add(days, "2026-12-01", 60000, true, true);
+  CHECK(days.size() == 2);
+  CHECK((days["2026-11-30"] == gt::DayTotals{10000, 5000}));
+  CHECK((days["2026-12-01"] == gt::DayTotals{60000, 60000}));
+
+  const auto text = gt::format(days);
+  CHECK(text.starts_with("# XREAL glasses time per day"));
+  CHECK(text.find("date\tconnected\tin_use\n2026-11-30\t0:00:10\t0:00:05\n2026-12-01\t0:01:00\t0:01:00\n") !=
+        std::string::npos);
+  CHECK(gt::parse(text) == days);
+  // Hand edits survive: CRLF endings, junk lines and a day written twice (added together).
+  const auto edited = gt::parse("junk\n2026-11-30\t1:00:00\t0:30:00\r\nbad\tline\there\n"
+                                "2026-11-30\t0:00:30\t0:00:30\n");
+  CHECK(edited.size() == 1);
+  CHECK((edited.at("2026-11-30") == gt::DayTotals{3630000, 1830000}));
+}
+
 int main() {
+  TestGlassesTimeLog();
   TestWorkingRowWidths();
   TestWorkingRowScrolls();
   TestMapCardsDontStack();

@@ -118,6 +118,12 @@ Working mode on the laptop are unchanged.
   do the same by hand, to try it without the glasses. The notifications are Omarchy's own: `enable`
   installs `omarchy-canvas.notifications`, a shell plugin that subclasses the built-in one and only
   moves the deck while the bar is gathered; `disable` gives Omarchy's back.
+- **Time with the glasses**: `~/.local/state/omarchy-canvas/glasses-time.tsv` keeps, per day in
+  local time, how long the glasses were connected (plugged in and showing) and in use (connected,
+  unlocked, with their display on, so idle blanking and the lock screen don't count). Sleep
+  doesn't count either. It's a tab-separated file, one line a day (`date  connected  in_use`, as
+  `h:mm:ss`), rewritten about once a minute while the glasses are in, so a crash loses at most a
+  minute. Nothing leaves the computer.
 
 Every setting is in `~/.config/hypr/canvas-glasses.lua`, which `omarchy-canvas enable` copies from
 `/usr/share/omarchy-canvas/canvas-glasses.lua` when you don't have one. Hyprland reloads it on

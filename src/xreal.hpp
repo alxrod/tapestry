@@ -17,5 +17,9 @@ bool xrealGlassesOn(const std::string& connector);
 // The glasses are blinking out to change mode, or have just been unplugged: what is on Hyprland's
 // FALLBACK output now is on its way to or from them.
 bool xrealInTransition();
+// The glasses are plugged in and showing (or blinking out to change mode).
+bool xrealGlassesConnected();
+// Connected, the session unlocked, and a glasses screen lit (not blanked by idle).
+bool xrealGlassesInUse();
 
 }  // namespace omarchy::canvas

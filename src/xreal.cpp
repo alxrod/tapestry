@@ -31,6 +31,7 @@
 #include <hyprland/src/ipc/s1/S1.hpp>
 #include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
 #include <hyprland/src/managers/eventLoop/EventLoopTimer.hpp>
+#include <hyprland/src/managers/SessionLockManager.hpp>
 #include <hyprland/src/output/Monitor.hpp>
 #include <hyprland/src/state/MonitorState.hpp>
 #include <hyprland/src/state/WorkspaceState.hpp>
@@ -526,6 +527,22 @@ bool xrealGlassesOn(const std::string& connector) {
 
 bool xrealInTransition() {
   return xrealTransition();
+}
+
+bool xrealGlassesConnected() {
+  return g_xreal.connection.connected();
+}
+
+bool xrealGlassesInUse() {
+  if (!g_xreal.connection.connected()) return false;
+  if (g_pSessionLockManager && g_pSessionLockManager->isSessionLocked()) return false;
+  // Blinking out to change mode: still in use, though no screen shows them for a moment.
+  if (g_xreal.connection.holding()) return true;
+  if (!State::monitorState()) return false;
+  for (const auto& mon : State::monitorState()->monitors()) {
+    if (mon && mon->m_enabled && mon->m_dpmsStatus && g_xreal.glasses.contains(mon->m_name)) return true;
+  }
+  return false;
 }
 
 void installXreal(HANDLE handle) {

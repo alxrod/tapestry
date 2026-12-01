@@ -63,6 +63,18 @@ inline Settings sanitized(Settings s) {
   return s;
 }
 
+// Which way a three-finger swipe goes, from its motion so far: undecided until it has moved
+// `decide_at`, then sideways only when clearly so (more than twice as far across as up or down),
+// so a swipe down that starts a little askew is never taken for a scroll of the row.
+enum class SwipeAxis { kUndecided, kSideways, kOther };
+inline constexpr double kSidewaysDominance = 2.0;
+
+inline SwipeAxis swipeAxis(double total_x, double total_y, double decide_at) {
+  const double ax = std::abs(total_x), ay = std::abs(total_y);
+  if (ax < decide_at && ay < decide_at) return SwipeAxis::kUndecided;
+  return ax > kSidewaysDominance * ay ? SwipeAxis::kSideways : SwipeAxis::kOther;
+}
+
 // Whether a canvas workspace's Working mode is the row on this screen.
 inline bool wantedOn(const Settings& s, bool glasses) {
   return s.enabled && (glasses || s.laptop);

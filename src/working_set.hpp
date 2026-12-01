@@ -333,6 +333,28 @@ class WorkspaceCanvasState {
     return engine_.ObserveLayout(std::move(draft), now, holodesk::canvas::MotionReason::kTile);
   }
 
+  // Opening the Map from Working mode: scroll sideways so the middle of the screen is at the
+  // average of the working set's cards' centers, wherever the Map was scrolled before. Only on
+  // opening; while the Map is up, the user's scrolling stands.
+  bool centerOnWorkingSet(double now) {
+    auto draft = engine_.layout();
+    const auto view = engine_.viewport();
+    const double zoom = holodesk::canvas::MapScale(view);
+    if (!(zoom > 0) || !(view.width > 0)) return false;
+    std::set<holodesk::canvas::Id> seen;
+    double sum = 0;
+    for (WindowId wid : active_) {
+      const auto* card = holodesk::canvas::WindowCard(draft, wid);
+      if (!card || !seen.insert(card->id).second) continue;
+      sum += card->bounds.x + card->bounds.width / 2;
+    }
+    if (seen.empty()) return false;
+    const double camera_x = sum / static_cast<double>(seen.size()) - view.width / 2 / zoom;
+    if (std::abs(camera_x - draft.camera_x) < 0.5) return false;
+    draft.camera_x = camera_x;
+    return engine_.ObserveLayout(std::move(draft), now, holodesk::canvas::MotionReason::kTile);
+  }
+
   // The working set was laid out from the Map itself (a pick): that is already its Map layout.
   void markArranged(const WorkingArrangement& arrangement) {
     arranged_signature_ = arrangementSignature(arrangement);

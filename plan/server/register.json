@@ -1,5 +1,5 @@
 {
-  "title": "Jev server — round 5",
+  "title": "Jev server — round 6 (guardrail: stopped before convergence)",
   "subtitle": "A ~25-line Cloudflare Worker holds the key, checks device tokens, pins the model and forwards systemOne unchanged.",
   "architecture_components": [
     "omnibar",
@@ -25,7 +25,7 @@
       },
       {
         "name": "Jev warm, real 484-row catalog, single call",
-        "value": "111-116 ms p50",
+        "value": "111-116 ms p50 (node, Nagle off); Qt pays ~+25 ms per POST (R29)",
         "evidence": "MEASURED 2026-12-01 bench1/bench2 n=20/12 (question round 1 (/tmp/claude-1000/jev-server-q1))"
       },
       {
@@ -112,8 +112,7 @@
           "states": "worker, typesafe",
           "category": "arch",
           "status": "needs-you",
-          "kind": "assumption",
-          "change": "changed"
+          "kind": "assumption"
         },
         {
           "id": "R13",
@@ -147,6 +146,40 @@
           "category": "risk",
           "status": "unconfirmed",
           "kind": "assumption"
+        },
+        {
+          "id": "R30",
+          "story": "Each keystroke is a tiny GET, so the server beats calling Jev directly",
+          "short": "GET per keystroke",
+          "text": "Keystroke calls become GET <url>/v1/s?h=<Qt.md5(questions)>&t=<text> (the questions depend only on the catalog). The Worker keeps questions by hash in isolate memory and POSTs the full body to TypeSafe from the edge (no Qt stall there). Miss -> 409 -> the client POSTs the full body as today. The open-time prewarm becomes POST /v1/questions with the real questions, which fills the cache and grows the TCP window (supersedes R17's padding). Expected ~25-35 ms p50 faster than today's direct call; isolate hit rate unknown until deployed (a miss costs one call at today's speed, never a wrong answer).",
+          "backing": "R29 numbers; Cache API is a no-op on *.workers.dev, KV cold reads add latency, payload-in-header still stalls (HG.qml 78 vs 79 ms) (question round 5 (/tmp/claude-1000/jev-server-q5)); overrides your decision only in the good direction: R2 could return to 'no slower than today'",
+          "states": "worker, omnibar",
+          "category": "perf",
+          "status": "needs-you",
+          "kind": "implementation",
+          "change": "added",
+          "scope": {
+            "first_pass_min": 15,
+            "depends_on": [
+              "R19"
+            ],
+            "breakdown": {
+              "edit": {
+                "min": 4,
+                "why": "~10 LOC Worker (Map by hash, GET route, questions POST) + ~10 LOC client (GET, 409 -> POST)."
+              },
+              "build_test": {
+                "min": 6,
+                "why": "workerd mock: hit, miss -> 409 -> POST, model pinned."
+              },
+              "verify": {
+                "min": 5,
+                "why": "Isolate hit rate over 50 live calls after deploy."
+              }
+            },
+            "basis": "Spike timings",
+            "risk": "Medium: isolate affinity on workers.dev unknown."
+          }
         }
       ]
     },
@@ -164,15 +197,14 @@
           "states": "omnibar",
           "category": "arch",
           "status": "validated",
-          "kind": "assumption",
-          "change": "changed"
+          "kind": "assumption"
         },
         {
           "id": "R17",
           "story": "The first suggestion of a session is not slow",
           "short": "warm connection",
-          "text": "On omnibar open, prewarm with POST <server>/health carrying a 32 KB padding body: opens TLS and grows the TCP congestion window (Omarchy sets tcp_slow_start_after_idle=0) so the first 21.5 KB call fits one flight.",
-          "backing": "firstcall.mjs fresh h2 each, n=20 interleaved: GET prewarm first POST p50 63.0 (IQR 58-69, cwnd 15) vs 32 KB padded prewarm p50 51.8 (IQR 48-54, cwnd 37); warm connection body-size cost only 2.7 ms; Qt reopens the connection after 120-330 s idle (question round 4 (/tmp/claude-1000/jev-server-q4))",
+          "text": "On omnibar open, prewarm with POST <server>/health carrying a 16 KB padding body: opens TLS and grows the TCP congestion window (Omarchy sets tcp_slow_start_after_idle=0) so the first 21.5 KB call fits one flight.",
+          "backing": "firstcall.mjs fresh h2 each, n=20 interleaved: GET prewarm first POST p50 63.0 (IQR 58-69, cwnd 15) vs 32 KB padded prewarm p50 51.8 (IQR 48-54, cwnd 37); warm connection body-size cost only 2.7 ms; Qt reopens the connection after 120-330 s idle (question round 4 (/tmp/claude-1000/jev-server-q4)); in Qt the gain is smaller: first POST p50 GET-prewarm 72, 16 KB pad 67, 32 KB 68 ms (n=24); superseded by R30 if adopted (question round 5 (/tmp/claude-1000/jev-server-q5))",
           "states": "omnibar, worker",
           "category": "perf",
           "status": "validated",
@@ -183,7 +215,7 @@
           "id": "R18",
           "story": "Omnibar calls the server instead of TypeSafe",
           "short": "client swap",
-          "text": "Omnibar.qml: FileViews for ~/.config/alex.omnibar/server-url and server-token; requestJev POSTs to <url>/v1/systemone with Authorization: Bearer <token>, sends no model, drops the body.model check (Omnibar.qml:176 would throw once jev-model is gone); prewarm GETs <url>/health; delete jevKey, jevModel, jevUrl. ~10 LOC. With no server-url, requestJev returns at once and Enter does not wait (an empty URL resolves to a local file and never completes). Prewarm = POST <url>/health with a 32 KB pad (R17).",
+          "text": "Omnibar.qml: FileViews for ~/.config/alex.omnibar/server-url and server-token; calls go to the server with Authorization: Bearer <token>, send no model, drop the body.model check (Omnibar.qml:176 would throw once jev-model is gone); delete jevKey, jevModel, jevUrl; with no server-url requestJev returns at once and Enter does not wait; +1 LOC act fix (R16). Prewarm = POST (R17 pad, or R30's /v1/questions if adopted). ~10 LOC.",
           "backing": "Omnibar.qml agent block; qml6 spike E.qml: empty url never reaches DONE in 3 s, refused/NXDOMAIN DONE in 24 ms (question round 4 (/tmp/claude-1000/jev-server-q4))",
           "states": "omnibar, token",
           "category": "arch",
@@ -217,12 +249,25 @@
           "id": "R26",
           "story": "Search vs Ask order could land ~30 ms sooner",
           "short": "dest-first split (deferred)",
-          "text": "Optional, independent of the server: split the client's call into dest-only and picks calls in parallel over one HTTP/2 connection (~10 LOC); dest arrives p50 82 ms vs 111-116 ms. Not in this plan; offer to the engineer.",
+          "text": "Optional, independent of the server: split the client's call into dest-only and picks calls in parallel over one HTTP/2 connection (~10 LOC); dest arrives p50 82 ms vs 111-116 ms. Not in this plan; offer to the engineer. Its 82 ms was node-measured; in Qt two parallel POSTs would each stall (R29). Reassess only with R30.",
           "backing": "Parallel spike in question round 1 (/tmp/claude-1000/jev-server-q1)",
           "states": "omnibar",
           "category": "perf",
           "status": "unconfirmed",
-          "kind": "assumption"
+          "kind": "assumption",
+          "change": "changed"
+        },
+        {
+          "id": "R29",
+          "story": "Every omnibar POST to Jev stalls ~25 ms today",
+          "short": "Qt Nagle stall",
+          "text": "Qt's XMLHttpRequest sends with Nagle on (no TCP_NODELAY knob reachable from QML), so a warm HTTP/2 POST with a body waits ~25-35 ms for a delayed ACK; a small GET does not. Every earlier latency number was measured with node (Nagle off).",
+          "backing": "qml6 HS.qml warm h2 to api.typesafe.ai, interleaved n=20: POST 21.5 KB p50 78 ms, GET 40 ms; with LD_PRELOAD TCP_NODELAY shim POST 54 ms (re-run by the planner 2026-12-01); local HTTP/1.1 bodies >16 KB stall 41 ms per request; strings libQt6Network has no NODELAY env (question round 5 (/tmp/claude-1000/jev-server-q5))",
+          "states": "omnibar, worker",
+          "category": "perf",
+          "status": "validated",
+          "kind": "assumption",
+          "change": "added"
         }
       ]
     },
@@ -260,15 +305,14 @@
             },
             "basis": "Spike code exists",
             "risk": "Low."
-          },
-          "change": "changed"
+          }
         },
         {
           "id": "R20",
           "story": "Deploying is one command",
           "short": "deploy",
           "text": "server/deploy.sh (~24 LOC: curl + jq + openssl, all in Omarchy base): GET account workers.dev subdomain first (fails cleanly on a bad token or no subdomain); PUT the module as multipart (metadata main_module, compatibility_date, keep_bindings [secret_text]; part type application/javascript+module); PUT secrets TYPESAFE_KEY and MODEL (secret_text, so code redeploys keep them) when the local files exist, values via stdin, never argv; first run per machine creates DEVICE_<id> (openssl rand -hex 32) and writes server-token; POST script subdomain {enabled:true, previews_enabled:false}; writes server-url. Revoke a device = DELETE its DEVICE_<id>. Needs a token with Account > Workers Scripts > Edit + account id. Each step that can fail exits non-zero (no `a && b` inside if under set -e); the device id defaults to a cleaned hostname so revocation is by name; MODEL is required on the first deploy; the Cloudflare token is read from a temporary file that is deleted after the run (a Workers Scripts:Edit token could deploy code that reads TYPESAFE_KEY).",
-          "backing": "API docs (script update, secrets update/delete, script subdomain, account subdomain) + SDK 5.2.0 types + recorded wrangler 4.170.0 traffic; mock runs: first deploy 6 requests exit 0; redeploy without key/model keeps secrets; no subdomain -> exit 5 code 10007; bad token -> exit 5 code 10000; argv sampled 198,867 times, 0 secret hits (positive control 76); shellcheck clean; wrangler = 274 MB node_modules + Node and self-registers a subdomain (question round 3 (/tmp/claude-1000/jev-server-q3)); mock FAIL_DEVICE=1: deploy.sh exited 0 with no server-token (question round 4 (/tmp/claude-1000/jev-server-q4))",
+          "backing": "API docs (script update, secrets update/delete, script subdomain, account subdomain) + SDK 5.2.0 types + recorded wrangler 4.170.0 traffic; mock runs: first deploy 6 requests exit 0; redeploy without key/model keeps secrets; no subdomain -> exit 5 code 10007; bad token -> exit 5 code 10000; argv sampled 198,867 times, 0 secret hits (positive control 76); shellcheck clean; wrangler = 274 MB node_modules + Node and self-registers a subdomain (question round 3 (/tmp/claude-1000/jev-server-q3)); mock FAIL_DEVICE=1: deploy.sh exited 0 with no server-token (question round 4 (/tmp/claude-1000/jev-server-q4)); draft with all fixes /tmp/claude-1000/jev-server-q5/ds/deploy.sh (31 lines, shellcheck clean): FAIL_DEVICE -> exit 5 no token; no jev-model on first deploy -> exit 2; CF token file deleted every run; DEVICE_ID from hostname (question round 5 (/tmp/claude-1000/jev-server-q5))",
           "states": "worker, secrets",
           "category": "ops",
           "status": "unconfirmed",
@@ -301,29 +345,29 @@
           "id": "R21",
           "story": "We can prove it is not slower",
           "short": "latency bench",
-          "text": "server/bench.mjs: arm 1 = 422 probe direct vs server interleaved n=50 each; arm 2 = first call on a fresh connection after the padded prewarm, through the server; logs each arm's colo (cf-ray suffix); arm 3 = real catalog n=10 each as a sanity check only.",
+          "text": "server/bench.mjs (node) plus the qml6 runner (HS.qml/S.qml): Qt arms are the user-visible numbers (today's direct POST from Qt vs the server path), node arms isolate the Worker hop with the 422 probe n=50; log colo per arm; real catalog n=10 sanity check.",
           "backing": "fan.mjs spike",
           "states": "worker, typesafe",
           "category": "perf",
           "status": "unconfirmed",
           "kind": "implementation",
           "scope": {
-            "first_pass_min": 12,
+            "first_pass_min": 16,
             "depends_on": [
               "R20"
             ],
             "breakdown": {
               "edit": {
-                "min": 5,
-                "why": "Merge bench1.mjs + probe.mjs."
+                "min": 7,
+                "why": "Merge bench1/probe + adapt qml6 HS/S runners."
               },
               "build_test": {
-                "min": 4,
-                "why": "One run (~140 calls, 40 with inference)."
+                "min": 6,
+                "why": "One node run + two Qt runs."
               },
               "verify": {
                 "min": 3,
-                "why": "Record in R2."
+                "why": "Record in R2/R30."
               }
             },
             "basis": "Spike scripts",

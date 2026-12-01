@@ -12,7 +12,7 @@
     },
     {
       "id": "Sent",
-      "label": "POST systemOne body + token",
+      "label": "GET text + hash (or POST body) + token",
       "group": "blue",
       "metrics": [
         "warm HTTP/2 to EWR"

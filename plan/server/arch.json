@@ -36,7 +36,7 @@
     },
     {
       "id": "worker",
-      "label": "omnibar-jev Worker (~25 LOC): token check, model pin, pass-through",
+      "label": "omnibar-jev Worker: token check, model pin, questions-by-hash, forward",
       "boundary": "edge",
       "shape": "service",
       "group": "orange",
@@ -69,9 +69,10 @@
       "from": "omnibar",
       "to": "worker",
       "protocol": "HTTPS/2 POST, warm",
-      "label": "systemOne body + device token; GET /health prewarm",
+      "label": "GET per keystroke (text + questions hash) or systemOne POST; device token",
       "metrics": [
-        "client to EWR ~16 ms TCP MEASURED"
+        "client to BOS edge ~13 ms TCP MEASURED",
+        "Qt POST stall ~25 ms, GET none (R29)"
       ]
     },
     {
@@ -90,7 +91,7 @@
       "from": "worker",
       "to": "typesafe",
       "protocol": "HTTPS fetch (cross-zone, same CF network)",
-      "label": "same body, model forced, key added",
+      "label": "full systemOne POST from the edge, model forced, key added",
       "metrics": []
     }
   ]

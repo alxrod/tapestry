@@ -138,6 +138,17 @@ if _G.omarchy_default_bindings ~= false and o and o.bind then
   if o.rebind then
     o.rebind("SUPER + L", "Cycle workspace layout", TOGGLE)
     o.rebind("SUPER + ALT + L", "Cycle workspace layout back", TOGGLE .. " back")
+
+    -- In a canvas workspace's row, SUPER+F toggles the focused window between full width (the
+    -- laptop's whole view, half the glasses') and the width it had. Anywhere else, the Map
+    -- included, it stays Omarchy's full screen.
+    o.rebind("SUPER + F", "Full screen (full width in a canvas row)", function()
+      local canvas = hl.plugin and hl.plugin.omarchy_canvas
+      if canvas and canvas.full_width and canvas.full_width() then
+        return
+      end
+      hl.dispatch(hl.dsp.window.fullscreen({ mode = "fullscreen" }))
+    end)
   end
 end
 

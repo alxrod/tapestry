@@ -2,6 +2,7 @@
 // Hyprland v0.57.1/v0.57.2 Lua API, Socket1 hyprctl commands, and config values (R9'').
 
 #include "dispatch.hpp"
+#include "glasses_row.hpp"
 #include "session.hpp"
 
 #include <hyprland/src/config/ConfigManager.hpp>
@@ -73,6 +74,13 @@ int luaState(lua_State* L) {
   return 1;
 }
 
+// hl.plugin.omarchy_canvas.full_width() -> true when it toggled the focused window's full width
+// in a canvas row; false leaves SUPER+F to Omarchy's full screen.
+int luaFullWidth(lua_State* L) {
+  lua_pushboolean(L, toggleFocusedFullWidth() ? 1 : 0);
+  return 1;
+}
+
 // hl.plugin.omarchy_canvas.action("undo" | "redo" | "next-stack" | "close")
 int luaAction(lua_State* L) {
   if (!lua_isstring(L, 1)) {
@@ -117,6 +125,7 @@ void installDispatch(HANDLE handle) {
   HyprlandAPI::addLuaFunction(handle, "omarchy_canvas", "map", luaMap);
   HyprlandAPI::addLuaFunction(handle, "omarchy_canvas", "action", luaAction);
   HyprlandAPI::addLuaFunction(handle, "omarchy_canvas", "state", luaState);
+  HyprlandAPI::addLuaFunction(handle, "omarchy_canvas", "full_width", luaFullWidth);
 
   g_s1_cmds.push_back(HyprlandAPI::registerHyprCtlCommand(
       handle, IPC::Socket1::SCommand{

@@ -18,6 +18,14 @@ row::Settings glassesRowSettings();
 // the glasses' view elsewhere, so windows keep their width when the glasses come or go.
 double rowWidthBasis(const PHLWORKSPACE& ws, double view_w);
 
+// Whether the workspace is on the glasses now. Hyprland's stand-in output while they change mode
+// is not.
+bool rowOnGlasses(const PHLWORKSPACE& ws);
+
+// SUPER+F on the focused screen's canvas row (CCanvasAlgorithm::toggleFullWidth). False when that
+// is not a row in Working mode, so the key keeps Omarchy's full screen there.
+bool toggleFocusedFullWidth();
+
 // The bar's side widgets beside the clock while glasses are plugged in (`omarchy-canvas bar
 // glasses`); the notifications follow it.
 bool glassesCenterBar();

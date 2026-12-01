@@ -18,6 +18,7 @@ local function run_pass(opts)
         xreal_transition = function() return opts.transition or false end,
         state = function() return canvas_state end,
         map = function(cmd) table.insert(calls.maps, cmd) return true end,
+        full_width = function() return opts.full_width_handled or false end,
       } or nil,
     },
     config = function(t) table.insert(calls.configs, t) end,
@@ -27,6 +28,7 @@ local function run_pass(opts)
       workspace = { toggle_special = function(name) return "toggle_special:" .. name end },
       global = function(name) return "global:" .. name end,
       focus = function(t) return "focus:" .. t.workspace end,
+      window = { fullscreen = function(t) return "fullscreen:" .. t.mode end },
     },
   }
   calls.set_state = function(st) canvas_state = st end
@@ -61,6 +63,13 @@ check("pass 2 pushes the Map ground", cfg ~= nil and cfg.map_bg ~= nil and cfg.m
 check("SUPER+E toggles the Map", second.binds["SUPER + E"] == "hyprctl canvas-map toggle")
 check("SUPER+L uses the four-way cycle", second.rebinds["SUPER + L"] == "omarchy-canvas-layout-toggle")
 check("SUPER+ALT+L cycles back", second.rebinds["SUPER + ALT + L"] == "omarchy-canvas-layout-toggle back")
+local super_f = second.rebinds["SUPER + F"]
+check("SUPER+F is rebound", type(super_f) == "function")
+if type(super_f) == "function" then
+  local before = #second.dispatched
+  super_f()
+  check("SUPER+F outside a canvas row is Omarchy's full screen", second.dispatched[#second.dispatched] == "fullscreen:fullscreen" and #second.dispatched == before + 1)
+end
 
 -- Three-finger swipes: Omarchy's up/down are unset, then rebound to work canvas-aware.
 local function gesture(calls, dir)
@@ -191,5 +200,11 @@ do
   os.getenv = getenv
   os.execute("rm -rf '" .. home .. "'")
 end
+
+-- Last: a pass replaces the stubbed hl that earlier passes' gestures read.
+local row = run_pass({ loaded = true, full_width_handled = true })
+local row_f = row.rebinds["SUPER + F"]
+if type(row_f) == "function" then row_f() end
+check("SUPER+F in a canvas row only toggles full width", type(row_f) == "function" and #row.dispatched == 0)
 
 os.exit(failures == 0 and 0 or 1)

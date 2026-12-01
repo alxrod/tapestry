@@ -152,12 +152,21 @@ workspaces (dwindle, scrolling, floating) and the Map are unchanged.
   its width. The laptop uses the same widths in pixels (about 920 for a 30% window), not shares
   of its own narrower view, so plugging the glasses in or out leaves every window as wide as it
   was; only the height follows the screen. A column wider than the laptop's view is held to it.
+  A window opened on the laptop is half the laptop's view wide instead, in a column of its own
+  beside the focused one, so two fill the screen; it keeps that width on the glasses. The focused
+  window goes down to half too when it is wider (sized for the glasses, or full width), so the two
+  sit side by side. The other windows already in the row keep their widths.
+- **Full width**: `SUPER+F` makes the focused window's column full width: the laptop's whole view,
+  or half the glasses' (it follows the window between them). `SUPER+F` again gives it back the
+  width it had. Elsewhere, the Map included, `SUPER+F` stays Omarchy's full screen.
   Before the glasses have been plugged in since login, the laptop assumes their ultrawide view
   at 125%.
 - **Where it opens**: leaving the Map, the row opens where the windows you picked sat across it,
   their average center at the same share of the glasses' width. Pick a card on the right of the
   Map and its window opens on the right. A row narrower than the view opens wholly on it. An app
-  launched from the Map opens centered.
+  launched from the Map opens centered. On the laptop a window alone always sits centered: at 40%
+  of the glasses' view it is nearly as wide as the laptop's, so it neither opens off to one side
+  nor scrolls.
 - **Scrolling**: a three-finger sideways swipe scrolls the row, with any number of windows: a row
   narrower than the view from one edge of it to the other, a wider one far enough to center the
   leftmost or rightmost window. It settles on a stop (the row centered, a window centered, or

@@ -84,8 +84,9 @@ std::vector<double> CCanvasAlgorithm::rowWidths(double view_w) const {
   const double basis = rowWidthBasis(rowWorkspace(), view_w);
   std::vector<std::optional<double>> sized;
   sized.reserve(m_columns.size());
+  const bool glasses = rowOnGlasses(rowWorkspace());
   for (const auto& c : m_columns) {
-    std::optional<double> width = c.width;
+    std::optional<double> width = c.full ? std::optional(row::fullWidth(glasses, view_w, basis)) : c.width;
     // A window alone in its column that keeps a fixed shape (an aspect tag) gets a column of that
     // shape, as tall as the row, unless it was sized by hand.
     if (!width && c.windows.size() == 1 && area && basis > 0) {
@@ -221,7 +222,11 @@ void CCanvasAlgorithm::rowArrange(const TargetArrangement& tree, std::optional<d
 }
 
 // Next to the focused window, or the one at `focal`: under it, or in a new column to its right.
-void CCanvasAlgorithm::rowAdd(const SP<Layout::ITarget>& target, std::optional<Vector2D> focal) {
+// A window opened on the laptop gets a column of its own, half the view wide (row::laptopNewWidth),
+// and the focused column goes down to half too when it is wider (row::shrinksBesideNew), so the
+// two sit side by side. The other columns keep their widths.
+void CCanvasAlgorithm::rowAdd(const SP<Layout::ITarget>& target, std::optional<Vector2D> focal,
+                              bool opened) {
   rowPrune();
   if (!target) return;
   m_keepPlacement = false;
@@ -230,6 +235,13 @@ void CCanvasAlgorithm::rowAdd(const SP<Layout::ITarget>& target, std::optional<V
     return;
   }
   const auto s = glassesRowSettings();
+
+  // A window that keeps a fixed shape (an aspect tag) gets a column of that shape instead.
+  std::optional<double> width;
+  if (const auto area = rowArea(); opened && area && !rowOnGlasses(rowWorkspace())) {
+    const auto w = target->window();
+    if (!(w && windowAspect(w))) width = row::laptopNewWidth(area->w, rowWidthBasis(rowWorkspace(), area->w));
+  }
 
   std::optional<Location> anchor;
   if (focal) {
@@ -256,18 +268,26 @@ void CCanvasAlgorithm::rowAdd(const SP<Layout::ITarget>& target, std::optional<V
   }
 
   if (!anchor) {
-    m_columns.push_back(RowColumn{{WP<Layout::ITarget>(target)}, std::nullopt, 0.5});
+    m_columns.push_back(RowColumn{.windows = {WP<Layout::ITarget>(target)}, .width = width});
   } else {
     auto& col = m_columns[anchor->column];
     const auto at = col.windows[anchor->index].lock();
     const CBox box = at ? at->position() : CBox{};
-    const auto placement =
-        row::placeNew(s, box.w, box.h, static_cast<int>(col.windows.size()));
+    const auto placement = width ? row::Placement::kNewColumnRight
+                                 : row::placeNew(s, box.w, box.h, static_cast<int>(col.windows.size()));
+    // Not a column that keeps a window's fixed shape (an aspect tag): it stays that shape.
+    if (const auto area = rowArea(); width && area) {
+      const bool shaped = col.windows.size() == 1 && at && at->window() && windowAspect(at->window());
+      if (!shaped && row::shrinksBesideNew(rowWidths(area->w)[anchor->column], area->w)) {
+        col.width = *width;
+        col.full = false;
+      }
+    }
     if (placement == row::Placement::kBelow) {
       col.windows.insert(col.windows.begin() + static_cast<long>(anchor->index) + 1, target);
     } else {
       m_columns.insert(m_columns.begin() + static_cast<long>(anchor->column) + 1,
-                       RowColumn{{WP<Layout::ITarget>(target)}, std::nullopt, 0.5});
+                       RowColumn{.windows = {WP<Layout::ITarget>(target)}, .width = width});
     }
   }
   rowRecalculate();
@@ -301,8 +321,11 @@ void CCanvasAlgorithm::rowRecalculate() {
     }
   }
   m_offset = row::clampOffset(m_offset, widths, area->w);
+  // A window alone on the laptop is laid out centered. m_offset is kept, so the glasses get back
+  // the place it had there.
+  const double offset = row::centeredAlone(widths, rowOnGlasses(ws)) ? 0.0 : m_offset;
 
-  const auto lefts = row::columnLefts(widths, area->x, area->w, m_offset);
+  const auto lefts = row::columnLefts(widths, area->x, area->w, offset);
   for (size_t c = 0; c < m_columns.size(); ++c) {
     const auto& col = m_columns[c];
     const auto heights = row::stackHeights(static_cast<int>(col.windows.size()), col.split, area->h);
@@ -331,6 +354,7 @@ void CCanvasAlgorithm::rowResize(const Vector2D& delta, const SP<Layout::ITarget
     const double width = widths[at->column] + (left ? -delta.x : delta.x);
     const double basis = rowWidthBasis(rowWorkspace(), area->w);
     col.width = std::clamp(width / basis, row::kMinWidth, row::kMaxWidth);
+    col.full = false;
   }
   if (delta.y != 0 && col.windows.size() == 2) {
     const double dy = delta.y / area->h;
@@ -369,8 +393,8 @@ SP<Layout::ITarget> CCanvasAlgorithm::rowNextCandidate(const SP<Layout::ITarget>
   return best;
 }
 
-// `scroll <px>`, `center` (the focused column) and `reset-width` (the focused column back to
-// the default width). Dwindle's own messages have nothing to act on in the row.
+// `scroll <px>`, `center` (the focused column), `reset-width` (the focused column back to
+// the default width) and `full-width` (SUPER+F's toggle). Dwindle's own messages have nothing to act on in the row.
 Config::ErrorResult CCanvasAlgorithm::rowLayoutMsg(std::string_view sv) {
   const auto area = rowArea();
   if (!area) return {};
@@ -386,6 +410,10 @@ Config::ErrorResult CCanvasAlgorithm::rowLayoutMsg(std::string_view sv) {
     m_offset = row::centeringOffset(rowWidths(area->w), at->column);
   } else if (sv == "reset-width" && at) {
     m_columns[at->column].width.reset();
+    m_columns[at->column].full = false;
+  } else if (sv == "full-width") {
+    toggleFullWidth();
+    return {};
   } else {
     return {};
   }
@@ -394,9 +422,32 @@ Config::ErrorResult CCanvasAlgorithm::rowLayoutMsg(std::string_view sv) {
   return {};
 }
 
+bool CCanvasAlgorithm::toggleFullWidth() {
+  const auto area = rowArea();
+  const auto at = locate(m_columns, focusedTarget());
+  if (!m_row || !area || !at) return false;
+  auto& col = m_columns[at->column];
+  // Back from full width, the row is laid out as it was before, scrolled where it was.
+  if (col.full) {
+    col.full = false;
+    col.width = col.width_before_full;
+    m_offset = col.offset_before_full;
+  } else {
+    col.width_before_full = col.width;
+    col.offset_before_full = m_offset;
+    col.full = true;
+  }
+  m_keepPlacement = false;
+  m_offset = row::revealOffset(rowWidths(area->w), at->column, m_offset, area->w);
+  m_lastFocused = focusedTarget();
+  rowRecalculate();
+  return true;
+}
+
 std::optional<Vector2D> CCanvasAlgorithm::rowPredictSize() {
   const auto area = rowArea();
   if (!area) return std::nullopt;
+  if (!rowOnGlasses(rowWorkspace())) return Vector2D{area->w * row::kLaptopNewShare, area->h};
   const auto s = glassesRowSettings();
   const double share = m_columns.empty() ? s.single_window_width : s.window_width;
   return Vector2D{std::min(share * rowWidthBasis(rowWorkspace(), area->w), area->w), area->h};
@@ -432,7 +483,7 @@ void CCanvasAlgorithm::rowMoveInDirection(const SP<Layout::ITarget>& t, Math::eD
   if (col.windows.size() > 1) {
     col.windows.erase(col.windows.begin() + static_cast<long>(at->index));
     m_columns.insert(m_columns.begin() + static_cast<long>(right ? c + 1 : c),
-                     RowColumn{{WP<Layout::ITarget>(t)}, std::nullopt, 0.5});
+                     RowColumn{.windows = {WP<Layout::ITarget>(t)}, .width = std::nullopt});
   } else {
     const bool has_neighbor = right ? c + 1 < m_columns.size() : c > 0;
     if (!has_neighbor) return;
@@ -451,7 +502,9 @@ void CCanvasAlgorithm::rowMoveInDirection(const SP<Layout::ITarget>& t, Math::eD
 bool CCanvasAlgorithm::rowScrollable() const {
   if (!m_row) return false;
   const auto area = rowArea();
-  return area && row::scrollable(rowWidths(area->w), area->w);
+  if (!area) return false;
+  const auto widths = rowWidths(area->w);
+  return !row::centeredAlone(widths, rowOnGlasses(rowWorkspace())) && row::scrollable(widths, area->w);
 }
 
 void CCanvasAlgorithm::scrollRowBy(double px) {
@@ -481,8 +534,10 @@ void CCanvasAlgorithm::settleRow() {
   const auto s = glassesRowSettings();
   if (s.snap_to_center) {
     const auto widths = rowWidths(area->w);
-    m_offset = m_scrollFrom ? row::snapToward(widths, m_offset, *m_scrollFrom, area->w)
-                            : row::snapOffset(widths, m_offset, area->w);
+    // On the laptop the row settles on whole windows (row::wholeWindowStops).
+    const bool whole = !rowOnGlasses(rowWorkspace());
+    m_offset = m_scrollFrom ? row::snapToward(widths, m_offset, *m_scrollFrom, area->w, whole)
+                            : row::snapOffset(widths, m_offset, area->w, whole);
   }
   m_scrollFrom.reset();
   rowRecalculate();

@@ -1,5 +1,5 @@
 {
-  "title": "Jev server — round 4",
+  "title": "Jev server — round 5",
   "subtitle": "A ~25-line Cloudflare Worker holds the key, checks device tokens, pins the model and forwards systemOne unchanged.",
   "architecture_components": [
     "omnibar",
@@ -107,12 +107,13 @@
           "id": "R6",
           "story": "The server runs in the Cloudflare PoP my requests already hit",
           "short": "host: CF Workers",
-          "text": "Cloudflare Workers, default placement (no Smart Placement, no hints): the client already reaches TypeSafe through Cloudflare's EWR edge, and TypeSafe's origin sits ~11 ms behind that edge, so a Worker at the edge adds the least. Needs the engineer's Cloudflare account + API token.",
-          "backing": "Triangulation (question round 1 (/tmp/claude-1000/jev-server-q1)): edge-only TTFB /cdn-cgi/trace p50 28.6 ms, origin 403 TTFB p50 39.8 ms -> origin ~11 ms behind EWR; Smart Placement helps only multi-round-trip Workers (developers.cloudflare.com/workers/configuration/placement/); Fly cold start ~2 s; Vercel defaults to iad1 off Cloudflare; Deno Deploy coarse regions; AI Gateway custom provider with BYOK is documented (custom-providers best practice 6) but its run tokens are account-wide across every gateway, payload logs are on by default (typed text stored), and there is no model override -> Worker kept; Access service tokens/mTLS authenticate only, Snippets not on Free, Origin Rules host override is Enterprise (question round 2 (/tmp/claude-1000/jev-server-q2))",
+          "text": "Cloudflare Workers, default placement (no Smart Placement, no hints): workers.dev lands on the nearest PoP (BOS here, TCP 12.7 ms vs EWR 18.8 ms) and TypeSafe's origin round trip is equal from BOS and EWR (47.5 vs 47.0 ms p50), so the Worker adds only itself. Needs the engineer's Cloudflare account + API token.",
+          "backing": "Triangulation (question round 1 (/tmp/claude-1000/jev-server-q1)): edge-only TTFB /cdn-cgi/trace p50 28.6 ms, origin 403 TTFB p50 39.8 ms -> origin ~11 ms behind EWR; Smart Placement helps only multi-round-trip Workers (developers.cloudflare.com/workers/configuration/placement/); Fly cold start ~2 s; Vercel defaults to iad1 off Cloudflare; Deno Deploy coarse regions; AI Gateway custom provider with BYOK is documented (custom-providers best practice 6) but its run tokens are account-wide across every gateway, payload logs are on by default (typed text stored), and there is no model override -> Worker kept; Access service tokens/mTLS authenticate only, Snippets not on Free, Origin Rules host override is Enterprise (question round 2 (/tmp/claude-1000/jev-server-q2)); colo.sh 60 calls/arm interleaved: origin via EWR p50 47.0 ms, via BOS 47.5 ms (question round 4 (/tmp/claude-1000/jev-server-q4))",
           "states": "worker, typesafe",
           "category": "arch",
           "status": "needs-you",
-          "kind": "assumption"
+          "kind": "assumption",
+          "change": "changed"
         },
         {
           "id": "R13",
@@ -123,8 +124,7 @@
           "states": "secrets, worker",
           "category": "security",
           "status": "unconfirmed",
-          "kind": "assumption",
-          "change": "changed"
+          "kind": "assumption"
         },
         {
           "id": "R27",
@@ -159,30 +159,32 @@
           "id": "R16",
           "story": "If the server is down the omnibar still works",
           "short": "fallback",
-          "text": "On error or the 2 s deadline the omnibar keeps stock rows + Search/Ask (today's no-Jev behaviour); no direct TypeSafe fallback (it would need the key on the device).",
-          "backing": "Omnibar.qml jevDeadline + catch path",
+          "text": "On error, 401 or the 2 s deadline the omnibar keeps stock rows with Search/Ask last (an error answer with no destination is treated like no answer: act = !a || !a.dest || a.dest === 'act'); no direct TypeSafe fallback.",
+          "backing": "Omnibar.qml jevDeadline + catch path; error path set dest '' -> act false -> Search/Ask jumped above stock rows and Enter ran Google (question round 4 (/tmp/claude-1000/jev-server-q4))",
           "states": "omnibar",
           "category": "arch",
           "status": "validated",
-          "kind": "assumption"
+          "kind": "assumption",
+          "change": "changed"
         },
         {
           "id": "R17",
           "story": "The first suggestion of a session is not slow",
           "short": "warm connection",
-          "text": "On omnibar open, prewarm GET <server>/health (204, no upstream call) so the first call reuses a warm HTTP/2 connection to the Worker.",
-          "backing": "plan/agent R12: HTTP/2 stays warm after 51 s idle; first call per process 243-381 ms; endpoint must be the Worker now (question round 1 (/tmp/claude-1000/jev-server-q1))",
+          "text": "On omnibar open, prewarm with POST <server>/health carrying a 32 KB padding body: opens TLS and grows the TCP congestion window (Omarchy sets tcp_slow_start_after_idle=0) so the first 21.5 KB call fits one flight.",
+          "backing": "firstcall.mjs fresh h2 each, n=20 interleaved: GET prewarm first POST p50 63.0 (IQR 58-69, cwnd 15) vs 32 KB padded prewarm p50 51.8 (IQR 48-54, cwnd 37); warm connection body-size cost only 2.7 ms; Qt reopens the connection after 120-330 s idle (question round 4 (/tmp/claude-1000/jev-server-q4))",
           "states": "omnibar, worker",
           "category": "perf",
           "status": "validated",
-          "kind": "assumption"
+          "kind": "assumption",
+          "change": "changed"
         },
         {
           "id": "R18",
           "story": "Omnibar calls the server instead of TypeSafe",
           "short": "client swap",
-          "text": "Omnibar.qml: FileViews for ~/.config/alex.omnibar/server-url and server-token; requestJev POSTs to <url>/v1/systemone with Authorization: Bearer <token>, sends no model, drops the body.model check (Omnibar.qml:176 would throw once jev-model is gone); prewarm GETs <url>/health; delete jevKey, jevModel, jevUrl. ~10 LOC.",
-          "backing": "Omnibar.qml requestJev ~50 LOC today",
+          "text": "Omnibar.qml: FileViews for ~/.config/alex.omnibar/server-url and server-token; requestJev POSTs to <url>/v1/systemone with Authorization: Bearer <token>, sends no model, drops the body.model check (Omnibar.qml:176 would throw once jev-model is gone); prewarm GETs <url>/health; delete jevKey, jevModel, jevUrl. ~10 LOC. With no server-url, requestJev returns at once and Enter does not wait (an empty URL resolves to a local file and never completes). Prewarm = POST <url>/health with a 32 KB pad (R17).",
+          "backing": "Omnibar.qml agent block; qml6 spike E.qml: empty url never reaches DONE in 3 s, refused/NXDOMAIN DONE in 24 ms (question round 4 (/tmp/claude-1000/jev-server-q4))",
           "states": "omnibar, token",
           "category": "arch",
           "status": "unconfirmed",
@@ -233,7 +235,7 @@
           "id": "R19",
           "story": "The server is a small Worker in this repo",
           "short": "worker code",
-          "text": "server/src/index.js (~21 LOC, from the round-3 draft): GET /health -> 204; POST /v1/systemone -> constant-time check against DEVICE_* secrets, parse body, model = env.MODEL, fetch((env.UPSTREAM || 'https://api.typesafe.ai') + '/v1/systemone') returned directly. Never log body, text or headers.",
+          "text": "server/src/index.js (~21 LOC, from the round-3 draft): /health (GET or POST) drains the body, then 204; POST /v1/systemone -> constant-time check against DEVICE_* secrets, parse body, model = env.MODEL, fetch((env.UPSTREAM || 'https://api.typesafe.ai') + '/v1/systemone') returned directly. Never log body, text or headers.",
           "backing": "Draft /tmp/claude-1000/jev-server-q3/ds/server/src/index.js; missing UPSTREAM default reproduced as 500 'Invalid URL: undefined/v1/systemone' in workerd (question round 3 (/tmp/claude-1000/jev-server-q3))",
           "states": "worker, catalog, answers, secrets",
           "category": "arch",
@@ -265,8 +267,8 @@
           "id": "R20",
           "story": "Deploying is one command",
           "short": "deploy",
-          "text": "server/deploy.sh (~24 LOC: curl + jq + openssl, all in Omarchy base): GET account workers.dev subdomain first (fails cleanly on a bad token or no subdomain); PUT the module as multipart (metadata main_module, compatibility_date, keep_bindings [secret_text]; part type application/javascript+module); PUT secrets TYPESAFE_KEY and MODEL (secret_text, so code redeploys keep them) when the local files exist, values via stdin, never argv; first run per machine creates DEVICE_<id> (openssl rand -hex 32) and writes server-token; POST script subdomain {enabled:true, previews_enabled:false}; writes server-url. Revoke a device = DELETE its DEVICE_<id>. Needs a token with Account > Workers Scripts > Edit + account id.",
-          "backing": "API docs (script update, secrets update/delete, script subdomain, account subdomain) + SDK 5.2.0 types + recorded wrangler 4.170.0 traffic; mock runs: first deploy 6 requests exit 0; redeploy without key/model keeps secrets; no subdomain -> exit 5 code 10007; bad token -> exit 5 code 10000; argv sampled 198,867 times, 0 secret hits (positive control 76); shellcheck clean; wrangler = 274 MB node_modules + Node and self-registers a subdomain (question round 3 (/tmp/claude-1000/jev-server-q3))",
+          "text": "server/deploy.sh (~24 LOC: curl + jq + openssl, all in Omarchy base): GET account workers.dev subdomain first (fails cleanly on a bad token or no subdomain); PUT the module as multipart (metadata main_module, compatibility_date, keep_bindings [secret_text]; part type application/javascript+module); PUT secrets TYPESAFE_KEY and MODEL (secret_text, so code redeploys keep them) when the local files exist, values via stdin, never argv; first run per machine creates DEVICE_<id> (openssl rand -hex 32) and writes server-token; POST script subdomain {enabled:true, previews_enabled:false}; writes server-url. Revoke a device = DELETE its DEVICE_<id>. Needs a token with Account > Workers Scripts > Edit + account id. Each step that can fail exits non-zero (no `a && b` inside if under set -e); the device id defaults to a cleaned hostname so revocation is by name; MODEL is required on the first deploy; the Cloudflare token is read from a temporary file that is deleted after the run (a Workers Scripts:Edit token could deploy code that reads TYPESAFE_KEY).",
+          "backing": "API docs (script update, secrets update/delete, script subdomain, account subdomain) + SDK 5.2.0 types + recorded wrangler 4.170.0 traffic; mock runs: first deploy 6 requests exit 0; redeploy without key/model keeps secrets; no subdomain -> exit 5 code 10007; bad token -> exit 5 code 10000; argv sampled 198,867 times, 0 secret hits (positive control 76); shellcheck clean; wrangler = 274 MB node_modules + Node and self-registers a subdomain (question round 3 (/tmp/claude-1000/jev-server-q3)); mock FAIL_DEVICE=1: deploy.sh exited 0 with no server-token (question round 4 (/tmp/claude-1000/jev-server-q4))",
           "states": "worker, secrets",
           "category": "ops",
           "status": "unconfirmed",
@@ -299,7 +301,7 @@
           "id": "R21",
           "story": "We can prove it is not slower",
           "short": "latency bench",
-          "text": "server/bench.mjs: arm 1 = 422 probe direct vs server interleaved n=50 each (no inference); arm 2 = real catalog n=20 each as a sanity check; prints p50/p90 and the difference for R2.",
+          "text": "server/bench.mjs: arm 1 = 422 probe direct vs server interleaved n=50 each; arm 2 = first call on a fresh connection after the padded prewarm, through the server; logs each arm's colo (cf-ray suffix); arm 3 = real catalog n=10 each as a sanity check only.",
           "backing": "fan.mjs spike",
           "states": "worker, typesafe",
           "category": "perf",
@@ -326,7 +328,8 @@
             },
             "basis": "Spike scripts",
             "risk": "Low."
-          }
+          },
+          "change": "changed"
         },
         {
           "id": "R25",
@@ -360,8 +363,7 @@
             },
             "basis": "Ops",
             "risk": "Low."
-          },
-          "change": "changed"
+          }
         }
       ]
     }

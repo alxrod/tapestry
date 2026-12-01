@@ -33,6 +33,7 @@ Stock.Menu {
   property int labelPx: 14
   property int detailPx: 11
   property int iconPx: 18
+  property int maxInputLines: 4        // long queries wrap and grow the search line up to this, then scroll
 
   // ---- results ---------------------------------------------------------
   // Return the rows to show. ctx = { mode, menu, filter }. Hide/cap with filter/slice,
@@ -338,6 +339,8 @@ Stock.Menu {
     }
   }
 
+  FontMetrics { id: inputMetrics; font.family: bar.fontFamily; font.pixelSize: bar.inputPx }
+
   // ---- Superwhisper glow ------------------------------------------------
   // While the card is on screen, glow-bridge.py lends it to Superwhisper
   // (com.superwhisper.ShellOverlay Frame: output, x, y, w, h in output-local logical px),
@@ -347,7 +350,8 @@ Stock.Menu {
   // search lines tall and ends at the card's bottom: the glow covers the whole search line.
   readonly property string glowFrame: {
     var p = bar.ui.panel, c = bar.ui.card, line = bar.headerHeight + bar.contentMargin * 2
-    return p && c && p.contentRevealed && p.screen ? [p.screen.name, c.x, c.y + c.height - line * 5, c.width, line * 5].join(" ") : ""
+    var h = c ? Math.min(line * 5, c.y + c.height) : 0     // a tall wrapped line stays on screen
+    return p && c && p.contentRevealed && p.screen ? [p.screen.name, c.x, c.y + c.height - h, c.width, h].join(" ") : ""
   }
   // The glow's corners use Hyprland's decoration:rounding. While the card is on screen, raise
   // it to the card's radius so the glow matches the rounded card, and hold every window at
@@ -402,6 +406,12 @@ Stock.Menu {
     card.y = Qt.binding(function() { return Math.round((panel.height - card.height) * bar.alignY + px(bar.offsetY, panel.height)) })
     card.radius = Qt.binding(function() { return bar.radius })
     input.font.pixelSize = Qt.binding(function() { return bar.inputPx })
+    // Wrap long queries: the search line grows a line at a time (card grows upward),
+    // keeping its single-line padding, and scrolls past maxInputLines.
+    var oneLine = bar.headerHeight
+    input.wrapMode = TextInput.WrapAtWordBoundaryOrAnywhere
+    input.height = Qt.binding(function() { return Math.min(input.contentHeight, inputMetrics.height * bar.maxInputLines) })
+    bar.headerHeight = Qt.binding(function() { return Math.max(oneLine, Math.ceil(input.height + oneLine - inputMetrics.height)) })
     var hint = child(header.children, "textFormat")      // placeholder Text
     if (hint) hint.font.pixelSize = Qt.binding(function() { return bar.inputPx })
     if (bar.resultsUp) {

@@ -10,6 +10,8 @@
 #   omarchy-canvas xreal           Read plugged-in XREAL glasses' mode; changes nothing
 #   omarchy-canvas bar glasses     The bar's side widgets beside the clock, as with XREAL glasses
 #   omarchy-canvas bar laptop      The bar's side widgets back where they were
+#   omarchy-canvas wear [on|off]   XREAL wear detection: the laptop takes over while the glasses are
+#                                  off the head; prints the setting when given none
 #
 # Nothing under /usr/share/omarchy is touched. enable writes one stub file that Omarchy already
 # loads (~/.local/state/omarchy/toggles/hypr/) and one row in the user's own menu extension file.
@@ -44,13 +46,19 @@ GLASSES_TIME_SRC=${OMARCHY_CANVAS_GLASSES_TIME:-/usr/share/omarchy-canvas/glasse
 GLASSES_TIME_DIR="$HOME/.config/omarchy/plugins/omarchy-canvas.glasses-time"
 STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
 STUB="$STATE_HOME/omarchy/toggles/hypr/omarchy-canvas.lua"
+# XREAL wear detection is on unless this flag is there; canvas.lua reads it on every config pass.
+# The menu rows look for it at ~/.local/state, like Omarchy's own toggles.
+WEAR_OFF="$STATE_HOME/omarchy-canvas/wear-switch-off"
 MENU_FILE="$HOME/.config/omarchy/extensions/omarchy-menu.jsonc"
-MENU_ID='"appearance.workspace-layout.canvas"'
+# Rows are found again by their ids, so a row from an older version is replaced, not repeated.
+MENU_IDS=('"appearance.workspace-layout.canvas"' '"trigger.toggle.xreal-wear-on"' '"trigger.toggle.xreal-wear-off"')
 # Literal text written into the menu file; nothing here should expand.
 # shellcheck disable=SC2016
 MENU_MARK='  // omarchy-canvas: added by `omarchy-canvas enable`, removed by `omarchy-canvas disable`'
 # shellcheck disable=SC2016
-MENU_ROW='  "appearance.workspace-layout.canvas": {"icon":"󰹑","label":"Canvas","when":"[[ -f /usr/lib/omarchy-canvas/omarchy-canvas.so ]]","checked":"[[ $(omarchy-hyprland-workspace-layout-default) == \"canvas\" ]]","action":"omarchy-canvas default canvas"},'
+MENU_ROWS='  "appearance.workspace-layout.canvas": {"icon":"󰹑","label":"Canvas","when":"[[ -f /usr/lib/omarchy-canvas/omarchy-canvas.so ]]","checked":"[[ $(omarchy-hyprland-workspace-layout-default) == \"canvas\" ]]","action":"omarchy-canvas default canvas"},
+  "trigger.toggle.xreal-wear-on": {"icon":"󰊪","label":"Wear Detection On","description":"XREAL glasses: the laptop takes over while they are off the head","when":"[[ -f ~/.local/state/omarchy-canvas/wear-switch-off ]]","action":"omarchy-canvas wear on"},
+  "trigger.toggle.xreal-wear-off": {"icon":"󰊪","label":"Wear Detection Off","description":"XREAL glasses: stay on whether worn or not","when":"[[ ! -f ~/.local/state/omarchy-canvas/wear-switch-off ]]","action":"omarchy-canvas wear off"},'
 MODES_DIR="$STATE_HOME/omarchy/workspace-layouts"
 # Canvas Lupine: Lupine's light palette plus the Map's own colors. Linked, not copied, so a
 # package update reaches it. THEME_BEFORE holds the theme enable switched away from; while it
@@ -62,7 +70,7 @@ THEME_CURRENT="$STATE_HOME/omarchy/current/theme.name"
 THEME_BEFORE="$STATE_HOME/omarchy-canvas/theme-before"
 
 usage() {
-  sed -n '3,12p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '3,14p' "$0" | sed 's/^# \{0,1\}//'
   exit "${1:-0}"
 }
 
@@ -83,7 +91,9 @@ menu_remove() {
   [[ -f $MENU_FILE ]] || return 0
   local tmp
   tmp=$(mktemp "$MENU_FILE.XXXXXX")
-  grep -vF -e "$MENU_ID" -e 'omarchy-canvas: added by' "$MENU_FILE" >"$tmp" || true
+  local patterns=(-e 'omarchy-canvas: added by') id
+  for id in "${MENU_IDS[@]}"; do patterns+=(-e "$id"); done
+  grep -vF "${patterns[@]}" "$MENU_FILE" >"$tmp" || true
   cat "$tmp" >"$MENU_FILE"
   rm -f "$tmp"
 }
@@ -91,7 +101,7 @@ menu_remove() {
 menu_add() {
   mkdir -p "$(dirname "$MENU_FILE")"
   if [[ ! -s $MENU_FILE ]]; then
-    printf '{\n%s\n%s\n}\n' "$MENU_MARK" "$MENU_ROW" >"$MENU_FILE"
+    printf '{\n%s\n%s\n}\n' "$MENU_MARK" "$MENU_ROWS" >"$MENU_FILE"
     return
   fi
   menu_remove
@@ -100,7 +110,7 @@ menu_add() {
   local tmp
   tmp=$(mktemp "$MENU_FILE.XXXXXX")
   # Passed through the environment: awk -v would turn the row's \" escapes into bare quotes.
-  MARK="$MENU_MARK" ROW="$MENU_ROW" awk '
+  MARK="$MENU_MARK" ROW="$MENU_ROWS" awk '
     !done && /^[[:space:]]*\{/ { print; print ENVIRON["MARK"]; print ENVIRON["ROW"]; done = 1; next }
     { print }
     END { if (!done) exit 1 }
@@ -275,6 +285,7 @@ cmd_status() {
     done
   fi
   echo "canvas workspaces: ${saved[*]:-none}"
+  echo "wear detection: $(wear_state)"
   if [[ $loaded == yes ]]; then
     echo "plugin: $(hyprctl canvas-status 2>/dev/null)"
   fi
@@ -423,6 +434,28 @@ cmd_bar() {
   mv "$tmp" "$SHELL_JSON"
 }
 
+wear_state() {
+  [[ -f $WEAR_OFF ]] && echo off || echo on
+}
+
+# The setting is a flag canvas.lua turns into plugin:omarchy_canvas:xreal_wear_switch, so it
+# applies at the reload and is kept across them. Off while the glasses are parked off the head
+# brings them back.
+cmd_wear() {
+  case ${1:-} in
+    "") wear_state; return ;;
+    on) rm -f "$WEAR_OFF" ;;
+    off) mkdir -p "$(dirname "$WEAR_OFF")" && : >"$WEAR_OFF" ;;
+    *) usage 1 ;;
+  esac
+  reload
+  if [[ $1 == on ]]; then
+    echo "Wear detection on: the laptop takes over while the XREAL glasses are off the head."
+  else
+    echo "Wear detection off: the XREAL glasses stay on whether worn or not."
+  fi
+}
+
 case ${1:-} in
   enable) cmd_enable ;;
   disable) cmd_disable ;;
@@ -430,6 +463,7 @@ case ${1:-} in
   default) shift; cmd_default "$@" ;;
   xreal) cmd_xreal ;;
   bar) shift; cmd_bar "$@" ;;
+  wear) shift; cmd_wear "$@" ;;
   -h | --help | help) usage 0 ;;
   *) usage 1 ;;
 esac

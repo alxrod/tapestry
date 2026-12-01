@@ -129,6 +129,25 @@ if glasses then
   hl.config({ plugin = { omarchy_canvas = glasses } })
 end
 
+-- XREAL wear detection, switched off by `omarchy-canvas wear off` (Trigger > Toggle in the
+-- Omarchy menu). Left alone when on, so xreal_wear_switch set by hand still counts.
+local function wear_detection_off()
+  local state = os.getenv("XDG_STATE_HOME")
+  if not state or state == "" then
+    state = (os.getenv("HOME") or "") .. "/.local/state"
+  end
+  local file = io.open(state .. "/omarchy-canvas/wear-switch-off", "r")
+  if not file then
+    return false
+  end
+  file:close()
+  return true
+end
+
+if wear_detection_off() then
+  hl.config({ plugin = { omarchy_canvas = { xreal_wear_switch = false } } })
+end
+
 -- Bindings. Users who turned Omarchy's default bindings off keep full control of theirs.
 if _G.omarchy_default_bindings ~= false and o and o.bind then
   o.bind("SUPER + E", "Toggle canvas Map", "hyprctl canvas-map toggle")

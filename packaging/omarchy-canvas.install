@@ -10,6 +10,6 @@ post_upgrade() {
 
 pre_remove() {
   echo "omarchy-canvas: run 'omarchy-canvas disable' as each user first to remove the toggle and menu row,"
-  echo "  to give notifications back to Omarchy's own, and to go back to the theme you had."
+  echo "  to give notifications and the dock back to Omarchy's own, and to go back to the theme you had."
   echo "  If you forget, canvas workspaces simply tile like dwindle once the plugin is gone."
 }

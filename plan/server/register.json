@@ -1,5 +1,5 @@
 {
-  "title": "Jev server — round 3",
+  "title": "Jev server — round 4",
   "subtitle": "A ~25-line Cloudflare Worker holds the key, checks device tokens, pins the model and forwards systemOne unchanged.",
   "architecture_components": [
     "omnibar",
@@ -15,7 +15,7 @@
     "human_gates": [
       "R2 latency bound (overrides your decision)",
       "R27 key goes to Cloudflare",
-      "Cloudflare API token + account id (R6/R20)"
+      "Cloudflare API token (Workers Scripts: Edit) + account id; workers.dev subdomain registered once in the dashboard (R6/R20)"
     ],
     "rates": [
       {
@@ -61,8 +61,7 @@
           "states": "omnibar, worker, typesafe",
           "category": "perf",
           "status": "needs-you",
-          "kind": "assumption",
-          "change": "changed"
+          "kind": "assumption"
         },
         {
           "id": "R3",
@@ -113,31 +112,19 @@
           "states": "worker, typesafe",
           "category": "arch",
           "status": "needs-you",
-          "kind": "assumption",
-          "change": "changed"
-        },
-        {
-          "id": "R7",
-          "story": "The extra hop costs under 10 ms",
-          "short": "hop cost",
-          "text": "Worker overhead (isolate start + subrequest within CF) adds <= 10 ms p50 vs direct.",
-          "backing": "DELETED: duplicate of R2 (same subtraction from the same R21 bench) — Unmeasured until deployed",
-          "states": "worker",
-          "category": "perf",
-          "status": "unconfirmed",
-          "kind": "assumption",
-          "change": "deleted"
+          "kind": "assumption"
         },
         {
           "id": "R13",
           "story": "Only my devices can call it",
           "short": "auth",
-          "text": "Bearer device token from a comma-separated DEVICE_TOKENS secret, constant-time compare; one lost laptop is revoked alone. No rate-limit binding.",
-          "backing": "Same code as a single token; rate limiting dropped (R24) (question round 1 (/tmp/claude-1000/jev-server-q1))",
+          "text": "Bearer device token checked in constant time against one DEVICE_<id> secret per device (only bindings named DEVICE_* count, so the TypeSafe key or model never work as tokens); add = PUT that secret, revoke = DELETE it. No rate-limit binding.",
+          "backing": "Secrets are write-only (SDK SecretGetResponse has no text), so a single comma list can't be edited; workerd spike w2: health 204, no token 401, laptop/desk tokens 200, key-as-token 401, model-as-token 401, prefix 401, empty 401 (question round 3 (/tmp/claude-1000/jev-server-q3)); Object.entries(env) listing secrets verified in workerd only",
           "states": "secrets, worker",
           "category": "security",
           "status": "unconfirmed",
-          "kind": "assumption"
+          "kind": "assumption",
+          "change": "changed"
         },
         {
           "id": "R27",
@@ -148,8 +135,7 @@
           "states": "secrets",
           "category": "security",
           "status": "needs-you",
-          "kind": "assumption",
-          "change": "added"
+          "kind": "assumption"
         },
         {
           "id": "R28",
@@ -160,8 +146,7 @@
           "states": "worker, typesafe",
           "category": "risk",
           "status": "unconfirmed",
-          "kind": "assumption",
-          "change": "added"
+          "kind": "assumption"
         }
       ]
     },
@@ -205,7 +190,7 @@
           "scope": {
             "first_pass_min": 8,
             "depends_on": [
-              "R19"
+              "R20"
             ],
             "breakdown": {
               "edit": {
@@ -248,8 +233,8 @@
           "id": "R19",
           "story": "The server is a small Worker in this repo",
           "short": "worker code",
-          "text": "server/src/index.js (~21 LOC, copied from the round-2 spike) + wrangler-free config: GET /health -> 204; POST /v1/systemone -> constant-time token check against DEVICE_TOKENS (crypto.subtle.timingSafeEqual), parse body, set model = env.MODEL, return fetch(upstream) directly (streams, no buffering). No string-splicing of the model (duplicate keys: last wins upstream). Never log body, text or headers.",
-          "backing": "Spike /tmp/claude-1000/jev-server-q2/server/src/index.js 23 lines: /health 204; no/wrong/prefix/empty token 401; second device token 200; upstream Authorization = server key; model forced; body identical except model; response headers pass through; raw workerd streams (headers 2 ms, first chunk 2 ms) (question round 2 (/tmp/claude-1000/jev-server-q2))",
+          "text": "server/src/index.js (~21 LOC, from the round-3 draft): GET /health -> 204; POST /v1/systemone -> constant-time check against DEVICE_* secrets, parse body, model = env.MODEL, fetch((env.UPSTREAM || 'https://api.typesafe.ai') + '/v1/systemone') returned directly. Never log body, text or headers.",
+          "backing": "Draft /tmp/claude-1000/jev-server-q3/ds/server/src/index.js; missing UPSTREAM default reproduced as 500 'Invalid URL: undefined/v1/systemone' in workerd (question round 3 (/tmp/claude-1000/jev-server-q3))",
           "states": "worker, catalog, answers, secrets",
           "category": "arch",
           "status": "unconfirmed",
@@ -280,33 +265,33 @@
           "id": "R20",
           "story": "Deploying is one command",
           "short": "deploy",
-          "text": "server/deploy.sh (~25 LOC curl against the Cloudflare API, no npm/wrangler): upload the module with MODEL as plain_text and keep_bindings for secrets; PUT secrets TYPESAFE_KEY and DEVICE_TOKENS via the script secrets endpoint; enable the workers.dev route. Inputs: a Cloudflare API token (Workers Scripts: Edit) + account id from the engineer (request_secret). Generates this machine's device token (openssl rand -hex 32) and writes server-url/server-token. Revoking a device = re-put DEVICE_TOKENS without it.",
-          "backing": "npm/npx not installed (round 2); Cloudflare API: PUT /accounts/{id}/workers/scripts/{name} (multipart metadata main_module, compatibility_date, bindings, keep_bindings), PUT .../secrets, POST .../subdomain — to confirm on first run",
+          "text": "server/deploy.sh (~24 LOC: curl + jq + openssl, all in Omarchy base): GET account workers.dev subdomain first (fails cleanly on a bad token or no subdomain); PUT the module as multipart (metadata main_module, compatibility_date, keep_bindings [secret_text]; part type application/javascript+module); PUT secrets TYPESAFE_KEY and MODEL (secret_text, so code redeploys keep them) when the local files exist, values via stdin, never argv; first run per machine creates DEVICE_<id> (openssl rand -hex 32) and writes server-token; POST script subdomain {enabled:true, previews_enabled:false}; writes server-url. Revoke a device = DELETE its DEVICE_<id>. Needs a token with Account > Workers Scripts > Edit + account id.",
+          "backing": "API docs (script update, secrets update/delete, script subdomain, account subdomain) + SDK 5.2.0 types + recorded wrangler 4.170.0 traffic; mock runs: first deploy 6 requests exit 0; redeploy without key/model keeps secrets; no subdomain -> exit 5 code 10007; bad token -> exit 5 code 10000; argv sampled 198,867 times, 0 secret hits (positive control 76); shellcheck clean; wrangler = 274 MB node_modules + Node and self-registers a subdomain (question round 3 (/tmp/claude-1000/jev-server-q3))",
           "states": "worker, secrets",
           "category": "ops",
           "status": "unconfirmed",
           "kind": "implementation",
           "scope": {
-            "first_pass_min": 20,
+            "first_pass_min": 16,
             "depends_on": [
               "R19"
             ],
             "breakdown": {
               "edit": {
-                "min": 6,
-                "why": "~25 LOC curl script."
+                "min": 2,
+                "why": "Copy the mock-tested draft."
               },
               "build_test": {
                 "min": 8,
-                "why": "First deploy, subdomain check, secrets."
+                "why": "First real deploy + secrets."
               },
               "verify": {
                 "min": 6,
                 "why": "curl 401/204 and one real call through the Worker."
               }
             },
-            "basis": "Cloudflare REST API",
-            "risk": "Medium: first-time API shapes (multipart metadata, subdomain registration)."
+            "basis": "Draft deploy.sh",
+            "risk": "Low-medium: real API vs mock."
           },
           "change": "changed"
         },
@@ -341,15 +326,14 @@
             },
             "basis": "Spike scripts",
             "risk": "Low."
-          },
-          "change": "changed"
+          }
         },
         {
           "id": "R25",
           "story": "The key comes off the laptop after cutover",
           "short": "remove device key",
           "text": "Once the omnibar suggests through the server (live typing of 6 queries, same ordering as direct), delete ~/.config/alex.omnibar/typesafe-key and jev-model on this machine.",
-          "backing": "R3",
+          "backing": "R3; depends on R21 because the bench's direct arm reads typesafe-key (question round 3 (/tmp/claude-1000/jev-server-q3))",
           "states": "token",
           "category": "security",
           "status": "unconfirmed",
@@ -358,7 +342,7 @@
             "first_pass_min": 5,
             "depends_on": [
               "R18",
-              "R20"
+              "R21"
             ],
             "breakdown": {
               "edit": {

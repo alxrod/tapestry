@@ -47,7 +47,7 @@
     },
     {
       "id": "secrets",
-      "label": "Worker secrets: TYPESAFE_KEY, DEVICE_TOKENS; var MODEL",
+      "label": "Worker secrets: TYPESAFE_KEY, MODEL, DEVICE_<id> per device",
       "boundary": "edge",
       "shape": "store",
       "group": "yellow"

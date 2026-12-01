@@ -769,8 +769,15 @@ bool wearWatcherRunning() {
 }
 
 // The watcher stopped while the glasses are in, or while the panel stands in for them: without it,
-// nothing would bring the glasses back. Looked at every kWearCheck.
+// nothing would bring the glasses back. Looked at every kWearCheck, and right after a reload that
+// turned wear detection off.
 void onWearCheck() {
+  // Wear detection turned off (`omarchy-canvas wear off`) while the glasses were off the head:
+  // they come back as if put on, and stay on from then.
+  if (g_xreal.connection.parked() && !settings().wear_switch) {
+    xrealTrace("wear detection off: unparking", false, true);
+    apply(g_xreal.connection.worn(true, settings(), nowMs()), nullptr);
+  }
   const bool ultrawide = std::ranges::any_of(g_xreal.glasses, [](const auto& g) {
     return g.second == Kind::kUltrawideGlasses;
   });
@@ -977,6 +984,10 @@ void onConfigPreReload() {
 // A reload re-applies the monitor rules, which puts the glasses back at Omarchy's scale.
 void onConfigReloaded() {
   if (g_xreal.connection.veiled()) xrealTrace("config reloaded");
+  // Not from inside the reload: bringing the glasses back reloads the config again.
+  if (g_xreal.connection.parked() && !settings().wear_switch && g_xreal.wearTimer) {
+    g_xreal.wearTimer->updateTimeout(std::chrono::milliseconds(50));
+  }
 
   updateBar();  // the settings may have changed
   if (!State::monitorState()) return;

@@ -114,6 +114,11 @@ where they were measured on a One Pro.
   black until it has settled. The plugin restarts the watcher if it stops, and the watcher checks
   every 10 s that the plugin shows what it decided. Each second it saw is in
   `~/.local/state/omarchy-canvas/xreal-wear.log`.
+- **Wear detection on or off**: Trigger > Toggle > Wear Detection Off in the Omarchy menu, or
+  `omarchy-canvas wear off`, keeps the glasses on whether worn or not, and brings them back if
+  they were off the head; Wear Detection On (`omarchy-canvas wear on`) turns it back on. The
+  setting is kept across reloads and logins (a flag, `~/.local/state/omarchy-canvas/wear-switch-off`,
+  that `canvas.lua` turns into `xreal_wear_switch = false`). Worn time is still counted either way.
 - **Scale**: 125% in ultrawide, unless you saved a scale for the glasses in Omarchy's monitor panel.
 - **Same workspaces as the laptop**: Omarchy gives each monitor its own block of ten workspace
   numbers. The plugin gives the glasses the panel's block in Omarchy's monitor state, so the

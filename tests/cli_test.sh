@@ -157,9 +157,9 @@ s = re.sub(r",(\s*[}\]])", r"\1", s)
 print(" ".join(sorted(json.loads(s))))
 PY
 }
-check "menu keeps user entries and adds canvas" '[[ $(parse_menu "$menu") == "appearance.workspace-layout.canvas personal personal.notes" ]]'
+check "menu keeps user entries and adds canvas" '[[ $(parse_menu "$menu") == "appearance.workspace-layout.canvas personal personal.notes trigger.toggle.xreal-wear-off trigger.toggle.xreal-wear-on" ]]'
 "$cli" enable >/dev/null
-check "enabling twice adds one row" '[[ $(grep -c "appearance.workspace-layout.canvas" "$menu") == 1 ]]'
+check "enabling twice adds one row" '[[ $(grep -c "appearance.workspace-layout.canvas" "$menu") == 1 && $(grep -c "trigger.toggle.xreal-wear-on" "$menu") == 1 ]]'
 check "enable reloads Hyprland" 'grep -q "omarchy-restart-hyprctl" "$log"'
 theme_link="$HOME/.config/omarchy/themes/canvas-lupine"
 check "enable links the bundled theme" '[[ $(readlink "$theme_link") == "$OMARCHY_CANVAS_THEME" ]]'
@@ -203,7 +203,18 @@ echo tokyo-night >"$theme_name"
 # A user with no menu file gets a valid one.
 rm -f "$menu"
 "$cli" enable >/dev/null
-check "fresh menu file parses" '[[ $(parse_menu "$menu") == "appearance.workspace-layout.canvas" ]]'
+check "fresh menu file parses" '[[ $(parse_menu "$menu") == "appearance.workspace-layout.canvas trigger.toggle.xreal-wear-off trigger.toggle.xreal-wear-on" ]]'
+
+# wear: a flag canvas.lua reads, applied with a reload; on by default.
+wear_flag="$HOME/.local/state/omarchy-canvas/wear-switch-off"
+check "wear detection is on by default" '[[ $("$cli" wear) == on ]]'
+: >"$log"
+"$cli" wear off >/dev/null
+check "wear off sets the flag and reloads" '[[ -f $wear_flag && $("$cli" wear) == off ]] && grep -q "omarchy-restart-hyprctl" "$log"'
+check "status shows wear detection off" '"$cli" status | grep -qx "wear detection: off"'
+"$cli" wear on >/dev/null
+check "wear on clears the flag" '[[ ! -e $wear_flag && $("$cli" wear) == on ]]'
+check "wear rejects other values" '! "$cli" wear maybe >/dev/null 2>&1'
 
 # bar glasses / laptop: side widgets beside the clock, and exactly those back.
 shell_json="$HOME/.config/omarchy/shell.json"

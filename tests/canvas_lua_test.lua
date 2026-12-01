@@ -201,6 +201,27 @@ do
   os.execute("rm -rf '" .. home .. "'")
 end
 
+-- Wear detection: off only while `omarchy-canvas wear off`'s flag is there.
+do
+  local state = os.tmpname()
+  os.remove(state)
+  assert(os.execute("mkdir -p '" .. state .. "/omarchy-canvas'"))
+  local getenv = os.getenv
+  os.getenv = function(name) if name == "XDG_STATE_HOME" then return state end return getenv(name) end
+  local function wear_switch(calls)
+    for _, c in ipairs(calls.configs) do
+      local o = c.plugin and c.plugin.omarchy_canvas
+      if o and o.xreal_wear_switch ~= nil then return o.xreal_wear_switch end
+    end
+  end
+  check("wear detection left alone without the flag", wear_switch(run_pass({ loaded = true })) == nil)
+  assert(io.open(state .. "/omarchy-canvas/wear-switch-off", "w")):close()
+  check("the flag turns wear detection off", wear_switch(run_pass({ loaded = true })) == false)
+  check("pass 1 leaves wear detection alone", wear_switch(run_pass({ loaded = false })) == nil)
+  os.getenv = getenv
+  os.execute("rm -rf '" .. state .. "'")
+end
+
 -- Last: a pass replaces the stubbed hl that earlier passes' gestures read.
 local row = run_pass({ loaded = true, full_width_handled = true })
 local row_f = row.rebinds["SUPER + F"]

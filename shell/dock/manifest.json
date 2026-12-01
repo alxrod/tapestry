@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "omarchy-canvas.dock",
+  "name": "Dock (omarchy-canvas)",
+  "version": "1.0.0",
+  "author": "omarchy-canvas",
+  "license": "BSD-3-Clause",
+  "description": "Omarchy's own dock, kept out of sight on canvas workspaces",
+  "kinds": [
+    "service"
+  ],
+  "entryPoints": {
+    "service": "Dock.qml"
+  },
+  "omarchy": {
+    "clonedFrom": "omarchy.dock"
+  }
+}

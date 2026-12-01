@@ -28,7 +28,10 @@ GLASSES_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/canvas-glasses.lua"
 # working (it imports only Omarchy's own files) if the package goes without `disable`.
 NOTIFICATIONS_SRC=${OMARCHY_CANVAS_NOTIFICATIONS:-/usr/share/omarchy-canvas/notifications}
 NOTIFICATIONS_ID=omarchy-canvas.notifications
-NOTIFICATIONS_DIR="$HOME/.config/omarchy/plugins/$NOTIFICATIONS_ID"
+# Omarchy's dock, never shown on a canvas workspace: a clone of the built-in one, like the
+# notifications.
+DOCK_SRC=${OMARCHY_CANVAS_DOCK:-/usr/share/omarchy-canvas/dock}
+DOCK_ID=omarchy-canvas.dock
 # The two ends of the bar's island on XREAL glasses: a bar widget `bar glasses` puts at each outer
 # end of the widgets it gathers, which tells the plugin where the island is. Copied like the
 # notifications; a bar widget needs no enabling.
@@ -106,28 +109,31 @@ menu_add() {
   rm -f "$tmp"
 }
 
+# A service plugin that replaces a built-in one (clonedFrom): <source> <id> <entry file>.
 # Copied over what is there, never removed first: a plugin rescan in between would drop the
-# running notification daemon. The shell needs a moment to notice the folder before enabling.
-notifications_add() {
-  [[ -f $NOTIFICATIONS_SRC/manifest.json ]] || return 0
-  mkdir -p "$NOTIFICATIONS_DIR"
-  cp -f "$NOTIFICATIONS_SRC/manifest.json" "$NOTIFICATIONS_SRC/Service.qml" "$NOTIFICATIONS_DIR/"
+# running service. The shell needs a moment to notice the folder before enabling.
+clone_add() {
+  local src=$1 id=$2 entry=$3 dir="$HOME/.config/omarchy/plugins/$2"
+  [[ -f $src/manifest.json ]] || return 0
+  mkdir -p "$dir"
+  cp -f "$src/manifest.json" "$src/$entry" "$dir/"
   local attempt
   for ((attempt = 0; attempt < 10; attempt++)); do
-    omarchy plugin enable "$NOTIFICATIONS_ID" >/dev/null 2>&1 && return 0
+    omarchy plugin enable "$id" >/dev/null 2>&1 && return 0
     sleep 0.3
   done
-  echo "omarchy-canvas: the notifications plugin is in place but not enabled; run 'omarchy-canvas enable' again once the Omarchy shell is running" >&2
+  echo "omarchy-canvas: the $id plugin is in place but not enabled; run 'omarchy-canvas enable' again once the Omarchy shell is running" >&2
 }
 
-# Disabling gives Omarchy's own notifications back, which it only does while the folder is
-# still there, so the folder goes only after that worked.
-notifications_remove() {
-  [[ -d $NOTIFICATIONS_DIR ]] || return 0
-  if omarchy plugin disable "$NOTIFICATIONS_ID" >/dev/null 2>&1; then
-    rm -rf "$NOTIFICATIONS_DIR"
+# Disabling gives Omarchy's own plugin back, which it only does while the folder is still
+# there, so the folder goes only after that worked.
+clone_remove() {
+  local id=$1 dir="$HOME/.config/omarchy/plugins/$1"
+  [[ -d $dir ]] || return 0
+  if omarchy plugin disable "$id" >/dev/null 2>&1; then
+    rm -rf "$dir"
   else
-    echo "omarchy-canvas: could not disable $NOTIFICATIONS_ID, so it was left in place; run 'omarchy-canvas disable' again once the Omarchy shell is running" >&2
+    echo "omarchy-canvas: could not disable $id, so it was left in place; run 'omarchy-canvas disable' again once the Omarchy shell is running" >&2
   fi
 }
 
@@ -209,7 +215,8 @@ cmd_enable() {
     mkdir -p "$(dirname "$GLASSES_FILE")"
     cp "$GLASSES_DEFAULTS" "$GLASSES_FILE"
   fi
-  notifications_add
+  clone_add "$NOTIFICATIONS_SRC" "$NOTIFICATIONS_ID" Service.qml
+  clone_add "$DOCK_SRC" "$DOCK_ID" Dock.qml
   island_add
   glasses_time_add
   if bar_gathered; then (cmd_bar glasses) || true; fi
@@ -228,7 +235,8 @@ cmd_disable() {
   # The bar as it was before the glasses, without the island's ends, whose widget goes next.
   (cmd_bar laptop) || true
   rm -rf "$ISLAND_DIR" "$GLASSES_TIME_DIR"
-  notifications_remove
+  clone_remove "$NOTIFICATIONS_ID"
+  clone_remove "$DOCK_ID"
   menu_remove
   theme_remove
   # A canvas default would otherwise stay saved for a layout that no longer loads.

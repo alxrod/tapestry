@@ -18,6 +18,10 @@ Hyprland plugin. No Omarchy files are modified.
   a window rule's own rounding wins.
 - **Fourth layout**: `SUPER+L` cycles dwindle → scrolling → floating → canvas per workspace, saved
   in Omarchy's own layout files. Each workspace has its own canvas.
+- **No dock**: Omarchy's dock never shows on a canvas workspace, not even at the screen edge;
+  other workspaces keep it as set. `enable` installs `omarchy-canvas.dock`, a shell plugin that
+  subclasses the built-in dock and only unmaps it on canvas workspaces; `disable` gives Omarchy's
+  back. A window minimized on a canvas workspace comes back from the dock on any other workspace.
 
 - **XREAL glasses**: plugging in XREAL glasses makes them the only display. The laptop panel turns
   off, and One, One Pro and 1S glasses switch to their 32:9 ultrawide mode (3840x1080 at 125%).
@@ -254,6 +258,7 @@ line of code:
 | `src/` | The Hyprland plugin: `canvas` layout, Map session, input, rendering |
 | `lua/canvas.lua` | Loaded through Omarchy's toggles folder; loads the plugin and binds keys |
 | `shell/notifications/` | The notifications shell plugin: Omarchy's own, top-center in glasses mode |
+| `shell/dock/` | The dock shell plugin: Omarchy's own, never shown on a canvas workspace |
 | `config/canvas-glasses.lua` | Defaults for Working mode on XREAL glasses, copied to `~/.config/hypr/` |
 | `bin/` | `omarchy-canvas` and the four-way `omarchy-canvas-layout-toggle` |
 | `libexec/` | `xreal-ultrawide`, the one-shot that switches XREAL glasses to ultrawide |

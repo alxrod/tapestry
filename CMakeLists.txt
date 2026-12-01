@@ -114,6 +114,8 @@ if(OMARCHY_CANVAS_BUILD_PLUGIN)
   install(FILES lua/canvas.lua config/canvas-glasses.lua DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-canvas")
   install(FILES shell/notifications/manifest.json shell/notifications/Service.qml
           DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-canvas/notifications")
+  install(FILES shell/dock/manifest.json shell/dock/Dock.qml
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-canvas/dock")
   install(FILES shell/island/manifest.json shell/island/Island.qml
           DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-canvas/island")
   install(FILES shell/glasses-time/manifest.json shell/glasses-time/GlassesTime.qml

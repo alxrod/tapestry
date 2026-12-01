@@ -24,6 +24,11 @@ mkdir -p "$tmp/notifications"
 echo '{"id":"omarchy-canvas.notifications"}' >"$tmp/notifications/manifest.json"
 echo 'Service {}' >"$tmp/notifications/Service.qml"
 export OMARCHY_CANVAS_NOTIFICATIONS="$tmp/notifications"
+mkdir -p "$tmp/dock"
+echo '{"id":"omarchy-canvas.dock"}' >"$tmp/dock/manifest.json"
+echo 'Dock {}' >"$tmp/dock/Dock.qml"
+export OMARCHY_CANVAS_DOCK="$tmp/dock"
+dock="$HOME/.config/omarchy/plugins/omarchy-canvas.dock"
 mkdir -p "$tmp/island"
 echo '{"id":"omarchy-canvas.island"}' >"$tmp/island/manifest.json"
 echo 'BarWidget {}' >"$tmp/island/Island.qml"
@@ -138,6 +143,8 @@ check "enable keeps the user's glasses settings" 'grep -q "0.25" "$glasses"'
 notif="$HOME/.config/omarchy/plugins/omarchy-canvas.notifications"
 check "enable copies the notifications plugin" 'cmp -s "$notif/Service.qml" "$OMARCHY_CANVAS_NOTIFICATIONS/Service.qml" && [[ ! -L $notif ]]'
 check "enable switches notifications over" 'grep -q "omarchy plugin enable omarchy-canvas.notifications" "$log"'
+check "enable copies the dock plugin" 'cmp -s "$dock/Dock.qml" "$OMARCHY_CANVAS_DOCK/Dock.qml" && [[ ! -L $dock ]]'
+check "enable switches the dock over" 'grep -q "omarchy plugin enable omarchy-canvas.dock" "$log"'
 check "enable copies the glasses-time widget" 'cmp -s "$glasses_time/GlassesTime.qml" "$OMARCHY_CANVAS_GLASSES_TIME/GlassesTime.qml" && [[ -f $glasses_time/i18n/en.json ]]'
 check "enable copies the island widget" 'cmp -s "$island/Island.qml" "$OMARCHY_CANVAS_ISLAND/Island.qml" && [[ ! -L $island ]]'
 parse_menu() {
@@ -169,6 +176,7 @@ check "disable removes the stub" '[[ ! -f $stub ]]'
 check "disable releases kept shapes before reloading" \
   '(( $(grep -n "hyprctl canvas-aspect release" "$log" | tail -1 | cut -d: -f1) < $(grep -n "omarchy-restart-hyprctl" "$log" | tail -1 | cut -d: -f1) ))'
 check "disable gives notifications back" 'grep -q "omarchy plugin disable omarchy-canvas.notifications" "$log" && [[ ! -e $notif ]]'
+check "disable gives the dock back" 'grep -q "omarchy plugin disable omarchy-canvas.dock" "$log" && [[ ! -e $dock ]]'
 check "disable restores the user menu exactly" 'cmp -s "$menu" "$tmp/menu.orig"'
 check "disable removes the island widget" '[[ ! -e $island ]]'
 check "disable removes the glasses-time widget" '[[ ! -e $glasses_time ]]'
@@ -240,6 +248,7 @@ check "bar laptop when nothing moved changes nothing" '[[ $(jq -S . "$shell_json
 "$cli" enable >/dev/null
 OMARCHY_PLUGIN_FAILS=1 "$cli" disable >/dev/null 2>&1
 check "a failed plugin disable keeps the notifications plugin" '[[ -f $notif/manifest.json ]]'
+check "a failed plugin disable keeps the dock plugin" '[[ -f $dock/manifest.json ]]'
 "$cli" disable >/dev/null
 
 exit $fail

@@ -1,0 +1,714 @@
+#!/usr/bin/env bash
+# passkey-push: when cable-uhid-bridge shows a passkey QR code, send its link to
+# your phone as a notification, through ntfy, Bark, or both. Tapping it opens the
+# phone's passkey sheet, so you never point the camera at the screen.
+#
+#   passkey-push         watch the bridge and push links (run by passkey-push.service)
+#   passkey-push pair    choose ntfy or Bark, walk through setting up the phone, and confirm
+#                        it works: in the Omarchy shell's "Connect your phone" panel when
+#                        it's there, otherwise (or with --terminal) in the terminal
+#   passkey-push pair --menu     the same from a launcher with no terminal (the Omarchy menu):
+#                        the panel, or else the terminal flow in a new terminal window
+#   passkey-push pair --events   the panel's side of pairing (JSON states out, commands in)
+#   passkey-push test    send a test notification through every app that is set up
+#   passkey-push check-extension   is Chromium running with the route-to-USB-key extension?
+#
+# Config (normally from ~/.config/passkey-push/env via the service). At least one app:
+#   NTFY_TOPIC           secret topic name your phone subscribes to in ntfy
+#   NTFY_SERVER          default https://ntfy.sh; pairing also uses it for the tap check
+#   BARK_KEY             the Bark app's device key (pairing saves it)
+#   BARK_SERVER          default https://api.day.app
+#   BARK_ENCRYPTION_KEY  the key in Bark's Encryption Settings (pairing makes one). 16, 24
+#                        or 32 characters: AES128, AES192 or AES256, Mode CBC. Each push
+#                        carries its own random IV.
+set -uo pipefail
+
+CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/passkey-push/env"
+from_config=""
+if [[ -z ${NTFY_TOPIC:-}${BARK_KEY:-} && -r $CONFIG ]]; then
+  # shellcheck source=/dev/null
+  . "$CONFIG"
+  from_config=1
+fi
+NTFY_SERVER="${NTFY_SERVER:-https://ntfy.sh}"
+BARK_DEFAULT_SERVER=https://api.day.app
+BARK_SERVER="${BARK_SERVER:-$BARK_DEFAULT_SERVER}"
+BARK_SERVER=${BARK_SERVER%/}
+# Bark's server makes 22-character keys; a self-hosted one may be set to others.
+BARK_KEY_RE='^[A-Za-z0-9]{16,64}$'
+BRIDGE_UNIT=cable-uhid-bridge.service
+EXT_DIR="$HOME/.local/share/passkey-push/chromium-extension"
+EXT_ID=oippgidnbfmbdbcffmcifmmjladncolm   # fixed by the "key" in manifest.json
+PANEL_ID=alex.passkey-push                  # the Omarchy shell plugin with the "Connect your phone" panel
+PAIR_TIMEOUT=${PASSKEY_PUSH_PAIR_TIMEOUT:-120}   # seconds to wait for the tap; tests shorten it
+
+# need_app: stop unless ntfy or Bark is set up.
+need_app() {
+  [[ -n ${NTFY_TOPIC:-}${BARK_KEY:-} ]] && return 0
+  echo "passkey-push: no phone app is set up: neither NTFY_TOPIC nor BARK_KEY is set (expected in $CONFIG; run install.sh, then passkey-push pair)" >&2
+  exit 1
+}
+
+# need_setup: pairing can add Bark to a config without an app yet, but not to no config.
+need_setup() {
+  [[ -n ${NTFY_TOPIC:-}${BARK_KEY:-} || -r $CONFIG ]] && return 0
+  echo "passkey-push: not set up: $CONFIG is missing (run install.sh)" >&2
+  exit 1
+}
+
+# json_string TEXT: TEXT as a JSON string literal, which is also how a curl config
+# file quotes a value.
+json_string() {
+  local s=$1
+  s=${s//\\/\\\\}
+  s=${s//\"/\\\"}
+  s=${s//[$'\x01'-$'\x1f']/ }
+  printf '"%s"' "$s"
+}
+
+# ntfy_push <click-url> <title> <message>: one ntfy notification. The topic (the
+# secret) and the link reach curl in a config file on a pipe, and the message on
+# stdin, so none of them is in its arguments.
+ntfy_push() {
+  printf '%s' "$3" | curl -fsS --max-time 10 --data-binary @- -K <(
+    printf 'url = %s\n' "$(json_string "$NTFY_SERVER/$NTFY_TOPIC")"
+    printf 'header = %s\n' "$(json_string "Click: $1")" "$(json_string "Title: $2")" \
+      '"Priority: high"' '"Tags: key"' '"Cache: no"'
+  ) >/dev/null 2>&1
+}
+
+# bark_push <url> <title> <body>: one Bark notification (POST /push, JSON), time
+# sensitive, grouped, kept out of Bark's history, and encrypted when
+# BARK_ENCRYPTION_KEY is set. Returns 1 with bark_error saying why, and
+# bark_status one of unreachable, unknown-key, http, config. Neither ever holds a
+# key: Bark's own error message repeats the device key, so it isn't passed on.
+bark_error=""
+bark_status=""
+bark_push() {
+  local payload request bits iv ciphertext response status
+  bark_error="" bark_status=""
+  if [[ ! ${BARK_KEY:-} =~ $BARK_KEY_RE ]]; then
+    bark_status=config bark_error="BARK_KEY isn't a Bark device key."
+    return 1
+  fi
+  # Bark leaves a push out of its history only for isArchive "0"; a stale link there
+  # would fail when tapped.
+  payload="{\"title\":$(json_string "$2"),\"body\":$(json_string "$3"),\"url\":$(json_string "$1"),\"level\":\"timeSensitive\",\"group\":\"passkey-push\",\"isArchive\":\"0\"}"
+  if [[ -n ${BARK_ENCRYPTION_KEY:-} ]]; then
+    if ! bits=$(bark_key_bits); then
+      bark_status=config bark_error="BARK_ENCRYPTION_KEY must be 16, 24 or 32 letters, digits or symbols."
+      return 1
+    fi
+    # Bark uses the IV's characters as its bytes: 16 base64 characters, 96 random bits.
+    iv=$(openssl rand -base64 12 2>/dev/null)
+    if [[ ${#iv} -ne 16 ]] || ! ciphertext=$(bark_encrypt "$bits" "$payload" "$iv"); then
+      bark_status=config bark_error="Couldn't encrypt the notification (Bark encryption needs OpenSSL 3.6 or newer)."
+      return 1
+    fi
+    # Everything is inside the ciphertext; the visible body only shows if the phone
+    # can't run Bark's decryption.
+    request="{\"device_key\":$(json_string "$BARK_KEY"),\"ciphertext\":$(json_string "$ciphertext"),\"iv\":$(json_string "$iv"),\"body\":\"Passkey sign-in\"}"
+  else
+    request="{\"device_key\":$(json_string "$BARK_KEY"),${payload#\{}"
+  fi
+  # The device key is in the JSON on stdin, not in the URL or the arguments.
+  if ! response=$(printf '%s' "$request" | curl -sS --max-time 10 -H 'Content-Type: application/json; charset=utf-8' \
+      --data-binary @- -w '\n%{http_code}' -- "$BARK_SERVER/push" 2>/dev/null); then
+    bark_status=unreachable bark_error="Couldn't reach $BARK_SERVER."
+    return 1
+  fi
+  status=${response##*$'\n'}
+  [[ $status == 200 ]] && return 0
+  if [[ $status == 400 && ${response%$'\n'*} == *"device token"* ]]; then
+    bark_status=unknown-key bark_error="Bark doesn't know this device key. Check it in the Bark app."
+  else
+    bark_status=http bark_error="Bark answered with HTTP status ${status//[^0-9]/}."
+  fi
+  return 1
+}
+
+# bark_key_bits: the AES key size BARK_ENCRYPTION_KEY is for (128, 192 or 256), as
+# Bark counts it: one byte per character, printable ASCII.
+bark_key_bits() {
+  local LC_ALL=C
+  [[ $BARK_ENCRYPTION_KEY =~ ^[!-~]+$ ]] || return 1
+  case ${#BARK_ENCRYPTION_KEY} in
+    16 | 24 | 32) echo $((${#BARK_ENCRYPTION_KEY} * 8)) ;;
+    *) return 1 ;;
+  esac
+}
+
+# bark_encrypt <bits> <json> <iv>: the JSON, AES-CBC encrypted (PKCS7 padding) with
+# BARK_ENCRYPTION_KEY and the IV, in base64, as Bark's Encryption Settings expect:
+# the key's and IV's characters are their bytes. openssl reads the key from a pipe
+# (-skeyuri, OpenSSL 3.6 and later), never from its arguments.
+bark_encrypt() {
+  local ivhex
+  ivhex=$(printf '%s' "$3" | od -An -v -tx1 | tr -d ' \n')
+  printf '%s' "$2" | openssl enc -e -aes-"$1"-cbc -a -A -iv "$ivhex" -skeyuri file:/dev/fd/3 \
+    3< <(printf '%s' "$BARK_ENCRYPTION_KEY") 2>/dev/null
+}
+
+# app_name APP: how output names it.
+app_name() { case $1 in bark) echo Bark ;; *) echo "$1" ;; esac; }
+
+# push_all <url> <title> <body>: push through every app that is set up, at the same
+# time. Prints one line per app: "<app>\tok" or "<app>\t<why it failed>".
+push_all() {
+  {
+    if [[ -n ${NTFY_TOPIC:-} ]]; then
+      if ntfy_push "$@"; then printf 'ntfy\tok\n'; else printf 'ntfy\tpublishing to %s failed.\n' "$NTFY_SERVER"; fi &
+    fi
+    if [[ -n ${BARK_KEY:-} ]]; then
+      if bark_push "$@"; then printf 'bark\tok\n'; else printf 'bark\t%s\n' "$bark_error"; fi &
+    fi
+    wait
+  }
+}
+
+# The bridge logs "caBLE QR code received" and then starts its QR window as a
+# direct child: cable-uhid-bridge --ui --rp <site> --url FIDO:/<digits> --mode <m>.
+# Find that child and print "<site>\t<url>".
+read_qr_window() {
+  local main pid i
+  local -a args
+  main=$(systemctl --user show -p MainPID --value "$BRIDGE_UNIT")
+  [[ $main =~ ^[1-9][0-9]*$ ]] || return 1
+  for _ in $(seq 20); do                      # the window appears within ms; give it 2 s
+    for pid in $(pgrep -P "$main"); do
+      mapfile -d '' -t args <"/proc/$pid/cmdline" 2>/dev/null || continue
+      local rp="" url=""
+      for ((i = 0; i < ${#args[@]} - 1; i++)); do
+        case ${args[i]} in
+          --rp) rp=${args[i + 1]} ;;
+          --url) url=${args[i + 1]} ;;
+        esac
+      done
+      if [[ $url =~ ^FIDO:/[0-9]+$ ]]; then
+        printf '%s\t%s\n' "${rp//[^A-Za-z0-9.:-]/}" "$url"
+        return 0
+      fi
+    done
+    sleep 0.1
+  done
+  return 1
+}
+
+check_extension() {
+  local flags_file="${XDG_CONFIG_HOME:-$HOME/.config}/chromium-flags.conf" pid running="" loaded=""
+  local manual="Load it by hand once: open chrome://extensions, turn on Developer mode,
+  click \"Load unpacked\" and choose $EXT_DIR"
+  # Chromium rewrites its /proc cmdline into one space-separated string, so match
+  # the flag anywhere rather than as a separate NUL-delimited argument.
+  for pid in $(pgrep -x chromium 2>/dev/null); do
+    running=1
+    if tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -qE -- "--load-extension=[^ ]*$EXT_DIR"; then
+      loaded=1
+    fi
+  done
+  if [[ -n $loaded ]]; then
+    echo "Chromium is running with the passkey-push extension."
+  elif [[ -n $running ]]; then
+    if grep -qF -- "$EXT_DIR" "$flags_file" 2>/dev/null; then
+      echo "Chromium is running without the extension. Quit it completely (all windows) and reopen it."
+    else
+      echo "Chromium is running without the extension, and $flags_file doesn't load it. $manual"
+    fi
+    echo "(If you loaded it by hand, chrome://extensions lists it as \"passkey-push: use the USB key\", ID $EXT_ID.)"
+    return 1
+  elif grep -qF -- "$EXT_DIR" "$flags_file" 2>/dev/null; then
+    echo "Chromium isn't running. It will load the extension the next time it starts."
+  else
+    echo "Chromium isn't set up to load the extension. $manual"
+    return 1
+  fi
+}
+
+
+# Pairing proves the phone works end to end: the test notification's tap target
+# publishes to a one-off reply topic on NTFY_SERVER that we listen on, so a tap
+# shows the phone both receives notifications and opens their links. Bark opens
+# the same link, so the check works the same whichever app sends the notification.
+
+listener=""   # pid of the curl listening on the reply topic, read through fd 3
+
+stop_listening() {
+  if [[ -n $listener ]]; then
+    kill "$listener" 2>/dev/null
+    listener=""
+    exec 3<&-
+  fi
+}
+
+# send_and_wait_for_tap APP [on-sent]: send the test notification through APP (ntfy
+# or bark), run on-sent once it is out, and wait up to PAIR_TIMEOUT seconds for its
+# tap. For bark, the caller sets BARK_KEY, BARK_SERVER and BARK_ENCRYPTION_KEY.
+# Returns 0 tapped, 1 reply server unreachable, 2 sending failed (for Bark,
+# bark_error and bark_status say why), 3 no tap in time.
+send_and_wait_for_tap() {
+  local app=$1 on_sent=${2:-} ack tap line got="" deadline left sent
+  stop_listening
+  ack="pk-pair-$(od -An -N9 -tx1 /dev/urandom | tr -d ' \n')"
+  exec 3< <(exec curl -sN --max-time $((PAIR_TIMEOUT + 15)) "$NTFY_SERVER/$ack/json" </dev/null)
+  listener=$!
+  # ntfy sends an "open" event once the subscription is live; wait for it so
+  # the tap can't be missed.
+  while IFS= read -r -t 10 line <&3; do
+    [[ ${line// /} == *'"event":"open"'* ]] && { got=1; break; }
+  done
+  [[ -n $got ]] || { stop_listening; return 1; }
+  tap="$NTFY_SERVER/$ack/trigger?message=Phone+connected.+You+can+close+this+page."
+  case $app in
+    bark) bark_push "$tap" "passkey-push: tap to finish" "Tap here to finish connecting this phone." ;;
+    *) ntfy_push "$tap" "passkey-push: tap to finish" "Tap here to finish connecting this phone." ;;
+  esac
+  sent=$?
+  if ((sent != 0)); then
+    stop_listening
+    return 2
+  fi
+  [[ -z $on_sent ]] || "$on_sent"
+  # A deadline rather than a per-line timeout: ntfy's keepalive lines arrive
+  # every 45 seconds and would otherwise restart the wait.
+  got=""
+  deadline=$((SECONDS + PAIR_TIMEOUT))
+  while left=$((deadline - SECONDS)); ((left > 0)) && IFS= read -r -t "$left" line <&3; do
+    [[ ${line// /} == *'"event":"message"'* ]] && { got=1; break; }
+  done
+  stop_listening
+  [[ -n $got ]] || return 3
+}
+
+# Bark pairing: the device key typed in, its server, and the encryption key shown.
+# Nothing is saved until the test notification's tap arrives.
+pair_bark_key=""
+pair_bark_server=""
+pair_encryption_key=""
+restarted=""
+
+# take_bark_key INPUT: accept a Bark device key, or a URL from the Bark app
+# (https://api.day.app/<key>/...), whose server then replaces BARK_SERVER.
+take_bark_key() {
+  local s=$1 server=$BARK_SERVER
+  s=${s#"${s%%[![:space:]]*}"}
+  s=${s%"${s##*[![:space:]]}"}
+  if [[ $s =~ ^([Hh][Tt][Tt][Pp][Ss]?://[A-Za-z0-9.-]+(:[0-9]+)?)/([^/?#]*) ]]; then
+    server=${BASH_REMATCH[1]}
+    s=${BASH_REMATCH[3]}
+  fi
+  [[ $s =~ $BARK_KEY_RE ]] || return 1
+  pair_bark_key=$s
+  pair_bark_server=$server
+  [[ -n $pair_encryption_key ]] || pair_encryption_key=$(pairing_encryption_key)
+}
+
+# pairing_encryption_key: the encryption key to show: the one already set up, or a
+# new one of 32 random lowercase letters and digits without look-alikes (no 0, o, 1,
+# l or i), so Live Text copies it exactly. About 158 bits, used as AES256's key.
+pairing_encryption_key() {
+  local key="" alphabet=abcdefghjkmnpqrstuvwxyz23456789 byte
+  if [[ -n ${BARK_ENCRYPTION_KEY:-} ]] && bark_key_bits >/dev/null; then
+    printf '%s\n' "$BARK_ENCRYPTION_KEY"
+    return
+  fi
+  while ((${#key} < 32)); do
+    # 248 is the largest multiple of the alphabet's 31 characters below 256, so
+    # every character is equally likely.
+    for byte in $(od -An -v -tu1 -N64 /dev/urandom); do
+      ((byte < 248)) && key+=${alphabet:byte%31:1}
+      ((${#key} == 32)) && break
+    done
+  done
+  printf '%s\n' "$key"
+}
+
+# bark_algorithm KEY: the Algorithm to pick in Bark's Encryption Settings.
+bark_algorithm() {
+  local BARK_ENCRYPTION_KEY=$1
+  echo "AES$(bark_key_bits)"
+}
+
+# pair_bark_send [on-sent]: send_and_wait_for_tap through Bark with the key being paired.
+pair_bark_send() {
+  local BARK_KEY=$pair_bark_key BARK_SERVER=$pair_bark_server BARK_ENCRYPTION_KEY=$pair_encryption_key
+  send_and_wait_for_tap bark "$@"
+}
+
+# save_bark_settings: write the paired BARK_KEY, BARK_SERVER (when it isn't the
+# default) and BARK_ENCRYPTION_KEY to $CONFIG, keeping every other line, then
+# restart the watcher so it reads them. Sets restarted when the restart worked.
+save_bark_settings() {
+  local dir tmp
+  restarted=""
+  dir=$(dirname "$CONFIG")
+  [[ -d $dir ]] || { mkdir -p "$dir" && chmod 700 "$dir"; } || return 1
+  tmp=$(mktemp "$CONFIG.XXXXXX") || return 1   # mode 600, like the file it replaces
+  if (
+    if [[ -e $CONFIG ]]; then
+      grep -vE '^[[:space:]]*(export[[:space:]]+)?BARK_(KEY|SERVER|ENCRYPTION_KEY)=' "$CONFIG"
+      (($? <= 1)) || exit 1
+    fi
+    printf 'BARK_KEY=%s\n' "$pair_bark_key"
+    [[ $pair_bark_server == "$BARK_DEFAULT_SERVER" ]] || printf 'BARK_SERVER=%s\n' "$pair_bark_server"
+    printf 'BARK_ENCRYPTION_KEY=%s\n' "$pair_encryption_key"
+  ) >"$tmp" && mv -f "$tmp" "$CONFIG"; then
+    systemctl --user restart passkey-push.service >/dev/null 2>&1 && restarted=1
+    return 0
+  fi
+  rm -f "$tmp"
+  return 1
+}
+
+# Walk through setting up the phone in the terminal, then confirm it works.
+pair_terminal() {
+  local choice
+  trap stop_listening EXIT
+  cat <<EOF
+
+Connect your phone to passkey-push
+
+  Which app should get the sign-in notifications on your phone?
+    1. Bark   iPhone only. Delivered straight through Apple, so it's fastest
+              when the phone is locked.
+    2. ntfy   iPhone or Android.
+
+EOF
+  while :; do
+    read -rp "  Choose 1 or 2: " choice || return 1
+    case ${choice//[[:space:]]/} in
+      1 | [Bb]ark) pair_terminal_bark; return ;;
+      2 | [Nn]tfy) pair_terminal_ntfy; return ;;
+    esac
+  done
+}
+
+pair_terminal_ntfy() {
+  local server_note=""
+  if [[ -z ${NTFY_TOPIC:-} ]]; then
+    echo "  No ntfy topic is set up. Re-run install.sh to make one, or choose Bark." >&2
+    return 1
+  fi
+  [[ $NTFY_SERVER == https://ntfy.sh ]] ||
+    server_note="     Turn on \"Use another server\" and enter $NTFY_SERVER
+"
+  cat <<EOF
+
+  1. Install "ntfy" from the App Store (or Play Store), open it, and allow notifications.
+     For the fastest banners: Settings > Notifications > ntfy > Immediate Delivery.
+
+  2. In ntfy, tap +, and enter this topic exactly:
+
+       $NTFY_TOPIC
+
+$server_note     Instead of typing it, point the iPhone camera at the topic, tap the
+     text button in the corner of the viewfinder, and copy it.
+     The topic is your only secret: anyone who has it can see your sign-in links.
+
+EOF
+  read -rp "  3. Press Enter here once you've subscribed... " _ || return 1
+  while :; do
+    send_and_wait_for_tap ntfy pair_terminal_sent
+    case $? in
+      0)
+        echo "  Connected. Your phone received the notification and opened its link."
+        echo "  (Close the page it opened.)"
+        return 0
+        ;;
+      1) echo "  Couldn't reach $NTFY_SERVER. Check the network and try again." >&2; return 1 ;;
+      2) echo "  Sending the notification failed." >&2; return 1 ;;
+    esac
+    cat <<EOF
+  No tap arrived. Check that:
+    - the topic in ntfy matches the one above exactly
+    - ntfy is allowed to send notifications (Settings > Notifications > ntfy)
+    - Focus or Do Not Disturb isn't hiding it
+EOF
+    read -rp "  Press Enter to send it again, or Ctrl-C to stop... " _ || return 1
+  done
+}
+
+# ask_bark_key: read a device key (or Bark URL) until one is valid.
+ask_bark_key() {
+  local input
+  while :; do
+    read -rp "     Device key or URL: " input || return 1
+    take_bark_key "$input" && return 0
+    echo "     That isn't a Bark device key: the letters and digits after the server in Bark's URLs, usually 22." >&2
+  done
+}
+
+pair_terminal_bark() {
+  local algorithm
+  cat <<EOF
+
+  1. Install "Bark" from the App Store, open it, and allow notifications.
+     Then in the iPhone's Settings > Notifications > Bark, turn on
+     Time Sensitive Notifications and Immediate Delivery.
+
+  2. Bark's home screen shows URLs like $BARK_DEFAULT_SERVER/<device key>/...
+     Type your device key here, or the whole URL.
+
+EOF
+  ask_bark_key || return 1
+  algorithm=$(bark_algorithm "$pair_encryption_key")
+  cat <<EOF
+
+  3. In Bark, open Encryption Settings. Choose Algorithm $algorithm and Mode CBC,
+     enter this key, and tap Done:
+
+       $pair_encryption_key
+
+     Instead of typing it, point the iPhone camera at the key, tap the text
+     button in the corner of the viewfinder, and copy it. Bark needs no IV:
+     each notification brings its own.
+
+EOF
+  read -rp "  4. Press Enter here once you've saved it... " _ || return 1
+  while :; do
+    pair_bark_send pair_terminal_sent
+    case $? in
+      0)
+        echo "  Connected. Bark received the notification and opened its link."
+        echo "  (Close the page it opened.)"
+        if ! save_bark_settings; then
+          echo "  But saving the Bark settings to $CONFIG failed." >&2
+          return 1
+        fi
+        echo "  Saved the Bark settings to $CONFIG."
+        if [[ -n $restarted ]]; then
+          echo "  Restarted passkey-push: sign-in links now go to Bark."
+        else
+          echo "  Restart passkey-push to use them: systemctl --user restart passkey-push.service"
+        fi
+        return 0
+        ;;
+      1) echo "  Couldn't reach $NTFY_SERVER, which carries the tap check. Check the network and try again." >&2; return 1 ;;
+      2)
+        echo "  $bark_error" >&2
+        [[ $bark_status == unknown-key ]] || return 1
+        ask_bark_key || return 1
+        continue
+        ;;
+    esac
+    cat <<EOF
+  No tap arrived. Check that:
+    - the notification arrived. If it says "Decryption Failed", Bark's Encryption
+      Settings don't match: Algorithm $algorithm, Mode CBC and the key above
+    - Bark is allowed to send notifications (Settings > Notifications > Bark)
+    - Focus or Do Not Disturb isn't hiding it
+EOF
+    read -rp "  Press Enter to send it again, or Ctrl-C to stop... " _ || return 1
+  done
+}
+
+pair_terminal_sent() {
+  echo
+  echo "  Sent. Tap the notification on your phone (waiting up to 2 minutes)..."
+}
+
+# say_state STATE [KEY VALUE]...: one line of pairing state for the panel.
+say_state() {
+  local line="{\"state\":\"$1\""
+  shift
+  while (($# >= 2)); do
+    line+=",\"$1\":$(json_string "$2")"
+    shift 2
+  done
+  printf '%s}\n' "$line"
+}
+
+pair_events_sent() { say_state waiting; }
+
+# The panel's side of pairing: one JSON state per line on stdout, one command per
+# line on stdin. Ends when stdin closes.
+#   send            send the ntfy test notification
+#   bark-key <key>  the Bark device key (or URL) typed in: "bark-ready" with the
+#                   encryption key to show, or "invalid-key"
+#   bark-send       send the Bark test notification; its tap saves the Bark settings
+# States: ready, sending, waiting, connected, no-tap, error, bark-ready, invalid-key.
+pair_events() {
+  local command
+  trap stop_listening EXIT
+  trap 'exit 143' TERM HUP INT
+  if [[ -z ${NTFY_TOPIC:-}${BARK_KEY:-} && ! -r $CONFIG ]]; then
+    say_state error message "passkey-push isn't set up: $CONFIG is missing. Run passkey-push/install.sh."
+    return 1
+  fi
+  if [[ -n ${NTFY_TOPIC:-} && ! $NTFY_TOPIC =~ ^[A-Za-z0-9_-]+$ ]]; then
+    say_state error message "The topic in $CONFIG has characters ntfy doesn't allow. Re-run install.sh."
+    return 1
+  fi
+  say_state ready topic "${NTFY_TOPIC:-}" server "$NTFY_SERVER" bark "$([[ -z ${BARK_KEY:-} ]] || echo set-up)"
+  while IFS= read -r command; do
+    case $command in
+      send) pair_events_ntfy ;;
+      "bark-key "*)
+        if take_bark_key "${command#bark-key }"; then
+          say_state bark-ready encryptionKey "$pair_encryption_key" \
+            algorithm "$(bark_algorithm "$pair_encryption_key")" mode CBC
+        else
+          say_state invalid-key message "That isn’t a Bark device key: the letters and digits after the server in Bark’s URLs, usually 22."
+        fi
+        ;;
+      bark-send) pair_events_bark ;;
+    esac
+  done
+}
+
+pair_events_ntfy() {
+  if [[ -z ${NTFY_TOPIC:-} ]]; then
+    say_state error message "No ntfy topic is set up. Re-run install.sh to make one, or use Bark."
+    return
+  fi
+  say_state sending
+  send_and_wait_for_tap ntfy pair_events_sent
+  case $? in
+    0) say_state connected ;;
+    1) say_state error message "Couldn't reach $NTFY_SERVER. Check the network and try again." ;;
+    2) say_state error message "Sending the notification failed. Check the network and try again." ;;
+    *) say_state no-tap ;;
+  esac
+}
+
+pair_events_bark() {
+  if [[ -z $pair_bark_key ]]; then
+    say_state invalid-key message "Enter your Bark device key first."
+    return
+  fi
+  say_state sending
+  pair_bark_send pair_events_sent
+  case $? in
+    0)
+      if save_bark_settings; then
+        say_state connected restarted "$restarted"
+      else
+        say_state error message "The phone is connected, but saving the Bark settings to $CONFIG failed."
+      fi
+      ;;
+    1) say_state error message "Couldn't reach $NTFY_SERVER, which carries the tap check. Check the network and try again." ;;
+    2)
+      if [[ $bark_status == unknown-key ]]; then
+        say_state invalid-key message "$bark_error"
+      else
+        say_state error message "$bark_error"
+      fi
+      ;;
+    *) say_state no-tap ;;
+  esac
+}
+
+# Open the "Connect your phone" panel in the Omarchy shell. Fails when the
+# shell isn't running or the panel plugin isn't installed and enabled. The
+# panel reads the settings from $CONFIG, so settings given in the environment
+# stay in the terminal.
+open_panel() {
+  [[ -n $from_config ]] && command -v omarchy-shell >/dev/null || return 1
+  [[ $(omarchy-shell shell summon "$PANEL_ID" '{}' 2>/dev/null) == ok ]]
+}
+
+# From a launcher there's no terminal to fall back to, so open one for the
+# terminal flow, with Omarchy's helper as its own menu entries do. It ends with
+# a Done/Failed prompt that waits for a key, so the result stays readable.
+pair_from_menu() {
+  local self
+  open_panel && return 0
+  self=$(readlink -f "${BASH_SOURCE[0]}")
+  if command -v omarchy-launch-floating-terminal-with-presentation >/dev/null; then
+    exec omarchy-launch-floating-terminal-with-presentation "$(printf '%q' "$self") pair --terminal"
+  fi
+  echo "passkey-push: no Omarchy shell panel and no terminal launcher; run 'passkey-push pair' in a terminal" >&2
+  command -v notify-send >/dev/null &&
+    notify-send "passkey-push" "Run 'passkey-push pair' in a terminal to connect your phone."
+  return 1
+}
+
+# read_results RESULTS: push_all's lines into the result array, by app.
+declare -A result
+read_results() {
+  local app why
+  result=()
+  while IFS=$'\t' read -r app why; do
+    [[ -z $app ]] || result[$app]=$why
+  done <<<"$1"
+}
+
+# report_pushes SITE: log push_all's result for one sign-in, by app name only.
+report_pushes() {
+  local app sent=""
+  for app in ntfy bark; do
+    [[ -n ${result[$app]:-} ]] || continue
+    if [[ ${result[$app]} == ok ]]; then
+      sent+="${sent:+, }$(app_name "$app")"
+    else
+      echo "passkey-push: $(app_name "$app") failed: ${result[$app]}" >&2
+    fi
+  done
+  if [[ -n $sent ]]; then
+    echo "passkey-push: sent link for $1 via $sent"
+  else
+    echo "passkey-push: no app got the link for $1" >&2
+  fi
+}
+
+watch_bridge() {
+  local apps=""
+  need_app
+  [[ -z ${NTFY_TOPIC:-} ]] || apps="ntfy at $NTFY_SERVER"
+  if [[ -n ${BARK_KEY:-} ]]; then
+    apps+="${apps:+ and }Bark at $BARK_SERVER"
+    [[ -n ${BARK_ENCRYPTION_KEY:-} ]] && apps+=" (encrypted)" || apps+=" (not encrypted)"
+  fi
+  echo "passkey-push: watching $BRIDGE_UNIT, pushing to $apps"
+  journalctl --user -u "$BRIDGE_UNIT" -f -n 0 -o cat | while IFS= read -r line; do
+    [[ $line == *"caBLE QR code received"* ]] || continue
+    if ! found=$(read_qr_window); then
+      echo "passkey-push: QR code logged but no QR window found; nothing sent" >&2
+      continue
+    fi
+    rp=${found%%$'\t'*}
+    url=${found#*$'\t'}
+    read_results "$(push_all "$url" "Passkey: ${rp:-sign-in}" "Tap to continue with Face ID")"
+    report_pushes "${rp:-unknown site}"
+  done
+  echo "passkey-push: journal stream ended" >&2
+  exit 1
+}
+
+send_test() {
+  local app failed=""
+  need_app
+  read_results "$(push_all "https://webauthn.io" "Passkey push test" "Tap to open webauthn.io. If you see this, your phone is set up.")"
+  for app in ntfy bark; do
+    [[ -n ${result[$app]:-} ]] || continue
+    if [[ ${result[$app]} == ok ]]; then
+      echo "$(app_name "$app"): test notification sent."
+    else
+      echo "$(app_name "$app"): sending the test notification failed: ${result[$app]}" >&2
+      failed=1
+    fi
+  done
+  [[ -z $failed ]]
+}
+
+case ${1:-watch} in
+  watch) watch_bridge ;;
+  pair)
+    case ${2:-} in
+      "")
+        need_setup
+        if open_panel; then
+          echo "Opened \"Connect your phone\" on your screen."
+        else
+          pair_terminal
+        fi
+        ;;
+      --terminal) need_setup; pair_terminal ;;
+      --menu) pair_from_menu ;;
+      --events) pair_events ;;
+      *) echo "usage: passkey-push pair [--terminal|--menu|--events]" >&2; exit 2 ;;
+    esac
+    ;;
+  test) send_test ;;
+  check-extension) check_extension ;;
+  *) echo "usage: passkey-push [watch|pair|test|check-extension]" >&2; exit 2 ;;
+esac

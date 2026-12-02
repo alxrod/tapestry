@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "alex.passkey-push",
+  "name": "passkey-push: connect your phone",
+  "version": "1.0.0",
+  "author": "alex",
+  "description": "Walks through setting up the ntfy or Bark app on your phone for passkey-push and confirms the phone gets its notifications. Opened by: passkey-push pair",
+  "kinds": ["panel"],
+  "entryPoints": { "panel": "Panel.qml" }
+}

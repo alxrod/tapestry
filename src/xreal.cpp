@@ -412,15 +412,16 @@ void showWantedWorkspace() {
   }
 }
 
-// The bar's side widgets beside the clock while glasses are plugged in, on every screen: with
-// them the panel is off, and the bar has one layout for all. `omarchy-canvas bar` keeps both
-// directions a no-op when already done, so a stale layout from a session that ended with the
-// glasses in is put back at the first check.
+// The bar's side widgets beside the clock while the glasses show, on every screen: with them the
+// panel is off, and the bar has one layout for all. Parked, the panel has the screen to itself and
+// gets its own bar back; the shell redraws every bar at a switch, which neither screen shows: the
+// glasses are off by then, and the panel is still black under its veil (and the reverse coming
+// back, where the glasses' veil waits for the island, which only a gathered bar has).
+// `omarchy-canvas bar` keeps both directions a no-op when already done, so a stale layout from a
+// session that ended with the glasses in is put back at the first check.
 void updateBar() {
   if (!g_xreal.monitorsSeen) return;
-  // Parked counts as in: the glasses are only off the head, and changing the bar's layout makes the
-  // shell redraw every bar, a flash on both screens at each switch.
-  const bool centered = (g_xreal.connection.connected() || g_xreal.connection.parked()) && glassesCenterBar();
+  const bool centered = g_xreal.connection.connected() && !g_xreal.connection.parked() && glassesCenterBar();
   if (g_xreal.barApplied == centered) return;
   g_xreal.barApplied = centered;
   if (centered) {
@@ -714,6 +715,7 @@ void park() {
   }
   if (off.empty()) return;
   evalRules(parkRules() + off);
+  updateBar();  // the laptop's own bar, while the panel lights under its veil
   std::error_code ec;
   fs::create_directories(togglesDir(), ec);
   std::ofstream(togglesDir() / kGlassesOffToggle, std::ios::trunc) << off;

@@ -119,7 +119,7 @@ void Apply(Layout& l, const Tile& tree, Bounds r, const Policy& p,
   Apply(l, tree.children[0], a, p, minimums);
   Apply(l, tree.children[1], b, p, minimums);
 }
-enum class Positioning { kRepair, kMove, kResize };
+enum class Positioning { kRepair, kMove, kNudge, kResize };
 std::vector<Card> PositionGroups(const Layout& l, Id pinned, double gap,
                                  Positioning positioning, Bounds pushed = {}) {
   std::vector<Card> blocks;
@@ -143,6 +143,8 @@ std::vector<Card> PositionGroups(const Layout& l, Id pinned, double gap,
     if (b.id == pin) desired = b.bounds;
   const auto positioned = positioning == Positioning::kMove
       ? PushMap(blocks, pin, pushed, gap, reserves)
+      : positioning == Positioning::kNudge
+      ? NudgeMap(blocks, pin, pushed, gap, reserves)
       : positioning == Positioning::kResize
           ? ResizeMapPeers(blocks, pin, desired, gap, reserves)
           : RepairMap(blocks, pin, desired, gap, -1, reserves);
@@ -209,6 +211,9 @@ std::vector<Card> RepairMapGroups(const Layout& l, Id pin, double gap) {
 }
 std::vector<Card> PushMapGroups(const Layout& l, Id pin, Bounds r, double gap) {
   return PositionGroups(l, pin, gap, Positioning::kMove, r);
+}
+std::vector<Card> NudgeMapGroups(const Layout& l, Id pin, Bounds r, double gap) {
+  return PositionGroups(l, pin, gap, Positioning::kNudge, r);
 }
 TileGeometry PlaceMapDock(const Layout& l, const MapDock& group,
                           Bounds viewport, const Policy& p) {

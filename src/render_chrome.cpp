@@ -505,13 +505,16 @@ void renderCardChromeOver(Render::CRenderContext& ctx, PHLMONITOR mon,
   const CBox clip_px = toMonitorPxBox(draw_box_local, scale);
 
   // Read live native Omarchy Hyprland border_size and active/inactive border gradients; the
-  // corners are the canvas rounding's.
+  // corners are the canvas rounding's. The selected card keeps the full border; the others get
+  // a hairline, half of it, at least one device pixel.
   static auto PBORDERSIZE = CConfigValue<Config::INTEGER>("general:border_size");
   static auto PACTIVEBORDER = CConfigValue<Config::IComplexConfigValue>("general:col.active_border");
   static auto PINACTIVEBORDER =
       CConfigValue<Config::IComplexConfigValue>("general:col.inactive_border");
 
-  const int border_px = std::max(1, static_cast<int>(std::llround(*PBORDERSIZE * scale)));
+  const int border_px =
+      highlight ? std::max(1, static_cast<int>(std::llround(*PBORDERSIZE * scale)))
+                : std::max(1, static_cast<int>(std::floor(*PBORDERSIZE * scale / 2.0)));
   const double radius = std::min({canvasCornerRadius(), card.bounds.width / 2.0, card.bounds.height / 2.0});
   const int round_px = std::max(0, static_cast<int>(std::llround(radius * scale)));
   const auto* grad_ptr = static_cast<const Config::CGradientValueData*>(
@@ -530,12 +533,6 @@ void renderCardChromeOver(Render::CRenderContext& ctx, PHLMONITOR mon,
     g_pHyprRenderer->addPassElement(ctx, makeUnique<CClippedBorderPassElement>(std::move(bd)));
   }
 
-  // Subtle bottom-left and bottom-right corner resize cues.
-  for (const auto& cue : computeCornerCues(card, radius)) {
-    emitRect(ctx, cue, clip_px, scale,
-             rgbaToHyprColor(theme.titlebar_fg,
-                             static_cast<float>(std::clamp(card.opacity, 0.0, 1.0)) * 0.35f));
-  }
 }
 
 void renderMapOverlays(Render::CRenderContext& ctx, PHLMONITOR mon, const MonitorMapFrame& frame,

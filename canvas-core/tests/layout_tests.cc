@@ -2158,6 +2158,75 @@ void StackReserveFollowsTheCardNotItsPosition() {
   CHECK(RepairMapGroups(vertical, 1, p.map_gap)[2].bounds.y >=
         890 + 830 + kMapStackEdgeReserve + p.map_gap - 1e-6);
 }
+// With map_drag_floats off, a dragged Map card pushes its neighbours aside as
+// it moves: no frame of the drag, and nothing after it, has cards overlapping,
+// and a drag over a title bar never stacks. map_min_screen_gap keeps cards that
+// far apart on screen at any zoom.
+void MapDragPushesWithoutOverlap() {
+  Policy policy;
+  policy.reduced_motion = true;
+  policy.map_drag_floats = false;
+  policy.map_min_screen_gap = 24;
+  const Bounds host{0, 0, 1000, 700};
+  Layout l;
+  l.cards = {{1, {0, 60, 640, 830}, {101}},
+             {2, {710, 60, 640, 830}, {102}},
+             {3, {1420, 60, 640, 830}, {103}}};
+  l.active = 2;
+  l.return_mode = Mode::kMultitask;
+  l.next_id = 20;
+  l.tree = Tile{10, 0, Axis::kAcross, .5,
+                {{11, 1, Axis::kAcross, .5, {}}, {12, 2, Axis::kAcross, .5, {}}}};
+  CanvasEngine e(l, policy);
+  e.SetViewport(host, 0);
+  auto card = [&](Id id, double now) {
+    const auto shown = e.Project(now).cards;
+    return *std::find_if(shown.begin(), shown.end(),
+                         [&](const auto& c) { return c.card == id; });
+  };
+  // On screen, every pair at least the minimum apart on one axis.
+  auto apart = [&](double now) {
+    const auto shown = e.Project(now).cards;
+    for (std::size_t i = 0; i < shown.size(); ++i)
+      for (std::size_t j = i + 1; j < shown.size(); ++j)
+        if (Intersects(shown[i].bounds, shown[j].bounds, 24 - 1e-3)) return false;
+    return true;
+  };
+  CHECK(apart(500));
+  const auto target = card(1, 1000).hits.title;
+  const auto title = card(2, 1000).hits.title;
+  e.PointerDown({title.x + 10, title.y + 10}, 1, 1, 1000);
+  bool clear = true;
+  for (int step = 1; step <= 10; ++step) {
+    const double t = step / 10.0;
+    const Point to{title.x + 10 + (target.x + target.width / 2 - title.x - 10) * t,
+                   title.y + 10 + (target.y + target.height / 2 - title.y - 10) * t};
+    e.PointerMove(to, 1000 + step * 10);
+    CHECK(!e.gesture().drop.valid);
+    for (std::size_t i = 0; i < e.layout().cards.size(); ++i)
+      for (std::size_t j = i + 1; j < e.layout().cards.size(); ++j)
+        if (Intersects(e.layout().cards[i].bounds, e.layout().cards[j].bounds,
+                       policy.map_gap - 1e-6))
+          clear = false;
+  }
+  CHECK(clear);
+  e.PointerUp({target.x + target.width / 2, target.y + target.height / 2}, 1, 1200);
+  CHECK(e.layout().cards.size() == 3);
+  CHECK(FindCard(e.layout(), 1)->windows == std::vector<Id>({101}));
+  CHECK(FindCard(e.layout(), 1)->bounds != l.cards[0].bounds);  // pushed aside
+  CHECK(ValidateLayout(e.layout(), policy).empty());
+  CHECK(apart(5000));
+  // A host's layout with cards closer than the gap, or overlapping, is
+  // accepted with the gap restored.
+  auto crowded = e.layout();
+  crowded.cards[0].bounds = {0, 60, 640, 830};
+  crowded.cards[1].bounds = {600, 60, 640, 830};
+  crowded.cards[2].bounds = {1250, 60, 640, 830};
+  CHECK(MapCardsCrowded(crowded.cards, policy.map_gap));
+  CHECK(e.ObserveLayout(crowded, 6000, MotionReason::kTile));
+  CHECK(!MapCardsCrowded(e.layout().cards, policy.map_gap));
+  CHECK(apart(9000));
+}
 // Approved November 3, 2026: dropping a dragged Map card with the pointer on
 // another card's title bar merges its members onto that stack, the dragged
 // top on top, as one undoable transaction. Only eligible targets are shown.
@@ -6789,6 +6858,7 @@ int main() {
   LinkingIsParkedByDefault();
   Geometry();
   MapCardsKeepAVisibleGapWithoutChangingWorldLayout();
+  MapDragPushesWithoutOverlap();
   MapCanvasMargins();
   MapHUDFloatsAboveWindows();
   MapViewportTileControls();

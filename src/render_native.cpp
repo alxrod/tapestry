@@ -52,10 +52,18 @@ void renderNativeCardSurface(Render::CRenderContext& ctx, PHLMONITOR mon, PHLWIN
   // that refuses the size, the edge is cropped instead of leaving bare card behind it.
   const double sx = content.width / root_w;
   const double sy = content.height / root_h;
-  const double scale = std::max(sx, sy);
+  // The card is the window's shape less the same inset on every side, so a short or narrow window
+  // is up to about 10% off it. Within 15%, the window is stretched to fit exactly (hard to see at
+  // Map size), so its rounded corners are the card's: Hyprland rounds a window's own outline, which
+  // a crop would cut square. Further off (mid-resize, or an app refusing its size), it is cropped.
+  double scale_x = std::max(sx, sy), scale_y = scale_x;
+  if (std::abs(sx / sy - 1.0) < 0.15) {
+    scale_x = sx;
+    scale_y = sy;
+  }
 
-  const Vector2D root_global{mon->m_position.x + content.x - geom.x * scale,
-                             mon->m_position.y + content.y - geom.y * scale};
+  const Vector2D root_global{mon->m_position.x + content.x - geom.x * scale_x,
+                             mon->m_position.y + content.y - geom.y * scale_y};
 
   // The window's corners, as the card's (canvas_rounding.hpp). Only the main surface is rounded:
   // subsurfaces and popups sit inside it.
@@ -74,11 +82,11 @@ void renderNativeCardSurface(Render::CRenderContext& ctx, PHLMONITOR mon, PHLWIN
         data.pWindow = nullptr;  // prevents calculateUVForSurface RATIO < 1 cropping (R13')
         data.surface = surf;
         data.texture = surf->m_current.texture;
-        data.pos = root_global + (offset / unit_scale) * scale;
-        data.w = surf->m_current.size.x * scale / unit_scale;
-        data.h = surf->m_current.size.y * scale / unit_scale;
+        data.pos = root_global + Vector2D{offset.x * scale_x, offset.y * scale_y} / unit_scale;
+        data.w = surf->m_current.size.x * scale_x / unit_scale;
+        data.h = surf->m_current.size.y * scale_y / unit_scale;
         data.mainSurface = true;       // honors scaled w/h on subsurfaces too (SurfacePassElement.cpp:30)
-        data.squishOversized = false;  // preserve aspect inside clipBox
+        data.squishOversized = false;  // keep our scale inside clipBox
         data.alpha = static_cast<float>(std::clamp(card.opacity, 0.0, 1.0));
         data.clipBox = clip_px;
         data.dontRound = surf != root || round_px <= 0;

@@ -49,8 +49,12 @@ double MapCardInset(Bounds world, Bounds viewport, const Policy& policy,
   // Widths at or below the compact control budget retain the baseline.
   const double compact_limit =
       (world.width * scale - control_width) / 2;
-  return std::clamp(doubled, policy.map_card_inset,
-                    std::max(policy.map_card_inset, compact_limit));
+  const double inset = std::clamp(doubled, policy.map_card_inset,
+                                  std::max(policy.map_card_inset, compact_limit));
+  // The screen gap's floor wins over the compact budget: two neighbours each
+  // give half of what the projected world gap leaves short.
+  if (policy.map_min_screen_gap <= 0) return inset;
+  return std::max(inset, (policy.map_min_screen_gap - policy.map_gap * scale) / 2);
 }
 ViewportAllocation AllocateCanvasViewport(Bounds host, Mode mode) {
   const auto finite = [](Bounds r) {

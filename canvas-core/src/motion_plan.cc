@@ -515,6 +515,7 @@ MotionFrame Sample(const MotionPlan& plan,double now,bool velocities,bool subpix
       policy.map_card_inset = plan.map_card_inset;
       policy.map_gap = plan.map_gap;
       policy.map_compact_control_width = plan.map_compact_control_width;
+      policy.map_min_screen_gap = plan.map_min_screen_gap;
       policy.window_chrome = plan.map_window_chrome;
       return MapCardInset(card.bounds, plan.viewport, policy, card.windows.size());
     };
@@ -757,6 +758,7 @@ MotionPlan BuildMotionPlan(const Layout& source,const MotionFrame& presented,con
   plan.map_card_inset=policy.map_card_inset;
   plan.map_gap=policy.map_gap;
   plan.map_compact_control_width=policy.map_compact_control_width;
+  plan.map_min_screen_gap=policy.map_min_screen_gap;
   plan.map_window_chrome=policy.window_chrome;
   plan.live_map_surfaces = policy.live_map &&
       (source.mode == Mode::kMap || target.mode == Mode::kMap);

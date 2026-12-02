@@ -15,6 +15,7 @@
 #include <hyprland/src/managers/SessionLockManager.hpp>
 #include <hyprland/src/managers/input/InputManager.hpp>
 #include <hyprland/src/pointer/PointerManager.hpp>
+#include <hyprland/src/render/Renderer.hpp>
 #include <hyprland/src/protocols/core/DataDevice.hpp>
 #include <hyprland/src/state/MonitorState.hpp>
 
@@ -108,10 +109,31 @@ bool shouldYieldPointer(Vector2D pos, PHLMONITOR& out_mon) noexcept {
   return false;
 }
 
+bool g_map_cursor = false;
+
+}  // namespace
+
+void takeMapCursor() {
+  if (g_map_cursor) return;
+  g_map_cursor = true;
+  if (g_pSeatManager) g_pSeatManager->setPointerFocus(nullptr, {});
+  if (g_pHyprRenderer) g_pHyprRenderer->setCursorFromName("left_ptr", true);
+}
+
+void releaseMapCursor() {
+  g_map_cursor = false;
+}
+
+namespace {
+
 void onMouseMove(Vector2D pos, Event::SCallbackInfo& info) {
   if (!g_session.anyMapOpen()) return;
   PHLMONITOR mon;
-  if (shouldYieldPointer(pos, mon)) return;
+  if (shouldYieldPointer(pos, mon)) {
+    releaseMapCursor();  // Hyprland's handling sets the cursor for what is under it
+    return;
+  }
+  takeMapCursor();
 
   auto* st = g_session.activeMapStateForMonitor(mon);
   if (!st || !st->mapOpen()) return;

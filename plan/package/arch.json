@@ -1,0 +1,191 @@
+{
+ "mode": "architecture",
+ "title": "Tapestry as a distributable AUR package",
+ "direction": "LR",
+ "boundaries": [
+  {
+   "id": "pub",
+   "label": "Public: GitHub + AUR"
+  },
+  {
+   "id": "sys",
+   "label": "Machine (pacman, root)"
+  },
+  {
+   "id": "user",
+   "label": "Each user's session"
+  },
+  {
+   "id": "cloud",
+   "label": "Cloudflare + TypeSafe"
+  },
+  {
+   "id": "personal",
+   "label": "Your machines only"
+  }
+ ],
+ "components": [
+  {
+   "id": "repo",
+   "label": "Public repo alxrod/tapestry (rewritten history, MIT)",
+   "boundary": "pub",
+   "shape": "store",
+   "group": "yellow"
+  },
+  {
+   "id": "aur",
+   "label": "AUR recipes: omarchy-tapestry + passkey-push, cable-uhid-bridge, mac-remote",
+   "boundary": "pub",
+   "shape": "store",
+   "group": "yellow"
+  },
+  {
+   "id": "pkg",
+   "label": "One PKGBUILD, split: omarchy-tapestry (.so, lua, `tapestry` CLI, shell plugins, post-update rebuild hook) + passkey-push",
+   "boundary": "sys",
+   "shape": "service",
+   "group": "orange",
+   "metrics": [
+    "makepkg 95 s from tarball"
+   ]
+  },
+  {
+   "id": "bridge",
+   "label": "cable-uhid-bridge package (from source): uhid udev rule, module, user service",
+   "boundary": "sys",
+   "shape": "service",
+   "group": "orange",
+   "metrics": [
+    "from scratch: 81 s aarch64, 359 s x86_64 emulated (cataca)",
+    "61/61 tests"
+   ]
+  },
+  {
+   "id": "hypruse",
+   "label": "hypruse (AUR dependency)",
+   "boundary": "sys",
+   "shape": "external",
+   "group": "teal"
+  },
+  {
+   "id": "enable",
+   "label": "tapestry enable (per user): layout toggle, shell plugin copies, menu rows, rebuild hook",
+   "boundary": "user",
+   "shape": "service",
+   "group": "blue"
+  },
+  {
+   "id": "glasses",
+   "label": "Glasses mode: island bar, Omarchy's Lupine, black dotted Map; parked keeps it; laptop: user's theme",
+   "boundary": "user",
+   "shape": "service",
+   "group": "blue"
+  },
+  {
+   "id": "omnibar",
+   "label": "Omnibar (tapestry workspaces): Jev off in the package; on where omarchy-setup installs server-url + token",
+   "boundary": "user",
+   "shape": "service",
+   "group": "blue"
+  },
+  {
+   "id": "passkey",
+   "label": "passkey-push: nothing until `pair`; pair enables services, extension, topic",
+   "boundary": "user",
+   "shape": "service",
+   "group": "blue"
+  },
+  {
+   "id": "jev",
+   "label": "omnibar-jev Worker (unchanged): device tokens, engineer's machines only",
+   "boundary": "cloud",
+   "shape": "external",
+   "group": "pink",
+   "metrics": [
+    "124 ms p50 MEASURED"
+   ]
+  },
+  {
+   "id": "macremote",
+   "label": "mac-remote package (separate)",
+   "boundary": "sys",
+   "shape": "service",
+   "group": "purple"
+  },
+  {
+   "id": "setup",
+   "label": "omarchy-setup: personal layer, installs the AUR packages",
+   "boundary": "personal",
+   "shape": "service",
+   "group": "purple"
+  }
+ ],
+ "edges": [
+  {
+   "from": "repo",
+   "to": "aur",
+   "protocol": "tagged release tarball + sha256",
+   "label": "PKGBUILD source"
+  },
+  {
+   "from": "aur",
+   "to": "pkg",
+   "protocol": "yay / omarchy pkg aur add omarchy-tapestry",
+   "label": "build + install"
+  },
+  {
+   "from": "pkg",
+   "to": "bridge",
+   "protocol": "depends",
+   "label": "passkey bridge"
+  },
+  {
+   "from": "pkg",
+   "to": "hypruse",
+   "protocol": "depends",
+   "label": "agent desktop control"
+  },
+  {
+   "from": "pkg",
+   "to": "enable",
+   "protocol": "post_install message",
+   "label": "user runs enable once"
+  },
+  {
+   "from": "enable",
+   "to": "glasses",
+   "protocol": "Hyprland plugin + bar glasses",
+   "label": "on XREAL plug/unplug"
+  },
+  {
+   "from": "enable",
+   "to": "omnibar",
+   "protocol": "plugin copy + enable",
+   "label": "menu on canvas workspaces"
+  },
+  {
+   "from": "omnibar",
+   "to": "jev",
+   "protocol": "HTTPS GET + device token",
+   "label": "only with omarchy-setup's server-url/token"
+  },
+  {
+   "from": "pkg",
+   "to": "passkey",
+   "protocol": "launcher entry",
+   "label": "Connect phone for passkeys"
+  },
+  {
+   "from": "setup",
+   "to": "aur",
+   "protocol": "yay -S --needed",
+   "label": "your machines"
+  },
+  {
+   "from": "aur",
+   "to": "macremote",
+   "protocol": "yay",
+   "label": "separate install"
+  }
+ ]
+}

@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "omarchy-canvas.omnibar",
+  "name": "Omnibar",
+  "version": "0.1.0",
+  "author": "alex",
+  "description": "The Omarchy menu as a placeable, restylable bar with scriptable results",
+  "kinds": [
+    "menu",
+    "bar-widget"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "menu": "MenuSwitch.qml",
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Omnibar",
+    "description": "Opens the omnibar",
+    "category": "Compositor",
+    "allowMultiple": false
+  },
+  "omarchy": {
+    "clonedFrom": "omarchy.menu"
+  }
+}

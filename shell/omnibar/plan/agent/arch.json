@@ -1,0 +1,229 @@
+{
+  "mode": "architecture",
+  "title": "Omnibar agent: stock ranking + Jev suggestions, Jev routing to act / search / ask",
+  "direction": "LR",
+  "boundaries": [
+    {
+      "id": "hypr",
+      "label": "Hyprland + desktop"
+    },
+    {
+      "id": "shell",
+      "label": "omarchy-shell (QML, alex.omnibar)"
+    },
+    {
+      "id": "files",
+      "label": "Local config"
+    },
+    {
+      "id": "cloud",
+      "label": "TypeSafe"
+    },
+    {
+      "id": "agentwin",
+      "label": "Agent window"
+    }
+  ],
+  "components": [
+    {
+      "id": "keybind",
+      "label": "SUPER+SPACE",
+      "boundary": "hypr",
+      "shape": "client",
+      "group": "orange"
+    },
+    {
+      "id": "omnibar",
+      "label": "Omnibar view: rows via shape(), stock Enter",
+      "boundary": "shell",
+      "shape": "client",
+      "group": "blue",
+      "metrics": [
+        "exists"
+      ]
+    },
+    {
+      "id": "rows",
+      "label": "Stock menu model: items, apps, pickers, ranking",
+      "boundary": "shell",
+      "shape": "store",
+      "group": "purple",
+      "metrics": [
+        "inherited",
+        "rebuild ~6.5 ms MEASURED r4"
+      ]
+    },
+    {
+      "id": "suggester",
+      "label": "Suggester: one Jev call per pause (destination + catalog picks), merge rows",
+      "boundary": "shell",
+      "shape": "service",
+      "group": "blue",
+      "metrics": [
+        "new",
+        "118 ms p50 MEASURED, ~$0.0003/call"
+      ]
+    },
+    {
+      "id": "jevclient",
+      "label": "Jev client: HTTPS, pinned model, deadline",
+      "boundary": "shell",
+      "shape": "service",
+      "group": "blue",
+      "metrics": [
+        "new"
+      ]
+    },
+    {
+      "id": "config",
+      "label": "typesafe-key, jev-model",
+      "boundary": "files",
+      "shape": "store",
+      "group": "yellow",
+      "metrics": [
+        "exists, 600 perms"
+      ]
+    },
+    {
+      "id": "jev",
+      "label": "Jev (systemOne choice questions)",
+      "boundary": "cloud",
+      "shape": "external",
+      "group": "pink",
+      "metrics": [
+        "route+catalog 138/305 ms MEASURED",
+        "<=255 labels per question"
+      ]
+    },
+    {
+      "id": "desktop",
+      "label": "Apps, browser, menu actions",
+      "boundary": "hypr",
+      "shape": "external",
+      "group": "orange"
+    },
+    {
+      "id": "ask",
+      "label": "omarchy agent prompt",
+      "boundary": "agentwin",
+      "shape": "service",
+      "group": "teal",
+      "metrics": [
+        "exists"
+      ]
+    },
+    {
+      "id": "agent",
+      "label": "Default agent (claude, codex, ...)",
+      "boundary": "agentwin",
+      "shape": "external",
+      "group": "teal"
+    },
+    {
+      "id": "rowsinj",
+      "label": "Injected rows: Open URL, Search Google, Ask agent",
+      "boundary": "shell",
+      "shape": "service",
+      "group": "blue",
+      "metrics": [
+        "new"
+      ]
+    },
+    {
+      "id": "picker",
+      "label": "Picker follow-up: option named in the text",
+      "boundary": "shell",
+      "shape": "service",
+      "group": "blue",
+      "metrics": [
+        "new"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "keybind",
+      "to": "omnibar",
+      "protocol": "clonedFrom omarchy.menu",
+      "label": "open"
+    },
+    {
+      "from": "omnibar",
+      "to": "suggester",
+      "protocol": "in-process",
+      "label": "filter text"
+    },
+    {
+      "from": "rows",
+      "to": "suggester",
+      "protocol": "in-process",
+      "label": "stock matches + full catalog"
+    },
+    {
+      "from": "suggester",
+      "to": "jevclient",
+      "protocol": "in-process",
+      "label": "destination + picks"
+    },
+    {
+      "from": "suggester",
+      "to": "omnibar",
+      "protocol": "shape()",
+      "label": "merged, ordered rows"
+    },
+    {
+      "from": "rowsinj",
+      "to": "omnibar",
+      "protocol": "shape()",
+      "label": "URL / search / ask rows"
+    },
+    {
+      "from": "omnibar",
+      "to": "rows",
+      "protocol": "stock activateIndex",
+      "label": "Enter"
+    },
+    {
+      "from": "rows",
+      "to": "desktop",
+      "protocol": "row action",
+      "label": "launch / connect / browser"
+    },
+    {
+      "from": "desktop",
+      "to": "picker",
+      "protocol": "omarchy-menu-select",
+      "label": "picker opened"
+    },
+    {
+      "from": "picker",
+      "to": "rows",
+      "protocol": "activateIndex",
+      "label": "pick option"
+    },
+    {
+      "from": "omnibar",
+      "to": "ask",
+      "protocol": "row action",
+      "label": "Ask agent row"
+    },
+    {
+      "from": "config",
+      "to": "jevclient",
+      "protocol": "FileView",
+      "label": "key + model"
+    },
+    {
+      "from": "jevclient",
+      "to": "jev",
+      "protocol": "XMLHttpRequest HTTPS",
+      "label": "POST /v1/systemone"
+    },
+    {
+      "from": "ask",
+      "to": "agent",
+      "protocol": "terminal window",
+      "label": "prompt submitted"
+    }
+  ]
+}

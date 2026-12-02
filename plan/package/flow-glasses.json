@@ -1,0 +1,77 @@
+{
+ "mode": "flow",
+ "title": "Glasses plug and unplug",
+ "states": [
+  {
+   "id": "Laptop",
+   "label": "Laptop: user's theme, Map dots on theme background",
+   "group": "blue"
+  },
+  {
+   "id": "Plug",
+   "label": "XREAL plugged: veil (black)",
+   "group": "orange"
+  },
+  {
+   "id": "Glasses",
+   "label": "Lupine theme, black dotted Map, island bar",
+   "group": "teal",
+   "metrics": [
+    "theme set 108-145 ms warm, under the veil"
+   ]
+  },
+  {
+   "id": "Parked",
+   "label": "Parked: bar laptop parked (theme stays Lupine)",
+   "group": "yellow"
+  },
+  {
+   "id": "Unplug",
+   "label": "Unplugged",
+   "group": "orange"
+  }
+ ],
+ "transitions": [
+  {
+   "from": "[*]",
+   "to": "Laptop"
+  },
+  {
+   "from": "Laptop",
+   "to": "Plug"
+  },
+  {
+   "from": "Plug",
+   "to": "Glasses",
+   "guard": "ultrawide ready"
+  },
+  {
+   "from": "Glasses",
+   "to": "Unplug"
+  },
+  {
+   "from": "Unplug",
+   "to": "Laptop",
+   "guard": "restore user's theme"
+  },
+  {
+   "from": "Laptop",
+   "to": "[*]"
+  },
+  {
+   "from": "Glasses",
+   "to": "Parked",
+   "guard": "taken off"
+  },
+  {
+   "from": "Parked",
+   "to": "Glasses",
+   "guard": "put back on"
+  },
+  {
+   "from": "Parked",
+   "to": "Unplug",
+   "guard": "unplug from parked: bar laptop restores theme"
+  }
+ ]
+}

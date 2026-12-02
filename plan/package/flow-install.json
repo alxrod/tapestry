@@ -1,0 +1,75 @@
+{
+ "mode": "flow",
+ "title": "Install to first use",
+ "states": [
+  {
+   "id": "Add",
+   "label": "omarchy pkg aur add omarchy-tapestry",
+   "group": "yellow"
+  },
+  {
+   "id": "Build",
+   "label": "yay builds .so for this Hyprland (+ cable-uhid-bridge, hypruse)",
+   "group": "orange",
+   "metrics": [
+    "bridge Rust build ~1.5-6 min + canvas ~1.5 min"
+   ]
+  },
+  {
+   "id": "Enable",
+   "label": "user: tapestry enable",
+   "group": "blue"
+  },
+  {
+   "id": "Use",
+   "label": "SUPER+L tapestry, SUPER+E Map, omnibar on tapestry",
+   "group": "teal",
+   "final": true
+  },
+  {
+   "id": "HyprUpdate",
+   "label": "omarchy update moves Hyprland",
+   "group": "pink"
+  },
+  {
+   "id": "Rebuild",
+   "label": "post-update hook: yay -S --rebuild omarchy-tapestry",
+   "group": "pink"
+  }
+ ],
+ "transitions": [
+  {
+   "from": "[*]",
+   "to": "Add"
+  },
+  {
+   "from": "Add",
+   "to": "Build"
+  },
+  {
+   "from": "Build",
+   "to": "Enable"
+  },
+  {
+   "from": "Enable",
+   "to": "Use"
+  },
+  {
+   "from": "Use",
+   "to": "HyprUpdate"
+  },
+  {
+   "from": "HyprUpdate",
+   "to": "Rebuild",
+   "guard": "plugin no longer loads"
+  },
+  {
+   "from": "Rebuild",
+   "to": "Use"
+  },
+  {
+   "from": "Use",
+   "to": "[*]"
+  }
+ ]
+}

@@ -26,6 +26,11 @@ Hyprland plugin. No Omarchy files are modified.
   other workspaces keep it as set. `enable` installs `omarchy-canvas.dock`, a shell plugin that
   subclasses the built-in dock and only unmaps it on canvas workspaces; `disable` gives Omarchy's
   back. A window minimized on a canvas workspace comes back from the dock on any other workspace.
+- **Omnibar**: on a canvas workspace, `SUPER+SPACE` (and the bar's menu button, and every
+  `omarchy-menu` picker) opens the omnibar, a single search line near the bottom of the screen
+  whose results can be ranked by a Jev server; anywhere else it opens Omarchy's own menu,
+  unchanged. `enable` installs `omarchy-canvas.omnibar`, which replaces the built-in menu and
+  holds both; `disable` gives Omarchy's back. See `shell/omnibar/CLAUDE.md`.
 
 - **XREAL glasses**: plugging in XREAL glasses makes them the only display. The laptop panel turns
   off, and One, One Pro and 1S glasses switch to their 32:9 ultrawide mode (3840x1080 at 125%).
@@ -310,6 +315,7 @@ line of code:
 | `lua/canvas.lua` | Loaded through Omarchy's toggles folder; loads the plugin and binds keys |
 | `shell/notifications/` | The notifications shell plugin: Omarchy's own, top-center in glasses mode |
 | `shell/dock/` | The dock shell plugin: Omarchy's own, never shown on a canvas workspace |
+| `shell/omnibar/` | The menu shell plugin: the omnibar on canvas workspaces, Omarchy's own menu elsewhere; also its Jev server (`server/`, not packaged) and plan |
 | `config/canvas-glasses.lua` | Defaults for Working mode on XREAL glasses, copied to `~/.config/hypr/` |
 | `bin/` | `omarchy-canvas` and the four-way `omarchy-canvas-layout-toggle` |
 | `libexec/` | `xreal-ultrawide`, the one-shot that switches XREAL glasses to ultrawide |

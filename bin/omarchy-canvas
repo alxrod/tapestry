@@ -37,6 +37,11 @@ DOCK_ID=omarchy-canvas.dock
 # The two ends of the bar's island on XREAL glasses: a bar widget `bar glasses` puts at each outer
 # end of the widgets it gathers, which tells the plugin where the island is. Copied like the
 # notifications; a bar widget needs no enabling.
+# The omnibar: Omarchy's menu on canvas workspaces, Omarchy's own everywhere else (MenuSwitch.qml
+# holds both). A clone of the built-in menu, copied like the dock.
+OMNIBAR_SRC=${OMARCHY_CANVAS_OMNIBAR:-/usr/share/omarchy-canvas/omnibar}
+OMNIBAR_ID=omarchy-canvas.omnibar
+OMNIBAR_FILES=(MenuSwitch.qml Omnibar.qml BarWidget.qml glow-bridge.py i18n/en.json)
 ISLAND_SRC=${OMARCHY_CANVAS_ISLAND:-/usr/share/omarchy-canvas/island}
 ISLAND_DIR="$HOME/.config/omarchy/plugins/omarchy-canvas.island"
 # Today's time in the glasses, from glasses-time.tsv, as a bar widget. Installed, not placed:
@@ -122,20 +127,32 @@ menu_add() {
   rm -f "$tmp"
 }
 
-# A service plugin that replaces a built-in one (clonedFrom): <source> <id> <entry file>.
+# A plugin that replaces a built-in one (clonedFrom): <source> <id> <file>...
 # Copied over what is there, never removed first: a plugin rescan in between would drop the
 # running service. The shell needs a moment to notice the folder before enabling.
 clone_add() {
-  local src=$1 id=$2 entry=$3 dir="$HOME/.config/omarchy/plugins/$2"
+  local src=$1 id=$2 dir="$HOME/.config/omarchy/plugins/$2" file
+  shift 2
   [[ -f $src/manifest.json ]] || return 0
-  mkdir -p "$dir"
-  cp -f "$src/manifest.json" "$src/$entry" "$dir/"
+  for file in "$@" manifest.json; do
+    mkdir -p "$dir/$(dirname "$file")"
+    cp -f "$src/$file" "$dir/$file"
+  done
+  # Only one plugin may stand in for a built-in: turn off any other (an older alex.omnibar, say).
+  local base other
+  base=$(jq -r '.omarchy.clonedFrom // empty' "$src/manifest.json" 2>/dev/null || true)
+  for other in "$HOME"/.config/omarchy/plugins/*/manifest.json; do
+    [[ -n $base && -f $other && $other != "$dir/manifest.json" ]] || continue
+    [[ $(jq -r '.omarchy.clonedFrom // empty' "$other" 2>/dev/null) == "$base" ]] || continue
+    omarchy plugin disable "$(jq -r .id "$other")" >/dev/null 2>&1 || true
+  done
   local attempt
   for ((attempt = 0; attempt < 10; attempt++)); do
     omarchy plugin enable "$id" >/dev/null 2>&1 && return 0
     sleep 0.3
   done
   echo "omarchy-canvas: the $id plugin is in place but not enabled; run 'omarchy-canvas enable' again once the Omarchy shell is running" >&2
+  CLONES_FAILED=1
 }
 
 # Disabling gives Omarchy's own plugin back, which it only does while the folder is still
@@ -230,6 +247,7 @@ cmd_enable() {
   fi
   clone_add "$NOTIFICATIONS_SRC" "$NOTIFICATIONS_ID" Service.qml
   clone_add "$DOCK_SRC" "$DOCK_ID" Dock.qml
+  clone_add "$OMNIBAR_SRC" "$OMNIBAR_ID" "${OMNIBAR_FILES[@]}"
   island_add
   glasses_time_add
   if bar_gathered; then (cmd_bar glasses) || true; fi
@@ -238,6 +256,8 @@ cmd_enable() {
   reload
   refresh_shell
   echo "Canvas enabled. Press SUPER+L until the workspace shows canvas, then SUPER+E for the Map."
+  # Exit 1 so an installer (omarchy-setup) knows to run enable again.
+  [[ -z ${CLONES_FAILED:-} ]] || exit 1
 }
 
 cmd_disable() {
@@ -250,6 +270,7 @@ cmd_disable() {
   rm -rf "$ISLAND_DIR" "$GLASSES_TIME_DIR"
   clone_remove "$NOTIFICATIONS_ID"
   clone_remove "$DOCK_ID"
+  clone_remove "$OMNIBAR_ID"
   menu_remove
   theme_remove
   # A canvas default would otherwise stay saved for a layout that no longer loads.

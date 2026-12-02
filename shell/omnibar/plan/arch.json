@@ -1,0 +1,181 @@
+{
+  "mode": "architecture",
+  "title": "omarchy-omnibar: own placement, visuals and results over the stock menu model",
+  "direction": "LR",
+  "boundaries": [
+    {
+      "id": "hypr",
+      "label": "Hyprland"
+    },
+    {
+      "id": "shell_proc",
+      "label": "omarchy-shell (Quickshell process)"
+    },
+    {
+      "id": "files",
+      "label": "Config + package files"
+    },
+    {
+      "id": "system",
+      "label": "System commands"
+    }
+  ],
+  "components": [
+    {
+      "id": "keybind",
+      "label": "SUPER+SPACE + other menu routes (unchanged)",
+      "boundary": "hypr",
+      "shape": "client",
+      "group": "orange"
+    },
+    {
+      "id": "host",
+      "label": "Shell plugin host (clonedFrom routing)",
+      "boundary": "shell_proc",
+      "shape": "service",
+      "group": "purple",
+      "metrics": [
+        "dispatch to geometry 1.5 s incl. log MEASURED r3"
+      ]
+    },
+    {
+      "id": "window",
+      "label": "Stock overlay window (card placed by us)",
+      "boundary": "shell_proc",
+      "shape": "client",
+      "group": "blue"
+    },
+    {
+      "id": "view",
+      "label": "Own row delegate + stock input/keys",
+      "boundary": "shell_proc",
+      "shape": "client",
+      "group": "blue",
+      "metrics": [
+        "keystroke to repaint < 16 ms ASSUMED"
+      ]
+    },
+    {
+      "id": "results",
+      "label": "shape(rows, ctx) in-place hook",
+      "boundary": "shell_proc",
+      "shape": "service",
+      "group": "blue"
+    },
+    {
+      "id": "adapter",
+      "label": "Structural check (onCompleted)",
+      "boundary": "shell_proc",
+      "shape": "service",
+      "group": "purple"
+    },
+    {
+      "id": "model",
+      "label": "Stock menu model (inherited)",
+      "boundary": "shell_proc",
+      "shape": "service",
+      "group": "purple"
+    },
+    {
+      "id": "menu_data",
+      "label": "Menu JSONC (default + user)",
+      "boundary": "files",
+      "shape": "store",
+      "group": "teal"
+    },
+    {
+      "id": "skin",
+      "label": "Token block at top of Omnibar.qml + theme menu.*",
+      "boundary": "files",
+      "shape": "store",
+      "group": "teal"
+    },
+    {
+      "id": "actions",
+      "label": "Menu actions + guard scripts",
+      "boundary": "system",
+      "shape": "external",
+      "group": "orange"
+    }
+  ],
+  "edges": [
+    {
+      "from": "keybind",
+      "to": "host",
+      "protocol": "hyprland global / omarchy-shell IPC",
+      "label": "toggle omarchy.menu"
+    },
+    {
+      "from": "host",
+      "to": "adapter",
+      "protocol": "in-process",
+      "label": "open(payload) routed to clone"
+    },
+    {
+      "from": "adapter",
+      "to": "model",
+      "protocol": "QML inheritance",
+      "label": "rows, setFilter, activate"
+    },
+    {
+      "from": "adapter",
+      "to": "results",
+      "protocol": "in-process",
+      "label": "stock rows"
+    },
+    {
+      "from": "results",
+      "to": "view",
+      "protocol": "in-process",
+      "label": "final rows"
+    },
+    {
+      "from": "view",
+      "to": "adapter",
+      "protocol": "in-process",
+      "label": "keys, pick row"
+    },
+    {
+      "from": "window",
+      "to": "view",
+      "protocol": "in-process",
+      "label": "hosts, keyboard focus"
+    },
+    {
+      "from": "skin",
+      "to": "window",
+      "protocol": "QML properties",
+      "label": "anchors, size, monitor"
+    },
+    {
+      "from": "skin",
+      "to": "view",
+      "protocol": "QML properties",
+      "label": "tokens"
+    },
+    {
+      "from": "skin",
+      "to": "results",
+      "protocol": "QML properties",
+      "label": "rules"
+    },
+    {
+      "from": "model",
+      "to": "menu_data",
+      "protocol": "file watch",
+      "label": "parse JSONC"
+    },
+    {
+      "from": "model",
+      "to": "actions",
+      "protocol": "bash subprocess",
+      "label": "guards + execDetached"
+    },
+    {
+      "from": "adapter",
+      "to": "actions",
+      "protocol": "stock runAction",
+      "label": "injected row actions"
+    }
+  ]
+}

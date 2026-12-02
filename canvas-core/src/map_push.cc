@@ -182,6 +182,11 @@ std::vector<Card> PushMap(const std::vector<Card>& input, Id edited,
                           const MapReserves& reserves) {
   return PushMapEdit(input, edited, desired, gap, MapEdit::kMove, reserves);
 }
+std::vector<Card> NudgeMap(const std::vector<Card>& input, Id edited,
+                           Bounds desired, double gap,
+                           const MapReserves& reserves) {
+  return PushMapEdit(input, edited, desired, gap, MapEdit::kDrop, reserves);
+}
 std::vector<Card> ResizeMapPeers(const std::vector<Card>& input, Id edited,
                                  Bounds desired, double gap,
                                  const MapReserves& reserves) {

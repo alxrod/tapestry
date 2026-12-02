@@ -2373,7 +2373,8 @@ void CanvasEngine::PointerMove(Point p, double now) {
     }
     // Linking pushes on contact to arm a hold; otherwise the card floats over
     // its neighbours and PointerUp nudges them clear.
-    if (!policy_.linking_enabled && !FindMapDock(layout_, gesture_.card)) {
+    if (!policy_.linking_enabled && policy_.map_drag_floats &&
+        !FindMapDock(layout_, gesture_.card)) {
       gesture_.floating = ClampMap(r);
       gesture_.drop = PreviewMapMerge(gesture_.card, p);
       return;
@@ -2390,11 +2391,23 @@ void CanvasEngine::PointerMove(Point p, double now) {
       draft = layout_;
       draft.cards = PushMapGroups(draft, gesture_.card, ClampMap(group),
                                   policy_.map_gap);
+    } else if (!policy_.linking_enabled) {
+      // Cards that never overlap: each step starts again from the layout the
+      // drag began with, and every card met moves the least it can from its
+      // own place, out whichever side is nearest. A card pushed far ahead
+      // flips back past the dragged one, near home, once that is the shorter
+      // move.
+      draft.cards =
+          NudgeMapGroups(draft, gesture_.card, ClampMap(r), policy_.map_gap);
     } else {
       draft = layout_;
       draft.cards =
           PushMapGroups(draft, gesture_.card, ClampMap(r), policy_.map_gap);
     }
+    // The push lets the dragged card touch its neighbours, for linking's
+    // contact. Without linking, they keep the whole Map gap from it.
+    if (!policy_.linking_enabled)
+      draft.cards = RepairMapGroups(draft, gesture_.card, policy_.map_gap);
     layout_ = std::move(draft);
     UpdateDockHold(now);
   } else if (gesture_.kind == GestureKind::kSelection) {
@@ -2958,6 +2971,10 @@ bool CanvasEngine::Replace(Layout l, double now) {
 bool CanvasEngine::ObserveLayout(Layout accepted, double now, MotionReason reason) {
   const auto sync = SyncOnReturn(now);
   if (!policy_.linking_enabled) accepted.map_docks.clear();
+  // Where cards keep a screen gap, a host's layout gets the Map gap too.
+  if ((!policy_.map_drag_floats || policy_.map_min_screen_gap > 0) && !policy_.linking_enabled &&
+      MapCardsCrowded(accepted.cards, policy_.map_gap))
+    accepted.cards = RepairMapGroups(accepted, accepted.active, policy_.map_gap);
   if (const auto error = ValidateRuntimeLayout(accepted); !error.empty()) {
     notice_ = error;
     return false;

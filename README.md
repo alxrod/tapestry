@@ -5,7 +5,11 @@ Hyprland plugin. No Omarchy files are modified.
 
 - **Map** (`SUPER+E`): every window on the workspace as a card on a scrolling, world-locked dotted
   canvas. Pan (three-finger swipe or a mouse wheel), drag, resize, and marquee-select windows.
-  Every window keeps a card of its own: dropping one card on another doesn't stack them. Leave
+  Every window keeps a card of its own. A dragged card floats over the others; when you let go,
+  each card it lands on moves the least it can from where it was to clear it (out whichever side
+  is nearest, so a card it passed more than halfway goes to the far side). Once settled, cards
+  never overlap and stay at least 24 px apart on screen at any zoom. The selected cards have
+  Omarchy's window border; the rest a 1 px hairline. Leave
   it with a three-finger swipe straight down, `SUPER+E`, Esc, or by picking a card.
 - **Working mode**: the windows you select in Map are laid out as a row of columns that scrolls
   sideways with three fingers (below); the rest stay on the workspace, hidden, until you pick them

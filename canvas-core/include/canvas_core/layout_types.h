@@ -61,8 +61,19 @@ struct Card {
 };
 // The depth below a Map card that collision keeps clear for its stack's
 // layered edges.
+// Room a host keeps clear below every Map card, in world units, for a title
+// bar it draws above the window's own rectangle: the window fills the card's
+// rectangle and its bar takes this much more. Collision counts it like a
+// stack's edges, so the card below starts the Map gap after it. Zero (the
+// default) when the bar is part of the card.
+inline double& MapTitleReserve() {
+  static double reserve = 0;
+  return reserve;
+}
+// The depth a card's collision footprint reaches below its rectangle: its
+// stack's layered edges, and the host's title reserve.
 inline double MapStackReserve(const Card& card) {
-  return card.windows.size() > 1 ? kMapStackEdgeReserve : 0;
+  return (card.windows.size() > 1 ? kMapStackEdgeReserve : 0) + MapTitleReserve();
 }
 // Collision works on footprints (a card's bounds plus its reserve); this maps
 // a footprint's id to the reserve inside it, which the band does not bound.
@@ -233,6 +244,14 @@ struct Policy {
   // Parked in interactive Canvas Lab and HoloDesk. Isolated linking fixtures
   // explicitly opt in so the implementation can be resumed independently.
   bool linking_enabled = false;
+  // A dragged Map card floats over its neighbours, which it can be dropped on
+  // to stack, and they are nudged clear on release. Off, it pushes them aside
+  // as it moves, so cards never overlap, and a drag never stacks.
+  bool map_drag_floats = true;
+  // The least space between two Map cards on screen, in DIPs, whatever the
+  // Map's zoom: each card's inset grows to make up what the world gap lacks.
+  // Zero keeps the world gap and the insets alone.
+  double map_min_screen_gap = 0;
 };
 inline double MapMaxCardHeight(const Policy& policy) {
   return kBandHeight * policy.map_max_canvas_height_fraction /
@@ -591,6 +610,9 @@ Bounds ProjectMapCard(Bounds world, Bounds viewport, double camera_x,
 Bounds UnprojectMapCard(Bounds shown, Bounds viewport, double camera_x,
                         double camera_y, double screen_inset);
 Minimum MapSpacing(const std::vector<Card>&, double minimum_gap);
+// Whether any two cards' collision footprints are closer than `gap`
+// (overlapping included).
+bool MapCardsCrowded(const std::vector<Card>&, double gap);
 const MapDock* FindMapDock(const Layout&, Id card);
 const MapDock* FindMapDockNode(const Layout&, Id node);
 std::vector<Id> MapDockMembers(const Layout&, const MapDock&);
@@ -614,6 +636,10 @@ std::optional<std::vector<Card>> MapGroupsFromTiles(const Layout&,
                                                     Bounds, const Policy&,
                                                     std::optional<Bounds> map_viewport = {});
 std::vector<Card> RepairMapGroups(const Layout&, Id pinned, double gap);
+// From the layout as it was, each card the moved one meets goes out its
+// nearest side: the least move from where it was (NudgeMap).
+std::vector<Card> NudgeMapGroups(const Layout&, Id pinned, Bounds desired,
+                                 double gap);
 std::vector<Card> PushMapGroups(const Layout&, Id pinned, Bounds desired,
                                 double gap);
 DockHold ObserveDockHold(const DockHold&, Drop contact, Point pointer,

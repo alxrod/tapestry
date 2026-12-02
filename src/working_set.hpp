@@ -34,7 +34,21 @@ inline holodesk::canvas::Policy omarchyMapPolicy() {
   // Map title bars hold only the title and a close badge, so they never need the taller
   // compact layout canvas-core uses to wrap controls on narrow cards.
   p.map_compact_title_width = 0.0;
+  // A dragged card floats over the others; on release they move the least they can to clear it.
+  // Otherwise cards never overlap, and at any zoom two are at least 24 px apart on screen.
+  p.map_min_screen_gap = 24.0;
   return p;
+}
+
+// The room below every Map card for its title bar, which the plugin draws above the window's
+// rectangle: the bar's fixed screen height in world units at the Map's zoom on this work area.
+// One value for the whole Map, so it follows the screen the Map was last shown on.
+inline void setMapTitleReserve(const holodesk::canvas::Bounds& work_area,
+                               const holodesk::canvas::Policy& policy) {
+  const double zoom = holodesk::canvas::MapScale(
+      holodesk::canvas::AllocateCanvasViewport(work_area, holodesk::canvas::Mode::kMap).bounds);
+  holodesk::canvas::MapTitleReserve() =
+      zoom > 0 ? holodesk::canvas::MapTitleHeight(1e9, policy) / zoom : 0;
 }
 
 // How the windows picked in Map sit relative to each other, as a binary split tree. Working
@@ -152,6 +166,7 @@ class WorkspaceCanvasState {
  public:
   explicit WorkspaceCanvasState(holodesk::canvas::Bounds viewport = {0, 0, 1920, 1080})
       : engine_(holodesk::canvas::Layout{}, omarchyMapPolicy()) {
+    setMapTitleReserve(viewport, engine_.policy());
     engine_.SetViewport(viewport, 0.0);
   }
 
@@ -223,6 +238,7 @@ class WorkspaceCanvasState {
     const auto* anchor_card = holodesk::canvas::WindowCard(draft, anchor->first);
     if (!anchor_card) return false;
     const double ax = anchor_card->bounds.x, ay = anchor_card->bounds.y;
+    const holodesk::canvas::Id anchor_card_id = anchor_card->id;
     // dwindle's gaps scale below the Map's minimum card gap, which would read as overlap; every
     // cut between tiles gets the Map gap on top, so neighbours stay neighbours.
     const double map_gap = engine_.policy().map_gap;
@@ -236,12 +252,9 @@ class WorkspaceCanvasState {
       return n;
     };
     const int anchor_cx = cuts_before(anchor->second.x, true), anchor_cy = cuts_before(anchor->second.y, false);
-    // A card's title bar is drawn above its window at a fixed screen height, so a card stacked
-    // under another also needs room for that bar (in world units at the Map's zoom).
-    const double map_zoom = holodesk::canvas::MapScale(
-        holodesk::canvas::AllocateCanvasViewport(engine_.viewport(), holodesk::canvas::Mode::kMap).bounds);
-    const double stacked_gap =
-        map_gap + (map_zoom > 0 ? holodesk::canvas::MapTitleHeight(1e9, engine_.policy()) / map_zoom : 0);
+    // A card's title bar is drawn above its window, in the room MapTitleReserve keeps below
+    // the card, so a card stacked under another starts the Map gap after that room.
+    const double stacked_gap = map_gap + holodesk::canvas::MapTitleReserve();
     double top = 0, bottom = 0;
     bool first = true;
     for (const auto& [wid, rect] : tiles) {
@@ -298,15 +311,14 @@ class WorkspaceCanvasState {
       if (c.bounds.x >= gx0) c.bounds.x += push_right;
       else c.bounds.x -= push_left;
     }
-    // canvas-core's repair is the safety net for anything still colliding; it also nudges
-    // cards that are merely close, so only run it when something actually overlaps.
-    bool overlapping = false;
-    for (size_t i = 0; i < draft.cards.size() && !overlapping; ++i)
-      for (size_t j = i + 1; j < draft.cards.size() && !overlapping; ++j)
-        overlapping = holodesk::canvas::Intersects(draft.cards[i].bounds, draft.cards[j].bounds);
-    if (overlapping) {
+    // canvas-core's repair is the safety net for anything still closer than the Map gap (a card
+    // keeps its own width, which can be wider than its tile): row by row first, which keeps the
+    // tiles' order, else the general repair, which always clears every pair.
+    if (holodesk::canvas::MapCardsCrowded(draft.cards, gap)) {
       if (auto repaired = holodesk::canvas::RepairMapGroupsOnAxis(draft, holodesk::canvas::Axis::kAcross, gap))
         draft.cards = std::move(*repaired);
+      if (holodesk::canvas::MapCardsCrowded(draft.cards, gap))
+        draft.cards = holodesk::canvas::RepairMapGroups(draft, anchor_card_id, gap);
     }
     // Keep the working set in view: if it isn't all on screen where the camera is, centre it.
     // (canvas-core's Map projection: screen x = view.x + (world x - camera_x) * MapScale(view).)

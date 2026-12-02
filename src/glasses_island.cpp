@@ -5,6 +5,7 @@
 
 #include "island.hpp"
 #include "render_chrome.hpp"
+#include "runtime.hpp"
 #include "session.hpp"
 #include "xreal.hpp"
 
@@ -62,8 +63,11 @@ PHLMONITOR monitorNamed(const std::string& name) {
   return nullptr;
 }
 
+// Drawn from the renderLayer hook: without it the bar stays whole, and nothing waits for an island
+// (glassesIslandSettled) that will never be drawn.
 bool islandWanted(const PHLMONITOR& mon) {
-  return g_installed && mon && (!g_cfg.island || g_cfg.island->value()) && xrealGlassesOn(mon->m_name);
+  return g_installed && g_runtime.featureAvailable(hooks::Feature::kGlassesIsland) && mon &&
+         (!g_cfg.island || g_cfg.island->value()) && xrealGlassesOn(mon->m_name);
 }
 
 void damageMonitorStrip(const PHLMONITOR& mon) {

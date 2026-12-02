@@ -34,6 +34,34 @@ Hyprland plugin. No Omarchy files are modified.
 Omarchy on the **rc** or **edge** channel, which ship Hyprland 0.57.2. Omarchy stable currently
 ships Hyprland 0.56.2, whose internal plugin API differs; switch with `omarchy-channel-set rc`.
 
+## ARM (aarch64)
+
+The plugin builds and loads on aarch64 (Asahi on Apple Silicon), but Hyprland can install function
+hooks only on x86_64: on any other CPU its `CFunctionHook::hook()` returns false without trying
+([upstream issue draft](docs/upstream-hyprland-aarch64-hooks.md)). The plugin then loads without
+its seven hooks, and only what needs them is off:
+
+| Off | Hook it needs | Without it |
+| --- | --- | --- |
+| Map | `renderWindow`, `damageSurface`, `damageWindow`, `recheckSolitary` | `SUPER+E` and three fingers up show a notification instead of opening it. Nothing is hidden without the Map, so every window on a canvas workspace stays tiled. |
+| Glasses island | `renderLayer` | The bar on XREAL glasses stays whole. |
+| Aspect lock in fullscreen | `setPositionGlobal` | A window tagged `aspect:WxH` fills the screen when fullscreen or maximized; tiled, it still keeps its shape. |
+| Rounded corners | `renderWindow` | Windows on canvas workspaces keep Omarchy's own corners. |
+| Monitor hotplug crash guard | `invalidateMonitorGeometries` | Hyprland's own code runs, including the crash it guards against (unplugging XREAL glasses with the laptop panel off). |
+
+Everything else works: the `canvas` layout, `SUPER+L`, Working mode as a row, XREAL glasses,
+the dock and the notifications. At load the plugin shows one notification naming what's off, and
+`omarchy-canvas status` prints it too:
+
+```
+disabled (no hooks on this CPU): Map, glasses island, aspect lock in fullscreen, rounded corners, monitor hotplug crash guard
+```
+
+The plugin writes that list to `~/.local/state/omarchy-canvas/disabled-features` at each load, and
+removes it when every hook installs. To try this path on x86_64, start Hyprland with
+`OMARCHY_CANVAS_SIMULATE_NO_HOOKS=1` in its environment: the plugin still looks every hooked
+function up (a Hyprland it wasn't built for still fails to load), but installs none.
+
 ## Install
 
 ```sh

@@ -1,0 +1,43 @@
+# Maintainer: Alex Rodriguez
+# Upstream: https://github.com/baseman70/cable-uhid-bridge (MIT OR Apache-2.0). Built from source
+# for x86_64 and aarch64; passkey-push (part of omarchy-canvas) depends on it.
+pkgname=cable-uhid-bridge
+pkgver=0.1.1
+pkgrel=1
+pkgdesc="Linux virtual USB FIDO2 token bridge for mobile passkeys via caBLE v2 (QR code)"
+arch=('x86_64' 'aarch64')
+url="https://github.com/baseman70/cable-uhid-bridge"
+license=('MIT OR Apache-2.0')
+# libxkbcommon and wayland are loaded at runtime for the QR window; bluez is reached over D-Bus.
+depends=('dbus' 'libxkbcommon' 'wayland' 'openssl' 'glibc' 'bluez')
+makedepends=('rust' 'clang' 'pkgconf')
+options=('!lto')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")
+sha256sums=('b7df60f5592da02864049b413ea99ea7c881cf65185830e1a160581b835832dc')
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+  cargo test --frozen --release
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  install -Dm755 target/release/cable-uhid-bridge "$pkgdir/usr/bin/cable-uhid-bridge"
+  install -Dm644 contrib/cable-uhid-bridge.service "$pkgdir/usr/lib/systemd/user/cable-uhid-bridge.service"
+  sed -i 's|^ExecStart=.*|ExecStart=/usr/bin/cable-uhid-bridge|' "$pkgdir/usr/lib/systemd/user/cable-uhid-bridge.service"
+  # uaccess: /dev/uhid for the active local seat's user only.
+  install -Dm644 contrib/70-uhid.rules "$pkgdir/usr/lib/udev/rules.d/70-uhid.rules"
+  install -Dm644 contrib/uhid.conf "$pkgdir/usr/lib/modules-load.d/uhid.conf"
+  install -Dm644 LICENSE-MIT LICENSE-APACHE -t "$pkgdir/usr/share/licenses/$pkgname/"
+}

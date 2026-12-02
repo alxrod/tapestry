@@ -35,7 +35,8 @@
    "shape": "service",
    "group": "teal",
    "metrics": [
-    "SUPER+L changes layout; event unknown"
+    "no layout-change event (0.57.2)",
+    "socket 0.03 ms MEASURED"
    ]
   },
   {
@@ -52,7 +53,8 @@
    "shape": "service",
    "group": "orange",
    "metrics": [
-    "pick cost target <= 10 ms"
+    "prototype 52 LOC",
+    "open-to-pick 1-10 ms MEASURED"
    ]
   },
   {
@@ -69,7 +71,7 @@
    "shape": "service",
    "group": "blue",
    "metrics": [
-    "second menu: RAM/startup unmeasured"
+    "second menu +4.3 MB RSS, 2-3 ms build MEASURED"
    ]
   },
   {
@@ -79,7 +81,7 @@
    "shape": "store",
    "group": "yellow",
    "metrics": [
-    "makepkg cycle unmeasured"
+    "makepkg 98 s full, 8.8 s QML-only MEASURED"
    ]
   },
   {
@@ -109,10 +111,10 @@
   {
    "from": "switch",
    "to": "hyprland",
-   "protocol": "Quickshell.Hyprland or socket",
-   "label": "focused workspace layout",
+   "protocol": "Quickshell.Hyprland refreshWorkspaces()",
+   "label": "refresh then read focused tiledLayout",
    "metrics": [
-    "freshness after SUPER+L unknown"
+    "<1 ms p50 MEASURED"
    ]
   },
   {

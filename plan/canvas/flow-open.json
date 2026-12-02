@@ -14,10 +14,10 @@
   },
   {
    "id": "Pick",
-   "label": "Switch reads focused workspace layout",
+   "label": "Switch refreshes workspaces, reads focused layout",
    "group": "orange",
    "metrics": [
-    "<= 10 ms target"
+    "1-10 ms MEASURED"
    ]
   },
   {

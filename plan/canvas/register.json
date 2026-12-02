@@ -1,6 +1,6 @@
 {
  "title": "Omnibar into omarchy-canvas, canvas workspaces only",
- "subtitle": "Round 0: initial unconstrained plan.",
+ "subtitle": "Round 1: every risk spiked, none blocking; 3 requirements deleted.",
  "architecture_components": [
   "entry",
   "hyprland",
@@ -16,9 +16,8 @@
   "reference": "omarchy-omnibar work 2026-11-30..12-01 (no measured PR history)",
   "confidence": "LOW_DATA_CONFIDENCE ±50%",
   "human_gates": [
-   "R24 live switch-over on this laptop",
    "R5 canvas-only install for other machines",
-   "sudo for makepkg -si"
+   "R24 live switch-over on this laptop (sudo for pacman -U)"
   ],
   "rates": [
    {
@@ -32,9 +31,9 @@
     "evidence": "ASSUMED"
    },
    {
-    "name": "makepkg -si of omarchy-canvas",
-    "value": "unmeasured",
-    "evidence": "ASSUMED 5 min"
+    "name": "omarchy-canvas makepkg",
+    "value": "98 s full, 8.8 s QML-only, cli_test 2.7 s",
+    "evidence": "MEASURED question round 1 (/tmp/claude-1000/canvas-q1)"
    }
   ]
  },
@@ -82,22 +81,24 @@
      "story": "On canvas the omnibar behaves exactly as today",
      "short": "no regression",
      "text": "Jev ranking, Search/Ask order, countdown, wrapping, Shift reveal, Superwhisper glow and server prewarm all keep working inside the merged plugin.",
-     "backing": "Inferred: the user asked to move it, not change it",
+     "backing": "Inferred: the user asked to move it, not change it; same Omnibar.qml instance runs unchanged; follow-up picks keep working because pickers route by the same rule (question round 1 (/tmp/claude-1000/canvas-q1)); becomes validated once R12 ships live",
      "states": "omnibar",
      "category": "intent",
      "status": "unconfirmed",
-     "kind": "assumption"
+     "kind": "assumption",
+     "change": "changed"
     },
     {
      "id": "R5",
      "story": "Other machines get the omnibar only through the canvas package",
-     "short": "canvas-only install",
+     "short": "canvas-only install: confirm or keep old repo frozen",
      "text": "Today `omarchy plugin add` installs the omnibar on stock Omarchy; after the merge it needs the canvas package (rc/edge channel, Hyprland 0.57.2) and a canvas workspace.",
-     "backing": "Inferred consequence of R1+R2; canvas README requires rc/edge",
+     "backing": "Inferred consequence of R1+R2; canvas README requires rc/edge; stock-Omarchy machines and any machine whose Hyprland no longer matches the canvas .so lose the omnibar (tiledLayout falls back to dwindle -> stock). Option: keep github.com/alxrod/omarchy-omnibar frozen as their fallback, zero code (question round 1 (/tmp/claude-1000/canvas-q1))",
      "states": "package",
      "category": "intent",
-     "status": "unconfirmed",
-     "kind": "assumption"
+     "status": "needs-you",
+     "kind": "assumption",
+     "change": "changed"
     }
    ]
   },
@@ -111,11 +112,12 @@
      "story": "Every way of opening the menu reaches the switch",
      "short": "all triggers routed",
      "text": "SUPER+SPACE (global shortcut omarchy:menu.root), the 3-finger gesture, canvas.lua's own dispatch, the bar button and `omarchy-menu`/omarchy-shell summon all go through host toggle/summon of omarchy.menu, which resolveEnabledId routes to the clone.",
-     "backing": "PluginRegistry.qml:175 resolveEnabledId; canvas.lua:207; gestures.lua:16; helpers.lua:114",
+     "backing": "Every trigger ends in resolveEnabledId(omarchy.menu): shell.qml:1787-1788 global shortcuts, helpers.lua:113-114, omarchy-menu toggle/summon/hide/call, omarchy-menu-select:141, -input:53, BarWidget.qml:20. On canvas the 3-finger-down gesture does nothing (canvas.lua), so it only opens stock off canvas (question round 1 (/tmp/claude-1000/canvas-q1))",
      "states": "entry, host",
      "category": "arch",
-     "status": "unconfirmed",
-     "kind": "assumption"
+     "status": "validated",
+     "kind": "assumption",
+     "change": "changed"
     }
    ]
   },
@@ -129,33 +131,36 @@
      "story": "The menu knows instantly whether this workspace is a canvas",
      "short": "layout readable",
      "text": "Quickshell's Hyprland.focusedWorkspace.lastIpcObject.tiledLayout gives the layout without spawning a process.",
-     "backing": "hyprctl -j workspaces includes tiledLayout (workspace 1: canvas); lastIpcObject exists in quickshell-hyprland-ipc.qmltypes:261",
+     "backing": "lastIpcObject includes tiledLayout (question round 1 (/tmp/claude-1000/canvas-q1) spikes/ipc_probe.out)",
      "states": "switch, hyprland",
      "category": "perf",
-     "status": "unconfirmed",
-     "kind": "assumption"
+     "status": "validated",
+     "kind": "assumption",
+     "change": "changed"
     },
     {
      "id": "R8",
      "story": "Switching a workspace to canvas changes the menu at the next open",
-     "short": "fresh after SUPER+L",
-     "text": "After SUPER+L changes the layout, the value read at open is current. If Quickshell's copy is stale (no Hyprland event for layout changes), the switch refreshes it at open or asks Hyprland's socket, within 10 ms.",
-     "backing": "UNVERIFIED: no known Hyprland event for tiledLayout changes",
+     "short": "refresh layout on each open",
+     "text": "Hyprland 0.57.2 sends no event on a layout change and Quickshell refreshes workspaces only on reload/new workspace/fullscreen/explicit refresh, so the cached layout goes stale after SUPER+L. Fix (in R12): every open calls Hyprland.refreshWorkspaces() and picks on the focused workspace's lastIpcObjectChanged (fallback: 50 ms timer, cached value). Event-independent, so it also covers the bar's layout button and `omarchy-canvas default`.",
+     "backing": "Hyprland 0.57.2 source + Quickshell 0.3.2 source: no layout event; refreshWorkspaces -> lastIpcObjectChanged <1 ms p50, 1 ms p95 n=100; prototype open-to-pick 1-10 ms n=6; raw socket 0.03 ms; spawned hyprctl 3.8 ms (question round 1 (/tmp/claude-1000/canvas-q1)). Live SUPER+L confirmation optional (spikes/live_r8_test.sh flips workspace 1 and back)",
      "states": "hyprland, switch",
      "category": "perf",
-     "status": "unconfirmed",
-     "kind": "assumption"
+     "status": "validated",
+     "kind": "assumption",
+     "change": "changed"
     },
     {
      "id": "R9",
      "story": "Special workspaces and other monitors pick sensibly",
      "short": "special/multi-monitor",
      "text": "The decision uses the workspace on the monitor the menu opens on (focused monitor); a special workspace shown over a canvas counts as not canvas.",
-     "backing": "Design choice, untested",
+     "backing": "Design choice, untested; DELETED: canvas plugin itself treats the special workspace via focusedWorkspace; multi-monitor needs no code (question round 1 (/tmp/claude-1000/canvas-q1))",
      "states": "hyprland, switch",
      "category": "arch",
      "status": "unconfirmed",
-     "kind": "assumption"
+     "kind": "assumption",
+     "change": "deleted"
     }
    ]
   },
@@ -168,23 +173,25 @@
      "id": "R10",
      "story": "The shell only needs open, close and opened from a menu",
      "short": "small host API",
-     "text": "Host calls open(payloadJson) after summon, close() on hide (invokeIfLoaded), reads loader.item.opened for toggle, sets shell and manifest; refresh()/ping() from IPC.",
-     "backing": "shell.qml:1273-1360, 1391; Menu.qml:15-54",
+     "text": "Host sets omarchyPath, shell, manifest, barWidgetRegistry, pluginRegistry, service when declared and re-sets them on manifest rescan, so both inner menus bind to the switch's values; calls open(payload), close() on hide, any method via `shell call` (refresh, ping); reads opened. Nothing else touches menu internals.",
+     "backing": "shell.qml:1322, 1338, 1373-1413, 1443-1446, 1497-1507 (question round 1 (/tmp/claude-1000/canvas-q1))",
      "states": "host, switch",
      "category": "arch",
-     "status": "unconfirmed",
-     "kind": "assumption"
+     "status": "validated",
+     "kind": "assumption",
+     "change": "changed"
     },
     {
      "id": "R11",
      "story": "Only one menu plugin can replace omarchy.menu at a time",
      "short": "one clone",
      "text": "resolveEnabledId returns the first enabled plugin whose clonedFrom is omarchy.menu, so alex.omnibar and omarchy-canvas.omnibar must never both be enabled.",
-     "backing": "PluginRegistry.qml:175-185",
+     "backing": "PluginRegistry.qml:175-185; migration order in R24 (question round 1 (/tmp/claude-1000/canvas-q1))",
      "states": "host",
      "category": "arch",
      "status": "validated",
-     "kind": "assumption"
+     "kind": "assumption",
+     "change": "changed"
     }
    ]
   },
@@ -197,8 +204,8 @@
      "id": "R12",
      "story": "Opening the menu shows the right one with no visible delay",
      "short": "switch QML",
-     "text": "MenuSwitch.qml (manifest entryPoints.menu): properties shell, manifest, opened; open(payload) picks omnibar or stock by R7/R8 and forwards; close/refresh/ping forward to both or the open one.",
-     "backing": "Design",
+     "text": "MenuSwitch.qml (entryPoints.menu) declares a Stock.Menu and the Omnibar with shell/manifest/omarchyPath bound through. opened = stock.opened || omni.opened. open(payload) queues the payload, calls Hyprland.refreshWorkspaces() (R8), then delivers to whichever menu is open, else the omnibar if the focused workspace's tiledLayout is canvas, else stock. close() clears the queue and closes both; refresh() forwards to both; ping() returns ok.",
+     "backing": "52-line prototype loaded the way the host loads plugins: omnibar on canvas, stock elsewhere, toggle closes, pickers route, double open/close handled (question round 1 (/tmp/claude-1000/canvas-q1) spikes/MenuSwitch.prototype.qml)",
      "states": "switch",
      "category": "arch",
      "status": "unconfirmed",
@@ -209,53 +216,57 @@
       "breakdown": {
        "edit": {
         "min": 4,
-        "why": "~40 LOC QML at 10 LOC/min"
+        "why": "port the 52-line prototype minus forceLayout"
        },
        "build_test": {
         "min": 6,
-        "why": "offscreen quickshell load + 3 live cycles at 2 min"
+        "why": "offscreen load is CONFIRMED_INFEASIBLE (No PanelWindow backend); windowless Wayland harness ~5 s/run or 3 live cycles at 2 min"
        },
        "verify": {
         "min": 5,
-        "why": "open on canvas and dwindle workspaces, toggle, Esc"
+        "why": "open on canvas and dwindle workspaces, toggle, Esc, a picker"
        }
       },
-      "basis": "ASSUMED rates",
-      "risk": "Medium: host expectations beyond R10"
-     }
+      "basis": "prototype + ASSUMED rates",
+      "risk": "Low: host contract fully mapped (R10)"
+     },
+     "change": "changed"
     },
     {
      "id": "R13",
      "story": "Two menus loaded together don't fight",
      "short": "two menus coexist",
      "text": "A Stock.Menu and an Omnibar (itself a Stock.Menu) live in one plugin: no duplicate IPC handlers, global shortcuts, file-watch storms, or keyboard grabs from the hidden one.",
-     "backing": "UNVERIFIED; Menu.qml has no IpcHandler/GlobalShortcut (grep)",
+     "backing": "Menu.qml has no IpcHandler/GlobalShortcut; a closed menu maps no surface (OverlayWindow.qml:157) so cannot take focus; shared namespace omarchy-menu harmless since only one is open; 4 FileViews per instance + omnibar's 2 (question round 1 (/tmp/claude-1000/canvas-q1))",
      "states": "switch, stock, omnibar",
      "category": "arch",
-     "status": "unconfirmed",
-     "kind": "assumption"
+     "status": "validated",
+     "kind": "assumption",
+     "change": "changed"
     },
     {
      "id": "R14",
      "story": "Keeping the second menu loaded costs little",
      "short": "2nd menu cost",
      "text": "Budget: <= 30 MB RSS and <= 100 ms extra shell startup for the second instance; otherwise load the omnibar lazily.",
-     "backing": "UNVERIFIED",
+     "backing": "Hidden Wayland instance, 3 runs: stock+omnibar vs stock x1 = +4.3 MB RSS / +4.1 MB PSS (budget 30); second instance constructs in 2-3 ms (budget 100); live shell is 366 MB RSS. Lazy Loader rejected: first canvas open would pay 25-35 ms (question round 1 (/tmp/claude-1000/canvas-q1) spikes/rss_runs.out)",
      "states": "switch",
      "category": "perf",
-     "status": "unconfirmed",
-     "kind": "assumption"
+     "status": "validated",
+     "kind": "assumption",
+     "change": "changed"
     },
     {
      "id": "R15",
      "story": "Pickers opened from rows or scripts appear in the right menu",
      "short": "pickers",
-     "text": "Dmenu select/input payloads (selectionFile/doneFile) route through the switch by the same rule; a picker a row opens stays in the menu that ran the row (Menu.qml:185 self-summon).",
-     "backing": "Menu.qml:180-190",
+     "text": "Dmenu select/input payloads (omarchy-menu-select, -input) route through the switch by the same rule, so a picker a row opens on canvas lands in the omnibar (the follow-up pick needs that).",
+     "backing": "prototype: select payload on canvas -> omnibar (question round 1 (/tmp/claude-1000/canvas-q1))",
      "states": "switch",
      "category": "arch",
-     "status": "unconfirmed",
-     "kind": "assumption"
+     "status": "validated",
+     "kind": "assumption",
+     "change": "changed"
     }
    ]
   },
@@ -269,11 +280,12 @@
      "story": "Off canvas, the menu is exactly Omarchy's",
      "short": "stock untouched",
      "text": "The switch instantiates Stock.Menu from /usr/share/omarchy/shell/plugins/menu untouched; stock updates flow through.",
-     "backing": "Design",
+     "backing": "prototype imports file:///usr/share/omarchy/shell/plugins/menu unchanged (question round 1 (/tmp/claude-1000/canvas-q1))",
      "states": "stock",
      "category": "arch",
-     "status": "unconfirmed",
-     "kind": "assumption"
+     "status": "validated",
+     "kind": "assumption",
+     "change": "changed"
     }
    ]
   },
@@ -287,18 +299,19 @@
      "story": "The omnibar's restyling still finds the stock card when nested",
      "short": "restyle when nested",
      "text": "Omnibar.qml's onCompleted walks bar.data for the panel/card/input/list; as a child of the switch it must still find them (else it falls back to the stock look with a warning).",
-     "backing": "Omnibar.qml:424-470",
+     "backing": "Omnibar nested in an Item found panel/card/list/input/header, no 'stock menu changed' warning; bar.data is its own children whatever the parent (question round 1 (/tmp/claude-1000/canvas-q1) raw/nested.1.log)",
      "states": "omnibar",
      "category": "arch",
-     "status": "unconfirmed",
-     "kind": "assumption"
+     "status": "validated",
+     "kind": "assumption",
+     "change": "changed"
     },
     {
      "id": "R18",
      "story": "The rounding swap goes away",
      "short": "delete rounding swap",
      "text": "roundOn exits on canvas workspaces (Omnibar.qml:395), so once the omnibar only opens on canvas the swap never runs: delete roundOn/roundOff/syncRounding/roundingFile (~20 LOC).",
-     "backing": "Omnibar.qml:391-410",
+     "backing": "Omnibar.qml:391-410; depends on R12 (the switch is what guarantees canvas-only), not R21 (question round 1 (/tmp/claude-1000/canvas-q1))",
      "states": "omnibar",
      "category": "simplify",
      "status": "unconfirmed",
@@ -306,7 +319,7 @@
      "scope": {
       "first_pass_min": 11,
       "depends_on": [
-       "R21"
+       "R12"
       ],
       "breakdown": {
        "edit": {
@@ -324,14 +337,15 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     }
+     },
+     "change": "changed"
     },
     {
      "id": "R19",
      "story": "Config moves to the canvas name",
      "short": "config rename",
      "text": "~/.config/alex.omnibar/{server-url,server-token} -> ~/.config/omarchy-canvas/omnibar/ (FileView paths, deploy.sh CONF); existing files moved once by enable.",
-     "backing": "Omnibar.qml:96-97, server/deploy.sh:8",
+     "backing": "Omnibar.qml:96-97, server/deploy.sh:8; DELETED: rename adds a migration kept forever in enable for no user-visible gain; paths stay ~/.config/alex.omnibar (question round 1 (/tmp/claude-1000/canvas-q1))",
      "states": "omnibar, server",
      "category": "ops",
      "status": "unconfirmed",
@@ -357,7 +371,8 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     }
+     },
+     "change": "deleted"
     }
    ]
   },
@@ -371,31 +386,32 @@
      "story": "The omnibar's history comes along",
      "short": "subtree move",
      "text": "git subtree add --prefix=shell/omnibar keeps the omnibar's commits in omarchy-canvas.",
-     "backing": "Design",
+     "backing": "spike: subtree add 0.13 s; --follow history complete; plain git log shows only the merge (question round 1 (/tmp/claude-1000/canvas-q1))",
      "states": "package",
      "category": "ops",
-     "status": "unconfirmed",
+     "status": "validated",
      "kind": "implementation",
      "scope": {
-      "first_pass_min": 7,
+      "first_pass_min": 4,
       "depends_on": [],
       "breakdown": {
        "edit": {
-        "min": 3,
-        "why": "subtree add + drop plugin-root files that don't belong (plan/, server/)"
+        "min": 2,
+        "why": "git subtree add --prefix=shell/omnibar"
        },
        "build_test": {
-        "min": 2,
-        "why": "git log check"
+        "min": 1,
+        "why": "subtree add 0.13 s"
        },
        "verify": {
-        "min": 2,
-        "why": "files in place"
+        "min": 1,
+        "why": "git log --follow shows all 20 Omnibar.qml commits"
        }
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     }
+     },
+     "change": "changed"
     },
     {
      "id": "R21",
@@ -408,7 +424,7 @@
      "status": "unconfirmed",
      "kind": "implementation",
      "scope": {
-      "first_pass_min": 20,
+      "first_pass_min": 13,
       "depends_on": [
        "R20",
        "R12"
@@ -416,31 +432,33 @@
       "breakdown": {
        "edit": {
         "min": 5,
-        "why": "CMake lines + clone_add dir copy + enable/disable calls"
+        "why": "CMake install lines + clone_add whole-folder copy + enable/disable calls"
        },
        "build_test": {
-        "min": 10,
-        "why": "makepkg build (C++ plugin too) + cli_test"
+        "min": 4,
+        "why": "makepkg full 98 s, QML-only rebuild 8.8 s, cli_test 2.7 s"
        },
        "verify": {
-        "min": 5,
+        "min": 4,
         "why": "enable/disable on this laptop"
        }
       },
-      "basis": "ASSUMED rates",
-      "risk": "Medium: makepkg cycle time unmeasured"
-     }
+      "basis": "MEASURED build times",
+      "risk": "Low"
+     },
+     "change": "changed"
     },
     {
      "id": "R22",
      "story": "Plugin validation accepts the merged plugin",
      "short": "validate",
      "text": "`omarchy plugin validate` passes: id prefix omarchy-canvas., menu+bar-widget kinds, no symlinks, keepLoaded.",
-     "backing": "UNVERIFIED",
+     "backing": "omarchy-plugin-validate exit 0 for omarchy-canvas.omnibar with menu+bar-widget and entryPoints.menu MenuSwitch.qml; negatives: missing entry, symlink, omarchy.* id all exit 1 (question round 1 (/tmp/claude-1000/canvas-q1))",
      "states": "package",
      "category": "ops",
-     "status": "unconfirmed",
-     "kind": "assumption"
+     "status": "validated",
+     "kind": "assumption",
+     "change": "changed"
     },
     {
      "id": "R23",
@@ -479,34 +497,35 @@
      "id": "R24",
      "story": "This laptop switches over without losing the bar button",
      "short": "migrate laptop",
-     "text": "Disable alex.omnibar, enable omarchy-canvas.omnibar, update shell.json bar entry (line 20) and enabled list (line 130), then remove ~/.config/omarchy/plugins/alex.omnibar.",
-     "backing": "~/.config/omarchy/shell.json:20,130",
+     "text": "pacman -U the built package; omarchy plugin disable alex.omnibar (before enabling, R11); omarchy-canvas enable; omarchy plugin remove alex.omnibar; omarchy restart shell. Omarchy's registry carries the bar entry to the new clone.",
+     "backing": "PluginRegistry activeCloneFor/findRelativeBarLocation (question round 1 (/tmp/claude-1000/canvas-q1))",
      "states": "package, host",
      "category": "ops",
      "status": "unconfirmed",
      "kind": "implementation",
      "scope": {
-      "first_pass_min": 10,
+      "first_pass_min": 7,
       "depends_on": [
        "R21"
       ],
       "breakdown": {
        "edit": {
-        "min": 3,
-        "why": "jq edit of shell.json + plugin commands"
+        "min": 1,
+        "why": "no shell.json edits: the registry moves the bar entry"
        },
        "build_test": {
-        "min": 3,
-        "why": "restart shell"
+        "min": 2,
+        "why": "pacman -U the built package"
        },
        "verify": {
         "min": 4,
-        "why": "bar button, SUPER+SPACE on canvas and dwindle"
+        "why": "omarchy plugin disable alex.omnibar; omarchy-canvas enable; omarchy plugin remove alex.omnibar; omarchy restart shell; check bar button and SUPER+SPACE on canvas and dwindle"
        }
       },
       "basis": "ASSUMED rates",
       "risk": "Medium: live desktop"
-     }
+     },
+     "change": "changed"
     }
    ]
   },
@@ -520,7 +539,7 @@
      "story": "The Jev server and its deploy script live in the canvas repo",
      "short": "move server",
      "text": "server/ (index.js, deploy.sh) moves to omarchy-canvas/server, not installed by the package.",
-     "backing": "Design",
+     "backing": "Design; DELETED: server/ arrives with the subtree under shell/omnibar/server and is not installed (CMake lists files explicitly) (question round 1 (/tmp/claude-1000/canvas-q1))",
      "states": "server",
      "category": "ops",
      "status": "unconfirmed",
@@ -546,7 +565,8 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     }
+     },
+     "change": "deleted"
     },
     {
      "id": "R26",
@@ -581,68 +601,70 @@
      "id": "R28",
      "story": "The omnibar's plan and agent notes come along",
      "short": "docs/plan move",
-     "text": "plan/ and the CLAUDE.md dev loop move to omarchy-canvas (plan/omnibar/), rewritten for the canvas install path.",
+     "text": "Rewrite the omnibar CLAUDE.md dev-loop section (now shell/omnibar/CLAUDE.md) for the canvas install path; plan/ arrives with the subtree.",
      "backing": "Design",
      "states": "package",
      "category": "ops",
      "status": "unconfirmed",
      "kind": "implementation",
      "scope": {
-      "first_pass_min": 7,
+      "first_pass_min": 4,
       "depends_on": [
-       "R20"
+       "R20",
+       "R23"
       ],
       "breakdown": {
        "edit": {
-        "min": 4,
-        "why": "CLAUDE.md section + plan dir"
+        "min": 2,
+        "why": "rewrite the CLAUDE.md dev-loop section for the canvas install"
        },
        "build_test": {
         "min": 1,
-        "why": "render.sh"
+        "why": "none"
        },
        "verify": {
-        "min": 2,
-        "why": "links resolve"
+        "min": 1,
+        "why": "read-through"
        }
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     }
+     },
+     "change": "changed"
     },
     {
      "id": "R29",
      "story": "A test catches a broken switch before it ships",
      "short": "tests",
-     "text": "tests/cli_test.sh covers enable/disable installing omarchy-canvas.omnibar; an offscreen quickshell load of MenuSwitch.qml checks both menus construct.",
-     "backing": "tests/cli_test.sh exists",
+     "text": "tests/cli_test.sh checks enable copies shell/omnibar, enables omarchy-canvas.omnibar, and disable removes it. No QML load in CI: offscreen Quickshell cannot create the menu window.",
+     "backing": "offscreen quickshell: 'No PanelWindow backend loaded' CONFIRMED_INFEASIBLE (question round 1 (/tmp/claude-1000/canvas-q1))",
      "states": "package, switch",
      "category": "test",
      "status": "unconfirmed",
      "kind": "implementation",
      "scope": {
-      "first_pass_min": 15,
+      "first_pass_min": 4,
       "depends_on": [
-       "R21",
-       "R12"
+       "R21"
       ],
       "breakdown": {
        "edit": {
-        "min": 6,
-        "why": "~60 LOC shell test"
+        "min": 2,
+        "why": "~8 LOC: 3 checks in tests/cli_test.sh (enable copies the folder, enables omarchy-canvas.omnibar, disable removes it)"
        },
        "build_test": {
-        "min": 6,
-        "why": "run tests"
+        "min": 1,
+        "why": "cli_test 2.7 s"
        },
        "verify": {
-        "min": 3,
+        "min": 1,
         "why": "CI check.sh"
        }
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     }
+     },
+     "change": "changed"
     }
    ]
   }

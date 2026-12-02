@@ -1,0 +1,98 @@
+{
+  "mode": "architecture",
+  "title": "Omnibar Jev calls through a thin edge Worker",
+  "direction": "LR",
+  "boundaries": [
+    {
+      "id": "device",
+      "label": "Each Omarchy machine"
+    },
+    {
+      "id": "edge",
+      "label": "Cloudflare edge PoP (same PoP the client already reaches)"
+    },
+    {
+      "id": "vendor",
+      "label": "TypeSafe (behind Cloudflare)"
+    }
+  ],
+  "components": [
+    {
+      "id": "omnibar",
+      "label": "Omnibar (QML): builds systemOne questions",
+      "boundary": "device",
+      "shape": "client",
+      "group": "blue",
+      "metrics": [
+        "484-row catalog, 21.5 KB body"
+      ]
+    },
+    {
+      "id": "token",
+      "label": "Device token + server URL files",
+      "boundary": "device",
+      "shape": "store",
+      "group": "blue"
+    },
+    {
+      "id": "worker",
+      "label": "omnibar-jev Worker: token check, model pin, questions-by-hash, forward",
+      "boundary": "edge",
+      "shape": "service",
+      "group": "orange",
+      "metrics": [
+        "target hop <= 10 ms",
+        "free plan: 100k req/day, ~1 ms CPU"
+      ]
+    },
+    {
+      "id": "secrets",
+      "label": "Worker secrets: TYPESAFE_KEY, MODEL, DEVICE_<id> per device",
+      "boundary": "edge",
+      "shape": "store",
+      "group": "yellow"
+    },
+    {
+      "id": "typesafe",
+      "label": "Jev systemOne API",
+      "boundary": "vendor",
+      "shape": "external",
+      "group": "teal",
+      "metrics": [
+        "real catalog 111-116 ms p50 MEASURED",
+        "origin ~11 ms behind EWR edge"
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "omnibar",
+      "to": "worker",
+      "protocol": "HTTPS/2 POST, warm",
+      "label": "GET per keystroke (text + questions hash) or systemOne POST; device token",
+      "metrics": [
+        "client to BOS edge ~13 ms TCP MEASURED",
+        "Qt POST stall ~25 ms, GET none (R29)"
+      ]
+    },
+    {
+      "from": "token",
+      "to": "omnibar",
+      "protocol": "FileView",
+      "label": "bearer token, URL"
+    },
+    {
+      "from": "worker",
+      "to": "secrets",
+      "protocol": "env",
+      "label": "key, tokens"
+    },
+    {
+      "from": "worker",
+      "to": "typesafe",
+      "protocol": "HTTPS fetch (cross-zone, same CF network)",
+      "label": "full systemOne POST from the edge, model forced, key added",
+      "metrics": []
+    }
+  ]
+}

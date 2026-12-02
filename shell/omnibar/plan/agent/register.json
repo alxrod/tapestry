@@ -1,0 +1,594 @@
+{
+  "title": "omnibar agent — converged + implemented + live-checked",
+  "subtitle": "One Jev call per typing pause carries destination + full-catalog picks; search/ask are injected rows; stock Enter executes; pickers resolved by literal match.",
+  "architecture_components": [
+    "keybind",
+    "omnibar",
+    "rows",
+    "suggester",
+    "jevclient",
+    "config",
+    "jev",
+    "desktop",
+    "ask",
+    "agent",
+    "rowsinj",
+    "picker"
+  ],
+  "scope_model": {
+    "failure_multiplier": 1.3,
+    "reference": "omarchy-omnibar plugin work this session (offscreen probes, live restarts).",
+    "confidence": "LOW_DATA_CONFIDENCE ±50%",
+    "human_gates": [
+      "Engineer tries suggestions and routing live and approves"
+    ],
+    "rates": [
+      {
+        "name": "QML/JS authoring",
+        "value": "10 LOC/min",
+        "evidence": "ASSUMED"
+      },
+      {
+        "name": "Offscreen probe",
+        "value": "1.5 s + 0.4 s/step",
+        "evidence": "MEASURED r1: 4-step probe real 3.17 s"
+      },
+      {
+        "name": "Jev round trip (warm, full visible catalog, 2 questions)",
+        "value": "118 ms p50, max 164 ms",
+        "evidence": "MEASURED r1-r2; first call per process 243-381 ms"
+      },
+      {
+        "name": "Live cycle (restart shell + try)",
+        "value": "2 min",
+        "evidence": "ASSUMED"
+      }
+    ]
+  },
+  "sections": [
+    {
+      "id": "intent",
+      "name": "Intent",
+      "summary": "What the engineer asked for in the first round of the omnibar agent.",
+      "requirements": [
+        {
+          "id": "R1",
+          "story": "Typing shows Omarchy's own matches plus Jev's semantic picks",
+          "short": "stock + Jev while typing",
+          "text": "As text is typed, the stock menu ranking stays and Jev adds semantically relevant existing options (e.g. 'screenshare' surfaces Remote).",
+          "backing": "USER",
+          "states": "suggester, rows",
+          "category": "intent",
+          "status": "user-specified",
+          "kind": "assumption"
+        },
+        {
+          "id": "R2",
+          "story": "Clearly actionable text opens the webpage, app or menu at once",
+          "short": "fast actions",
+          "text": "On Enter, actionable intent runs through a quick model (Jev): open webpages, apps, menus.",
+          "backing": "USER",
+          "states": "rowsinj, picker",
+          "category": "intent",
+          "status": "user-specified",
+          "kind": "assumption"
+        },
+        {
+          "id": "R3",
+          "story": "Multi-step actions work without a shortcut",
+          "short": "composite actions",
+          "text": "Composite actions walk menu rows and pickers, e.g. 'screenshare cataca' -> Remote -> cataca.",
+          "backing": "USER",
+          "states": "picker",
+          "category": "intent",
+          "status": "user-specified",
+          "kind": "assumption"
+        },
+        {
+          "id": "R4",
+          "story": "Complex requests open my agent with the prompt already sent",
+          "short": "defer to agent",
+          "text": "Complex requests or questions go to a window running the user's chosen agent with the prompt submitted, via Omarchy's native ask-agent flow.",
+          "backing": "USER; /usr/share/omarchy/bin/omarchy-agent-prompt",
+          "states": "ask",
+          "category": "intent",
+          "status": "user-specified",
+          "kind": "assumption"
+        },
+        {
+          "id": "R5",
+          "story": "Simple questions become a Google search or go to the smart model",
+          "short": "search vs smart",
+          "text": "Jev decides whether a simple question is a Google search or belongs to the smart model.",
+          "backing": "USER",
+          "states": "rowsinj",
+          "category": "intent",
+          "status": "user-specified",
+          "kind": "assumption"
+        },
+        {
+          "id": "R6",
+          "story": "It feels instant",
+          "short": "low latency",
+          "text": "Optimize for low latency across typing suggestions and Enter routing.",
+          "backing": "USER",
+          "states": "suggester, rowsinj, jev",
+          "category": "perf",
+          "status": "user-specified",
+          "kind": "assumption"
+        },
+        {
+          "id": "R7",
+          "story": "Jev sees what I type in the omnibar",
+          "short": "text leaves the machine",
+          "text": "Typed text (debounced) and menu labels are sent to TypeSafe while typing. Text is sent only in menu mode, never in select or input prompts.",
+          "backing": "Implied by R1 (Jev suggestions as you type)",
+          "states": "jev",
+          "category": "privacy",
+          "status": "user-specified",
+          "kind": "assumption"
+        }
+      ]
+    },
+    {
+      "id": "jev",
+      "name": "Jev",
+      "summary": "The TypeSafe model every decision goes through.",
+      "requirements": [
+        {
+          "id": "R8",
+          "story": "Each Jev answer comes back fast enough to feel instant",
+          "short": "Jev latency",
+          "text": "One call with destination + full catalog (3 choice questions of <=250 labels) is <=150 ms p50 / <=300 ms p95 warm; first call after idle <=350 ms. Prewarm TLS on open with an unauthenticated GET /v1/models (403, no inference). Prewarm only when the menu opens in menu mode.",
+          "backing": "r1 bench: route-only 92/127 ms (n=20); route+50 labels 94/129 (n=20); route+565 labels in 3 questions 138/305 (n=10); QML XHR 231, 161, 87 ms; r2: warm p50 113-118 ms at 236-433 labels, max 164; first call per process 243-381 ms (keep prewarm)",
+          "states": "jev",
+          "category": "perf",
+          "status": "validated",
+          "kind": "assumption"
+        },
+        {
+          "id": "R9",
+          "story": "Jev picks the right row from many options",
+          "short": "Jev choice quality",
+          "text": "Catalog = all visible root.items (menu + apps.*) as \"Menu > Item\" paths with descriptions, visible and enabled only, split into choice questions of <=250 labels (2 today) plus \"none\" in one call (API rejects >255 labels with 422). Suggestions = non-none picks across chunks by probability. Each chunk contributes its best real row when its probability is >= pickMin (0.15), even if \"none\" wins the chunk.",
+          "backing": "r1: 422 too_long at 566 labels; lock -> System > Lock 0.97; night light -> Nightlight On 0.82; picker cataca 0.98; implementation: argmax alone missed Remote 2/3 live-catalog calls; best-row probabilities Remote 0.34-0.41, HEY 0.17-0.20, noise <= 0.08 (6 calls)",
+          "states": "jev",
+          "category": "quality",
+          "status": "validated",
+          "kind": "assumption"
+        },
+        {
+          "id": "R10",
+          "story": "Jev can tell act, search and ask apart",
+          "short": "route quality",
+          "text": "Destination act / search / ask only; no clarity question. Low top probability (<0.6) just orders rows (search/ask rows stay visible).",
+          "backing": "r1: 51/51 destinations as expected; clarity question returned unclear 5/7 for \"lock the screen\" and 6/6 for clear writing/screenshare inputs",
+          "states": "jev",
+          "category": "quality",
+          "status": "validated",
+          "kind": "assumption"
+        },
+        {
+          "id": "R28",
+          "story": "Running Jev on every typing pause stays affordable",
+          "short": "token cost",
+          "text": "Full visible catalog every pause costs ~$0.0003 per call ($42/B input tokens; output price unpublished); worst case one call per keystroke ~ $1/day at 100 queries. No catalog shaping. Published ~1,200 RPM / 250k TPS (secondary sources); per-keystroke worst case ~420 RPM / 48k TPS; 429 falls back to stock rows.",
+          "backing": "r2: shapes A/B/C identical picks; A 6.84k in / 5.43k out tokens; typesafe.ai pricing; Dhakal et al. CHI 2018 mean IKI 239 ms",
+          "states": "jev",
+          "category": "cost",
+          "status": "validated",
+          "kind": "assumption"
+        }
+      ]
+    },
+    {
+      "id": "jevclient",
+      "name": "Jev client",
+      "summary": "How the plugin talks to TypeSafe.",
+      "requirements": [
+        {
+          "id": "R11",
+          "story": "The plugin can call Jev without a Node process",
+          "short": "HTTPS from QML",
+          "text": "QML XMLHttpRequest POST https://api.typesafe.ai/v1/systemone, Bearer key, JSON body {model, state, questions}; no Node, no curl (curl pays ~70 ms TLS per spawn).",
+          "backing": "SDK 0.7.0 dist/index.mjs:904,962,1013-1021; QML XHR probe X.qml",
+          "states": "jevclient",
+          "category": "arch",
+          "status": "validated",
+          "kind": "assumption"
+        },
+        {
+          "id": "R12",
+          "story": "Every Jev call is bounded and uses the pinned model",
+          "short": "Jev client",
+          "text": "jevclient: build systemOne request (state + choice questions), POST with key from ~/.config/alex.omnibar/typesafe-key, model from jev-model, deadline, abort on newer edit, parse choice + probabilities, verify response model. Check the request serial before the status so an abort (status 0, synchronous DONE) is never an error and never resolves a pending Enter. An HTTP error or 429 resolves a pending Enter at once on the top row; stock + search/ask rows stay.",
+          "backing": "holodesk-agent decisions/jev.ts (60 LOC) as reference; r3 P1.qml: HTTP/2 connection stays warm after 51 s idle (103 ms); SDK maps 429 to RateLimitError",
+          "states": "jevclient, config",
+          "category": "arch",
+          "status": "validated",
+          "kind": "implementation",
+          "scope": {
+            "first_pass_min": 12,
+            "depends_on": [],
+            "breakdown": {
+              "edit": {
+                "min": 4,
+                "why": "~40 LOC (spiked ~20) + deadline Timer + abort guard; FileView for key/model."
+              },
+              "build_test": {
+                "min": 4,
+                "why": "2 offscreen runs."
+              },
+              "verify": {
+                "min": 4,
+                "why": "5 live calls."
+              }
+            },
+            "basis": "Jev client in Omnibar plugin.",
+            "risk": "Low."
+          }
+        }
+      ]
+    },
+    {
+      "id": "suggester",
+      "name": "Typing suggester",
+      "summary": "Stock ranking plus Jev semantic picks while typing.",
+      "requirements": [
+        {
+          "id": "R13",
+          "story": "Jev's picks appear under the stock matches shortly after I pause",
+          "short": "suggester",
+          "text": "Per debounced edit (150 ms): one Jev call with the destination question + catalog chunks; abort on newer edit; merge picks as real stock rows (displayRow(item(id), pathFor(id))) after stock matches, so activation stays stock. Candidates are the full catalog (stock search returns 0 rows for natural sentences). Remaining picks go after stock matches (order in R15); skip picks whose itemId is already a row; call Jev and inject rows only in menu mode on the root with a non-empty filter (collapsed root never reaches shape()).",
+          "backing": "r1 probes Q.qml (stock search empty for sentences), J.qml (merged rows activate); r3 O.qml: system.lock duplicated without dedupe; injected label would be returned to a single-select script without the mode guard; Offscreen probe /tmp/claude-1000/omnibar-impl/probe/A.qml (Jev answers injected, runAction stubbed): lock pick merged on top; tmux: act pick then stock rows, no dupes",
+          "states": "suggester, rows",
+          "category": "ui",
+          "status": "unconfirmed",
+          "kind": "implementation",
+          "scope": {
+            "first_pass_min": 30,
+            "depends_on": [
+              "R12"
+            ],
+            "breakdown": {
+              "edit": {
+                "min": 12,
+                "why": "~90 LOC: flatten ~15, questions ~20, debounce/stale ~15, merge ~15, glue."
+              },
+              "build_test": {
+                "min": 10,
+                "why": "~6 offscreen + live cycles."
+              },
+              "verify": {
+                "min": 8,
+                "why": "7 sample inputs live."
+              }
+            },
+            "basis": "Suggester in Omnibar.qml.",
+            "risk": "Token cost per pause (R28)."
+          }
+        }
+      ]
+    },
+    {
+      "id": "rowsinj",
+      "name": "Injected rows",
+      "summary": "URL, search and ask as ordinary rows; deferred Enter.",
+      "requirements": [
+        {
+          "id": "R14",
+          "story": "Enter on a URL opens it right away",
+          "short": "URL fast path",
+          "text": "URL text injects a top \"Open <url>\" row (omarchy-launch-browser, which focuses the browser); stock Enter opens it. For URL text skip the Jev call and the Enter deferral.",
+          "backing": "holodesk-agent explicitWebUrl; Offscreen probe /tmp/claude-1000/omnibar-impl/probe/A.qml (Jev answers injected, runAction stubbed): github.com -> omarchy-launch-browser https://github.com, no Jev call",
+          "states": "rowsinj",
+          "category": "arch",
+          "status": "unconfirmed",
+          "kind": "implementation",
+          "scope": {
+            "first_pass_min": 5,
+            "depends_on": [],
+            "breakdown": {
+              "edit": {
+                "min": 2,
+                "why": "~15 LOC row."
+              },
+              "build_test": {
+                "min": 1,
+                "why": "1 cycle."
+              },
+              "verify": {
+                "min": 2,
+                "why": "3 URLs."
+              }
+            },
+            "basis": "URL row.",
+            "risk": "Low."
+          }
+        },
+        {
+          "id": "R15",
+          "story": "Enter sends my text to the right place",
+          "short": "rows, not a router",
+          "text": "No separate route call, no Enter interception except: Enter when the current text has no Jev answer fires the call at once (skipping the debounce) and waits up to ~300 ms, then activates the top row. shape() always appends \"Search Google for X\" and \"Ask agent: X\"; when Jev answers, the Jev pick or the search/ask row is ordered on top by destination probability. Row order after an answer: the destination row on top (Jev best pick when act, else Search or Ask), then stock rows in stock order, then remaining Jev picks, then remaining search/ask rows. Defer Enter only when selectedIndex is 0, mode is menu, activeMenu is root and no URL row is present; reuse an in-flight call; drop the pending Enter on text change, close or click; on an answer rebuild keep the cursor on the same itemId when selectedIndex > 0. Ranking (2026-12-01): strong on-device stock matches (searchScore tier < 20: exact label, app-name word, label prefix) first; then Jev's best row when dest = act; then picks with p >= strongPick (0.5); then Search and Ask unless dest = act; then the other stock rows and picks; Search and Ask last for act. Search vs Ask order = Jev's dest when it is search/ask, else P(ask) vs P(search); before the answer arrives Search, Ask stay last.",
+          "backing": "r1 J.qml: injected action rows run through stock activateIndex; r2: answer lands ~265 ms after the last key while mean inter-key interval is 239 ms (140 ms fast typists), so Enter usually precedes it; r3 O.qml: cancel() mid-wait left stale rows that would run; cursor drifted from Ask to Search on rebuild; deferred Enter 155-181 ms; Offscreen probe /tmp/claude-1000/omnibar-impl/probe/A.qml (Jev answers injected, runAction stubbed): cover letter Enter pending -> answer ask in 120 ms -> ran omarchy-agent-prompt; Esc mid-wait -> late answer ran nothing; LIVE 2026-12-01 (engineer asked for Jev to order Search/Ask by complexity and strong on-device matches above them): lock -> Lock (stock exact) top, p 0.98; change my wallpaper -> Appearance > Background top, p 0.87; capital of france / how tall is the eiffel tower -> Search first; hyprland vs sway comparison -> Ask first (P(ask) 0.98 after sharpening the search/ask criteria; 0.5/0.5 before); battery -> Show Battery % p 0.48 stays below the pair",
+          "states": "rowsinj, jev",
+          "category": "arch",
+          "status": "unconfirmed",
+          "kind": "implementation",
+          "scope": {
+            "first_pass_min": 15,
+            "depends_on": [
+              "R13"
+            ],
+            "breakdown": {
+              "edit": {
+                "min": 6,
+                "why": "~25 LOC in upDown key handler + ordering."
+              },
+              "build_test": {
+                "min": 5,
+                "why": "~4 cycles."
+              },
+              "verify": {
+                "min": 4,
+                "why": "Enter fast and mid-flight."
+              }
+            },
+            "basis": "Ordering + deferred Enter.",
+            "risk": "Low."
+          }
+        },
+        {
+          "id": "R16",
+          "story": "A simple question opens a Google search",
+          "short": "search route",
+          "text": "\"Search Google for X\" row: action omarchy-launch-browser with the encoded google.com/search URL (Util.shellQuote).",
+          "backing": "holodesk-agent preferred_ai fallback URL; Offscreen probe /tmp/claude-1000/omnibar-impl/probe/A.qml (Jev answers injected, runAction stubbed): peru -> omarchy-launch-browser google search URL",
+          "states": "rowsinj",
+          "category": "arch",
+          "status": "unconfirmed",
+          "kind": "implementation",
+          "scope": {
+            "first_pass_min": 5,
+            "depends_on": [],
+            "breakdown": {
+              "edit": {
+                "min": 2,
+                "why": "~10 LOC."
+              },
+              "build_test": {
+                "min": 1,
+                "why": "1 cycle."
+              },
+              "verify": {
+                "min": 2,
+                "why": "2 questions."
+              }
+            },
+            "basis": "Search row.",
+            "risk": "Low."
+          }
+        },
+        {
+          "id": "R17",
+          "story": "A complex request opens my agent with the prompt sent",
+          "short": "ask route",
+          "text": "\"Ask agent: X\" row: action omarchy agent prompt <shellQuoted text>; the script joins \"$*\" and passes it after -- to claude.",
+          "backing": "omarchy-agent-prompt:22; omarchy-agent:155-157; Offscreen probe /tmp/claude-1000/omnibar-impl/probe/A.qml (Jev answers injected, runAction stubbed): omarchy-agent-prompt quoted text",
+          "states": "rowsinj, ask",
+          "category": "arch",
+          "status": "unconfirmed",
+          "kind": "implementation",
+          "scope": {
+            "first_pass_min": 5,
+            "depends_on": [],
+            "breakdown": {
+              "edit": {
+                "min": 2,
+                "why": "~10 LOC."
+              },
+              "build_test": {
+                "min": 1,
+                "why": "1 cycle."
+              },
+              "verify": {
+                "min": 2,
+                "why": "Open once live."
+              }
+            },
+            "basis": "Ask row.",
+            "risk": "Low."
+          }
+        },
+        {
+          "id": "R18",
+          "story": "The agent window starts answering without me pressing Enter",
+          "short": "agent prompt submits",
+          "text": "omarchy agent prompt passes the prompt so claude starts the turn immediately.",
+          "backing": "omarchy-agent builds claude --permission-mode auto -- \"$prompt\" via omarchy-launch-tui; claude without -p runs interactive with the prompt as first turn; default agent claude",
+          "states": "ask",
+          "category": "arch",
+          "status": "validated",
+          "kind": "assumption"
+        },
+        {
+          "id": "R21",
+          "story": "Risky actions still run, after a 5-second countdown I can cancel",
+          "short": "risky countdown",
+          "text": "A risky row (install.*, remove.*, update.*, setup.plugin.{remove,disable}, setup.network.dns.*, system.* except lock/screensaver/about) run from the typed main-menu bar (Enter, deferred Enter) or by the picker follow-up auto-runs after a 5 s countdown shown over the search line: Enter runs it now; Esc, a click on the bar (×), typing, or closing cancels. Browsing into a submenu and choosing a row stays immediate (stock).",
+          "backing": "USER (2026-11-30: auto-execute with a 3 s cancelable countdown, Esc or × cancels, Enter skips). Offscreen probe B/B2.qml (runAction stubbed): Esc cancelled with nothing run; Enter-Enter ran reboot at +383 ms; untouched shutdown ran at +3004 ms; safe row ran at +0 ms; typing/new text cancelled; risky picker follow-up counted down on its option. Mouse clicks cannot be delivered in the offscreen harness: the click-to-cancel bar is unverified until tried live.; USER (2026-11-30): countdown 3 s -> 5 s",
+          "states": "picker",
+          "category": "security",
+          "status": "user-specified",
+          "kind": "implementation",
+          "scope": {
+            "first_pass_min": 15,
+            "depends_on": [
+              "R15"
+            ],
+            "breakdown": {
+              "edit": {
+                "min": 8,
+                "why": "~75 LOC countdown state, timer, bar UI, key handling."
+              },
+              "build_test": {
+                "min": 4,
+                "why": "3 probe runs."
+              },
+              "verify": {
+                "min": 3,
+                "why": "Offscreen probe + render."
+              }
+            },
+            "basis": "Countdown block in Omnibar.qml.",
+            "risk": "Click-to-cancel unverified offscreen."
+          },
+          "change": "changed"
+        }
+      ]
+    },
+    {
+      "id": "picker",
+      "name": "Picker follow-up",
+      "summary": "Second step inside pickers like Remote.",
+      "requirements": [
+        {
+          "id": "R19",
+          "story": "\"screenshare cataca\" lands on cataca in the Remote picker",
+          "short": "picker follow-up",
+          "text": "overrides your decision: no model-driven loop. Menus are flattened so Jev picks the leaf; the only second step is a picker. Keep the typed text for 5 s after activation; if the omnibar enters select mode and an option label appears as a word in the text, activate it. Otherwise leave the picker open for one keystroke. Detect activation in onOpenedChanged(false) via applySerial === requestSerial; run the follow-up from onDisplayRowsChanged + Qt.callLater; skip multi-select and input modes; after a guarded row select the option instead of activating; clear the saved text on any menu-mode open and after the first select-mode open.",
+          "backing": "overrides your decision (composite via a stepper loop): r1 Jev picked leaves directly (Lock 0.97, Nightlight On 0.82, Remote 0.73 with description); picker protocol proven offscreen (R20.qml); r3 O.qml: full loop offscreen, selection file got cataca; image picker and font providers never enter select mode; engineer accepted the simpler version (2026-11-30); Offscreen probe /tmp/claude-1000/omnibar-impl/probe/A.qml (Jev answers injected, runAction stubbed): screenshare cataca -> mac-connect pick -> picker auto-picked cataca, selection file \"cataca\\tuser@...\"",
+          "states": "picker, rows",
+          "category": "arch",
+          "status": "user-specified",
+          "kind": "implementation",
+          "scope": {
+            "first_pass_min": 14,
+            "depends_on": [],
+            "breakdown": {
+              "edit": {
+                "min": 4,
+                "why": "~25 LOC."
+              },
+              "build_test": {
+                "min": 6,
+                "why": "~3 offscreen picker probes."
+              },
+              "verify": {
+                "min": 4,
+                "why": "screenshare cataca live."
+              }
+            },
+            "basis": "Picker follow-up.",
+            "risk": "Picker timing (+5)."
+          }
+        },
+        {
+          "id": "R20",
+          "story": "Pickers like Remote show up as rows the stepper can read",
+          "short": "pickers are rows",
+          "text": "mac-connect pick uses omarchy-menu-select, which opens a dmenu-mode prompt inside the same omnibar, so its options are displayRows.",
+          "backing": "r1 R20.qml: select open in 5 ms, displayRows = 4 options; activateIndex(1) wrote \"cataca\\tuser@...\" to the selection file and touched the done file; omarchy-menu-select is routed to the clone (PluginRegistry.qml:175-186)",
+          "states": "picker, rows",
+          "category": "arch",
+          "status": "validated",
+          "kind": "assumption"
+        }
+      ]
+    },
+    {
+      "id": "rows",
+      "name": "Stock rows",
+      "summary": "Inherited action catalog.",
+      "requirements": [
+        {
+          "id": "R23",
+          "story": "Every menu item and app is a possible action",
+          "short": "rows are the catalog",
+          "text": "Catalog = visible, enabled root.items (isVisible && !isDisabled): ~352 menu rows + 87 apps (apps.*), 2 catalog chunks today (3 past 500 labels) + destination; provider rows load on first search (409 + 87 apps = 496). Activation is stock.",
+          "backing": "r2 D.qml: total=478 hidden=114 disabled=12 kept=352",
+          "states": "rows",
+          "category": "arch",
+          "status": "validated",
+          "kind": "assumption"
+        },
+        {
+          "id": "R27",
+          "story": "Rows Jev must find have describing text",
+          "short": "row descriptions",
+          "text": "The catalog uses each item's existing description and aliases (apps: GenericName + Keywords). Two one-line data edits: Remote description gains \"remote desktop, screen sharing\" (mac-remote install.sh; the picker then matches cataca literally), and HEY.desktop gets GenericName=Email.",
+          "backing": "r2: Remote none without edit (4/4), 0.44 generic, 0.58 with names; HEY 0.93 with GenericName=Email, none without (3/3); 76/87 desktop entries have a Comment; engineer approved; applied: Remote description \"Connect to a Mac (remote desktop, screen sharing)\", HEY.desktop GenericName=Email",
+          "states": "rows",
+          "category": "data",
+          "status": "validated",
+          "kind": "assumption"
+        }
+      ]
+    },
+    {
+      "id": "config",
+      "name": "Config",
+      "summary": "Key and model pin.",
+      "requirements": [
+        {
+          "id": "R24",
+          "story": "My key stays private and out of git",
+          "short": "key file",
+          "text": "Key at ~/.config/alex.omnibar/typesafe-key (600), model pin jev-1.14.0 in jev-model.",
+          "backing": "Created this session",
+          "states": "config",
+          "category": "security",
+          "status": "validated",
+          "kind": "assumption"
+        }
+      ]
+    },
+    {
+      "id": "cross",
+      "name": "Cross-cutting",
+      "summary": "Measurement and verification.",
+      "requirements": [
+        {
+          "id": "R26",
+          "story": "Changes are checked before they reach my menu",
+          "short": "verification",
+          "text": "Offscreen probes set Jev results directly (no fake server): merge order, injected search/ask/URL rows, deferred Enter, guard, picker follow-up; live smoke with 7 inputs. Probes override runAction to log and never run real actions.",
+          "backing": "r4-r8 probe kit; live smoke (typed, no Enter): screenshare cataca -> Remote on top; show me my inbox -> HEY on top; capital of peru -> Search on top; cover letter -> Ask on top; journal clean. Enter end-to-end left to the engineer (human gate).",
+          "states": "cross",
+          "category": "verify",
+          "status": "validated",
+          "kind": "implementation",
+          "scope": {
+            "first_pass_min": 20,
+            "depends_on": [
+              "R13",
+              "R14",
+              "R15",
+              "R16",
+              "R17",
+              "R19",
+              "R21"
+            ],
+            "breakdown": {
+              "edit": {
+                "min": 8,
+                "why": "~80 LOC probes."
+              },
+              "build_test": {
+                "min": 6,
+                "why": "~4 runs."
+              },
+              "verify": {
+                "min": 6,
+                "why": "Live 7 inputs."
+              }
+            },
+            "basis": "Probes.",
+            "risk": "Low."
+          }
+        }
+      ]
+    }
+  ]
+}

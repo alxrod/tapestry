@@ -1,0 +1,418 @@
+{
+  "title": "Jev server — deployed and live",
+  "subtitle": "A ~25-line Cloudflare Worker holds the key, checks device tokens, pins the model and forwards systemOne unchanged.",
+  "architecture_components": [
+    "omnibar",
+    "token",
+    "worker",
+    "secrets",
+    "typesafe"
+  ],
+  "scope_model": {
+    "failure_multiplier": 1.3,
+    "reference": "omarchy-omnibar work this session.",
+    "confidence": "LOW_DATA_CONFIDENCE ±50%",
+    "human_gates": [
+      "R2 latency bound (overrides your decision)",
+      "R27 key goes to Cloudflare",
+      "Cloudflare API token (Workers Scripts: Edit) + account id; workers.dev subdomain registered once in the dashboard (R6/R20)"
+    ],
+    "rates": [
+      {
+        "name": "JS/QML authoring",
+        "value": "10 LOC/min",
+        "evidence": "ASSUMED"
+      },
+      {
+        "name": "Jev warm, real 484-row catalog, single call",
+        "value": "111-116 ms p50 (node, Nagle off); Qt pays ~+25 ms per POST (R29)",
+        "evidence": "MEASURED 2026-12-01 bench1/bench2 n=20/12 (question round 1 (/tmp/claude-1000/jev-server-q1))"
+      },
+      {
+        "name": "Live cycle (push, plugin update, restart shell)",
+        "value": "2 min",
+        "evidence": "ASSUMED"
+      }
+    ]
+  },
+  "sections": [
+    {
+      "id": "intent",
+      "name": "Intent",
+      "summary": "What the engineer asked for and what it implies.",
+      "requirements": [
+        {
+          "id": "R1",
+          "story": "Every omnibar Jev call goes through one server we deploy",
+          "short": "centralize",
+          "text": "The omnibar posts text to our server; only the server calls TypeSafe.",
+          "backing": "USER (/auto-plan centralizing the jev use in a server we deploy somewhere)",
+          "states": "omnibar, worker, typesafe",
+          "category": "intent",
+          "status": "user-specified",
+          "kind": "assumption"
+        },
+        {
+          "id": "R2",
+          "story": "Suggestions arrive no slower than today, ideally faster",
+          "short": "latency first",
+          "text": "With R30, the server path is no slower than today's direct call from Qt, target ~25-35 ms faster; the Worker hop itself (node, 422 probe, n>=50 interleaved) stays <= 10 ms.",
+          "backing": "USER (\"minimizes latency\"); R30 adopted so the override is withdrawn; Qt direct POST 78 ms vs GET 40 ms overhead (R29); LIVE 2026-12-01 https://omnibar-jev.alexbrodriguez.workers.dev (colo BOS): Qt (qml6 Bench.qml, real catalog, real inference, interleaved n=20 x2): direct POST p50 137/131 p90 174/150 ms vs server GET p50 124/125 p90 187/164 ms -> 6-13 ms faster at p50, ~14 ms slower at p90",
+          "states": "omnibar, worker, typesafe",
+          "category": "perf",
+          "status": "user-specified",
+          "kind": "assumption",
+          "change": "changed"
+        },
+        {
+          "id": "R3",
+          "story": "My TypeSafe key is not on every laptop",
+          "short": "key off devices",
+          "text": "The TypeSafe key lives only in Worker secrets; devices hold a revocable device token.",
+          "backing": "Inferred motive for centralizing; not stated",
+          "states": "secrets, token",
+          "category": "security",
+          "status": "unconfirmed",
+          "kind": "assumption"
+        },
+        {
+          "id": "R4",
+          "story": "Prompt tweaks ship without a plugin update",
+          "short": "prompts on server",
+          "text": "Default: pass-through. The omnibar keeps building the questions (prompts stay in Omnibar.qml); the server only pins the model. Moving the question builder (~25 LOC, 0.25 ms CPU) into the Worker is the alternative if prompt tweaks should ship without plugin updates — latency is equal either way.",
+          "backing": "Inferred motive, engineer to confirm; catalog-in-body costs ~0 ms (R11 spike); question build CPU 0.25 ms p50 / 0.88 ms p99 (question round 1 (/tmp/claude-1000/jev-server-q1))",
+          "states": "worker",
+          "category": "intent",
+          "status": "unconfirmed",
+          "kind": "assumption"
+        },
+        {
+          "id": "R5",
+          "story": "Every machine of mine can use the same server",
+          "short": "multi-device",
+          "text": "Any of my machines can use the server; it is stateless (catalog/questions in the body), so nothing is keyed per device.",
+          "backing": "Inferred, engineer to confirm; R11 spike shows no state needed",
+          "states": "omnibar, catalog",
+          "category": "intent",
+          "status": "unconfirmed",
+          "kind": "assumption"
+        }
+      ]
+    },
+    {
+      "id": "worker",
+      "name": "Worker",
+      "summary": "The edge server: where it runs and what it does per call.",
+      "requirements": [
+        {
+          "id": "R6",
+          "story": "The server runs in the Cloudflare PoP my requests already hit",
+          "short": "host: CF Workers",
+          "text": "Cloudflare Workers, default placement (no Smart Placement, no hints): workers.dev lands on the nearest PoP (BOS here, TCP 12.7 ms vs EWR 18.8 ms) and TypeSafe's origin round trip is equal from BOS and EWR (47.5 vs 47.0 ms p50), so the Worker adds only itself. Needs the engineer's Cloudflare account + API token.",
+          "backing": "Triangulation (question round 1 (/tmp/claude-1000/jev-server-q1)): edge-only TTFB /cdn-cgi/trace p50 28.6 ms, origin 403 TTFB p50 39.8 ms -> origin ~11 ms behind EWR; Smart Placement helps only multi-round-trip Workers (developers.cloudflare.com/workers/configuration/placement/); Fly cold start ~2 s; Vercel defaults to iad1 off Cloudflare; Deno Deploy coarse regions; AI Gateway custom provider with BYOK is documented (custom-providers best practice 6) but its run tokens are account-wide across every gateway, payload logs are on by default (typed text stored), and there is no model override -> Worker kept; Access service tokens/mTLS authenticate only, Snippets not on Free, Origin Rules host override is Enterprise (question round 2 (/tmp/claude-1000/jev-server-q2)); colo.sh 60 calls/arm interleaved: origin via EWR p50 47.0 ms, via BOS 47.5 ms (question round 4 (/tmp/claude-1000/jev-server-q4))",
+          "states": "worker, typesafe",
+          "category": "arch",
+          "status": "validated",
+          "kind": "assumption",
+          "change": "changed"
+        },
+        {
+          "id": "R13",
+          "story": "Only my devices can call it",
+          "short": "auth",
+          "text": "Bearer device token checked in constant time against one DEVICE_<id> secret per device (only bindings named DEVICE_* count, so the TypeSafe key or model never work as tokens); add = PUT that secret, revoke = DELETE it. No rate-limit binding.",
+          "backing": "Secrets are write-only (SDK SecretGetResponse has no text), so a single comma list can't be edited; workerd spike w2: health 204, no token 401, laptop/desk tokens 200, key-as-token 401, model-as-token 401, prefix 401, empty 401 (question round 3 (/tmp/claude-1000/jev-server-q3)); Object.entries(env) listing secrets verified in workerd only",
+          "states": "secrets, worker",
+          "category": "security",
+          "status": "unconfirmed",
+          "kind": "assumption"
+        },
+        {
+          "id": "R27",
+          "story": "I approve my TypeSafe key going to Cloudflare as a secret",
+          "short": "key to Cloudflare",
+          "text": "Centralizing means the key leaves this laptop once, into the Worker's encrypted secret (sent by deploy.sh straight from the key file to the Cloudflare API, never printed). The engineer approves this, or runs that one step themselves.",
+          "backing": "USER asked to get the Cloudflare access and deploy (2026-12-01); key sent by deploy.sh from the file to the secrets endpoint via stdin, never printed",
+          "states": "secrets",
+          "category": "security",
+          "status": "validated",
+          "kind": "assumption",
+          "change": "changed"
+        },
+        {
+          "id": "R28",
+          "story": "TypeSafe accepts calls coming from a Worker",
+          "short": "upstream accepts Worker",
+          "text": "TypeSafe's Cloudflare zone serves Worker subrequests like laptop requests (no bot/WAF block, similar latency). First thing checked after deploy with the 422 probe.",
+          "backing": "LIVE 2026-12-01 https://omnibar-jev.alexbrodriguez.workers.dev (colo BOS): GET hits return jev-1.14.0 answers (lock -> System › Lock, capital of peru -> search, cover letter -> ask); new workers.dev route took ~1 min to propagate (placeholder 404s meanwhile)",
+          "states": "worker, typesafe",
+          "category": "risk",
+          "status": "validated",
+          "kind": "assumption",
+          "change": "changed"
+        },
+        {
+          "id": "R30",
+          "story": "Each keystroke is a tiny GET, so the server beats calling Jev directly",
+          "short": "GET per keystroke",
+          "text": "Keystroke calls become GET <url>/v1/s?h=<Qt.md5(questions)>&t=<text> (the questions depend only on the catalog). The Worker keeps questions by hash in isolate memory and POSTs the full body to TypeSafe from the edge (no Qt stall there). Miss -> 409 -> the client POSTs the full body as today. The open-time prewarm becomes POST /v1/questions with the real questions, which fills the cache and grows the TCP window (supersedes R17's padding). Expected ~25-35 ms p50 faster than today's direct call; isolate hit rate unknown until deployed (a miss costs one call at today's speed, never a wrong answer).",
+          "backing": "USER 2026-12-01 (\"lets do it\"); R29 numbers; Cache API is a no-op on *.workers.dev, KV cold reads add latency, payload-in-header still stalls (HG.qml 78 vs 79 ms) (question round 5 (/tmp/claude-1000/jev-server-q5)); overrides your decision only in the good direction: R2 could return to 'no slower than today'; built: server/src/index.js 43 lines (GET /v1/s, POST /v1/questions, POST /v1/systemone?h= remembers), workerd + mock upstream: 12/12 route checks (401 x4, 409 before questions, 204 questions, 200 hit with model pinned and server key, per-device isolation, fallback POST then hit); LIVE 2026-12-01 https://omnibar-jev.alexbrodriguez.workers.dev (colo BOS): 0 misses in 40 Qt GETs after the questions prewarm",
+          "states": "worker, omnibar",
+          "category": "perf",
+          "status": "validated",
+          "kind": "implementation",
+          "scope": {
+            "first_pass_min": 15,
+            "depends_on": [
+              "R19"
+            ],
+            "breakdown": {
+              "edit": {
+                "min": 4,
+                "why": "~10 LOC Worker (Map by hash, GET route, questions POST) + ~10 LOC client (GET, 409 -> POST)."
+              },
+              "build_test": {
+                "min": 6,
+                "why": "workerd mock: hit, miss -> 409 -> POST, model pinned."
+              },
+              "verify": {
+                "min": 5,
+                "why": "Isolate hit rate over 50 live calls after deploy."
+              }
+            },
+            "basis": "Spike timings",
+            "risk": "Medium: isolate affinity on workers.dev unknown."
+          },
+          "change": "changed"
+        }
+      ]
+    },
+    {
+      "id": "omnibar",
+      "name": "Omnibar client",
+      "summary": "What changes in Omnibar.qml.",
+      "requirements": [
+        {
+          "id": "R16",
+          "story": "If the server is down the omnibar still works",
+          "short": "fallback",
+          "text": "On error, 401 or the 2 s deadline the omnibar keeps stock rows with Search/Ask last (an error answer with no destination is treated like no answer: act = !a || !a.dest || a.dest === 'act'); no direct TypeSafe fallback.",
+          "backing": "Omnibar.qml jevDeadline + catch path; error path set dest '' -> act false -> Search/Ask jumped above stock rows and Enter ran Google (question round 4 (/tmp/claude-1000/jev-server-q4))",
+          "states": "omnibar",
+          "category": "arch",
+          "status": "validated",
+          "kind": "assumption"
+        },
+        {
+          "id": "R17",
+          "story": "The first suggestion of a session is not slow",
+          "short": "warm connection",
+          "text": "On omnibar open, prewarm with POST <server>/health carrying a 16 KB padding body: opens TLS and grows the TCP congestion window (Omarchy sets tcp_slow_start_after_idle=0) so the first 21.5 KB call fits one flight. Superseded by R30's POST /v1/questions prewarm (the real 21.5 KB questions).",
+          "backing": "firstcall.mjs fresh h2 each, n=20 interleaved: GET prewarm first POST p50 63.0 (IQR 58-69, cwnd 15) vs 32 KB padded prewarm p50 51.8 (IQR 48-54, cwnd 37); warm connection body-size cost only 2.7 ms; Qt reopens the connection after 120-330 s idle (question round 4 (/tmp/claude-1000/jev-server-q4)); in Qt the gain is smaller: first POST p50 GET-prewarm 72, 16 KB pad 67, 32 KB 68 ms (n=24); superseded by R30 if adopted (question round 5 (/tmp/claude-1000/jev-server-q5))",
+          "states": "omnibar, worker",
+          "category": "perf",
+          "status": "validated",
+          "kind": "assumption"
+        },
+        {
+          "id": "R18",
+          "story": "Omnibar calls the server instead of TypeSafe",
+          "short": "client swap",
+          "text": "Omnibar.qml: FileViews for ~/.config/alex.omnibar/server-url and server-token; calls go to the server with Authorization: Bearer <token>, send no model, drop the body.model check (Omnibar.qml:176 would throw once jev-model is gone); delete jevKey, jevModel, jevUrl; with no server-url requestJev returns at once and Enter does not wait; +1 LOC act fix (R16). Prewarm = POST (R17 pad, or R30's /v1/questions if adopted). ~10 LOC. Built on branch jev-server: FileViews server-url/server-token, keystroke GET /v1/s with 409 -> POST /v1/systemone?h=, prewarm POST /v1/questions (real questions, grows the window), act fix, no model check; qmlformat parses, plugin validate passes; live test after deploy.",
+          "backing": "Omnibar.qml agent block; qml6 spike E.qml: empty url never reaches DONE in 3 s, refused/NXDOMAIN DONE in 24 ms (question round 4 (/tmp/claude-1000/jev-server-q4)); LIVE 2026-12-01 https://omnibar-jev.alexbrodriguez.workers.dev (colo BOS): merged to main, live omnibar: change my wallpaper -> Background top, comparison -> Ask first, eiffel tower -> Search first; journal clean",
+          "states": "omnibar, token",
+          "category": "arch",
+          "status": "validated",
+          "kind": "implementation",
+          "scope": {
+            "first_pass_min": 8,
+            "depends_on": [
+              "R20"
+            ],
+            "breakdown": {
+              "edit": {
+                "min": 3,
+                "why": "~10 LOC in the agent block."
+              },
+              "build_test": {
+                "min": 5,
+                "why": "validate, push, plugin update, restart shell."
+              },
+              "verify": {
+                "min": 0,
+                "why": "Live typing moves to R25 verify (needs the deployed URL)."
+              }
+            },
+            "basis": "Omnibar.qml agent block",
+            "risk": "Low; the model-check bug is the trap."
+          },
+          "change": "changed"
+        },
+        {
+          "id": "R26",
+          "story": "Search vs Ask order could land ~30 ms sooner",
+          "short": "dest-first split (deferred)",
+          "text": "Optional, independent of the server: split the client's call into dest-only and picks calls in parallel over one HTTP/2 connection (~10 LOC); dest arrives p50 82 ms vs 111-116 ms. Not in this plan; offer to the engineer. Its 82 ms was node-measured; in Qt two parallel POSTs would each stall (R29). Reassess only with R30.",
+          "backing": "Parallel spike in question round 1 (/tmp/claude-1000/jev-server-q1)",
+          "states": "omnibar",
+          "category": "perf",
+          "status": "unconfirmed",
+          "kind": "assumption"
+        },
+        {
+          "id": "R29",
+          "story": "Every omnibar POST to Jev stalls ~25 ms today",
+          "short": "Qt Nagle stall",
+          "text": "Qt's XMLHttpRequest sends with Nagle on (no TCP_NODELAY knob reachable from QML), so a warm HTTP/2 POST with a body waits ~25-35 ms for a delayed ACK; a small GET does not. Every earlier latency number was measured with node (Nagle off).",
+          "backing": "qml6 HS.qml warm h2 to api.typesafe.ai, interleaved n=20: POST 21.5 KB p50 78 ms, GET 40 ms; with LD_PRELOAD TCP_NODELAY shim POST 54 ms (re-run by the planner 2026-12-01); local HTTP/1.1 bodies >16 KB stall 41 ms per request; strings libQt6Network has no NODELAY env (question round 5 (/tmp/claude-1000/jev-server-q5))",
+          "states": "omnibar, worker",
+          "category": "perf",
+          "status": "validated",
+          "kind": "assumption"
+        }
+      ]
+    },
+    {
+      "id": "cross",
+      "name": "Build, deploy, verify",
+      "summary": "Code, deploy and checks.",
+      "requirements": [
+        {
+          "id": "R19",
+          "story": "The server is a small Worker in this repo",
+          "short": "worker code",
+          "text": "server/src/index.js (~21 LOC, from the round-3 draft): /health (GET or POST) drains the body, then 204; POST /v1/systemone -> constant-time check against DEVICE_* secrets, parse body, model = env.MODEL, fetch((env.UPSTREAM || 'https://api.typesafe.ai') + '/v1/systemone') returned directly. Never log body, text or headers.",
+          "backing": "Draft /tmp/claude-1000/jev-server-q3/ds/server/src/index.js; missing UPSTREAM default reproduced as 500 'Invalid URL: undefined/v1/systemone' in workerd (question round 3 (/tmp/claude-1000/jev-server-q3)); LIVE 2026-12-01 https://omnibar-jev.alexbrodriguez.workers.dev (colo BOS): health 204, no/bad token 401, unknown hash 409, questions 204, fallback POST 200",
+          "states": "worker, catalog, answers, secrets",
+          "category": "arch",
+          "status": "validated",
+          "kind": "implementation",
+          "scope": {
+            "first_pass_min": 10,
+            "depends_on": [],
+            "breakdown": {
+              "edit": {
+                "min": 2,
+                "why": "Copy the spike."
+              },
+              "build_test": {
+                "min": 5,
+                "why": "Re-run mock.mjs checks under workerd."
+              },
+              "verify": {
+                "min": 3,
+                "why": "401/204/200 + model forced."
+              }
+            },
+            "basis": "Spike code exists",
+            "risk": "Low."
+          },
+          "change": "changed"
+        },
+        {
+          "id": "R20",
+          "story": "Deploying is one command",
+          "short": "deploy",
+          "text": "server/deploy.sh (~24 LOC: curl + jq + openssl, all in Omarchy base): GET account workers.dev subdomain first (fails cleanly on a bad token or no subdomain); PUT the module as multipart (metadata main_module, compatibility_date, keep_bindings [secret_text]; part type application/javascript+module); PUT secrets TYPESAFE_KEY and MODEL (secret_text, so code redeploys keep them) when the local files exist, values via stdin, never argv; first run per machine creates DEVICE_<id> (openssl rand -hex 32) and writes server-token; POST script subdomain {enabled:true, previews_enabled:false}; writes server-url. Revoke a device = DELETE its DEVICE_<id>. Needs a token with Account > Workers Scripts > Edit + account id. Each step that can fail exits non-zero (no `a && b` inside if under set -e); the device id defaults to a cleaned hostname so revocation is by name; MODEL is required on the first deploy; the Cloudflare token is read from a temporary file that is deleted after the run (a Workers Scripts:Edit token could deploy code that reads TYPESAFE_KEY).",
+          "backing": "API docs (script update, secrets update/delete, script subdomain, account subdomain) + SDK 5.2.0 types + recorded wrangler 4.170.0 traffic; mock runs: first deploy 6 requests exit 0; redeploy without key/model keeps secrets; no subdomain -> exit 5 code 10007; bad token -> exit 5 code 10000; argv sampled 198,867 times, 0 secret hits (positive control 76); shellcheck clean; wrangler = 274 MB node_modules + Node and self-registers a subdomain (question round 3 (/tmp/claude-1000/jev-server-q3)); mock FAIL_DEVICE=1: deploy.sh exited 0 with no server-token (question round 4 (/tmp/claude-1000/jev-server-q4)); draft with all fixes /tmp/claude-1000/jev-server-q5/ds/deploy.sh (31 lines, shellcheck clean): FAIL_DEVICE -> exit 5 no token; no jev-model on first deploy -> exit 2; CF token file deleted every run; DEVICE_ID from hostname (question round 5 (/tmp/claude-1000/jev-server-q5)); repo copy server/deploy.sh vs mock: first deploy 6 requests exit 0 (TYPESAFE_KEY, MODEL, DEVICE_<HOST>), no subdomain exit 5, device PUT failure exit 5 without server-token, no model exit 2, CF token file deleted each run; LIVE 2026-12-01 https://omnibar-jev.alexbrodriguez.workers.dev (colo BOS): deploy.sh exit 0 (5 API writes), token created via the dashboard (custom, Workers Scripts:Edit, 7-day expiry), token files deleted after the run",
+          "states": "worker, secrets",
+          "category": "ops",
+          "status": "validated",
+          "kind": "implementation",
+          "scope": {
+            "first_pass_min": 16,
+            "depends_on": [
+              "R19"
+            ],
+            "breakdown": {
+              "edit": {
+                "min": 2,
+                "why": "Copy the mock-tested draft."
+              },
+              "build_test": {
+                "min": 8,
+                "why": "First real deploy + secrets."
+              },
+              "verify": {
+                "min": 6,
+                "why": "curl 401/204 and one real call through the Worker."
+              }
+            },
+            "basis": "Draft deploy.sh",
+            "risk": "Low-medium: real API vs mock."
+          },
+          "change": "changed"
+        },
+        {
+          "id": "R21",
+          "story": "We can prove it is not slower",
+          "short": "latency bench",
+          "text": "server/bench.mjs (node) plus the qml6 runner (HS.qml/S.qml): Qt arms are the user-visible numbers (today's direct POST from Qt vs the server path), node arms isolate the Worker hop with the 422 probe n=50; log colo per arm; real catalog n=10 sanity check.",
+          "backing": "Bench.qml (Qt arms) in /tmp/claude-1000/jev-server-impl; numbers in R2",
+          "states": "worker, typesafe",
+          "category": "perf",
+          "status": "validated",
+          "kind": "implementation",
+          "scope": {
+            "first_pass_min": 16,
+            "depends_on": [
+              "R20"
+            ],
+            "breakdown": {
+              "edit": {
+                "min": 7,
+                "why": "Merge bench1/probe + adapt qml6 HS/S runners."
+              },
+              "build_test": {
+                "min": 6,
+                "why": "One node run + two Qt runs."
+              },
+              "verify": {
+                "min": 3,
+                "why": "Record in R2/R30."
+              }
+            },
+            "basis": "Spike scripts",
+            "risk": "Low."
+          },
+          "change": "changed"
+        },
+        {
+          "id": "R25",
+          "story": "The key comes off the laptop after cutover",
+          "short": "remove device key",
+          "text": "Deleting ~/.config/alex.omnibar/typesafe-key and jev-model from this laptop is left to the engineer: the Worker secret is write-only, so the local file may be the only readable copy of the key.",
+          "backing": "R3; depends on R21 because the bench's direct arm reads typesafe-key (question round 3 (/tmp/claude-1000/jev-server-q3))",
+          "states": "token",
+          "category": "security",
+          "status": "needs-you",
+          "kind": "implementation",
+          "scope": {
+            "first_pass_min": 5,
+            "depends_on": [
+              "R18",
+              "R21"
+            ],
+            "breakdown": {
+              "edit": {
+                "min": 1,
+                "why": "rm two files."
+              },
+              "build_test": {
+                "min": 0,
+                "why": "—"
+              },
+              "verify": {
+                "min": 4,
+                "why": "Live typing of 6 queries (moved from R18)."
+              }
+            },
+            "basis": "Ops",
+            "risk": "Low."
+          },
+          "change": "changed"
+        }
+      ]
+    }
+  ]
+}

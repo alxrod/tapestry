@@ -1,0 +1,90 @@
+{
+  "mode": "flow",
+  "title": "Keystroke to suggestions through the Worker (critical latency path)",
+  "states": [
+    {
+      "id": "Typed",
+      "label": "Debounced edit",
+      "group": "blue",
+      "metrics": [
+        "150 ms debounce"
+      ]
+    },
+    {
+      "id": "Sent",
+      "label": "GET text + hash (or POST body) + token",
+      "group": "blue",
+      "metrics": [
+        "warm HTTP/2 to EWR"
+      ]
+    },
+    {
+      "id": "Auth",
+      "label": "Token check, model pin",
+      "group": "orange",
+      "metrics": [
+        "~1 ms CPU"
+      ]
+    },
+    {
+      "id": "Jev",
+      "label": "Jev answers",
+      "group": "pink",
+      "metrics": [
+        "111-116 ms p50 direct MEASURED"
+      ]
+    },
+    {
+      "id": "Shown",
+      "label": "Omnibar reorders rows",
+      "group": "blue"
+    },
+    {
+      "id": "Fallback",
+      "label": "401, error or 2 s deadline: stock rows + Search/Ask",
+      "group": "yellow"
+    }
+  ],
+  "transitions": [
+    {
+      "from": "[*]",
+      "to": "Typed"
+    },
+    {
+      "from": "Typed",
+      "to": "Sent"
+    },
+    {
+      "from": "Sent",
+      "to": "Auth"
+    },
+    {
+      "from": "Auth",
+      "to": "Fallback",
+      "guard": "bad token"
+    },
+    {
+      "from": "Auth",
+      "to": "Jev",
+      "event": "forward"
+    },
+    {
+      "from": "Jev",
+      "to": "Shown",
+      "event": "response as-is"
+    },
+    {
+      "from": "Jev",
+      "to": "Fallback",
+      "guard": "error or deadline"
+    },
+    {
+      "from": "Shown",
+      "to": "[*]"
+    },
+    {
+      "from": "Fallback",
+      "to": "[*]"
+    }
+  ]
+}

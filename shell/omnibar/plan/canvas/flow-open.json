@@ -1,0 +1,97 @@
+{
+ "mode": "flow",
+ "title": "Opening the menu (critical path)",
+ "states": [
+  {
+   "id": "Pressed",
+   "label": "SUPER+SPACE / gesture / bar / script",
+   "group": "blue"
+  },
+  {
+   "id": "Toggle",
+   "label": "Host toggle(omarchy.menu) -> switch",
+   "group": "purple"
+  },
+  {
+   "id": "Pick",
+   "label": "Switch refreshes workspaces, reads focused layout",
+   "group": "orange",
+   "metrics": [
+    "switch adds p50 0 ms, p95 1 ms MEASURED"
+   ]
+  },
+  {
+   "id": "Omni",
+   "label": "Omnibar opens (prewarm Jev, glow)",
+   "group": "blue",
+   "metrics": [
+    "menu open() 12-26 ms (as today)"
+   ]
+  },
+  {
+   "id": "Stock",
+   "label": "Stock menu opens",
+   "group": "purple",
+   "metrics": [
+    "menu open() 12-26 ms (as today)"
+   ]
+  },
+  {
+   "id": "Open",
+   "label": "Menu shown; switch.opened = true",
+   "group": "teal"
+  },
+  {
+   "id": "Closed",
+   "label": "Closed by toggle/Esc/run; next open picks again",
+   "group": "yellow",
+   "final": true
+  }
+ ],
+ "transitions": [
+  {
+   "from": "[*]",
+   "to": "Pressed"
+  },
+  {
+   "from": "Pressed",
+   "to": "Toggle"
+  },
+  {
+   "from": "Toggle",
+   "to": "Pick",
+   "guard": "no menu open"
+  },
+  {
+   "from": "Toggle",
+   "to": "Closed",
+   "guard": "a menu is open"
+  },
+  {
+   "from": "Pick",
+   "to": "Omni",
+   "guard": "tiledLayout == canvas"
+  },
+  {
+   "from": "Pick",
+   "to": "Stock",
+   "guard": "otherwise or unknown"
+  },
+  {
+   "from": "Omni",
+   "to": "Open"
+  },
+  {
+   "from": "Stock",
+   "to": "Open"
+  },
+  {
+   "from": "Open",
+   "to": "Closed"
+  },
+  {
+   "from": "Closed",
+   "to": "[*]"
+  }
+ ]
+}

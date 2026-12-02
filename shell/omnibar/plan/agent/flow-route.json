@@ -1,0 +1,126 @@
+{
+  "mode": "flow",
+  "title": "Enter: stock activation of ordered rows; picker follow-up",
+  "states": [
+    {
+      "id": "Rows",
+      "label": "Rows: Jev pick / stock / Open URL / Search / Ask, ordered",
+      "group": "blue"
+    },
+    {
+      "id": "Wait",
+      "label": "No answer yet: call now, wait <=300 ms",
+      "group": "yellow"
+    },
+    {
+      "id": "Guard",
+      "label": "Risky row: 5 s countdown",
+      "group": "yellow",
+      "highlight": "risk"
+    },
+    {
+      "id": "Activate",
+      "label": "Stock activateIndex",
+      "group": "purple"
+    },
+    {
+      "id": "Picker",
+      "label": "Picker opened (select mode)",
+      "group": "blue"
+    },
+    {
+      "id": "Literal",
+      "label": "Option named in text: activate",
+      "group": "teal",
+      "metrics": [
+        "no model"
+      ]
+    },
+    {
+      "id": "Done",
+      "label": "Action ran / browser / agent window",
+      "group": "teal",
+      "final": true
+    }
+  ],
+  "transitions": [
+    {
+      "from": "[*]",
+      "to": "Rows"
+    },
+    {
+      "from": "Rows",
+      "to": "Activate",
+      "event": "Enter",
+      "guard": "URL row (no Jev)"
+    },
+    {
+      "from": "Rows",
+      "to": "Guard",
+      "event": "Enter",
+      "guard": "top row risky"
+    },
+    {
+      "from": "Guard",
+      "to": "Rows",
+      "event": "Esc / click / typing"
+    },
+    {
+      "from": "Rows",
+      "to": "Activate",
+      "event": "Enter / click",
+      "guard": "answer current"
+    },
+    {
+      "from": "Rows",
+      "to": "Wait",
+      "event": "Enter",
+      "guard": "no answer for current text (fire now / reuse)"
+    },
+    {
+      "from": "Wait",
+      "to": "Activate",
+      "event": "answer / deadline / error",
+      "guard": "top row safe"
+    },
+    {
+      "from": "Wait",
+      "to": "Guard",
+      "guard": "top row risky"
+    },
+    {
+      "from": "Guard",
+      "to": "Activate",
+      "event": "5 s elapse / Enter"
+    },
+    {
+      "from": "Activate",
+      "to": "Done",
+      "event": "menu closed"
+    },
+    {
+      "from": "Activate",
+      "to": "Picker",
+      "event": "row opened a picker"
+    },
+    {
+      "from": "Picker",
+      "to": "Literal",
+      "guard": "option label in typed text"
+    },
+    {
+      "from": "Literal",
+      "to": "Done"
+    },
+    {
+      "from": "Picker",
+      "to": "Activate",
+      "event": "user picks (one key)",
+      "guard": "no option named"
+    },
+    {
+      "from": "Done",
+      "to": "[*]"
+    }
+  ]
+}

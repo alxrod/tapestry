@@ -205,7 +205,7 @@ void CCanvasAlgorithm::rowArrange(const TargetArrangement& tree, std::optional<d
     for (int id : c.windows) {
       const auto& t = order[static_cast<size_t>(id)];
       std::erase_if(m_hidden, [&](const auto& ref) { return ref.lock() == t; });
-      if (auto w = t->window()) w->setHidden(false);
+      unhideWindow(t->window());
       col.windows.emplace_back(t);
     }
     m_columns.push_back(std::move(col));

@@ -1,6 +1,6 @@
 {
  "title": "Canvas as a distributable AUR package",
- "subtitle": "Round 4: two-step retirement for omnibar too, explicit AUR install on existing machines, park-aware theme.",
+ "subtitle": "Round 4 + decisions: wallpaper dropped, theme stays light while parked; bridge builds and passes on both arches.",
  "architecture_components": [
   "repo",
   "aur",
@@ -41,6 +41,11 @@
     "name": "Live cycle",
     "value": "2 min",
     "evidence": "ASSUMED"
+   },
+   {
+    "name": "cable-uhid-bridge makepkg from scratch",
+    "value": "80.8 s aarch64 native, 359 s x86_64 emulated (M4 Pro, 12 CPUs); 61/61 tests",
+    "evidence": "MEASURED cataca 2026-12-02"
    }
   ]
  },
@@ -236,8 +241,7 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     },
-     "change": "changed"
+     }
     },
     {
      "id": "R12",
@@ -274,11 +278,11 @@
      "id": "R13",
      "story": "The bridge installs from the AUR, built from source",
      "short": "cable-uhid-bridge AUR",
-     "text": "New AUR package cable-uhid-bridge built from upstream source v0.1.1 (MIT/Apache-2.0) for arch=(x86_64 aarch64), adding openssl, bluez, clang deps upstream's contrib/arch misses; udev rule (uaccess), uhid modules-load, user service, no 'enable the daemon' message (pairing does it). passkey-push becomes arch=any. sha256 of the GitHub v0.1.1 archive is b7df60f5592da02864049b413ea99ea7c881cf65185830e1a160581b835832dc (round 1's b83a48d3 was a local archive); containers on Docker Desktop need DisableSandbox in pacman.conf.",
-     "backing": "github baseman70/cable-uhid-bridge: LICENSE-MIT, LICENSE-APACHE, contrib/arch, not on AUR; built in a clean Arch container in 638 s, 61/61 tests, namcap warnings only; host build needs clang; upstream recipe misses openssl + bluez deps; option: ask upstream to publish their own AUR recipe (question round 1a (/tmp/claude-1000/pkg-q1a)); USER 2026-12-02 R36 option (a); aarch64: no x86-only code in source or vendor/; Arch Linux ARM has rust 1.100.1, clang 23.1.5; cross-build against ALARM sysroot rc=0 (433 crates, 147 s); binary under qemu-aarch64 created a virtual FIDO token, kernel sent UHID_START. Pending on cataca: native aarch64 makepkg time, 61 tests, check() double-compile cost (question round 3 (/tmp/claude-1000/pkg-q3)); checksum confirmed on folino and 4x on cataca 2026-12-02",
+     "text": "New AUR package cable-uhid-bridge built from upstream source v0.1.1 (MIT/Apache-2.0) for arch=(x86_64 aarch64), adding openssl, bluez, clang deps upstream's contrib/arch misses; udev rule (uaccess), uhid modules-load, user service, no 'enable the daemon' message (pairing does it). passkey-push becomes arch=any. sha256 of the GitHub v0.1.1 archive is b7df60f5592da02864049b413ea99ea7c881cf65185830e1a160581b835832dc (round 1's b83a48d3 was a local archive); containers on Docker Desktop need DisableSandbox in pacman.conf. Drop libxkbcommon and gcc-libs from depends (namcap: not needed); keep bluez (runtime over D-Bus).",
+     "backing": "github baseman70/cable-uhid-bridge: LICENSE-MIT, LICENSE-APACHE, contrib/arch, not on AUR; built in a clean Arch container in 638 s, 61/61 tests, namcap warnings only; host build needs clang; upstream recipe misses openssl + bluez deps; option: ask upstream to publish their own AUR recipe (question round 1a (/tmp/claude-1000/pkg-q1a)); USER 2026-12-02 R36 option (a); aarch64: no x86-only code in source or vendor/; Arch Linux ARM has rust 1.100.1, clang 23.1.5; cross-build against ALARM sysroot rc=0 (433 crates, 147 s); binary under qemu-aarch64 created a virtual FIDO token, kernel sent UHID_START. Pending on cataca: native aarch64 makepkg time, 61 tests, check() double-compile cost (question round 3 (/tmp/claude-1000/pkg-q3)); checksum confirmed on folino and 4x on cataca 2026-12-02; BUILT on cataca 2026-12-02 (M4 Pro, 12 CPUs): aarch64 native menci/archlinuxarm from scratch 80.8 s, x86_64 emulated archlinux 359 s; 61/61 tests both; package files: binary, modules-load uhid.conf, user service, 70-uhid.rules, licenses; namcap x86: libxkbcommon and gcc-libs may not be needed (bluez is a runtime D-Bus need namcap can't see); container post-install hook error expected without systemd",
      "states": "bridge, aur",
      "category": "ops",
-     "status": "unconfirmed",
+     "status": "validated",
      "kind": "implementation",
      "scope": {
       "first_pass_min": 23,
@@ -297,7 +301,7 @@
         "why": "bridge sees /dev/uhid"
        }
       },
-      "basis": "ASSUMED rates",
+      "basis": "MEASURED on cataca",
       "risk": "Low"
      },
      "change": "changed"
@@ -349,8 +353,7 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Medium: passkey-push assumes ~/.local paths"
-     },
-     "change": "changed"
+     }
     },
     {
      "id": "R17",
@@ -468,8 +471,7 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Medium: restore on unplug is visible"
-     },
-     "change": "changed"
+     }
     },
     {
      "id": "R21",
@@ -527,12 +529,12 @@
     {
      "id": "R40",
      "story": "The bundled wallpaper may be redistributed",
-     "short": "Starship wallpaper: symlink Omarchy's still (recommended)",
-     "text": "No license to redistribute: Omarchy d38b70c3 says the photographs remain copyright SpaceX and are not MIT. Recommended: make 01-starship-launch-mono a symlink to Omarchy's own Starship still like the other five Lupine wallpapers (keeps Canvas Lupine, loses the greyscale). Alternatives: generate the greyscale copy per user with ImageMagick at enable, or keep shipping the copy (not allowed).",
-     "backing": "Omarchy commit d38b70c3; original theme's third-party notices (question round 3 (/tmp/claude-1000/pkg-q3))",
+     "short": "drop the Starship wallpaper",
+     "text": "Remove 01-starship-launch-mono.webp from Canvas Lupine; it ships only the five Lupine wallpaper links. README's Canvas Lupine section drops the Starship text.",
+     "backing": "USER 2026-12-02 (Drop it); Omarchy commit d38b70c3; original theme's third-party notices (question round 3 (/tmp/claude-1000/pkg-q3))",
      "states": "glasses",
      "category": "legal",
-     "status": "needs-you",
+     "status": "user-specified",
      "kind": "implementation",
      "scope": {
       "first_pass_min": 3,
@@ -540,32 +542,33 @@
       "breakdown": {
        "edit": {
         "min": 1,
-        "why": "replace file with symlink"
+        "why": "git rm + README lines"
        },
        "build_test": {
         "min": 1,
-        "why": "package build keeps links"
+        "why": "package build"
        },
        "verify": {
         "min": 1,
-        "why": "theme shows it"
+        "why": "theme shows the Lupine set"
        }
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     }
+     },
+     "change": "changed"
     },
     {
      "id": "R41",
      "story": "Taking the glasses off doesn't flip the theme back",
-     "short": "theme while parked: keep light (recommended)",
+     "short": "theme stays light while parked",
      "text": "When the glasses are parked (taken off but still connected), keep the light theme (recommended: no app-restarting theme change on every park) or switch back to the user's theme on every park.",
-     "backing": "origin/main bd1dc4c runs bar laptop|glasses on park/unpark; R4 says 'when connected to glasses' (question round 4 (/tmp/claude-1000/pkg-q4))",
+     "backing": "USER 2026-12-02 (Stay light); origin/main bd1dc4c runs bar laptop|glasses on park/unpark; R4 says 'when connected to glasses' (question round 4 (/tmp/claude-1000/pkg-q4))",
      "states": "glasses",
      "category": "intent",
-     "status": "needs-you",
+     "status": "user-specified",
      "kind": "assumption",
-     "change": "added"
+     "change": "changed"
     }
    ]
   },
@@ -725,8 +728,7 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Medium"
-     },
-     "change": "changed"
+     }
     },
     {
      "id": "R29",
@@ -910,8 +912,7 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Medium"
-     },
-     "change": "changed"
+     }
     },
     {
      "id": "R35",
@@ -942,8 +943,7 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     },
-     "change": "changed"
+     }
     }
    ]
   }

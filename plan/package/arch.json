@@ -56,7 +56,8 @@
    "shape": "service",
    "group": "orange",
    "metrics": [
-    "Rust build ~10 min (clang)"
+    "from scratch: 81 s aarch64, 359 s x86_64 emulated (cataca)",
+    "61/61 tests"
    ]
   },
   {

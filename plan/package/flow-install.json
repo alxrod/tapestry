@@ -12,7 +12,7 @@
    "label": "yay builds .so for this Hyprland (+ cable-uhid-bridge, hypruse)",
    "group": "orange",
    "metrics": [
-    "~12 min first install (bridge Rust build)"
+    "bridge Rust build ~1.5-6 min + canvas ~1.5 min"
    ]
   },
   {

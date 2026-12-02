@@ -112,7 +112,7 @@ inline void verifyExecutableBuildId(std::string_view expected_build_id,
     throw std::runtime_error(
         "omarchy-canvas: rebuild required; running Hyprland ELF build ID (" +
         (actual ? *actual : std::string("unavailable")) + ") does not match compiled ID (" +
-        std::string(expected_build_id) + ")");
+        std::string(expected_build_id) + "); run: omarchy-canvas rebuild");
   }
 }
 

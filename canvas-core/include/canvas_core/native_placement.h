@@ -1,4 +1,4 @@
-// Copyright 2026 HoloDesk. All rights reserved.
+// SPDX-License-Identifier: MIT
 #ifndef HOLODESK_CORE_LAYOUT_NATIVE_PLACEMENT_H_
 #define HOLODESK_CORE_LAYOUT_NATIVE_PLACEMENT_H_
 

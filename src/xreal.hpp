@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT
 // XREAL glasses as the only display: panel off, ultrawide on, and the mode-change re-plug held.
 // The decisions live in xreal_policy.hpp; this is the Hyprland, sysfs and process side.
 #pragma once

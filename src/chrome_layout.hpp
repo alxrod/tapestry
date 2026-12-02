@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT
 // Shared Map chrome geometry & host-drawn badge hit tests (R4', R10'', R14').
 // Single source of truth used by both input.cpp and render_chrome.cpp.
 #pragma once

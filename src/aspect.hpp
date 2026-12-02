@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT
 // A window that must keep its shape, such as a remote screen: it carries a Hyprland window tag
 // `aspect:<width>x<height>` (for example `aspect:1512x982`), set by the app itself or by a window
 // rule. aspect_lock.cpp keeps such windows at that shape in every tiled layout, and fullscreen or

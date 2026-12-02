@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT
 // Lua plugin functions (addLuaFunction), Socket1 hyprctl commands, and addConfigValueV2 options (R9'').
 #pragma once
 

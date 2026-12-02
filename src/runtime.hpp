@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT
 // Hyprland >=0.57.1 plugin host (R7'): the canvas layout, and optional function hooks (hook_status.hpp).
 #pragma once
 

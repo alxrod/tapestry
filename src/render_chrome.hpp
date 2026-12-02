@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT
 // Map-only scrolling black dotted ground (9 KB 1-tile GL_REPEAT) + native Omarchy chrome (R12'', R14').
 #pragma once
 

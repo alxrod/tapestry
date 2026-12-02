@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT
 // Slightly rounded windows on canvas workspaces (see canvas_rounding.hpp).
 
 #include "canvas_rounding.hpp"

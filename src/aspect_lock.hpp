@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT
 // Windows tagged `aspect:<width>x<height>` (aspect.hpp) keep that shape when tiled, on any
 // workspace: each is pseudo-tiled, so Hyprland draws it as the largest box of its shape inside its
 // tile, centered, and never stretches it. A resize that would change the shape is undone.

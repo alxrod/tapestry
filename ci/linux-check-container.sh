@@ -78,7 +78,6 @@ usr/share/omarchy-canvas/omnibar/Omnibar.qml
 usr/share/omarchy-canvas/omnibar/glow-bridge.py
 usr/share/omarchy-canvas/omnibar/i18n/en.json
 usr/share/omarchy-canvas/omnibar/manifest.json
-usr/share/omarchy-canvas/themes/canvas-lupine/backgrounds/01-starship-launch-mono.webp
 usr/share/omarchy-canvas/themes/canvas-lupine/backgrounds/02-cherry-blossom-white.webp
 usr/share/omarchy-canvas/themes/canvas-lupine/backgrounds/03-pastel-clouds.webp
 usr/share/omarchy-canvas/themes/canvas-lupine/backgrounds/04-elegant-blue-wave.webp

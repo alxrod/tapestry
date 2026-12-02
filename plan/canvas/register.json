@@ -1,6 +1,6 @@
 {
  "title": "Omnibar into omarchy-canvas, canvas workspaces only",
- "subtitle": "Round 6 (guardrail): R29 folded into R21; R30/R31 polished. Not converged: R30 changed in rounds 4-6.",
+ "subtitle": "Plan final (guardrail after 6 rounds); R5 decided canvas-only. Implementing.",
  "architecture_components": [
   "entry",
   "hyprland",
@@ -17,7 +17,6 @@
   "reference": "omarchy-omnibar work 2026-11-30..12-01 (no measured PR history)",
   "confidence": "LOW_DATA_CONFIDENCE ±50%",
   "human_gates": [
-   "R5 canvas-only install for other machines",
    "R24 live switch-over on this laptop (sudo for pacman -U)",
    "merge the R30 omarchy-setup PR only after R24 passes from its branch"
   ],
@@ -92,13 +91,14 @@
     {
      "id": "R5",
      "story": "Other machines get the omnibar only through the canvas package",
-     "short": "canvas-only install: confirm or keep old repo frozen",
+     "short": "canvas-only install",
      "text": "Today `omarchy plugin add` installs the omnibar on stock Omarchy; after the merge it needs the canvas package (rc/edge channel, Hyprland 0.57.2) and a canvas workspace.",
-     "backing": "Inferred consequence of R1+R2; canvas README requires rc/edge; stock-Omarchy machines and any machine whose Hyprland no longer matches the canvas .so lose the omnibar (tiledLayout falls back to dwindle -> stock). Option: keep github.com/alxrod/omarchy-omnibar frozen as their fallback, zero code (question round 1 (/tmp/claude-1000/canvas-q1)); round 3: a canvas workspace whose plugin can't load reports dwindle (Hyprland 0.57.2 Commands.cpp:605-609, WorkspaceAlgoMatcher.cpp:92-95, plugin refuses on build-id mismatch runtime.cpp:258-269), so the switch shows stock, never a broken omnibar. omarchy-setup's canvas component rebuilds on every Hyprland change (watch_packages), so the gap is one update cycle (question round 3 (/tmp/claude-1000/canvas-q3)); round 4: 'keep the old repo frozen' = limit omarchy-setup's omnibar component to the stable channel (question round 4 (/tmp/claude-1000/canvas-q4)); round 5: under canvas-only, stable machines and rc machines that never accepted canvas fall back to the stock menu; 'keep old repo for stable' means the server secrets also have to live in the canvas component (question round 5 (/tmp/claude-1000/canvas-q5))",
+     "backing": "USER 2026-12-02 accepted canvas-only (stable machines and rc machines without canvas get the stock menu); Inferred consequence of R1+R2; canvas README requires rc/edge; stock-Omarchy machines and any machine whose Hyprland no longer matches the canvas .so lose the omnibar (tiledLayout falls back to dwindle -> stock). Option: keep github.com/alxrod/omarchy-omnibar frozen as their fallback, zero code (question round 1 (/tmp/claude-1000/canvas-q1)); round 3: a canvas workspace whose plugin can't load reports dwindle (Hyprland 0.57.2 Commands.cpp:605-609, WorkspaceAlgoMatcher.cpp:92-95, plugin refuses on build-id mismatch runtime.cpp:258-269), so the switch shows stock, never a broken omnibar. omarchy-setup's canvas component rebuilds on every Hyprland change (watch_packages), so the gap is one update cycle (question round 3 (/tmp/claude-1000/canvas-q3)); round 4: 'keep the old repo frozen' = limit omarchy-setup's omnibar component to the stable channel (question round 4 (/tmp/claude-1000/canvas-q4)); round 5: under canvas-only, stable machines and rc machines that never accepted canvas fall back to the stock menu; 'keep old repo for stable' means the server secrets also have to live in the canvas component (question round 5 (/tmp/claude-1000/canvas-q5))",
      "states": "package",
      "category": "intent",
-     "status": "needs-you",
-     "kind": "assumption"
+     "status": "user-specified",
+     "kind": "assumption",
+     "change": "changed"
     }
    ]
   },
@@ -388,8 +388,7 @@
       },
       "basis": "MEASURED build times",
       "risk": "Low"
-     },
-     "change": "changed"
+     }
     },
     {
      "id": "R22",
@@ -433,8 +432,7 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Medium: live desktop"
-     },
-     "change": "changed"
+     }
     }
    ]
   },
@@ -475,8 +473,7 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Medium: every canvas machine takes it at its next omarchy update once merged, so apply the branch here first (R24) and merge after"
-     },
-     "change": "changed"
+     }
     },
     {
      "id": "R31",
@@ -507,8 +504,7 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     },
-     "change": "changed"
+     }
     }
    ]
   },
@@ -544,8 +540,7 @@
      "states": "package",
      "category": "ops",
      "status": "validated",
-     "kind": "assumption",
-     "change": "changed"
+     "kind": "assumption"
     },
     {
      "id": "R28",
@@ -581,18 +576,6 @@
       "basis": "ASSUMED rates",
       "risk": "Low"
      }
-    },
-    {
-     "id": "R29",
-     "story": "A test catches a broken switch before it ships",
-     "short": "tests",
-     "text": "tests/cli_test.sh checks enable copies shell/omnibar, enables omarchy-canvas.omnibar, and disable removes it. No QML load in CI: offscreen Quickshell cannot create the menu window.",
-     "backing": "offscreen quickshell: 'No PanelWindow backend loaded' CONFIRMED_INFEASIBLE (question round 1 (/tmp/claude-1000/canvas-q1)); ci/linux-check-container.sh file-count check already broken (expects 4, package has 24) (question round 2 (/tmp/claude-1000/canvas-q2)); DELETED: its 3 cli_test checks are already in R21's diff and verify; the 6-line CI package list must change in R21's commit; no test can load MenuSwitch.qml offscreen (question round 6 (plan/canvas/evidence, /tmp/claude-1000/canvas-q6))",
-     "states": "package, switch",
-     "category": "test",
-     "status": "unconfirmed",
-     "kind": "assumption",
-     "change": "deleted"
     }
    ]
   }

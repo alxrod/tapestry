@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests bin/omarchy-canvas and bin/omarchy-canvas-layout-toggle in a throwaway HOME.
+# Tests bin/tapestry and bin/tapestry-layout-toggle in a throwaway HOME.
 # hyprctl and the Omarchy notification/shell commands are stubs; Omarchy's real
 # omarchy-hyprland-workspace-layout-{current,default} come from OMARCHY_BIN when given
 # (a checkout of Omarchy's bin/), otherwise minimal stand-ins that read the same files.
@@ -16,38 +16,38 @@ trap 'rm -rf "$tmp"' EXIT
 export HOME="$tmp/home" XDG_STATE_HOME="" XDG_CONFIG_HOME=""
 stubs="$tmp/bin"
 mkdir -p "$HOME" "$stubs"
-touch "$tmp/omarchy-canvas.so" "$tmp/canvas.lua"
-echo 'return { window_width = 0.30 }' >"$tmp/canvas-glasses.lua"
-export OMARCHY_CANVAS_PLUGIN="$tmp/omarchy-canvas.so" OMARCHY_CANVAS_LUA="$tmp/canvas.lua"
-export OMARCHY_CANVAS_GLASSES="$tmp/canvas-glasses.lua"
+touch "$tmp/omarchy-tapestry.so" "$tmp/tapestry.lua"
+echo 'return { window_width = 0.30 }' >"$tmp/tapestry-glasses.lua"
+export OMARCHY_CANVAS_PLUGIN="$tmp/omarchy-tapestry.so" OMARCHY_CANVAS_LUA="$tmp/tapestry.lua"
+export OMARCHY_CANVAS_GLASSES="$tmp/tapestry-glasses.lua"
 mkdir -p "$tmp/notifications"
-echo '{"id":"omarchy-canvas.notifications"}' >"$tmp/notifications/manifest.json"
+echo '{"id":"tapestry.notifications"}' >"$tmp/notifications/manifest.json"
 echo 'Service {}' >"$tmp/notifications/Service.qml"
 export OMARCHY_CANVAS_NOTIFICATIONS="$tmp/notifications"
 mkdir -p "$tmp/dock"
-echo '{"id":"omarchy-canvas.dock"}' >"$tmp/dock/manifest.json"
+echo '{"id":"tapestry.dock"}' >"$tmp/dock/manifest.json"
 echo 'Dock {}' >"$tmp/dock/Dock.qml"
 export OMARCHY_CANVAS_DOCK="$tmp/dock"
-dock="$HOME/.config/omarchy/plugins/omarchy-canvas.dock"
+dock="$HOME/.config/omarchy/plugins/tapestry.dock"
 mkdir -p "$tmp/island"
-echo '{"id":"omarchy-canvas.island"}' >"$tmp/island/manifest.json"
+echo '{"id":"tapestry.island"}' >"$tmp/island/manifest.json"
 echo 'BarWidget {}' >"$tmp/island/Island.qml"
 export OMARCHY_CANVAS_ISLAND="$tmp/island"
 mkdir -p "$tmp/glasses-time/i18n"
-echo '{"id":"omarchy-canvas.glasses-time"}' >"$tmp/glasses-time/manifest.json"
+echo '{"id":"tapestry.glasses-time"}' >"$tmp/glasses-time/manifest.json"
 echo 'BarWidget {}' >"$tmp/glasses-time/GlassesTime.qml"
 echo '{}' >"$tmp/glasses-time/i18n/en.json"
 export OMARCHY_CANVAS_GLASSES_TIME="$tmp/glasses-time"
-glasses_time="$HOME/.config/omarchy/plugins/omarchy-canvas.glasses-time"
-island="$HOME/.config/omarchy/plugins/omarchy-canvas.island"
+glasses_time="$HOME/.config/omarchy/plugins/tapestry.glasses-time"
+island="$HOME/.config/omarchy/plugins/tapestry.island"
 mkdir -p "$tmp/omnibar/i18n"
 for f in MenuSwitch.qml Omnibar.qml BarWidget.qml glow-bridge.py i18n/en.json; do echo "$f" >"$tmp/omnibar/$f"; done
-echo '{"id":"omarchy-canvas.omnibar","omarchy":{"clonedFrom":"omarchy.menu"}}' >"$tmp/omnibar/manifest.json"
+echo '{"id":"tapestry.omnibar","omarchy":{"clonedFrom":"omarchy.menu"}}' >"$tmp/omnibar/manifest.json"
 old_omnibar="$HOME/.config/omarchy/plugins/alex.omnibar"
 mkdir -p "$old_omnibar"
 echo '{"id":"alex.omnibar","omarchy":{"clonedFrom":"omarchy.menu"}}' >"$old_omnibar/manifest.json"
 export OMARCHY_CANVAS_OMNIBAR="$tmp/omnibar"
-omnibar="$HOME/.config/omarchy/plugins/omarchy-canvas.omnibar"
+omnibar="$HOME/.config/omarchy/plugins/tapestry.omnibar"
 theme_name="$HOME/.local/state/omarchy/current/theme.name"
 mkdir -p "$(dirname "$theme_name")"
 echo tokyo-night >"$theme_name"
@@ -104,8 +104,8 @@ export PATH="$stubs:$PATH" CALLS="$log"
 fail=0
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 modes="$HOME/.local/state/omarchy/workspace-layouts"
-toggle="$root/bin/omarchy-canvas-layout-toggle"
-cli="$root/bin/omarchy-canvas"
+toggle="$root/bin/tapestry-layout-toggle"
+cli="$root/bin/tapestry"
 
 # Four-way cycle forward from dwindle, then back.
 seen=()
@@ -113,12 +113,12 @@ for _ in 1 2 3 4; do
   "$toggle"
   seen+=("$(omarchy-hyprland-workspace-layout-current 3)")
 done
-check "forward cycle is scrolling floating canvas dwindle" '[[ "${seen[*]}" == "scrolling floating canvas dwindle" ]]'
+check "forward cycle is scrolling floating tapestry dwindle" '[[ "${seen[*]}" == "scrolling floating tapestry dwindle" ]]'
 check "back to the default removes the saved file" '[[ ! -f $modes/3.lua ]]'
 "$toggle" back
-check "back from dwindle is canvas" '[[ $(omarchy-hyprland-workspace-layout-current 3) == canvas ]]'
-check "canvas is saved in Omarchy format" 'grep -qx "o.workspace_mode({ workspace = \"3\", mode = \"canvas\" })" "$modes/3.lua"'
-check "canvas is applied through o.workspace_mode" 'grep -q "hyprctl eval o.workspace_mode({ workspace = \"3\", mode = \"canvas\" })" "$log"'
+check "back from dwindle is tapestry" '[[ $(omarchy-hyprland-workspace-layout-current 3) == tapestry ]]'
+check "tapestry is saved in Omarchy format" 'grep -qx "o.workspace_mode({ workspace = \"3\", mode = \"tapestry\" })" "$modes/3.lua"'
+check "tapestry is applied through o.workspace_mode" 'grep -q "hyprctl eval o.workspace_mode({ workspace = \"3\", mode = \"tapestry\" })" "$log"'
 
 # Without the plugin installed, SUPER+L falls through to the stock toggle.
 printf '#!/usr/bin/env bash\necho "stock-toggle $*" >>"$CALLS"\n' >"$stubs/omarchy-hyprland-workspace-layout-toggle"
@@ -138,22 +138,22 @@ cat >"$menu" <<'EOF'
 EOF
 cp "$menu" "$tmp/menu.orig"
 "$cli" enable >/dev/null
-stub="$HOME/.local/state/omarchy/toggles/hypr/omarchy-canvas.lua"
+stub="$HOME/.local/state/omarchy/toggles/hypr/tapestry.lua"
 check "enable writes the toggle stub" 'grep -qF "dofile(\"$OMARCHY_CANVAS_LUA\")" "$stub"'
-glasses="$HOME/.config/hypr/canvas-glasses.lua"
+glasses="$HOME/.config/hypr/tapestry-glasses.lua"
 check "enable copies the glasses settings" 'cmp -s "$glasses" "$OMARCHY_CANVAS_GLASSES"'
 echo 'return { window_width = 0.25 }' >"$glasses"
 "$cli" enable >/dev/null
 check "enable keeps the user's glasses settings" 'grep -q "0.25" "$glasses"'
-notif="$HOME/.config/omarchy/plugins/omarchy-canvas.notifications"
+notif="$HOME/.config/omarchy/plugins/tapestry.notifications"
 check "enable copies the notifications plugin" 'cmp -s "$notif/Service.qml" "$OMARCHY_CANVAS_NOTIFICATIONS/Service.qml" && [[ ! -L $notif ]]'
-check "enable switches notifications over" 'grep -q "omarchy plugin enable omarchy-canvas.notifications" "$log"'
+check "enable switches notifications over" 'grep -q "omarchy plugin enable tapestry.notifications" "$log"'
 check "enable copies the dock plugin" 'cmp -s "$dock/Dock.qml" "$OMARCHY_CANVAS_DOCK/Dock.qml" && [[ ! -L $dock ]]'
-check "enable switches the dock over" 'grep -q "omarchy plugin enable omarchy-canvas.dock" "$log"'
+check "enable switches the dock over" 'grep -q "omarchy plugin enable tapestry.dock" "$log"'
 check "enable copies the omnibar plugin" 'diff -r "$omnibar" "$OMARCHY_CANVAS_OMNIBAR" >/dev/null && [[ ! -L $omnibar ]]'
-check "enable switches the menu over" 'grep -q "omarchy plugin enable omarchy-canvas.omnibar" "$log"'
+check "enable switches the menu over" 'grep -q "omarchy plugin enable tapestry.omnibar" "$log"'
 check "enable turns off another menu replacement first" \
-  '(( $(grep -n "omarchy plugin disable alex.omnibar" "$log" | head -1 | cut -d: -f1) < $(grep -n "omarchy plugin enable omarchy-canvas.omnibar" "$log" | head -1 | cut -d: -f1) ))'
+  '(( $(grep -n "omarchy plugin disable alex.omnibar" "$log" | head -1 | cut -d: -f1) < $(grep -n "omarchy plugin enable tapestry.omnibar" "$log" | head -1 | cut -d: -f1) ))'
 check "enable copies the glasses-time widget" 'cmp -s "$glasses_time/GlassesTime.qml" "$OMARCHY_CANVAS_GLASSES_TIME/GlassesTime.qml" && [[ -f $glasses_time/i18n/en.json ]]'
 check "enable copies the island widget" 'cmp -s "$island/Island.qml" "$OMARCHY_CANVAS_ISLAND/Island.qml" && [[ ! -L $island ]]'
 parse_menu() {
@@ -166,18 +166,18 @@ s = re.sub(r",(\s*[}\]])", r"\1", s)
 print(" ".join(sorted(json.loads(s))))
 PY
 }
-check "menu keeps user entries and adds canvas" '[[ $(parse_menu "$menu") == "appearance.workspace-layout.canvas personal personal.notes trigger.toggle.xreal-wear-off trigger.toggle.xreal-wear-on" ]]'
+check "menu keeps user entries and adds tapestry" '[[ $(parse_menu "$menu") == "appearance.workspace-layout.tapestry personal personal.notes trigger.toggle.xreal-wear-off trigger.toggle.xreal-wear-on" ]]'
 "$cli" enable >/dev/null
-check "enabling twice adds one row" '[[ $(grep -c "appearance.workspace-layout.canvas" "$menu") == 1 && $(grep -c "trigger.toggle.xreal-wear-on" "$menu") == 1 ]]'
+check "enabling twice adds one row" '[[ $(grep -c "appearance.workspace-layout.tapestry" "$menu") == 1 && $(grep -c "trigger.toggle.xreal-wear-on" "$menu") == 1 ]]'
 check "enable reloads Hyprland" 'grep -q "omarchy-restart-hyprctl" "$log"'
 check "enable leaves the theme alone" '[[ $(<"$theme_name") == tokyo-night ]] && ! grep -q "omarchy theme set" "$log"'
-check "the stub loads canvas.lua when it is there" '[[ $(lua -e "dofile = function(p) io.write(p) end" "$stub") == "$OMARCHY_CANVAS_LUA" ]]'
+check "the stub loads tapestry.lua when it is there" '[[ $(lua -e "dofile = function(p) io.write(p) end" "$stub") == "$OMARCHY_CANVAS_LUA" ]]'
 mv "$OMARCHY_CANVAS_LUA" "$tmp/gone.lua"
 lua "$stub" && stub_rc=0 || stub_rc=$?
 mv "$tmp/gone.lua" "$OMARCHY_CANVAS_LUA"
-check "the stub is harmless once canvas.lua is gone" '[[ $stub_rc == 0 ]]'
-hook="$HOME/.config/omarchy/hooks/post-update.d/60-omarchy-canvas"
-check "enable adds the post-update hook" 'grep -q "omarchy-canvas rebuild --if-needed" "$hook"'
+check "the stub is harmless once tapestry.lua is gone" '[[ $stub_rc == 0 ]]'
+hook="$HOME/.config/omarchy/hooks/post-update.d/60-tapestry"
+check "enable adds the post-update hook" 'grep -q "tapestry rebuild --if-needed" "$hook"'
 # refresh: a copied plugin file that differs from the package is brought up to date.
 echo stale >"$dock/Dock.qml"
 "$cli" refresh
@@ -202,36 +202,36 @@ echo aaa >"$FAKE_BUILD_ID"
 check "rebuild does nothing for the Hyprland it was built for" '! grep -q "^yay" "$log"'
 echo bbb >"$FAKE_BUILD_ID"
 "$cli" rebuild --if-needed >/dev/null
-check "rebuild rebuilds the package when Hyprland changed" 'grep -qx "yay -S --rebuild --noconfirm --answerdiff None --answerclean None omarchy-canvas" "$log"'
+check "rebuild rebuilds the package when Hyprland changed" 'grep -qx "yay -S --rebuild --noconfirm --answerdiff None --answerclean None omarchy-tapestry" "$log"'
 OMARCHY_CANVAS_YAY=no-such-yay "$cli" rebuild --if-needed >/dev/null 2>&1 && no_yay_rc=0 || no_yay_rc=$?
 check "rebuild without yay says what to run and fails" '[[ $no_yay_rc == 1 ]]'
 : >"$OMARCHY_CANVAS_PLUGIN"
 
-"$cli" default canvas >/dev/null
-check "default canvas is saved" 'grep -qx "o.workspace_mode({ default = \"canvas\" })" "$modes/default.lua"'
-check "busy workspace keeps its own layout" '[[ $(omarchy-hyprland-workspace-layout-current 3) == canvas ]]'
+"$cli" default tapestry >/dev/null
+check "default tapestry is saved" 'grep -qx "o.workspace_mode({ default = \"tapestry\" })" "$modes/default.lua"'
+check "busy workspace keeps its own layout" '[[ $(omarchy-hyprland-workspace-layout-current 3) == tapestry ]]'
 
 "$cli" disable >/dev/null
 check "disable removes the stub" '[[ ! -f $stub ]]'
 check "disable removes the post-update hook" '[[ ! -f $hook ]]'
 check "disable releases kept shapes before reloading" \
-  '(( $(grep -n "hyprctl canvas-aspect release" "$log" | tail -1 | cut -d: -f1) < $(grep -n "omarchy-restart-hyprctl" "$log" | tail -1 | cut -d: -f1) ))'
-check "disable gives notifications back" 'grep -q "omarchy plugin disable omarchy-canvas.notifications" "$log" && [[ ! -e $notif ]]'
-check "disable gives the dock back" 'grep -q "omarchy plugin disable omarchy-canvas.dock" "$log" && [[ ! -e $dock ]]'
-check "disable gives the menu back" 'grep -q "omarchy plugin disable omarchy-canvas.omnibar" "$log" && [[ ! -e $omnibar ]]'
+  '(( $(grep -n "hyprctl tapestry-aspect release" "$log" | tail -1 | cut -d: -f1) < $(grep -n "omarchy-restart-hyprctl" "$log" | tail -1 | cut -d: -f1) ))'
+check "disable gives notifications back" 'grep -q "omarchy plugin disable tapestry.notifications" "$log" && [[ ! -e $notif ]]'
+check "disable gives the dock back" 'grep -q "omarchy plugin disable tapestry.dock" "$log" && [[ ! -e $dock ]]'
+check "disable gives the menu back" 'grep -q "omarchy plugin disable tapestry.omnibar" "$log" && [[ ! -e $omnibar ]]'
 check "disable restores the user menu exactly" 'cmp -s "$menu" "$tmp/menu.orig"'
 check "disable removes the island widget" '[[ ! -e $island ]]'
 check "disable removes the glasses-time widget" '[[ ! -e $glasses_time ]]'
-check "disable drops a canvas default" '[[ ! -f $modes/default.lua ]]'
+check "disable drops a tapestry default" '[[ ! -f $modes/default.lua ]]'
 check "disable leaves the theme alone" '[[ $(<"$theme_name") == tokyo-night ]]'
 
 # A user with no menu file gets a valid one.
 rm -f "$menu"
 "$cli" enable >/dev/null
-check "fresh menu file parses" '[[ $(parse_menu "$menu") == "appearance.workspace-layout.canvas trigger.toggle.xreal-wear-off trigger.toggle.xreal-wear-on" ]]'
+check "fresh menu file parses" '[[ $(parse_menu "$menu") == "appearance.workspace-layout.tapestry trigger.toggle.xreal-wear-off trigger.toggle.xreal-wear-on" ]]'
 
-# wear: a flag canvas.lua reads, applied with a reload; on by default.
-wear_flag="$HOME/.local/state/omarchy-canvas/wear-switch-off"
+# wear: a flag tapestry.lua reads, applied with a reload; on by default.
+wear_flag="$HOME/.local/state/tapestry/wear-switch-off"
 check "wear detection is on by default" '[[ $("$cli" wear) == on ]]'
 : >"$log"
 "$cli" wear off >/dev/null
@@ -243,14 +243,14 @@ check "wear rejects other values" '! "$cli" wear maybe >/dev/null 2>&1'
 
 # status names the features the loaded plugin switched off because Hyprland hooks didn't install,
 # from the file the plugin writes at load; nothing extra when every hook installed.
-disabled_file="$HOME/.local/state/omarchy-canvas/disabled-features"
-loaded_list='[{"name":"omarchy-canvas"}]'
+disabled_file="$HOME/.local/state/tapestry/disabled-features"
+loaded_list='[{"name":"tapestry"}]'
 HYPR_PLUGINS=$loaded_list "$cli" status >"$tmp/status-all-hooks"
 check "status with every hook in says nothing about disabled features" '! grep -q "^disabled" "$tmp/status-all-hooks"'
 check "status still reports enabled and loaded" 'grep -qx "enabled:   yes" "$tmp/status-all-hooks" && grep -qx "loaded:    yes" "$tmp/status-all-hooks"'
 mkdir -p "$(dirname "$disabled_file")"
 cat >"$disabled_file" <<'EOF'
-# Written by the omarchy-canvas plugin at load: features off because Hyprland function hooks didn't install.
+# Written by the tapestry plugin at load: features off because Hyprland function hooks didn't install.
 reason=no hooks on this CPU
 features=Map, glasses island, aspect lock in fullscreen, rounded corners, monitor hotplug crash guard
 hooks=renderWindow damageSurface damageWindow recheckSolitary invalidateMonitorGeometries setPositionGlobal renderLayer
@@ -282,9 +282,9 @@ check "bar glasses switches to Lupine" '[[ $(<"$theme_name") == lupine && $(grep
 check "the theme switches before the bar" '[[ $(grep -n "omarchy theme set" "$log" | head -1 | cut -d: -f1) -le 1 ]]'
 check "status names the theme to go back to" '"$cli" status >"$tmp/status" && grep -qx "theme:     lupine (unplugging the glasses goes back to tokyo-night)" "$tmp/status"'
 check "bar glasses empties the sides" '[[ -z $(ids left) && -z $(ids right) ]]'
-check "left widgets sit before the clock" '[[ $(ids centerBegin) == "omarchy-canvas.island omarchy.menu omarchy.workspaces omarchy.indicators omarchy.spacer" ]]'
-check "right widgets sit after the clock" '[[ $(ids centerEnd) == "omarchy.spacer omarchy.weather omarchy.network omarchy.power omarchy-canvas.island" ]]'
-check "the island ends are start and end" '[[ $(jq -c "[.bar.layout[][] | objects | select(.id == \"omarchy-canvas.island\") | .edge]" "$shell_json") == "[\"start\",\"end\"]" ]]'
+check "left widgets sit before the clock" '[[ $(ids centerBegin) == "tapestry.island omarchy.menu omarchy.workspaces omarchy.indicators omarchy.spacer" ]]'
+check "right widgets sit after the clock" '[[ $(ids centerEnd) == "omarchy.spacer omarchy.weather omarchy.network omarchy.power tapestry.island" ]]'
+check "the island ends are start and end" '[[ $(jq -c "[.bar.layout[][] | objects | select(.id == \"tapestry.island\") | .edge]" "$shell_json") == "[\"start\",\"end\"]" ]]'
 check "the spacers are 24 px" '[[ $(jq "[.bar.layout[][] | objects | select(.id == \"omarchy.spacer\") | .size] | unique" -c "$shell_json") == "[24]" ]]'
 inode=$(stat -c %i "$shell_json")
 "$cli" bar glasses
@@ -298,9 +298,9 @@ check "back on: still one theme switch" '[[ $(grep -c "omarchy theme set" "$log"
 # A bar gathered before the island widget existed gets its ends, once.
 jq '.bar.layout |= map_values(if type == "array" then map(select((type == "object" and .canvasGlasses == "island") | not)) else . end)' "$shell_json" >"$tmp/s" && mv "$tmp/s" "$shell_json"
 "$cli" enable >/dev/null
-check "enable adds the island ends to a gathered bar" '[[ $(grep -c "omarchy-canvas.island" "$shell_json") == 2 ]]'
+check "enable adds the island ends to a gathered bar" '[[ $(grep -c "tapestry.island" "$shell_json") == 2 ]]'
 "$cli" bar glasses
-check "bar glasses keeps one pair of ends" '[[ $(grep -c "omarchy-canvas.island" "$shell_json") == 2 ]]'
+check "bar glasses keeps one pair of ends" '[[ $(grep -c "tapestry.island" "$shell_json") == 2 ]]'
 # A widget added meanwhile stays where it was put.
 jq '.bar.layout.centerEnd += [{"id":"omarchy.camera"}]' "$shell_json" >"$tmp/s" && mv "$tmp/s" "$shell_json"
 "$cli" bar laptop

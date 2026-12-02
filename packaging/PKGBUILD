@@ -1,13 +1,13 @@
-# Split: omarchy-canvas (the plugin, built here) and passkey-push (shell scripts, arch any),
-# which omarchy-canvas depends on. One pkgver for both, and installing passkey-push alone still
+# Split: omarchy-tapestry (the plugin, built here) and passkey-push (shell scripts, arch any),
+# which omarchy-tapestry depends on. One pkgver for both, and installing passkey-push alone still
 # builds the plugin.
-pkgbase=omarchy-canvas
-pkgname=(omarchy-canvas passkey-push)
+pkgbase=omarchy-tapestry
+pkgname=(omarchy-tapestry passkey-push)
 pkgver=0.1.0
 pkgrel=1
-pkgdesc="Infinite canvas workspace layout for Omarchy: a scrolling Map over native dwindle tiling"
+pkgdesc="Tapestry workspace layout for Omarchy: an infinite, scrolling Map over native dwindle tiling"
 arch=('x86_64' 'aarch64')
-url='https://github.com/alxrod/omarchy-canvas'
+url='https://github.com/alxrod/tapestry'
 license=('MIT')
 # A Hyprland plugin only loads into the exact Hyprland build it was compiled against; the plugin
 # checks that build ID itself when it loads. The package depends on hyprland without a version:
@@ -15,11 +15,11 @@ license=('MIT')
 # `omarchy update` before anything gets the chance to rebuild the plugin. Rebuild after each
 # Hyprland update instead (rebuild_on in .omarchy/package.json; omarchy-setup does it for you).
 # python and systemd: the XREAL ultrawide one-shot, journalled with systemd-cat.
-# omarchy-canvas's; makepkg checks these before building. passkey-push sets its own.
+# omarchy-tapestry's; makepkg checks these before building. passkey-push sets its own.
 depends=('bash' 'glibc' 'libgcc' 'libstdc++' 'cairo' 'pixman' 'hyprutils' 'jq' 'python' 'systemd')
 makedepends=('cmake' 'ninja' 'pkgconf' 'binutils' 'hyprland')
 # Kept unstripped, with line info: a crash address from coredumpctl plus the load address in
-# ~/.local/state/omarchy-canvas/loads.log names the line of plugin code (README). The debug
+# ~/.local/state/tapestry/loads.log names the line of plugin code (README). The debug
 # sections aren't loaded into memory.
 options=('!lto' '!debug' '!strip')
 source=()
@@ -45,9 +45,13 @@ check() {
   ctest --test-dir "$srcdir/build" --output-on-failure --no-tests=error
 }
 
-package_omarchy-canvas() {
+package_omarchy-tapestry() {
   depends+=('hyprland' 'passkey-push')
-  install=omarchy-canvas.install
+  # The package's old name: both installed would load two plugins and bind SUPER+E twice.
+  # `tapestry enable` moves an omarchy-canvas user's settings and state over.
+  conflicts=('omarchy-canvas')
+  replaces=('omarchy-canvas')
+  install=omarchy-tapestry.install
 
   DESTDIR="$pkgdir" cmake --install "$srcdir/build"
   install -Dm644 "$startdir/../LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"

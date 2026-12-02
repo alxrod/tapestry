@@ -83,9 +83,9 @@ void damageMonitorStrip(const PHLMONITOR& mon) {
 
 std::string onCommand(const IPC::Socket1::SRequest& req) {
   std::string_view args = req.command;
-  if (args.starts_with("canvas-island")) args.remove_prefix(13);
+  if (args.starts_with("tapestry-island")) args.remove_prefix(15);
   const auto report = island::parseReport(args);
-  if (!report) return "usage: canvas-island <monitor> <start|end> <x|none>";
+  if (!report) return "usage: tapestry-island <monitor> <start|end> <x|none>";
   auto& edges = g_edges[report->monitor];
   (report->edge == island::Edge::kStart ? edges.start : edges.end) = report->x;
   g_moved[report->monitor] = steadyMs();
@@ -142,19 +142,19 @@ void drawGlassesIsland(Render::CRenderContext& ctx, const PHLLS& layer, const PH
 }
 
 void installGlassesIsland(HANDLE handle) {
-  // Set from ~/.config/hypr/canvas-glasses.lua by canvas.lua.
+  // Set from ~/.config/hypr/tapestry-glasses.lua by tapestry.lua.
   g_cfg.island = makeShared<CBoolValue>(
-      "plugin:omarchy_canvas:glasses_island",
+      "plugin:tapestry:glasses_island",
       "On XREAL glasses, show the bar only around its widgets, with the dotted ground either side", true);
   g_cfg.darkGround = makeShared<CBoolValue>(
-      "plugin:omarchy_canvas:glasses_dark_ground",
+      "plugin:tapestry:glasses_dark_ground",
       "On XREAL glasses, keep the dark dotted ground whatever the theme (black is see-through on them)", true);
   HyprlandAPI::addConfigValueV2(handle, g_cfg.island);
   HyprlandAPI::addConfigValueV2(handle, g_cfg.darkGround);
 
   g_command = HyprlandAPI::registerHyprCtlCommand(
       handle, IPC::Socket1::SCommand{
-                  "canvas-island",
+                  "tapestry-island",
                   IPC::Socket1::COMMAND_MATCH_PREFIX,
                   [](const IPC::Socket1::SRequest& req) -> IPC::Socket1::SResponse { return onCommand(req); },
               });

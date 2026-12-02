@@ -4,7 +4,7 @@
 // tile, centered, and never stretches it. A resize that would change the shape is undone.
 // Fullscreen or maximized, such a window gets the largest box of its shape inside the monitor or
 // work area, centered, instead of all of it (keptFullscreenBox, from a hook in runtime.cpp).
-// `hyprctl canvas-aspect release` puts every window back to an ordinary tile before an unload.
+// `hyprctl tapestry-aspect release` puts every window back to an ordinary tile before an unload.
 #pragma once
 
 #include <hyprland/src/plugins/PluginAPI.hpp>

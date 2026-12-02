@@ -25,14 +25,14 @@ cmake --build /tmp/build --parallel "$jobs" -- -k 0 >>/out/compile.log 2>&1 || {
   exit 1
 }
 ctest --test-dir /tmp/build --output-on-failure --no-tests=error | tail -n 3
-cp /tmp/build/omarchy-canvas.so /out/
-sha256sum /out/omarchy-canvas.so | tee -a /out/build-env.txt
+cp /tmp/build/omarchy-tapestry.so /out/
+sha256sum /out/omarchy-tapestry.so | tee -a /out/build-env.txt
 
 step "every symbol the plugin imports is exported by Hyprland or a linked library"
-nm -D --undefined-only /tmp/build/omarchy-canvas.so | awk '{print $2}' | sed 's/@.*//' | sort -u >/tmp/need
+nm -D --undefined-only /tmp/build/omarchy-tapestry.so | awk '{print $2}' | sed 's/@.*//' | sort -u >/tmp/need
 {
   nm -D --defined-only /usr/bin/Hyprland | awk '{print $3}'
-  for lib in $(ldd /tmp/build/omarchy-canvas.so | awk '/=>/ {print $3}'); do
+  for lib in $(ldd /tmp/build/omarchy-tapestry.so | awk '/=>/ {print $3}'); do
     nm -D --defined-only "$lib" 2>/dev/null | awk '{print $3}'
   done
 } | sed 's/@.*//' | sort -u >/tmp/have
@@ -44,12 +44,12 @@ if [[ -s /tmp/missing ]]; then
 fi
 echo "$(wc -l </tmp/need) imported symbols, all resolved"
 
-step "canvas.lua config passes"
+step "tapestry.lua config passes"
 touch /tmp/fake-plugin.so
-OMARCHY_CANVAS_PLUGIN=/tmp/fake-plugin.so lua /src/tests/canvas_lua_test.lua /src/lua/canvas.lua
+OMARCHY_CANVAS_PLUGIN=/tmp/fake-plugin.so lua /src/tests/tapestry_lua_test.lua /src/lua/tapestry.lua
 
 step "CLI scripts"
-shellcheck -s bash /src/bin/omarchy-canvas /src/bin/omarchy-canvas-layout-toggle /src/tests/cli_test.sh /src/ci/*.sh
+shellcheck -s bash /src/bin/tapestry /src/bin/tapestry-layout-toggle /src/tests/cli_test.sh /src/ci/*.sh
 bash /src/tests/cli_test.sh ${OMARCHY_BIN:+"$OMARCHY_BIN"} | tail -n 1
 
 step "passkey-push (sealed: scratch HOME, fake services and shell, fake ntfy and Bark on loopback)"
@@ -74,32 +74,32 @@ check_contents() {
   fi
   echo "package contents ok: $(basename "$1")"
 }
-canvas_pkg=$(ls /tmp/pkgsrc/packaging/omarchy-canvas-*.pkg.tar.zst)
+canvas_pkg=$(ls /tmp/pkgsrc/packaging/omarchy-tapestry-*.pkg.tar.zst)
 passkey_pkg=$(ls /tmp/pkgsrc/packaging/passkey-push-*-any.pkg.tar.zst)
 cp "$canvas_pkg" "$passkey_pkg" /out/
-check_contents "$canvas_pkg" 'usr/bin/omarchy-canvas
-usr/bin/omarchy-canvas-layout-toggle
-usr/lib/omarchy-canvas/omarchy-canvas.so
-usr/lib/omarchy-canvas/xreal-ultrawide
-usr/lib/omarchy-canvas/xreal-wear
-usr/share/licenses/omarchy-canvas/LICENSE
-usr/share/omarchy-canvas/canvas-glasses.lua
-usr/share/omarchy-canvas/canvas.lua
-usr/share/omarchy-canvas/dock/Dock.qml
-usr/share/omarchy-canvas/dock/manifest.json
-usr/share/omarchy-canvas/glasses-time/GlassesTime.qml
-usr/share/omarchy-canvas/glasses-time/i18n/en.json
-usr/share/omarchy-canvas/glasses-time/manifest.json
-usr/share/omarchy-canvas/island/Island.qml
-usr/share/omarchy-canvas/island/manifest.json
-usr/share/omarchy-canvas/notifications/Service.qml
-usr/share/omarchy-canvas/notifications/manifest.json
-usr/share/omarchy-canvas/omnibar/BarWidget.qml
-usr/share/omarchy-canvas/omnibar/MenuSwitch.qml
-usr/share/omarchy-canvas/omnibar/Omnibar.qml
-usr/share/omarchy-canvas/omnibar/glow-bridge.py
-usr/share/omarchy-canvas/omnibar/i18n/en.json
-usr/share/omarchy-canvas/omnibar/manifest.json'
+check_contents "$canvas_pkg" 'usr/bin/tapestry
+usr/bin/tapestry-layout-toggle
+usr/lib/omarchy-tapestry/omarchy-tapestry.so
+usr/lib/omarchy-tapestry/xreal-ultrawide
+usr/lib/omarchy-tapestry/xreal-wear
+usr/share/licenses/omarchy-tapestry/LICENSE
+usr/share/omarchy-tapestry/dock/Dock.qml
+usr/share/omarchy-tapestry/dock/manifest.json
+usr/share/omarchy-tapestry/glasses-time/GlassesTime.qml
+usr/share/omarchy-tapestry/glasses-time/i18n/en.json
+usr/share/omarchy-tapestry/glasses-time/manifest.json
+usr/share/omarchy-tapestry/island/Island.qml
+usr/share/omarchy-tapestry/island/manifest.json
+usr/share/omarchy-tapestry/notifications/Service.qml
+usr/share/omarchy-tapestry/notifications/manifest.json
+usr/share/omarchy-tapestry/omnibar/BarWidget.qml
+usr/share/omarchy-tapestry/omnibar/MenuSwitch.qml
+usr/share/omarchy-tapestry/omnibar/Omnibar.qml
+usr/share/omarchy-tapestry/omnibar/glow-bridge.py
+usr/share/omarchy-tapestry/omnibar/i18n/en.json
+usr/share/omarchy-tapestry/omnibar/manifest.json
+usr/share/omarchy-tapestry/tapestry-glasses.lua
+usr/share/omarchy-tapestry/tapestry.lua'
 check_contents "$passkey_pkg" 'usr/bin/passkey-push
 usr/lib/systemd/user/passkey-push.service
 usr/share/applications/passkey-push-pair.desktop
@@ -113,6 +113,9 @@ usr/share/passkey-push/plugin/manifest.json'
 # Unversioned on purpose: an exact version would block every Hyprland upgrade (see PKGBUILD).
 bsdtar -xOf "$canvas_pkg" .PKGINFO | grep -Ex 'depend = hyprland'
 bsdtar -xOf "$canvas_pkg" .PKGINFO | grep -Ex 'depend = passkey-push'
+# The package's old name, so pacman swaps it instead of installing both.
+bsdtar -xOf "$canvas_pkg" .PKGINFO | grep -Ex 'conflict = omarchy-canvas'
+bsdtar -xOf "$canvas_pkg" .PKGINFO | grep -Ex 'replaces = omarchy-canvas'
 bsdtar -xOf "$passkey_pkg" .PKGINFO | grep -Ex 'arch = any'
 bsdtar -xOf "$passkey_pkg" .PKGINFO | grep -Ex 'depend = cable-uhid-bridge'
 namcap "$canvas_pkg" | grep -v 'LicenseRef' || true

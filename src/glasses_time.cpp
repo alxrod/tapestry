@@ -52,9 +52,9 @@ GlassesTime g_time;
 
 fs::path filePath() {
   if (const char* state = std::getenv("XDG_STATE_HOME"); state && *state)
-    return fs::path(state) / "omarchy-canvas" / "glasses-time.tsv";
+    return fs::path(state) / "tapestry" / "glasses-time.tsv";
   const char* home = std::getenv("HOME");
-  return fs::path(home && *home ? home : "/tmp") / ".local/state/omarchy-canvas/glasses-time.tsv";
+  return fs::path(home && *home ? home : "/tmp") / ".local/state/tapestry/glasses-time.tsv";
 }
 
 std::string today() {

@@ -5,14 +5,14 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 
-// Today's time in the XREAL glasses, from the log omarchy-canvas keeps:
-// ~/.local/state/omarchy-canvas/glasses-time.tsv, one tab-separated line a day,
+// Today's time in the XREAL glasses, from the log tapestry keeps:
+// ~/.local/state/tapestry/glasses-time.tsv, one tab-separated line a day,
 // `date  connected  in_use` as h:mm:ss in local time. "In use" is the glasses worn (by their wear
 // and motion sensors) with the session unlocked; "connected" is plugged in. The plugin rewrites the file about once a minute while the glasses are in,
 // and the widget reloads on each change; a timer only rolls it over to the new day at midnight.
 BarWidget {
   id: root
-  moduleName: "omarchy-canvas.glasses-time"
+  moduleName: "tapestry.glasses-time"
   // `"show": false` on this widget's entry in ~/.config/omarchy/shell.json hides it and keeps its
   // place on the bar; true, or no key, shows it.
   readonly property bool shown: !settings || settings.show === undefined || settings.show === true
@@ -65,7 +65,7 @@ BarWidget {
   onTodayChanged: readToday()
 
   FileView {
-    path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/omarchy-canvas/glasses-time.tsv"
+    path: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/tapestry/glasses-time.tsv"
     watchChanges: true
     printErrors: false
     onFileChanged: reload()

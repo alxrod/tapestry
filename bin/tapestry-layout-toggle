@@ -1,16 +1,16 @@
 #!/bin/bash
 
-# Cycle the active workspace through dwindle, scrolling, floating, and canvas.
-# Usage: omarchy-canvas-layout-toggle [back]
+# Cycle the active workspace through dwindle, scrolling, floating, and tapestry.
+# Usage: tapestry-layout-toggle [back]
 #
 # Stock Omarchy's omarchy-hyprland-workspace-layout-toggle cycles three layouts. This is the
-# same command with canvas added: it applies the mode through Omarchy's own o.workspace_mode
+# same command with tapestry added: it applies the mode through Omarchy's own o.workspace_mode
 # and saves it in Omarchy's own format under ~/.local/state/omarchy/workspace-layouts, so
-# Omarchy restores it on every reload. Bound to SUPER+L by /usr/share/omarchy-canvas/canvas.lua.
+# Omarchy restores it on every reload. Bound to SUPER+L by /usr/share/omarchy-tapestry/tapestry.lua.
 
-PLUGIN=${OMARCHY_CANVAS_PLUGIN:-/usr/lib/omarchy-canvas/omarchy-canvas.so}
+PLUGIN=${OMARCHY_CANVAS_PLUGIN:-/usr/lib/omarchy-tapestry/omarchy-tapestry.so}
 
-# Without the package's plugin there is no canvas layout to cycle onto.
+# Without the package's plugin there is no tapestry layout to cycle onto.
 if [[ ! -f $PLUGIN ]]; then
   exec omarchy-hyprland-workspace-layout-toggle "$@"
 fi
@@ -26,7 +26,7 @@ notify_layout() {
 
 DIRECTION=${1:-next}
 if [[ $DIRECTION != "next" && $DIRECTION != "back" ]]; then
-  echo "Usage: omarchy-canvas-layout-toggle [back]" >&2
+  echo "Usage: tapestry-layout-toggle [back]" >&2
   exit 1
 fi
 
@@ -40,8 +40,8 @@ CURRENT_MODE=$(omarchy-hyprland-workspace-layout-current)
 
 if [[ $DIRECTION == "back" ]]; then
   case "$CURRENT_MODE" in
-    dwindle) NEW_MODE=canvas ;;
-    canvas) NEW_MODE=floating ;;
+    dwindle) NEW_MODE=tapestry ;;
+    tapestry) NEW_MODE=floating ;;
     floating) NEW_MODE=scrolling ;;
     *) NEW_MODE=dwindle ;;
   esac
@@ -49,7 +49,7 @@ else
   case "$CURRENT_MODE" in
     dwindle) NEW_MODE=scrolling ;;
     scrolling) NEW_MODE=floating ;;
-    floating) NEW_MODE=canvas ;;
+    floating) NEW_MODE=tapestry ;;
     *) NEW_MODE=dwindle ;;
   esac
 fi
@@ -69,9 +69,9 @@ case $NEW_MODE in
     SET_MESSAGE=$(omarchy-i18n layout.workspaceFloating)
     UNSAVED_MESSAGE=$(omarchy-i18n layout.workspaceFloatingUnsaved)
     ;;
-  canvas)
-    SET_MESSAGE="Workspace layout set to canvas (SUPER+E opens the Map)"
-    UNSAVED_MESSAGE="Workspace layout set to canvas but could not be saved"
+  tapestry)
+    SET_MESSAGE="Workspace layout set to tapestry (SUPER+E opens the Map)"
+    UNSAVED_MESSAGE="Workspace layout set to tapestry but could not be saved"
     ;;
 esac
 

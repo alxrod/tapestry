@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "id": "omarchy-canvas.notifications",
-  "name": "Notifications (omarchy-canvas)",
+  "id": "tapestry.notifications",
+  "name": "Notifications (Tapestry)",
   "version": "1.0.0",
-  "author": "omarchy-canvas",
+  "author": "Tapestry",
   "license": "MIT",
   "description": "Omarchy's own notifications, shown top-center under the clock while XREAL glasses are plugged in",
   "kinds": [

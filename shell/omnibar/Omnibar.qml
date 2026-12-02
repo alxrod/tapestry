@@ -384,7 +384,7 @@ Stock.Menu {
     var h = c ? Math.min(line * 5, c.y + c.height) : 0     // a tall wrapped line stays on screen
     return p && c && p.contentRevealed && p.screen ? [p.screen.name, c.x, c.y + c.height - h, c.width, h].join(" ") : ""
   }
-  // Square glow corners: the omnibar opens only on canvas, which draws borders from the global
+  // Square glow corners: the omnibar opens only on a tapestry, which draws borders from the global
   // rounding and ignores window rules.
   onGlowFrameChanged: {
     if (glowFrame && glowBridge.running) glowBridge.write(glowFrame + "\n")

@@ -52,6 +52,14 @@ step "CLI scripts"
 shellcheck -s bash /src/bin/tapestry /src/bin/tapestry-layout-toggle /src/tests/cli_test.sh /src/ci/*.sh
 bash /src/tests/cli_test.sh ${OMARCHY_BIN:+"$OMARCHY_BIN"} | tail -n 1
 
+step "install.sh, tapestry update and the release scripts (sealed: scratch HOME and /, fake pacman and sudo, release on loopback)"
+shellcheck -x -s bash /src/install.sh /src/tests/install_test.sh /src/tests/release_test.sh
+python3 -m py_compile /src/ci/release-manifest.py 2>/dev/null || python3 -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' /src/ci/release-manifest.py
+# As a user: install.sh refuses root.
+useradd -m builder >/dev/null 2>&1 || true
+su builder -c 'bash /src/tests/install_test.sh' | tail -n 1
+su builder -c 'bash /src/tests/release_test.sh' | tail -n 1
+
 step "passkey-push (sealed: scratch HOME, fake services and shell, fake ntfy and Bark on loopback)"
 shellcheck -x -s bash /src/passkey-push/passkey-push /src/tests/passkey_push/*.sh
 bash /src/tests/passkey_push/run.sh

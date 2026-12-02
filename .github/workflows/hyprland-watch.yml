@@ -1,0 +1,93 @@
+# Every 6 hours: when a channel serves a Hyprland build the latest release has no plugin for,
+# build only the plugin for it (from the release's tag) and add it to that release, with its entry
+# in manifest.json. Older entries stay, so machines not yet updated, or on another channel, still
+# find theirs. Only the repo and GITHUB_TOKEN: no other secrets.
+name: hyprland-watch
+
+on:
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-assets
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      matrix: ${{ steps.check.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! tag=$(gh release view --json tagName -q .tagName 2>/dev/null); then
+            echo "no release yet"
+            echo "matrix=[]" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          gh release download "$tag" -p manifest.json -D base
+          matrix=$(ci/hyprland-watch.sh base/manifest.json)
+          echo "tag=$tag" >>"$GITHUB_OUTPUT"
+          echo "matrix=$matrix" >>"$GITHUB_OUTPUT"
+          echo "$tag: $matrix"
+
+  build:
+    needs: check
+    if: needs.check.outputs.matrix != '[]'
+    name: build ${{ matrix.arch }} ${{ matrix.channel }} (hyprland ${{ matrix.hyprland }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.check.outputs.matrix) }}
+    steps:
+      # The plugin is the release's: its tag's source and its build script.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.check.outputs.tag }}
+      - name: Build the plugin
+        env:
+          FRESH_IMAGE: '1'
+          CHANNEL: ${{ matrix.channel }}
+          ARCH: ${{ matrix.arch }}
+        run: ci/build-release.sh "$CHANNEL" "$ARCH" "out/$ARCH-$CHANNEL"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ matrix.arch }}-${{ matrix.channel }}
+          path: |
+            out/*/*.pkg.tar.zst
+            out/*/fragment-*.json
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: packages-*
+          path: dist
+      - name: Add the packages to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+        # The manifest is read again here, after the builds, and uploaded after the packages.
+        run: |
+          rm -rf base && gh release download "$TAG" -p manifest.json -p install.sh -D base
+          mapfile -t fragments < <(find dist -name 'fragment-*.json' | sort)
+          python3 ci/release-manifest.py --base base/manifest.json --out release --asset base/install.sh \
+            "${fragments[@]}"
+          if compgen -G 'release/*.pkg.tar.zst' >/dev/null; then
+            gh release upload "$TAG" --clobber release/*.pkg.tar.zst
+          fi
+          gh release upload "$TAG" --clobber release/manifest.json release/SHA256SUMS

@@ -140,8 +140,8 @@ where they were measured on a One Pro.
   motion sensor (TCP 52998, which streams with their display off), and tells the plugin
   `hyprctl canvas-xreal-worn on|off`. The sensor's "taken off" counts after a second, "put on" at
   once; motion is a slower safety net (still for a minute, or turned over, is off). Off, the plugin
-  turns the glasses' output off and the panel on; on, the reverse, with your workspace carried
-  across and the bar left as it is. Both screens are painted black before they go off, since each
+  turns the glasses' output off and the panel on, and the bar goes back to the laptop's layout; on,
+  the reverse, with your workspace carried across and the bar gathered again. Both screens are painted black before they go off, since each
   keeps showing its last frame and shows it again as it next lights, and the screen taking over is
   black until it has settled. The plugin restarts the watcher if it stops, and the watcher checks
   every 10 s that the plugin shows what it decided. Each second it saw is in
@@ -217,10 +217,10 @@ workspaces (dwindle, scrolling, floating) and the Map are unchanged.
   becomes columns, one above the other shares a column), and unplugging hands the row back to
   dwindle in the same order. The row stays in place through the ultrawide re-plug.
 
-- **The bar and notifications**: while the glasses are plugged in, the bar's left widgets (menu,
+- **The bar and notifications**: while the glasses are plugged in and showing, the bar's left widgets (menu,
   workspaces) move in just before the clock and its right ones (tray, network, battery and the rest)
   just after it, with a 24 px spacer either side of the clock, on every screen, and notifications
-  show under the clock instead of top-right. Unplugging puts back exactly the widgets that moved and
+  show under the clock instead of top-right. Unplugging, or taking the glasses off, puts back exactly the widgets that moved and
   keeps any other change made to the bar meanwhile. `omarchy-canvas bar glasses` and `bar laptop`
   do the same by hand, to try it without the glasses. The notifications are Omarchy's own: `enable`
   installs `omarchy-canvas.notifications`, a shell plugin that subclasses the built-in one and only

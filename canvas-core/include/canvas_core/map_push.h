@@ -25,6 +25,11 @@ std::optional<std::vector<Card>> RepairMapOnAxis(
 std::vector<Card> ResizeMapPeers(const std::vector<Card>&, Id edited,
                                  Bounds desired, double gap = 20,
                                  const MapReserves& reserves = {});
+// Move a card to `desired`, each neighbour it meets going out its nearest
+// side (the least move from where it is) just far enough to keep the gutter,
+// cascading in that direction: a drop's placement without the trims.
+std::vector<Card> NudgeMap(const std::vector<Card>&, Id edited, Bounds desired,
+                           double gap = 20, const MapReserves& reserves = {});
 // Place a card that floated over its neighbours where it was released. An
 // overlapped neighbour whose facing edge can be trimmed clear within the
 // policy's shrink limit, and by no larger share than moving it would displace,

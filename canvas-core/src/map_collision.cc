@@ -3,6 +3,14 @@
 #include "canvas_core/layout_types.h"
 
 namespace holodesk::canvas {
+bool MapCardsCrowded(const std::vector<Card>& cards, double gap) {
+  for (std::size_t i = 0; i < cards.size(); ++i)
+    for (std::size_t j = i + 1; j < cards.size(); ++j)
+      if (Intersects(MapCollisionFootprint(cards[i]), MapCollisionFootprint(cards[j]),
+                     gap - 1e-6))
+        return true;
+  return false;
+}
 std::vector<Card> RepairMap(const std::vector<Card>& input, Id edited,
                             Bounds desired, double gap, double edited_gap,
                             const MapReserves& reserves) {

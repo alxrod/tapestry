@@ -144,7 +144,7 @@ struct MotionPlan {
   MotionCurve curve = MotionCurve::kHermite;
   double start_ms = 0, duration_ms = 0, pixel_scale = 1;
   double map_card_inset = 0;
-  double map_gap = 0, map_compact_control_width = 0;
+  double map_gap = 0, map_compact_control_width = 0, map_min_screen_gap = 0;
   std::optional<WindowChromeMetrics> map_window_chrome;
   Bounds viewport;
   Minimum minimum;

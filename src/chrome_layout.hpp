@@ -30,7 +30,6 @@ inline constexpr double kBadgeSizeDip = 20.0;
 inline constexpr double kStackBadgeWidthDip = 28.0;
 inline constexpr double kBadgePadDip = 5.0;
 inline constexpr double kTitlePadLeftDip = 10.0;
-inline constexpr double kCornerCueSizeDip = 10.0;
 
 inline CardHeaderLayout computeCardHeaderLayout(const holodesk::canvas::PresentedCard& card) noexcept {
   CardHeaderLayout out;
@@ -73,20 +72,6 @@ inline CardControlHit hitCardControl(const holodesk::canvas::PresentedCard& card
     }
   }
   return CardControlHit::kNone;
-}
-
-// `radius` is the card's corner radius: the cues move in far enough to stay inside the round.
-inline std::array<holodesk::canvas::Bounds, 2> computeCornerCues(
-    const holodesk::canvas::PresentedCard& card, double radius = 0.0) noexcept {
-  const auto& b = card.bounds;
-  const double s = std::min({kCornerCueSizeDip, b.width * 0.25, b.height * 0.25});
-  if (s <= 0.0) return {};
-  // A square cue's outer corner touches the arc at radius * (1 - 1/sqrt 2) in from each side.
-  const double in = 2.0 + std::max(0.0, radius) * (1.0 - 1.0 / std::sqrt(2.0));
-  return {
-      holodesk::canvas::Bounds{b.x + in, b.bottom() - s - in, s, s},
-      holodesk::canvas::Bounds{b.right() - s - in, b.bottom() - s - in, s, s},
-  };
 }
 
 // Quantize renderText maxWidth to 16 px physical buckets so resizing/zooming doesn't

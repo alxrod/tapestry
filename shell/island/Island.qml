@@ -2,13 +2,13 @@ import QtQuick
 import Quickshell
 import qs.Ui
 
-// One end of the bar's island on XREAL glasses. `omarchy-canvas bar glasses` puts one at each
+// One end of the bar's island on XREAL glasses. `tapestry bar glasses` puts one at each
 // outer end of the widgets it gathers beside the clock ({ "edge": "start" } and { "edge": "end" }),
-// and the canvas plugin fills the bar beyond them with the ground's color. Each is a little blank
+// and the tapestry plugin fills the bar beyond them with the ground's color. Each is a little blank
 // space, the island's padding, that tells the plugin where its outer edge is on its screen.
 BarWidget {
   id: root
-  moduleName: "omarchy-canvas.island"
+  moduleName: "tapestry.island"
 
   readonly property string edge: settings && settings.edge === "end" ? "end" : "start"
   readonly property int span: settings && settings.size !== undefined ? Number(settings.size) : 14
@@ -26,7 +26,7 @@ BarWidget {
   }
 
   function send(screen, value) {
-    Quickshell.execDetached(["env", "-u", "MALLOC_CONF", "hyprctl", "canvas-island", screen, root.edge, value])
+    Quickshell.execDetached(["env", "-u", "MALLOC_CONF", "hyprctl", "tapestry-island", screen, root.edge, value])
   }
 
   function forget() {

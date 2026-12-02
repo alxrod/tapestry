@@ -135,7 +135,7 @@ void onSwipeUpdate(IPointer::SSwipeUpdateEvent e, Event::SCallbackInfo& info) {
 // The end always goes on to Hyprland. It saw the swipe begin, and its gesture stays active until it
 // sees the end: hiding the end left every later three-finger swipe undetected and the touchpad
 // stuck until some other swipe happened to finish it. On a canvas workspace the sideways gesture
-// it finishes does nothing (canvas.lua).
+// it finishes does nothing (tapestry.lua).
 void onSwipeEnd(IPointer::SSwipeEndEvent /*e*/, Event::SCallbackInfo& /*info*/) {
   if (g_swipe.tracking && g_swipe.axis == SwipeAxis::kSideways) {
     if (auto* algo = swipeTarget()) algo->settleRow();
@@ -228,39 +228,39 @@ void syncGlassesRowsSoon() {
 }
 
 void installGlassesRow(HANDLE handle) {
-  // Set from ~/.config/hypr/canvas-glasses.lua by canvas.lua.
+  // Set from ~/.config/hypr/tapestry-glasses.lua by tapestry.lua.
   const auto width = [](const char* name, const char* description, double def) {
     return makeShared<CFloatValue>(name, description, def,
                                    Config::Values::SFloatValueOptions{.min = row::kMinWidth, .max = row::kMaxWidth});
   };
-  g_cfg.enabled = makeShared<CBoolValue>("plugin:omarchy_canvas:glasses_enabled",
-                                         "Lay canvas Working mode out as a scrolling row on XREAL glasses", true);
-  g_cfg.singleWindowWidth = width("plugin:omarchy_canvas:glasses_single_window_width",
+  g_cfg.enabled = makeShared<CBoolValue>("plugin:tapestry:glasses_enabled",
+                                         "Lay Working mode out as a scrolling row on XREAL glasses", true);
+  g_cfg.singleWindowWidth = width("plugin:tapestry:glasses_single_window_width",
                                   "Width of a window alone on the row, as a fraction of the view", 0.40);
-  g_cfg.windowWidth = width("plugin:omarchy_canvas:glasses_window_width",
+  g_cfg.windowWidth = width("plugin:tapestry:glasses_window_width",
                             "Width of each window once there are two or more, as a fraction of the view", 0.30);
-  g_cfg.maxStack = makeShared<CIntValue>("plugin:omarchy_canvas:glasses_max_stack",
+  g_cfg.maxStack = makeShared<CIntValue>("plugin:tapestry:glasses_max_stack",
                                          "At most this many windows on top of each other in a column", 2,
                                          Config::Values::SIntValueOptions{.min = 1, .max = row::kMaxStackLimit});
   g_cfg.newWindow = makeShared<CStringValue>(
-      "plugin:omarchy_canvas:glasses_new_window",
+      "plugin:tapestry:glasses_new_window",
       "Where a new window goes: aspect (like dwindle) or column (always a new column)", "aspect",
       Config::Values::SStringValueOptions{.validator = [](const Config::STRING& v) -> std::expected<void, std::string> {
         if (v == "aspect" || v == "column") return {};
         return std::unexpected("glasses_new_window must be \"aspect\" or \"column\"");
       }});
-  g_cfg.scrollFingers = makeShared<CIntValue>("plugin:omarchy_canvas:glasses_scroll_fingers",
+  g_cfg.scrollFingers = makeShared<CIntValue>("plugin:tapestry:glasses_scroll_fingers",
                                               "Fingers for the swipe that scrolls the row (3 to 5)", 3,
                                               Config::Values::SIntValueOptions{.min = 3, .max = 5});
-  g_cfg.scrollSpeed = makeShared<CFloatValue>("plugin:omarchy_canvas:glasses_scroll_speed",
+  g_cfg.scrollSpeed = makeShared<CFloatValue>("plugin:tapestry:glasses_scroll_speed",
                                               "How far the row moves per finger movement", 1.0,
                                               Config::Values::SFloatValueOptions{.min = 0.1, .max = 10.0});
-  g_cfg.snapToCenter = makeShared<CBoolValue>("plugin:omarchy_canvas:glasses_snap_to_center",
+  g_cfg.snapToCenter = makeShared<CBoolValue>("plugin:tapestry:glasses_snap_to_center",
                                               "On lifting the fingers, settle with the nearest window centered", true);
-  g_cfg.followFocus = makeShared<CBoolValue>("plugin:omarchy_canvas:glasses_follow_focus",
+  g_cfg.followFocus = makeShared<CBoolValue>("plugin:tapestry:glasses_follow_focus",
                                              "Scroll the row to show a window focused off screen", true);
-  g_cfg.laptop = makeShared<CBoolValue>("plugin:omarchy_canvas:glasses_laptop",
-                                        "Lay canvas Working mode out as the row on the laptop too, not just on XREAL glasses", true);
+  g_cfg.laptop = makeShared<CBoolValue>("plugin:tapestry:glasses_laptop",
+                                        "Lay Working mode out as the row on the laptop too, not just on XREAL glasses", true);
   for (const auto& value : std::initializer_list<SP<Config::Values::IValue>>{
            g_cfg.enabled, g_cfg.singleWindowWidth, g_cfg.windowWidth, g_cfg.maxStack,
            g_cfg.newWindow, g_cfg.scrollFingers, g_cfg.scrollSpeed, g_cfg.snapToCenter, g_cfg.followFocus,

@@ -72,7 +72,7 @@ double canvasCornerRadius() {
 
 void installCanvasRounding(HANDLE handle) {
   g_rounding = makeShared<Config::Values::CIntValue>(
-      "plugin:omarchy_canvas:rounding", "Corner radius of windows on canvas workspaces, in Working mode and the Map (0: square)",
+      "plugin:tapestry:rounding", "Corner radius of windows on tapestries, in Working mode and the Map (0: square)",
       kDefaultRounding, Config::Values::SIntValueOptions{.min = 0, .max = 64});
   HyprlandAPI::addConfigValueV2(handle, g_rounding);
   g_installed = true;

@@ -3,7 +3,7 @@ import Quickshell
 import Quickshell.Hyprland
 import "file:///usr/share/omarchy/shell/plugins/menu" as Stock
 
-// The omarchy.menu clone: the omnibar on a canvas workspace, Omarchy's own menu anywhere else.
+// The omarchy.menu clone: the omnibar on a tapestry, Omarchy's own menu anywhere else.
 // The host only sets omarchyPath/shell/manifest, calls open(payload)/close() and methods by name,
 // and reads opened, so both menus stay loaded (+3.6 MB) and each open picks one.
 Item {
@@ -27,7 +27,7 @@ Item {
     pick.stop()
     var queue = sw.pending; sw.pending = []
     for (var i = 0; i < queue.length; i++) {
-      var target = stock.opened ? stock : omni.opened ? omni : sw.layout() === "canvas" ? omni : stock
+      var target = stock.opened ? stock : omni.opened ? omni : sw.layout() === "tapestry" ? omni : stock
       target.open(queue[i])
     }
   }

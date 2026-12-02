@@ -247,7 +247,7 @@ void MapSession::attachWorkspaceIdListener(PHLWORKSPACE ws) {
 void MapSession::handleWorkspaceIdChanged(PHLWORKSPACE ws, WorkspaceId old_id) {
   if (!ws) return;
   const auto new_id_opt = ws->numberedID();
-  LOG(Hyprutils::CLI::LOG_DEBUG, "omarchy-canvas: workspace {} changed id to {}", old_id,
+  LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: workspace {} changed id to {}", old_id,
       new_id_opt ? *new_id_opt : 0);
   if (!new_id_opt || *new_id_opt == old_id) return;
   const WorkspaceId new_id = *new_id_opt;
@@ -269,7 +269,7 @@ void MapSession::handleWorkspaceIdChanged(PHLWORKSPACE ws, WorkspaceId old_id) {
 void MapSession::carryCanvasLayout(PHLWORKSPACE ws, WorkspaceId new_id) {
   dropCarriedLayout(ws.get());
   const bool canvas = canvasAlgorithmFor(ws) != nullptr;
-  LOG(Hyprutils::CLI::LOG_DEBUG, "omarchy-canvas: workspace now {}, canvas {}", new_id, canvas);
+  LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: workspace now {}, canvas {}", new_id, canvas);
   if (!canvas) return;
   addCarriedLayoutRule(ws, new_id);
 }
@@ -621,7 +621,7 @@ bool MapSession::openMap(PHLMONITOR mon) {
   if (!g_runtime.featureAvailable(hooks::Feature::kMap)) {
     HyprlandAPI::addNotification(
         handle_,
-        "omarchy-canvas: the Map is off: " +
+        "tapestry: the Map is off: " +
             std::string(hooks::reasonLong(g_runtime.hookStatus.reason())),
         CHyprColor{1.0, 0.6, 0.2, 1.0}, 5000);
     return false;

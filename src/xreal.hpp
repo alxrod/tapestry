@@ -23,7 +23,7 @@ bool xrealGlassesConnected();
 // Connected, the session unlocked, and worn by xreal-wear's last word; without a watcher, a
 // glasses screen lit (not blanked by idle).
 bool xrealGlassesInUse();
-// One line, with a millisecond clock, in ~/.local/state/omarchy-canvas/xreal-plug.log: what the
+// One line, with a millisecond clock, in ~/.local/state/tapestry/xreal-plug.log: what the
 // plugin saw from the plug until the glasses were shown. Started afresh at each plug.
 void xrealTrace(const std::string& line, bool fresh = false, bool always = false);
 

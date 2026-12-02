@@ -1,6 +1,6 @@
--- Tests lua/canvas.lua across Hyprland's two config passes with stubbed hl and o tables.
--- Usage: OMARCHY_CANVAS_PLUGIN=<existing file> lua tests/canvas_lua_test.lua lua/canvas.lua
-local script = assert(arg[1], "usage: canvas_lua_test.lua path/to/canvas.lua")
+-- Tests lua/tapestry.lua across Hyprland's two config passes with stubbed hl and o tables.
+-- Usage: OMARCHY_CANVAS_PLUGIN=<existing file> lua tests/tapestry_lua_test.lua lua/tapestry.lua
+local script = assert(arg[1], "usage: tapestry_lua_test.lua path/to/tapestry.lua")
 local failures = 0
 
 local function check(name, ok)
@@ -14,7 +14,7 @@ local function run_pass(opts)
   _G.hl = {
     plugin = {
       load = function(path) table.insert(calls.loads, path) end,
-      omarchy_canvas = opts.loaded and {
+      tapestry = opts.loaded and {
         xreal_transition = function() return opts.transition or false end,
         state = function() return canvas_state end,
         map = function(cmd) table.insert(calls.maps, cmd) return true end,
@@ -41,8 +41,8 @@ local function run_pass(opts)
   }
   _G.omarchy_default_bindings = opts.default_bindings
   _G.omarchy_default_gestures = opts.default_gestures
-  package.loaded["hypr.canvas-glasses"] = nil
-  package.preload["hypr.canvas-glasses"] = opts.glasses and function() return opts.glasses end or nil
+  package.loaded["hypr.tapestry-glasses"] = nil
+  package.preload["hypr.tapestry-glasses"] = opts.glasses and function() return opts.glasses end or nil
   dofile(script)
   return calls
 end
@@ -56,13 +56,13 @@ check("pass 1 binds nothing", next(first.binds) == nil and next(first.rebinds) =
 -- Pass 2: the plugin is loaded; it is requested again so Hyprland keeps it loaded.
 local second = run_pass({ loaded = true })
 check("pass 2 still requests the plugin", #second.loads == 1)
-local cfg = second.configs[1] and second.configs[1].plugin and second.configs[1].plugin.omarchy_canvas
+local cfg = second.configs[1] and second.configs[1].plugin and second.configs[1].plugin.tapestry
 check("pass 2 pushes theme titlebar colors", cfg ~= nil and cfg.titlebar_bg ~= nil and cfg.titlebar_fg ~= nil)
 check("pass 2 pushes the Map ground", cfg ~= nil and cfg.map_bg ~= nil and cfg.map_dot ~= nil)
 
-check("SUPER+E toggles the Map", second.binds["SUPER + E"] == "hyprctl canvas-map toggle")
-check("SUPER+L uses the four-way cycle", second.rebinds["SUPER + L"] == "omarchy-canvas-layout-toggle")
-check("SUPER+ALT+L cycles back", second.rebinds["SUPER + ALT + L"] == "omarchy-canvas-layout-toggle back")
+check("SUPER+E toggles the Map", second.binds["SUPER + E"] == "hyprctl tapestry-map toggle")
+check("SUPER+L uses the four-way cycle", second.rebinds["SUPER + L"] == "tapestry-layout-toggle")
+check("SUPER+ALT+L cycles back", second.rebinds["SUPER + ALT + L"] == "tapestry-layout-toggle back")
 local super_f = second.rebinds["SUPER + F"]
 check("SUPER+F is rebound", type(super_f) == "function")
 if type(super_f) == "function" then
@@ -133,7 +133,7 @@ local saved = os.getenv("OMARCHY_CANVAS_PLUGIN")
 local missing = (function()
   local calls = { loads = 0 }
   _G.hl = { plugin = { load = function() calls.loads = calls.loads + 1 end } }
-  local env_script = io.open(script):read("a"):gsub('os.getenv%("OMARCHY_CANVAS_PLUGIN"%)', '"/nonexistent/omarchy-canvas.so"')
+  local env_script = io.open(script):read("a"):gsub('os.getenv%("OMARCHY_CANVAS_PLUGIN"%)', '"/nonexistent/omarchy-tapestry.so"')
   assert(load(env_script))()
   return calls
 end)()
@@ -157,7 +157,7 @@ check("reconcile runs with only FALLBACK outside a transition",
 -- Glasses settings: passed to the plugin as glasses_* options, only those of the right type.
 local function glasses_config(calls)
   for _, c in ipairs(calls.configs) do
-    local o = c.plugin and c.plugin.omarchy_canvas
+    local o = c.plugin and c.plugin.tapestry
     if o and (o.glasses_enabled ~= nil or o.glasses_window_width ~= nil or o.glasses_max_stack ~= nil) then
       return o
     end
@@ -187,7 +187,7 @@ do
     f:write(colors)
     f:close()
     local c = run_pass({ loaded = true })
-    return c.configs[1].plugin.omarchy_canvas
+    return c.configs[1].plugin.tapestry
   end
   local lupine = themed('background = "#fafafa"\nforeground = "#212121"\nlighter_background = "#f5f5f5"\n'
     .. 'canvas_map_bg = "#ececec"\ncanvas_map_dot = "#c6c6c6"\ncanvas_titlebar_bg = "#ffffff"\n')
@@ -204,21 +204,21 @@ do
   os.execute("rm -rf '" .. home .. "'")
 end
 
--- Wear detection: off only while `omarchy-canvas wear off`'s flag is there.
+-- Wear detection: off only while `tapestry wear off`'s flag is there.
 do
   local state = os.tmpname()
   os.remove(state)
-  assert(os.execute("mkdir -p '" .. state .. "/omarchy-canvas'"))
+  assert(os.execute("mkdir -p '" .. state .. "/tapestry'"))
   local getenv = os.getenv
   os.getenv = function(name) if name == "XDG_STATE_HOME" then return state end return getenv(name) end
   local function wear_switch(calls)
     for _, c in ipairs(calls.configs) do
-      local o = c.plugin and c.plugin.omarchy_canvas
+      local o = c.plugin and c.plugin.tapestry
       if o and o.xreal_wear_switch ~= nil then return o.xreal_wear_switch end
     end
   end
   check("wear detection left alone without the flag", wear_switch(run_pass({ loaded = true })) == nil)
-  assert(io.open(state .. "/omarchy-canvas/wear-switch-off", "w")):close()
+  assert(io.open(state .. "/tapestry/wear-switch-off", "w")):close()
   check("the flag turns wear detection off", wear_switch(run_pass({ loaded = true })) == false)
   check("pass 1 leaves wear detection alone", wear_switch(run_pass({ loaded = false })) == nil)
   os.getenv = getenv

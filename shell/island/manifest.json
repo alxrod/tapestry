@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "id": "omarchy-canvas.island",
-  "name": "Island edge (omarchy-canvas)",
+  "id": "tapestry.island",
+  "name": "Island edge (Tapestry)",
   "version": "1.0.0",
-  "author": "omarchy-canvas",
+  "author": "Tapestry",
   "license": "MIT",
   "description": "Marks an end of the bar's island on XREAL glasses, where the bar shows around its widgets",
   "kinds": [

@@ -1,6 +1,6 @@
 {
  "title": "Omnibar into omarchy-canvas, canvas workspaces only",
- "subtitle": "Round 3: no material change (polish only).",
+ "subtitle": "Round 4: omarchy-setup is the real installer; it gets its own requirement (R30).",
  "architecture_components": [
   "entry",
   "hyprland",
@@ -9,7 +9,8 @@
   "stock",
   "omnibar",
   "package",
-  "server"
+  "server",
+  "installer"
  ],
  "scope_model": {
   "failure_multiplier": 1.3,
@@ -85,15 +86,14 @@
      "states": "omnibar",
      "category": "intent",
      "status": "unconfirmed",
-     "kind": "assumption",
-     "change": "changed"
+     "kind": "assumption"
     },
     {
      "id": "R5",
      "story": "Other machines get the omnibar only through the canvas package",
      "short": "canvas-only install: confirm or keep old repo frozen",
      "text": "Today `omarchy plugin add` installs the omnibar on stock Omarchy; after the merge it needs the canvas package (rc/edge channel, Hyprland 0.57.2) and a canvas workspace.",
-     "backing": "Inferred consequence of R1+R2; canvas README requires rc/edge; stock-Omarchy machines and any machine whose Hyprland no longer matches the canvas .so lose the omnibar (tiledLayout falls back to dwindle -> stock). Option: keep github.com/alxrod/omarchy-omnibar frozen as their fallback, zero code (question round 1 (/tmp/claude-1000/canvas-q1)); round 3: a canvas workspace whose plugin can't load reports dwindle (Hyprland 0.57.2 Commands.cpp:605-609, WorkspaceAlgoMatcher.cpp:92-95, plugin refuses on build-id mismatch runtime.cpp:258-269), so the switch shows stock, never a broken omnibar. This laptop is exposed too: the installed omarchy-canvas has no hyprland version pin (pacman -Qi), so an omarchy update that moves Hyprland turns the omnibar off until the package is rebuilt (question round 3 (/tmp/claude-1000/canvas-q3))",
+     "backing": "Inferred consequence of R1+R2; canvas README requires rc/edge; stock-Omarchy machines and any machine whose Hyprland no longer matches the canvas .so lose the omnibar (tiledLayout falls back to dwindle -> stock). Option: keep github.com/alxrod/omarchy-omnibar frozen as their fallback, zero code (question round 1 (/tmp/claude-1000/canvas-q1)); round 3: a canvas workspace whose plugin can't load reports dwindle (Hyprland 0.57.2 Commands.cpp:605-609, WorkspaceAlgoMatcher.cpp:92-95, plugin refuses on build-id mismatch runtime.cpp:258-269), so the switch shows stock, never a broken omnibar. omarchy-setup's canvas component rebuilds on every Hyprland change (watch_packages), so the gap is one update cycle (question round 3 (/tmp/claude-1000/canvas-q3)); round 4: 'keep the old repo frozen' = limit omarchy-setup's omnibar component to the stable channel (question round 4 (/tmp/claude-1000/canvas-q4))",
      "states": "package",
      "category": "intent",
      "status": "needs-you",
@@ -163,8 +163,7 @@
      "states": "host, switch",
      "category": "arch",
      "status": "validated",
-     "kind": "assumption",
-     "change": "changed"
+     "kind": "assumption"
     },
     {
      "id": "R11",
@@ -188,15 +187,17 @@
      "id": "R12",
      "story": "Opening the menu shows the right one with no visible delay",
      "short": "switch QML",
-     "text": "MenuSwitch.qml (entryPoints.menu) declares a Stock.Menu and the Omnibar with shell/manifest/omarchyPath bound through. opened = stock.opened || omni.opened. open(payload) queues the payload, calls Hyprland.refreshWorkspaces() (R8), then delivers to whichever menu is open, else the omnibar if the focused workspace's tiledLayout is canvas, else stock. close() clears the queue and closes both; refresh() forwards to both; ping() returns ok.",
-     "backing": "52-line prototype loaded the way the host loads plugins: omnibar on canvas, stock elsewhere, toggle closes, pickers route, double open/close handled (question round 1 (/tmp/claude-1000/canvas-q1) spikes/MenuSwitch.prototype.qml); round 2: switch adds p50 0 ms, p95 1 ms (n=40) — round 1's 1-10 ms was mostly the menu's own open() (12-26 ms today too); 46-line MenuSwitch.qml in a merge built in a disposable clone; workspace switch while open then SUPER+SPACE closes, next press picks anew; nit: two toggles within 1 ms leave it open (question round 2 (/tmp/claude-1000/canvas-q2))",
+     "text": "MenuSwitch.qml (entryPoints.menu) declares a Stock.Menu and the Omnibar with shell/manifest/omarchyPath bound through. opened = stock.opened || omni.opened. open(payload) queues the payload, calls Hyprland.refreshWorkspaces() (R8), then delivers to whichever menu is open, else the omnibar if the focused workspace's tiledLayout is canvas, else stock. close() clears the queue and closes both; refresh() forwards to both; ping() returns ok. opened is also true while a pick is pending (fixes the double-toggle nit).",
+     "backing": "52-line prototype loaded the way the host loads plugins: omnibar on canvas, stock elsewhere, toggle closes, pickers route, double open/close handled (question round 1 (/tmp/claude-1000/canvas-q1) spikes/MenuSwitch.prototype.qml); round 2: switch adds p50 0 ms, p95 1 ms (n=40) — round 1's 1-10 ms was mostly the menu's own open() (12-26 ms today too); 46-line MenuSwitch.qml in a merge built in a disposable clone; workspace switch while open then SUPER+SPACE closes, next press picks anew; nit: two toggles within 1 ms leave it open (question round 2 (/tmp/claude-1000/canvas-q2)); round 4: subtree add fails ('prefix shell/omnibar already exists') if MenuSwitch.qml is written first, so R12 depends on R20 (question round 4 (/tmp/claude-1000/canvas-q4))",
      "states": "switch",
      "category": "arch",
      "status": "unconfirmed",
      "kind": "implementation",
      "scope": {
       "first_pass_min": 15,
-      "depends_on": [],
+      "depends_on": [
+       "R20"
+      ],
       "breakdown": {
        "edit": {
         "min": 4,
@@ -213,7 +214,8 @@
       },
       "basis": "prototype + ASSUMED rates",
       "risk": "Low: host contract fully mapped (R10)"
-     }
+     },
+     "change": "changed"
     },
     {
      "id": "R13",
@@ -297,7 +299,7 @@
      "scope": {
       "first_pass_min": 11,
       "depends_on": [
-       "R12"
+       "R20"
       ],
       "breakdown": {
        "edit": {
@@ -360,8 +362,8 @@
      "id": "R21",
      "story": "Canvas enable installs the omnibar, disable restores the stock menu",
      "short": "install/enable",
-     "text": "CMake installs an explicit list (MenuSwitch.qml, Omnibar.qml, BarWidget.qml, glow-bridge.py, i18n/en.json, manifest.json) to /usr/share/omarchy-canvas/omnibar; enable copies that list (OMARCHY_CANVAS_OMNIBAR overrides the source, for tests and the dev loop) and enables omarchy-canvas.omnibar; disable removes it. plan/, server/, CLAUDE.md stay in the repo only. packaging/omarchy-canvas.install post_upgrade says to run `omarchy-canvas enable` and `omarchy restart shell` (pacman -U never refreshes copied plugins; `omarchy plugin update` skips non-git folders); pre_remove mentions the menu. Copy, not symlink: an uninstall without disable then still leaves a working (stock) menu.",
-     "backing": "merge built in a disposable clone: 38+/8- in 4 files + MenuSwitch.qml; cli_test 62 ok 2.97 s; shellcheck clean; makepkg 112 s, 16/16 tests; package holds exactly the 6 files; validate exit 0 with plan/server present (question round 2 (/tmp/claude-1000/canvas-q2) merge-spike.diff); round 3 upgrade-path check (question round 3 (/tmp/claude-1000/canvas-q3))",
+     "text": "CMake installs an explicit list (MenuSwitch.qml, Omnibar.qml, BarWidget.qml, glow-bridge.py, i18n/en.json, manifest.json) to /usr/share/omarchy-canvas/omnibar; enable copies that list (OMARCHY_CANVAS_OMNIBAR overrides the source, for tests and the dev loop) and enables omarchy-canvas.omnibar; disable removes it. plan/, server/, CLAUDE.md stay in the repo only. packaging/omarchy-canvas.install post_upgrade says to run `omarchy-canvas enable` and `omarchy restart shell` (pacman -U never refreshes copied plugins; `omarchy plugin update` skips non-git folders); pre_remove mentions the menu. Copy, not symlink: an uninstall without disable then still leaves a working (stock) menu. clone_add first disables any other enabled clone of the same built-in (~5 LOC), so enable never leaves two omarchy.menu clones (R11) whatever order things run in.",
+     "backing": "merge built in a disposable clone: 38+/8- in 4 files + MenuSwitch.qml; cli_test 62 ok 2.97 s; shellcheck clean; makepkg 112 s, 16/16 tests; package holds exactly the 6 files; validate exit 0 with plan/server present (question round 2 (/tmp/claude-1000/canvas-q2) merge-spike.diff); round 3 upgrade-path check (question round 3 (/tmp/claude-1000/canvas-q3)); round 4: guard order replayed clean on both bar layouts; merge diff applies on origin/main 79ff9a6 (local main is behind), cli_test 68 ok (question round 4 (/tmp/claude-1000/canvas-q4))",
      "states": "package, switch",
      "category": "ops",
      "status": "unconfirmed",
@@ -383,7 +385,7 @@
        },
        "verify": {
         "min": 4,
-        "why": "enable/disable on this laptop"
+        "why": "cli_test + package file list (live enable/disable waits for R24, else it hits R11)"
        }
       },
       "basis": "MEASURED build times",
@@ -406,7 +408,7 @@
      "id": "R24",
      "story": "This laptop switches over without losing the bar button",
      "short": "migrate laptop",
-     "text": "sudo pacman -U <pkg>; omarchy plugin remove alex.omnibar --yes; omarchy-canvas enable; omarchy restart shell. Check: after remove, bar.layout.left[0] is omarchy.menu; after enable, omarchy-canvas.omnibar; canvasGlasses marks survive.",
+     "text": "Through `omarchy-setup apply` (R30); manual fallback: sudo pacman -U <pkg>; omarchy plugin remove alex.omnibar --yes; omarchy-canvas enable; omarchy restart shell. Check: bar.layout.left[0] is omarchy-canvas.omnibar, canvasGlasses marks survive, SUPER+SPACE on canvas = omnibar and on dwindle = stock.",
      "backing": "Omarchy setEnabled replayed in node on copies of shell.json (glasses and laptop layouts): canvasGlasses survives, disable puts stock back at left[0]; wrong order duplicates the button and keeps routing on alex.omnibar (R11); installed alex.omnibar is clean at 8b062d0, byte-identical to the repo (question round 3 (/tmp/claude-1000/canvas-q3) registry/replay.js)",
      "states": "package, host",
      "category": "ops",
@@ -415,7 +417,7 @@
      "scope": {
       "first_pass_min": 7,
       "depends_on": [
-       "R21"
+       "R30"
       ],
       "breakdown": {
        "edit": {
@@ -435,6 +437,47 @@
       "risk": "Medium: live desktop"
      },
      "change": "changed"
+    }
+   ]
+  },
+  {
+   "id": "installer",
+   "name": "omarchy-setup",
+   "summary": "How this laptop and other machines actually get canvas and the omnibar.",
+   "requirements": [
+    {
+     "id": "R30",
+     "story": "omarchy updates keep the merged omnibar instead of undoing it",
+     "short": "omarchy-setup delivers the merge",
+     "text": "In omarchy-setup: bump the canvas pin to the merge commit; run `omarchy-canvas enable` after every build, not only the first (else a pin bump never copies omarchy-canvas.omnibar in); drop the alex.omnibar plugin entry from the omnibar component, keeping its server URL/token secrets; stop the omnibar uninstall.sh from re-enabling omarchy.menu (it would disable omarchy-canvas.omnibar); point the desktop component's bar at omarchy.menu instead of alex.omnibar. Otherwise the next Hyprland update rebuilds the pre-merge pin, any omnibar component change re-enables alex.omnibar (breaks R11), and a fresh rc machine runs canvas before omnibar (two bar buttons).",
+     "backing": "components/omnibar/component.json pins alex.omnibar 8b062d0; components/omnibar/uninstall.sh runs `omarchy plugin enable omarchy.menu`; components/canvas/install.sh:67-71 enables only when not yet enabled, pin 79ff9a6; registry replay (question round 4 (/tmp/claude-1000/canvas-q4))",
+     "states": "installer, package",
+     "category": "ops",
+     "status": "unconfirmed",
+     "kind": "implementation",
+     "change": "added",
+     "scope": {
+      "first_pass_min": 13,
+      "depends_on": [
+       "R21"
+      ],
+      "breakdown": {
+       "edit": {
+        "min": 5,
+        "why": "~30 LOC across components/canvas, components/omnibar, components/desktop"
+       },
+       "build_test": {
+        "min": 4,
+        "why": "component test.sh fakes + ./check.sh"
+       },
+       "verify": {
+        "min": 4,
+        "why": "omarchy-setup apply on this laptop (also does R24)"
+       }
+      },
+      "basis": "ASSUMED rates",
+      "risk": "Medium: the merge must be pushed before the pin can move; omarchy-setup is a third repo"
+     }
     }
    ]
   },
@@ -476,7 +519,7 @@
      "id": "R28",
      "story": "The omnibar's plan and agent notes come along",
      "short": "docs/plan move",
-     "text": "Rewrite the omnibar CLAUDE.md dev-loop section (shell/omnibar/CLAUDE.md) for the canvas install: edit, OMARCHY_CANVAS_OMNIBAR=<repo>/shell/omnibar omarchy-canvas enable (it also reloads Hyprland), omarchy restart shell; never symlink the plugin folder to the repo (validate rejects symlinks). Also: package upgrades need `omarchy-canvas enable` + restart; other machines use the R24 commands.",
+     "text": "Rewrite the omnibar CLAUDE.md dev-loop section (shell/omnibar/CLAUDE.md) for the canvas install: edit, OMARCHY_CANVAS_OMNIBAR=<repo>/shell/omnibar omarchy-canvas enable (it also reloads Hyprland), omarchy restart shell; never symlink the plugin folder to the repo (validate rejects symlinks). Also: package upgrades need `omarchy-canvas enable` + restart; other machines use the R24 commands. Other machines get it through omarchy-setup.",
      "backing": "Design",
      "states": "package",
      "category": "ops",
@@ -486,7 +529,8 @@
       "first_pass_min": 4,
       "depends_on": [
        "R20",
-       "R21"
+       "R21",
+       "R30"
       ],
       "breakdown": {
        "edit": {
@@ -518,27 +562,28 @@
      "status": "unconfirmed",
      "kind": "implementation",
      "scope": {
-      "first_pass_min": 6,
+      "first_pass_min": 5,
       "depends_on": [
        "R21"
       ],
       "breakdown": {
        "edit": {
-        "min": 3,
-        "why": "3 cli_test checks + fix ci/linux-check-container.sh, which expects exactly 4 package files (24 today, 30 after) — fails before any merge"
+        "min": 2,
+        "why": "3 cli_test checks + 6 omnibar lines in the CI package file list (upstream f5d4d5f already fixed the list)"
        },
        "build_test": {
         "min": 2,
-        "why": "cli_test 3 s + container check"
+        "why": "cli_test 3 s; ci/check.sh --host + file-list check on the host (no docker group here)"
        },
        "verify": {
         "min": 1,
-        "why": "CI check.sh"
+        "why": "read results"
        }
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     }
+     },
+     "change": "changed"
     }
    ]
   }

@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
 # Runs inside the ci/build.Dockerfile image with the repo at /src (read-only) and results at /out.
 set -euo pipefail
+# Parallel compiles, capped by memory: under emulation each -O3 -g compile of the plugin takes
+# over 1 GB, and an 8 GB Docker VM ran out with ninja's default (cores + 2). CI_JOBS overrides.
+jobs=${CI_JOBS:-$(( $(awk '/MemTotal/ {print int($2 / 1572864)}' /proc/meminfo) ))}
+(( jobs >= 1 )) || jobs=1
+(( jobs <= $(nproc) )) || jobs=$(nproc)
 
 {
   echo "omarchy channel: $(cat /etc/omarchy-canvas-build-channel 2>/dev/null || echo unknown)"
   echo "hyprland: $(pacman -Q hyprland)"
   echo "compiler: $(c++ --version | head -n1)"
+  echo "parallel compiles: $jobs"
   echo "hyprland_build_id: $(readelf -nW /usr/bin/Hyprland | sed -n 's/.*Build ID: //p')"
 } | tee /out/build-env.txt
 
@@ -14,7 +20,7 @@ step() { echo; echo "== $*"; }
 step "compile plugin + CTest (GCC, Hyprland headers)"
 cmake -S /src -B /tmp/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
   -DOMARCHY_CANVAS_BUILD_PLUGIN=ON >/out/compile.log 2>&1
-cmake --build /tmp/build -- -k 0 >>/out/compile.log 2>&1 || {
+cmake --build /tmp/build --parallel "$jobs" -- -k 0 >>/out/compile.log 2>&1 || {
   grep -E "error:|FAILED" /out/compile.log | head -n 60
   exit 1
 }
@@ -50,7 +56,7 @@ step "makepkg + namcap + installed file list"
 useradd -m builder >/dev/null 2>&1 || true
 rm -rf /tmp/pkgsrc && cp -r /src /tmp/pkgsrc && rm -rf /tmp/pkgsrc/build-*
 chown -R builder /tmp/pkgsrc
-su builder -c "cd /tmp/pkgsrc/packaging && makepkg -f --noconfirm >/tmp/makepkg.log 2>&1" || {
+su builder -c "cd /tmp/pkgsrc/packaging && CMAKE_BUILD_PARALLEL_LEVEL=$jobs makepkg -f --noconfirm >/tmp/makepkg.log 2>&1" || {
   tail -n 40 /tmp/makepkg.log
   exit 1
 }

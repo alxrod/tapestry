@@ -288,11 +288,11 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
 #endif
   if (std::string(__hyprland_api_get_hash()) != __hyprland_api_get_client_hash()) {
     throw std::runtime_error(
-        "omarchy-canvas: rebuild required; Hyprland ABI hash differs from build headers");
+        "omarchy-canvas: rebuild required; Hyprland ABI hash differs from build headers; run: omarchy-canvas rebuild");
   }
   if (HyprlandAPI::getHyprlandVersion(handle).hash != GIT_COMMIT_HASH) {
     throw std::runtime_error(
-        "omarchy-canvas: rebuild required; Hyprland commit differs from build headers");
+        "omarchy-canvas: rebuild required; Hyprland commit differs from build headers; run: omarchy-canvas rebuild");
   }
 
   try {

@@ -313,20 +313,22 @@ A tapestry's Working mode lays out the windows you picked in the Map as a row of
 on the glasses and on the laptop alike (`laptop = false` gives the laptop dwindle back). Normal
 workspaces (dwindle, scrolling, floating) and the Map are unchanged.
 
-- **Widths**: a window alone is 40% of the glasses' view. From two on, each window is 30%, so two
-  make a 60% row, three 90%, four 120%, and so on with no limit. A window you resize by hand keeps
-  its width. The laptop uses the same widths in pixels (about 920 for a 30% window), not shares
-  of its own narrower view, so plugging the glasses in or out leaves every window as wide as it
-  was; only the height follows the screen. A column wider than the laptop's view is held to it.
-  A window opened on the laptop is half the laptop's view wide instead, in a column of its own
-  beside the focused one, so two fill the screen; it keeps that width on the glasses. The focused
-  window goes down to half too when it is wider (sized for the glasses, or full width), so the two
-  sit side by side. The other windows already in the row keep their widths.
-- **Full width**: `SUPER+F` makes the focused window's column full width: the laptop's whole view,
-  or half the glasses' (it follows the window between them). `SUPER+F` again gives it back the
-  width it had. Elsewhere, the Map included, `SUPER+F` stays Omarchy's full screen.
-  Before the glasses have been plugged in since login, the laptop assumes their ultrawide view
-  at 125%.
+- **Widths**: each screen has a default width and a full width, shares of its own usable width:
+  40% and 50% on the glasses, half and all of it on the laptop. A window alone is full width. From
+  two on, each window is the default width, so two make an 80% row on the glasses, three 120%, and
+  so on with no limit; on the laptop two are a 50/50 split and a third goes past the edge. A
+  window opened on the laptop gets a column of its own beside the focused one.
+- **Full width**: `SUPER+F` makes the focused window's column full width even beside others:
+  half the glasses' view, or the laptop's whole view. `SUPER+F` again gives it back the width it
+  had. Elsewhere, the Map included, `SUPER+F` stays Omarchy's full screen.
+- **Resizing by hand**: a width you set by hand is kept as a multiple of the screen's default
+  width, so a window at 60% of the glasses (one and a half defaults) is 75% of the laptop.
+  `hl.dsp.layout("reset-width")` sizes it automatically again.
+- **Glasses and laptop**: a window keeps how it is sized, not its width in pixels, when the
+  glasses come or go: two windows at 40% each on the glasses become a 50/50 split of the laptop.
+  A window keeps `SUPER+F` or a hand-set width when you pick it in the Map again; one sized
+  automatically gets whatever the row it lands in gives it. The four widths are settings in
+  `tapestry-glasses.lua` (`width`, `full_width`, `laptop_width`, `laptop_full_width`).
 - **Where it opens**: leaving the Map, the row opens where the windows you picked sat across it,
   their average center at the same share of the glasses' width. Pick a card on the right of the
   Map and its window opens on the right. A row narrower than the view opens wholly on it. An app

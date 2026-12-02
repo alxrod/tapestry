@@ -49,8 +49,10 @@ constexpr double kSwipeDecideAt = 5.0;
 
 struct RowConfig {
   SP<CBoolValue> enabled;
-  SP<CFloatValue> singleWindowWidth;
-  SP<CFloatValue> windowWidth;
+  SP<CFloatValue> width;
+  SP<CFloatValue> fullWidth;
+  SP<CFloatValue> laptopWidth;
+  SP<CFloatValue> laptopFullWidth;
   SP<CIntValue> maxStack;
   SP<CStringValue> newWindow;
   SP<CIntValue> scrollFingers;
@@ -151,16 +153,17 @@ void onWindowActive(PHLWINDOW w) {
 
 }  // namespace
 
-// The glasses' row view as last laid out, for the laptop's widths. Before the glasses have been
-// seen this session, their screen in ultrawide at the default 125%: 3840 / 1.25.
-std::optional<double> g_glassesViewW;
-constexpr double kGlassesScreenW = 3072.0;
+// The widths last worked out on a real screen, for Hyprland's stand-in output while the glasses
+// change mode.
+std::optional<row::ScreenWidths> g_lastScreenWidths;
 
 row::Settings glassesRowSettings() {
   row::Settings s;
   if (g_cfg.enabled) s.enabled = g_cfg.enabled->value();
-  if (g_cfg.singleWindowWidth) s.single_window_width = g_cfg.singleWindowWidth->value();
-  if (g_cfg.windowWidth) s.window_width = g_cfg.windowWidth->value();
+  if (g_cfg.width) s.width = g_cfg.width->value();
+  if (g_cfg.fullWidth) s.full_width = g_cfg.fullWidth->value();
+  if (g_cfg.laptopWidth) s.laptop_width = g_cfg.laptopWidth->value();
+  if (g_cfg.laptopFullWidth) s.laptop_full_width = g_cfg.laptopFullWidth->value();
   if (g_cfg.maxStack) s.max_stack = static_cast<int>(g_cfg.maxStack->value());
   if (g_cfg.newWindow) s.new_window = row::parseNewWindow(g_cfg.newWindow->value());
   if (g_cfg.scrollFingers) s.scroll_fingers = static_cast<int>(g_cfg.scrollFingers->value());
@@ -171,13 +174,14 @@ row::Settings glassesRowSettings() {
   return row::sanitized(s);
 }
 
-double rowWidthBasis(const PHLWORKSPACE& ws, double view_w) {
+row::ScreenWidths rowScreenWidths(const PHLWORKSPACE& ws, double view_w) {
   const auto mon = ws ? ws->m_monitor.lock() : nullptr;
-  // Hyprland's stand-in output while the glasses change mode counts as elsewhere: it keeps the
-  // widths the glasses had.
-  const bool glasses = mon && xrealGlassesOn(mon->m_name);
-  if (glasses && view_w > 0.0) g_glassesViewW = view_w;
-  return row::widthBasis(glasses, view_w, mon ? mon->logicalBox().w : view_w, g_glassesViewW, kGlassesScreenW);
+  // Hyprland's stand-in output while the glasses change mode, or just after they went: the widths
+  // stay those of the screen before it, for the moment it is up.
+  if (mon && mon->m_name == "FALLBACK" && xrealInTransition() && g_lastScreenWidths) return *g_lastScreenWidths;
+  const auto widths = row::screenWidths(glassesRowSettings(), mon && xrealGlassesOn(mon->m_name), view_w);
+  if (widths.view > 0.0) g_lastScreenWidths = widths;
+  return widths;
 }
 
 bool rowOnGlasses(const PHLWORKSPACE& ws) {
@@ -235,10 +239,14 @@ void installGlassesRow(HANDLE handle) {
   };
   g_cfg.enabled = makeShared<CBoolValue>("plugin:tapestry:glasses_enabled",
                                          "Lay Working mode out as a scrolling row on XREAL glasses", true);
-  g_cfg.singleWindowWidth = width("plugin:tapestry:glasses_single_window_width",
-                                  "Width of a window alone on the row, as a fraction of the view", 0.40);
-  g_cfg.windowWidth = width("plugin:tapestry:glasses_window_width",
-                            "Width of each window once there are two or more, as a fraction of the view", 0.30);
+  g_cfg.width = width("plugin:tapestry:glasses_width",
+                      "Default width of a window on the glasses, as a fraction of their view", 0.40);
+  g_cfg.fullWidth = width("plugin:tapestry:glasses_full_width",
+                          "Full width on the glasses (a window alone, or SUPER+F), as a fraction of their view", 0.50);
+  g_cfg.laptopWidth = width("plugin:tapestry:glasses_laptop_width",
+                            "Default width of a window on the laptop, as a fraction of its view", 0.50);
+  g_cfg.laptopFullWidth = width("plugin:tapestry:glasses_laptop_full_width",
+                                "Full width on the laptop (a window alone, or SUPER+F), as a fraction of its view", 1.0);
   g_cfg.maxStack = makeShared<CIntValue>("plugin:tapestry:glasses_max_stack",
                                          "At most this many windows on top of each other in a column", 2,
                                          Config::Values::SIntValueOptions{.min = 1, .max = row::kMaxStackLimit});
@@ -262,7 +270,7 @@ void installGlassesRow(HANDLE handle) {
   g_cfg.laptop = makeShared<CBoolValue>("plugin:tapestry:glasses_laptop",
                                         "Lay Working mode out as the row on the laptop too, not just on XREAL glasses", true);
   for (const auto& value : std::initializer_list<SP<Config::Values::IValue>>{
-           g_cfg.enabled, g_cfg.singleWindowWidth, g_cfg.windowWidth, g_cfg.maxStack,
+           g_cfg.enabled, g_cfg.width, g_cfg.fullWidth, g_cfg.laptopWidth, g_cfg.laptopFullWidth, g_cfg.maxStack,
            g_cfg.newWindow, g_cfg.scrollFingers, g_cfg.scrollSpeed, g_cfg.snapToCenter, g_cfg.followFocus,
            g_cfg.laptop}) {
     HyprlandAPI::addConfigValueV2(handle, value);

@@ -14,9 +14,9 @@ namespace omarchy::canvas {
 
 row::Settings glassesRowSettings();
 
-// What the workspace's row width fractions are of (row::widthBasis): its own view on the glasses,
-// the glasses' view elsewhere, so windows keep their width when the glasses come or go.
-double rowWidthBasis(const PHLWORKSPACE& ws, double view_w);
+// The default and full widths the screen the workspace is on gives its row's columns
+// (row::screenWidths), for a view `view_w` wide.
+row::ScreenWidths rowScreenWidths(const PHLWORKSPACE& ws, double view_w);
 
 // Whether the workspace is on the glasses now. Hyprland's stand-in output while they change mode
 // is not.

@@ -1048,28 +1048,55 @@ void TestXrealSharesThePanelsWorkspaces() {
 
 bool near(double a, double b) { return std::abs(a - b) < 0.01; }
 
-std::vector<double> rowWidths(size_t n, const row::Settings& s, double view_w) {
-  std::vector<std::optional<double>> w(n);
-  return row::columnWidths(w, s, view_w);
+// Evenly sized rows for the scrolling and settling tests: 40% of the view alone, 30% each from
+// two on.
+std::vector<double> rowWidths(size_t n, const row::Settings&, double view_w) {
+  return std::vector<double>(n, (n == 1 ? 0.40 : 0.30) * view_w);
 }
+
+// `n` columns that size themselves (row::ColumnSize::kAuto).
+std::vector<row::ColumnSizing> autoColumns(size_t n) { return std::vector<row::ColumnSizing>(n); }
 
 void TestWorkingRowWidths() {
   const row::Settings s;
-  const double view = 1000;
-  // 40% alone, then 30% for every window, with no upper limit.
-  CHECK(near(row::totalWidth(rowWidths(1, s, view)), 400));
-  CHECK(near(row::totalWidth(rowWidths(2, s, view)), 600));
-  CHECK(near(row::totalWidth(rowWidths(3, s, view)), 900));
-  CHECK(near(row::totalWidth(rowWidths(4, s, view)), 1200));
-  CHECK(near(row::totalWidth(rowWidths(10, s, view)), 3000));
-  // A column sized by hand keeps its width, narrower than the default or not.
-  std::vector<std::optional<double>> sized{std::nullopt, 0.12, std::nullopt};
-  const auto w = row::columnWidths(sized, s, view);
-  CHECK(near(w[0], 300) && near(w[1], 120) && near(w[2], 300));
-  // ...but not away.
-  std::vector<std::optional<double>> tiny{0.0};
-  CHECK(near(row::columnWidths(tiny, s, view)[0], row::kMinWidth * view));
+  const auto glasses = row::screenWidths(s, true, 3048);
+  const auto laptop = row::screenWidths(s, false, 1256);
+  CHECK(near(glasses.normal, 1219.2) && near(glasses.full, 1524) && near(glasses.view, 3048));
+  CHECK(near(laptop.normal, 628) && near(laptop.full, 1256));
+  CHECK(row::screenWidths(s, true, 0).view == 0);
+
+  // A window alone is full width; from two on, every window is the default width, with no limit.
+  CHECK(near(row::columnWidths(autoColumns(1), glasses)[0], 1524));
+  CHECK(near(row::totalWidth(row::columnWidths(autoColumns(2), glasses)), 2438.4));
+  CHECK(near(row::totalWidth(row::columnWidths(autoColumns(3), glasses)), 3657.6));
+  CHECK(near(row::columnWidths(autoColumns(1), laptop)[0], 1256));
+  // Two windows are a 50/50 split of the laptop, three overflow it.
+  const auto two = row::columnWidths(autoColumns(2), laptop);
+  CHECK(near(two[0], 628) && near(two[1], 628));
+  CHECK(near(row::totalWidth(row::columnWidths(autoColumns(3), laptop)), 1884));
+
+  // SUPER+F is full width beside others: half the glasses' view, all of the laptop's.
+  std::vector<row::ColumnSizing> full{{.size = row::ColumnSize::kFull}, {}};
+  CHECK(near(row::columnWidths(full, glasses)[0], 1524) && near(row::columnWidths(full, glasses)[1], 1219.2));
+  CHECK(near(row::columnWidths(full, laptop)[0], 1256) && near(row::columnWidths(full, laptop)[1], 628));
+
+  // A width set by hand is a multiple of the default, so 60% of the glasses is 75% of the laptop.
+  const double scale = row::customScale(0.6 * 3048, glasses);
+  CHECK(near(scale, 1.5));
+  std::vector<row::ColumnSizing> custom{{.size = row::ColumnSize::kCustom, .scale = scale}, {}};
+  CHECK(near(row::columnWidths(custom, glasses)[0], 1828.8));
+  CHECK(near(row::columnWidths(custom, laptop)[0], 942));
+  // Held between kMinWidth of the view and the view, on whichever screen it is shown.
+  CHECK(near(row::customScale(0, glasses) * glasses.normal, row::kMinWidth * 3048));
+  std::vector<row::ColumnSizing> wide{{.size = row::ColumnSize::kCustom, .scale = 2.4}, {}};
+  CHECK(near(row::columnWidths(wide, glasses)[0], 2926.08));
+  CHECK(near(row::columnWidths(wide, laptop)[0], 1256));
+  // A column keeping its window's fixed shape has that width, unless sized otherwise.
+  std::vector<row::ColumnSizing> shaped{{.shaped = 700.0}};
+  CHECK(near(row::columnWidths(shaped, laptop)[0], 700));
+
   // Centered while it fits, overflowing both sides evenly when it doesn't.
+  const double view = 1000;
   const auto one = row::columnLefts(rowWidths(1, s, view), 0, view, 0);
   CHECK(near(one[0], 300));
   const auto four = row::columnLefts(rowWidths(4, s, view), 0, view, 0);
@@ -1091,8 +1118,7 @@ void TestWorkingRowScrolls() {
   const auto b2 = row::scrollBounds(rowWidths(2, s, view), view);
   CHECK(near(b2.min, -200) && near(b2.max, 200));
   // A window as wide as the view has nowhere to go.
-  std::vector<std::optional<double>> whole{1.0};
-  CHECK(!row::scrollable(row::columnWidths(whole, s, view), view));
+  CHECK(!row::scrollable(std::vector<double>{view}, view));
   CHECK(!row::scrollable(std::vector<double>{}, view));
 
   // A wide row goes far enough to center its leftmost and rightmost column.
@@ -1178,29 +1204,6 @@ void TestLoneWindowCenteredOffTheGlasses() {
   CHECK(!row::centeredAlone(std::span<const double>{}, false));
 }
 
-void TestLaptopNewWindowsHalfTheView() {
-  // Half the laptop's 1260 px view, as a share of the glasses' 3052 px: 630 px on either screen.
-  const double share = row::laptopNewWidth(1260, 3052);
-  CHECK(near(share * 3052, 630));
-  // Kept to the widths the row allows, and a sane share without a basis.
-  CHECK(near(row::laptopNewWidth(1260, 100), row::kMaxWidth));
-  CHECK(near(row::laptopNewWidth(1260, 0), row::kLaptopNewShare));
-  // A new window alone is centered there.
-  const row::Settings s;
-  const auto w = row::columnWidths(std::vector<std::optional<double>>{share}, s, 3052);
-  CHECK(row::centeredAlone(w, false));
-  CHECK(near(row::columnLefts(w, 10, 1260, 0)[0], 10 + 315));
-}
-
-void TestFocusedShrinksBesideNew() {
-  // On the 1260 px laptop view: a 30% glasses column (about 916 px) or a lone 40% one shrinks to
-  // half; one already at half, or narrower, stays.
-  CHECK(row::shrinksBesideNew(916, 1260));
-  CHECK(row::shrinksBesideNew(1221, 1260));
-  CHECK(!row::shrinksBesideNew(630, 1260));
-  CHECK(!row::shrinksBesideNew(400, 1260));
-}
-
 void TestLaptopSettlesOnWholeWindows() {
   const double view = 1260;
   // Two wide windows (as in the bug: both cut off with the row centered): each settles centered.
@@ -1228,16 +1231,6 @@ void TestLaptopSettlesOnWholeWindows() {
   CHECK(row::snapStops(std::vector<double>{630, 630}, view, true) == std::vector<double>{0.0});
 }
 
-void TestFullWidth() {
-  // The laptop's whole 1260 px view, as a share of the glasses' 3052 px.
-  CHECK(near(row::fullWidth(false, 1260, 3052) * 3052, 1260));
-  // Half the glasses' view, whose own width is the basis there.
-  CHECK(near(row::fullWidth(true, 3052, 3052), row::kGlassesFullShare));
-  // Never wider than the row allows.
-  CHECK(near(row::fullWidth(false, 1260, 100), row::kMaxWidth));
-  CHECK(near(row::fullWidth(false, 0, 3052), row::kMaxWidth));
-}
-
 void TestWorkingRowPlacesNewWindows() {
   row::Settings s;
   // Like dwindle: under a window taller than wide, beside one wider than tall.
@@ -1254,13 +1247,15 @@ void TestWorkingRowPlacesNewWindows() {
 
   // Config values out of range come back to what the layout can do.
   row::Settings wild;
-  wild.window_width = 7;
+  wild.width = 7;
   wild.max_stack = 0;
   wild.scroll_fingers = 2;
-  wild.single_window_width = std::nan("");
+  wild.full_width = std::nan("");
+  wild.laptop_width = 0;
   const auto fixed = row::sanitized(wild);
-  CHECK(near(fixed.window_width, 1.0) && fixed.max_stack == 1 && fixed.scroll_fingers == 3);
-  CHECK(near(fixed.single_window_width, 0.40));
+  CHECK(near(fixed.width, 1.0) && fixed.max_stack == 1 && fixed.scroll_fingers == 3);
+  CHECK(near(fixed.full_width, 0.50) && near(fixed.laptop_width, row::kMinWidth));
+  CHECK(near(fixed.laptop_full_width, 1.0));
 
   const auto two = row::stackHeights(2, 0.25, 800);
   CHECK(two.size() == 2 && near(two[0], 200) && near(two[1], 600));
@@ -1359,22 +1354,18 @@ void TestRowEverywhereKeepsWidths() {
   s.enabled = false;
   CHECK(!row::wantedOn(s, true) && !row::wantedOn(s, false));
 
-  // On the glasses the fractions are of their own view.
-  CHECK(row::widthBasis(true, 3040, 3072, std::nullopt, 3072) == 3040);
-  // On the laptop (1280 wide, a 1248 view): of the glasses' view as last seen...
-  CHECK(row::widthBasis(false, 1248, 1280, 3040.0, 3072) == 3040);
-  // ...or before they were seen, their screen with the laptop's margins.
-  CHECK(row::widthBasis(false, 1248, 1280, std::nullopt, 3072) == 3040);
-  CHECK(row::widthBasis(false, 0, 1280, 3040.0, 3072) == 0);
-
-  // Two 30% windows are the same pixel width on both screens; wider than the laptop's view is
-  // held to it.
-  const std::vector<std::optional<double>> two(2);
-  const auto glasses = row::clampToView(row::columnWidths(two, row::Settings{}, 3040), 3040);
-  const auto laptop = row::clampToView(row::columnWidths(two, row::Settings{}, 3040), 1248);
-  CHECK(glasses == laptop && std::abs(glasses[0] - 912.0) < 1e-9);
-  const std::vector<std::optional<double>> wide{0.6};
-  CHECK(row::clampToView(row::columnWidths(wide, row::Settings{}, 3040), 1248)[0] == 1248);
+  // Two windows from the glasses keep their sizing, not their pixels: 40% each there, a 50/50
+  // split of the laptop.
+  const row::Settings d;
+  const auto on_glasses = row::columnWidths(autoColumns(2), row::screenWidths(d, true, 3048));
+  const auto on_laptop = row::columnWidths(autoColumns(2), row::screenWidths(d, false, 1256));
+  CHECK(near(on_glasses[0], 1219.2) && near(on_laptop[0], 628) && near(on_laptop[1], 628));
+  // The four widths are settings.
+  row::Settings narrow;
+  narrow.width = 0.30;
+  narrow.laptop_full_width = 0.80;
+  CHECK(near(row::columnWidths(autoColumns(2), row::screenWidths(narrow, true, 3000))[0], 900));
+  CHECK(near(row::columnWidths(autoColumns(1), row::screenWidths(narrow, false, 1000))[0], 800));
 }
 
 void TestIslandReportsAndCut() {
@@ -1796,9 +1787,6 @@ int main() {
   TestAspectTags();
   TestWorkingRowOpensWhereTheMapHadIt();
   TestLoneWindowCenteredOffTheGlasses();
-  TestLaptopNewWindowsHalfTheView();
-  TestFullWidth();
-  TestFocusedShrinksBesideNew();
   TestLaptopSettlesOnWholeWindows();
   TestWorkingRowPlacesNewWindows();
   TestWorkingRowFromTheMap();

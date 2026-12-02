@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: MIT
 // A canvas workspace's Working mode as a row: the windows picked in the Map as a row of columns
-// that scrolls sideways. On XREAL glasses, and on the laptop too unless `laptop` is off. Widths are
-// fractions of the glasses' view on either screen, so a window keeps its width when they come or go.
+// that scrolls sideways. On XREAL glasses, and on the laptop too unless `laptop` is off.
 //
-// - A window alone is `single_window_width` of the view. From two on, every column is
-//   `window_width`, so each new window widens the row by that much, past the view's edges.
+// - A column keeps how it is sized (ColumnSize), not a width: its width is worked out from that on
+//   the screen the row is on (screenWidths), so it changes with the screen. Each screen has a
+//   default width and a full width, shares of its own view: on the glasses `width` (40%) and
+//   `full_width` (50%), on the laptop `laptop_width` (half) and `laptop_full_width` (all of it).
+// - A column alone in the row is full width; from two on, every column is the default width, so
+//   two windows are 40% each on the glasses and a 50/50 split on the laptop. SUPER+F makes a
+//   column full width whatever else is in the row, and a column resized by hand keeps its width
+//   as a multiple of the default, so it scales with the screen too.
 // - The row opens where its windows sat across the Map, and scrolls with any number of windows:
 //   a row narrower than the view from one edge of it to the other, a wider one from its leftmost
 //   column centered to its rightmost one centered. Off the glasses a window alone stays centered.
@@ -28,8 +33,11 @@ enum class NewWindow { kAspect, kColumn };
 
 struct Settings {
   bool enabled = true;
-  double single_window_width = 0.40;
-  double window_width = 0.30;
+  // Shares of the screen's view: the default width, and full width (a column alone, or SUPER+F).
+  double width = 0.40;
+  double full_width = 0.50;
+  double laptop_width = 0.50;
+  double laptop_full_width = 1.0;
   int max_stack = 2;
   NewWindow new_window = NewWindow::kAspect;
   int scroll_fingers = 3;
@@ -54,8 +62,10 @@ inline Settings sanitized(Settings s) {
   const auto width = [](double v, double fallback) {
     return std::isfinite(v) ? std::clamp(v, kMinWidth, kMaxWidth) : fallback;
   };
-  s.single_window_width = width(s.single_window_width, 0.40);
-  s.window_width = width(s.window_width, 0.30);
+  s.width = width(s.width, 0.40);
+  s.full_width = width(s.full_width, 0.50);
+  s.laptop_width = width(s.laptop_width, 0.50);
+  s.laptop_full_width = width(s.laptop_full_width, 1.0);
   s.max_stack = std::clamp(s.max_stack, 1, kMaxStackLimit);
   // Two fingers are app scrolling; Hyprland's swipes start at three.
   s.scroll_fingers = std::clamp(s.scroll_fingers, 3, 5);
@@ -80,34 +90,53 @@ inline bool wantedOn(const Settings& s, bool glasses) {
   return s.enabled && (glasses || s.laptop);
 }
 
-// What the row's width fractions are of, in pixels. On the glasses, their own view. Elsewhere
-// (the laptop), the glasses' view too, so a window keeps its width when the glasses come or go:
-// as last seen, or else estimated from the glasses' screen width with this screen's margins.
-// A column can still be no wider than the view it is in (see clampToView).
-inline double widthBasis(bool glasses, double view_w, double screen_w,
-                         std::optional<double> glasses_view_w, double glasses_screen_w) {
-  if (glasses || !(view_w > 0.0)) return view_w;
-  if (glasses_view_w && *glasses_view_w > 0.0) return *glasses_view_w;
-  const double estimate = glasses_screen_w - std::max(0.0, screen_w - view_w);
-  return estimate > 0.0 ? estimate : view_w;
+// The widths a screen gives the row's columns, in pixels: its view (the usable width, inside
+// Omarchy's outer gaps), its default width and its full width.
+struct ScreenWidths {
+  double view = 0;
+  double normal = 0;
+  double full = 0;
+};
+
+inline ScreenWidths screenWidths(const Settings& s, bool glasses, double view_w) {
+  if (!(view_w > 0.0)) return {};
+  return {view_w, (glasses ? s.width : s.laptop_width) * view_w,
+          (glasses ? s.full_width : s.laptop_full_width) * view_w};
 }
 
-inline std::vector<double> clampToView(std::vector<double> widths, double view_w) {
-  for (auto& w : widths) w = std::min(w, view_w);
-  return widths;
-}
+// How a column is sized. kAuto: full width while it is the only column, the default width from
+// two on. kFull: SUPER+F, full width whatever else is in the row. kCustom: resized by hand, `scale`
+// times the default width.
+enum class ColumnSize { kAuto, kFull, kCustom };
 
-// Each column's width in pixels. `explicit_widths` holds a fraction of the view for a column
-// sized by hand, nullopt for one that follows the defaults.
-inline std::vector<double> columnWidths(std::span<const std::optional<double>> explicit_widths,
-                                        const Settings& s, double view_w) {
+struct ColumnSizing {
+  ColumnSize size = ColumnSize::kAuto;
+  double scale = 1.0;
+  // An automatic column that keeps its window's fixed shape (an aspect tag) instead, in pixels.
+  std::optional<double> shaped = std::nullopt;
+};
+
+// Each column's width in pixels on a screen, never narrower than kMinWidth of its view nor wider
+// than the view.
+inline std::vector<double> columnWidths(std::span<const ColumnSizing> columns, const ScreenWidths& sw) {
   std::vector<double> out;
-  out.reserve(explicit_widths.size());
-  const double automatic = explicit_widths.size() == 1 ? s.single_window_width : s.window_width;
-  for (const auto& w : explicit_widths) {
-    out.push_back(std::clamp(w.value_or(automatic), kMinWidth, kMaxWidth) * view_w);
+  out.reserve(columns.size());
+  for (const auto& c : columns) {
+    double w = sw.normal;
+    if (c.size == ColumnSize::kFull) w = sw.full;
+    else if (c.size == ColumnSize::kCustom) w = c.scale * sw.normal;
+    else if (c.shaped) w = *c.shaped;
+    else if (columns.size() == 1) w = sw.full;
+    out.push_back(std::clamp(w, kMinWidth * sw.view, sw.view));
   }
   return out;
+}
+
+// A width resized by hand to `px` pixels, as a multiple of the screen's default width, held to
+// what columnWidths allows.
+inline double customScale(double px, const ScreenWidths& sw) {
+  if (!(sw.normal > 0.0)) return 1.0;
+  return std::clamp(px, kMinWidth * sw.view, sw.view) / sw.normal;
 }
 
 inline double totalWidth(std::span<const double> widths) {
@@ -132,36 +161,11 @@ inline Bounds scrollBounds(std::span<const double> widths, double view_w) {
           std::max((total - widths.back()) / 2.0, slack)};
 }
 
-// Off the glasses a window alone stays centered: it is nearly as wide as the laptop's view (40% of
-// the glasses'), so it doesn't open where its card sat in the Map, scroll, or settle against an
-// edge. On the glasses it does all three.
+// Off the glasses a window alone stays centered: it is as wide as the laptop's view (full width),
+// so it doesn't open where its card sat in the Map, scroll, or settle against an edge. On the
+// glasses it does all three.
 inline bool centeredAlone(std::span<const double> widths, bool glasses) {
   return widths.size() == 1 && !glasses;
-}
-
-// A window opened off the glasses is half the view wide, so two fill it side by side. Stored as
-// a share of `basis` (the glasses' view) like a width set by hand, so it keeps that width in
-// pixels when the glasses come.
-inline constexpr double kLaptopNewShare = 0.5;
-inline double laptopNewWidth(double view_w, double basis) {
-  if (!(view_w > 0.0) || !(basis > 0.0)) return kLaptopNewShare;
-  return std::clamp(kLaptopNewShare * view_w / basis, kMinWidth, kMaxWidth);
-}
-
-// A window opened off the glasses beside a focused column wider than half the view (one sized for
-// the glasses, say) takes that column down to half too, so the two fit side by side. Half a pixel
-// of slack, so a column already at half stays as it is.
-inline bool shrinksBesideNew(double focused_w, double view_w) {
-  return focused_w > kLaptopNewShare * view_w + 0.5;
-}
-
-// SUPER+F's full width, as a share of `basis` like the other widths: the whole view on the laptop,
-// half of it on the glasses. Worked out for the screen the row is on, so it follows the window
-// when the glasses come or go.
-inline constexpr double kGlassesFullShare = 0.5;
-inline double fullWidth(bool glasses, double view_w, double basis) {
-  if (!(view_w > 0.0) || !(basis > 0.0)) return kMaxWidth;
-  return std::clamp((glasses ? kGlassesFullShare : 1.0) * view_w / basis, kMinWidth, kMaxWidth);
 }
 
 // Half a pixel of slack, so a window as wide as the view counts as not scrolling.
@@ -344,7 +348,6 @@ struct Tree {
 
 struct Column {
   std::vector<int> windows;  // top to bottom
-  std::optional<double> width;
   double split = 0.5;
 };
 
@@ -359,7 +362,7 @@ inline void leavesOf(const Tree& t, std::vector<int>& out) {
 
 inline void columnsOf(const Tree& t, int max_stack, std::vector<Column>& out) {
   if (t.isLeaf()) {
-    if (t.leaf >= 0) out.push_back({{t.leaf}, std::nullopt, 0.5});
+    if (t.leaf >= 0) out.push_back({{t.leaf}, 0.5});
     return;
   }
   if (t.across) {
@@ -454,7 +457,7 @@ inline std::vector<Column> columnsFromBoxes(std::vector<Box> boxes, int max_stac
       }
     }
     if (!placed) {
-      out.push_back({{b.id}, std::nullopt, 0.5});
+      out.push_back({{b.id}, 0.5});
       spans.emplace_back(b.x, b.x + b.w);
     }
   }

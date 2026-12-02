@@ -59,14 +59,35 @@ cp "$pkg" /out/
 expected='usr/bin/omarchy-canvas
 usr/bin/omarchy-canvas-layout-toggle
 usr/lib/omarchy-canvas/omarchy-canvas.so
-usr/share/omarchy-canvas/canvas.lua'
+usr/lib/omarchy-canvas/xreal-ultrawide
+usr/lib/omarchy-canvas/xreal-wear
+usr/share/omarchy-canvas/canvas-glasses.lua
+usr/share/omarchy-canvas/canvas.lua
+usr/share/omarchy-canvas/dock/Dock.qml
+usr/share/omarchy-canvas/dock/manifest.json
+usr/share/omarchy-canvas/glasses-time/GlassesTime.qml
+usr/share/omarchy-canvas/glasses-time/i18n/en.json
+usr/share/omarchy-canvas/glasses-time/manifest.json
+usr/share/omarchy-canvas/island/Island.qml
+usr/share/omarchy-canvas/island/manifest.json
+usr/share/omarchy-canvas/notifications/Service.qml
+usr/share/omarchy-canvas/notifications/manifest.json
+usr/share/omarchy-canvas/themes/canvas-lupine/backgrounds/01-starship-launch-mono.webp
+usr/share/omarchy-canvas/themes/canvas-lupine/backgrounds/02-cherry-blossom-white.webp
+usr/share/omarchy-canvas/themes/canvas-lupine/backgrounds/03-pastel-clouds.webp
+usr/share/omarchy-canvas/themes/canvas-lupine/backgrounds/04-elegant-blue-wave.webp
+usr/share/omarchy-canvas/themes/canvas-lupine/backgrounds/05-abstract-wave.webp
+usr/share/omarchy-canvas/themes/canvas-lupine/backgrounds/06-omarchy.webp
+usr/share/omarchy-canvas/themes/canvas-lupine/colors.toml
+usr/share/omarchy-canvas/themes/canvas-lupine/preview.png'
 actual=$(bsdtar -tf "$pkg" | grep -v '/$' | grep -v '^\.' | sort)
 if [[ $actual != "$expected" ]]; then
   echo "unexpected package contents:"; echo "$actual"
   exit 1
 fi
 echo "package contents ok: $(basename "$pkg")"
-bsdtar -xOf "$pkg" .PKGINFO | grep -E '^depend = hyprland='
+# Unversioned on purpose: an exact version would block every Hyprland upgrade (see PKGBUILD).
+bsdtar -xOf "$pkg" .PKGINFO | grep -Ex 'depend = hyprland'
 namcap "$pkg" | grep -v 'LicenseRef' || true
 
 echo

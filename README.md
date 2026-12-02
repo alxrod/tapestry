@@ -68,7 +68,11 @@ canvas_titlebar_fg = "#212121"  # their text (default: the theme's foreground)
 
 The plugin only loads into the exact Hyprland build it was compiled against, so rebuild it after
 every Hyprland update. `packaging/.omarchy/package.json` declares `rebuild_on: ["hyprland"]`, the
-same metadata Omarchy's titlebars plugin package uses.
+same metadata Omarchy's titlebars plugin package uses, and
+[omarchy-setup](https://github.com/alxrod/omarchy-setup) rebuilds it after each Hyprland update.
+The package depends on `hyprland` without a version: an exact version would make pacman refuse
+Hyprland upgrades, stopping `omarchy update` before anything could rebuild the plugin. Between a
+Hyprland upgrade and the rebuild, the plugin's own build ID check keeps it from loading.
 
 ## XREAL glasses
 

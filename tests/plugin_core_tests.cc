@@ -6,6 +6,7 @@
 #include "chrome_layout.hpp"
 #include "dot_ground.hpp"
 #include "glasses_time_log.hpp"
+#include "hook_status.hpp"
 #include "island.hpp"
 #include "working_row.hpp"
 #include "working_set.hpp"
@@ -18,6 +19,8 @@
 #include <map>
 #include <set>
 #include <span>
+#include <string>
+#include <string_view>
 #include <tuple>
 #include <vector>
 
@@ -1335,7 +1338,84 @@ void TestIslandReportsAndCut() {
         offset->right_ground.x == 400.0 && offset->left_cap.y == 838.0);
 }
 
+// Hyprland hooks are optional (off x86_64 none install): what each missing one switches off, the
+// state file `omarchy-canvas status` reads, and the simulation switch.
+void TestHookStatus() {
+  using namespace omarchy::canvas::hooks;
+  using V = std::vector<std::string_view>;
+
+  // Every hook in: nothing off, no file, no notification.
+  HookStatus all;
+  for (const auto& spec : kHooks) all.markInstalled(spec.id);
+  CHECK(all.allInstalled());
+  CHECK(all.disabledFeatures().empty() && all.missingHooks().empty());
+  for (const auto& f : kFeatures) CHECK(all.available(f.id));
+  CHECK(all.installed("renderWindow") && all.installed(Hook::kRenderLayer));
+  CHECK(!all.installed("noSuchHook"));
+  CHECK(stateFileContents(all).empty() && loadNotification(all).empty());
+
+  // None in (aarch64): every feature off, in status order.
+  HookStatus none;
+  none.setReason(failureReason(/*x86_64=*/false, /*simulated=*/false));
+  CHECK(none.reason() == Reason::kUnsupportedCpu);
+  CHECK(!none.installed("renderWindow") && !none.installed(Hook::kSetPositionGlobal));
+  CHECK((none.disabledFeatures() == V{"Map", "glasses island", "aspect lock in fullscreen",
+                                      "rounded corners", "monitor hotplug crash guard"}));
+  CHECK(none.missingHooks().size() == kHookCount);
+  CHECK(stateFileContents(none) ==
+        "# Written by the omarchy-canvas plugin at load: features off because Hyprland function "
+        "hooks didn't install.\n"
+        "reason=no hooks on this CPU\n"
+        "features=Map, glasses island, aspect lock in fullscreen, rounded corners, monitor hotplug "
+        "crash guard\n"
+        "hooks=renderWindow damageSurface damageWindow recheckSolitary invalidateMonitorGeometries "
+        "setPositionGlobal renderLayer\n");
+  const auto note = loadNotification(none);
+  CHECK(note.find("Hyprland can't install function hooks on this CPU") != std::string::npos);
+  CHECK(note.find("Map, glasses island") != std::string::npos);
+
+  // The Map needs all four of its hooks; the other features need only their own.
+  HookStatus some;
+  for (const auto& spec : kHooks) {
+    if (spec.id != Hook::kDamageWindow) some.markInstalled(spec.id);
+  }
+  CHECK(!some.available(Feature::kMap));
+  CHECK(some.available(Feature::kRoundedCorners) && some.available(Feature::kGlassesIsland) &&
+        some.available(Feature::kAspectLockFullscreen) && some.available(Feature::kHotplugCrashGuard));
+  CHECK((some.disabledFeatures() == V{"Map"}) && (some.missingHooks() == V{"damageWindow"}));
+  HookStatus noLayer;
+  for (const auto& spec : kHooks) {
+    if (spec.id != Hook::kRenderLayer) noLayer.markInstalled(spec.id);
+  }
+  CHECK((noLayer.disabledFeatures() == V{"glasses island"}));
+  HookStatus noRender;
+  for (const auto& spec : kHooks) {
+    if (spec.id != Hook::kRenderWindow) noRender.markInstalled(spec.id);
+  }
+  CHECK((noRender.disabledFeatures() == V{"Map", "rounded corners"}));
+
+  // reset() forgets an earlier load.
+  all.setReason(Reason::kRefused);
+  all.reset();
+  CHECK(!all.installed(Hook::kRenderWindow) && all.reason() == Reason::kNone);
+
+  // Why: the simulation wins, then the CPU.
+  CHECK(failureReason(true, true) == Reason::kSimulated);
+  CHECK(failureReason(false, true) == Reason::kSimulated);
+  CHECK(failureReason(true, false) == Reason::kRefused);
+  CHECK(reasonShort(Reason::kUnsupportedCpu) == "no hooks on this CPU");
+  CHECK(reasonShort(Reason::kNone).empty());
+
+  // OMARCHY_CANVAS_SIMULATE_NO_HOOKS: on when set to anything but empty or 0.
+  CHECK(!simulateNoHooks(nullptr) && !simulateNoHooks("") && !simulateNoHooks("0"));
+  CHECK(simulateNoHooks("1") && simulateNoHooks("yes"));
+
+  // The overloaded setPositionGlobal is picked by its argument list.
+  CHECK(kHooks[static_cast<std::size_t>(Hook::kSetPositionGlobal)].args == "Layout::STargetBox const&");
+}
+
 int main() {
+  TestHookStatus();
   TestMapOpensOnWorkingSet();
   TestSwipeAxis();
   TestRowEverywhereKeepsWidths();

@@ -58,7 +58,7 @@ case "$1" in
   workspaces) echo '[{"id":3,"windows":2,"tiledLayout":"dwindle"},{"id":5,"windows":0,"tiledLayout":"dwindle"}]' ;;
   clients) echo '[]' ;;
   getoption) echo '{"str":"dwindle"}' ;;
-  plugin) echo '[]' ;;
+  plugin) echo "${HYPR_PLUGINS:-[]}" ;;
   eval|reload) ;;
 esac
 EOF
@@ -215,6 +215,28 @@ check "status shows wear detection off" '"$cli" status | grep -qx "wear detectio
 "$cli" wear on >/dev/null
 check "wear on clears the flag" '[[ ! -e $wear_flag && $("$cli" wear) == on ]]'
 check "wear rejects other values" '! "$cli" wear maybe >/dev/null 2>&1'
+
+# status names the features the loaded plugin switched off because Hyprland hooks didn't install,
+# from the file the plugin writes at load; nothing extra when every hook installed.
+disabled_file="$HOME/.local/state/omarchy-canvas/disabled-features"
+loaded_list='[{"name":"omarchy-canvas"}]'
+HYPR_PLUGINS=$loaded_list "$cli" status >"$tmp/status-all-hooks"
+check "status with every hook in says nothing about disabled features" '! grep -q "^disabled" "$tmp/status-all-hooks"'
+check "status still reports enabled and loaded" 'grep -qx "enabled:   yes" "$tmp/status-all-hooks" && grep -qx "loaded:    yes" "$tmp/status-all-hooks"'
+mkdir -p "$(dirname "$disabled_file")"
+cat >"$disabled_file" <<'EOF'
+# Written by the omarchy-canvas plugin at load: features off because Hyprland function hooks didn't install.
+reason=no hooks on this CPU
+features=Map, glasses island, aspect lock in fullscreen, rounded corners, monitor hotplug crash guard
+hooks=renderWindow damageSurface damageWindow recheckSolitary invalidateMonitorGeometries setPositionGlobal renderLayer
+EOF
+HYPR_PLUGINS=$loaded_list "$cli" status >"$tmp/status-no-hooks"
+check "status lists the features off and why" 'grep -qx "disabled (no hooks on this CPU): Map, glasses island, aspect lock in fullscreen, rounded corners, monitor hotplug crash guard" "$tmp/status-no-hooks"'
+check "status keeps its other lines" '[[ $(grep -v "^disabled" "$tmp/status-no-hooks") == "$(cat "$tmp/status-all-hooks")" ]]'
+check "the disabled line matches neither the enabled nor the loaded grep" '[[ $(grep -c "enabled[^a-z]*yes" "$tmp/status-no-hooks") == 1 && $(grep -c "loaded" "$tmp/status-no-hooks") == 1 ]]'
+"$cli" status >"$tmp/status-unloaded"
+check "status ignores the file while the plugin isn't loaded" '! grep -q "^disabled" "$tmp/status-unloaded"'
+rm -f "$disabled_file"
 
 # bar glasses / laptop: side widgets beside the clock, and exactly those back.
 shell_json="$HOME/.config/omarchy/shell.json"

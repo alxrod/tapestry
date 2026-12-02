@@ -21,6 +21,7 @@
 #include "aspect_lock.hpp"
 
 #include "aspect.hpp"
+#include "runtime.hpp"
 
 #include <hyprland/src/desktop/rule/windowRule/WindowRuleApplicator.hpp>
 #include <hyprland/src/desktop/state/WindowState.hpp>
@@ -180,6 +181,10 @@ std::optional<double> windowAspect(const PHLWINDOW& w) {
 std::optional<CBox> keptFullscreenBox(const PHLWINDOW& w, const CBox& area) {
   auto& fs = Fullscreen::controller();
   if (g_released || !w || !fs) return std::nullopt;
+  // Only the setPositionGlobal hook puts a window at this box; without it the window covers the
+  // whole area, so there is no uncovered ground either (keptFullscreenGround). Tiled windows keep
+  // their shape regardless: pseudo-tiling needs no hook.
+  if (!g_runtime.featureAvailable(hooks::Feature::kAspectLockFullscreen)) return std::nullopt;
   const auto it = std::ranges::find_if(g_locked, [&](const Locked& l) { return l.window.lock() == w; });
   if (it == g_locked.end()) return std::nullopt;
   const auto mode = fs->getFullscreenModes(w).internal;

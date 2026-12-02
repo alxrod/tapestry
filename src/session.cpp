@@ -10,6 +10,7 @@
 #include "glasses_island.hpp"
 #include "render_chrome.hpp"
 #include "render_native.hpp"
+#include "runtime.hpp"
 
 #include <hyprland/src/config/shared/workspace/WorkspaceRuleManager.hpp>
 #include <hyprland/src/debug/log/Logger.hpp>
@@ -613,6 +614,17 @@ void MapSession::applyWorkingSetDiff(WorkspaceId /*ws_id*/, PHLMONITOR mon,
 }
 
 bool MapSession::openMap(PHLMONITOR mon) {
+  // The Map draws windows in place of Hyprland, which takes the renderWindow, damageSurface,
+  // damageWindow and recheckSolitary hooks; without all four it would open half drawn, so it
+  // doesn't open at all. Nothing gets hidden without the Map, so nothing is stranded either.
+  if (!g_runtime.featureAvailable(hooks::Feature::kMap)) {
+    HyprlandAPI::addNotification(
+        handle_,
+        "omarchy-canvas: the Map is off: " +
+            std::string(hooks::reasonLong(g_runtime.hookStatus.reason())),
+        CHyprColor{1.0, 0.6, 0.2, 1.0}, 5000);
+    return false;
+  }
   if (!mon) mon = focusedMonitor();
   if (!mon) return false;
   const auto ws_id_opt = activeNumberedWorkspaceId(mon);

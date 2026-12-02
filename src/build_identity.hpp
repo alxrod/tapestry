@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT
 // ELF GNU Build-ID parser & /proc/self/exe verifier (R7').
 #pragma once
 

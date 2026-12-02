@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT
 // Plugin entrypoints & 4 Map-only render hooks (R7'), one layout-safety hook, one that keeps
 // tagged windows at their shape in fullscreen (aspect_lock.cpp), and one that draws the glasses'
 // bar island (glasses_island.cpp).

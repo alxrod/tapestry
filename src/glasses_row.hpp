@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT
 // When a canvas workspace's Working mode tiles as a row (working_row.hpp): on XREAL glasses, and on
 // the laptop too unless glasses_laptop is off. Also the row's settings (plugin:omarchy_canvas:glasses_*, from canvas-glasses.lua) and
 // the three-finger swipe that scrolls it.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT
 // The bar as an island on XREAL glasses: the bar shows only around its widgets, which
 // `omarchy-canvas bar glasses` gathers at the center, and the dotted ground carries on either side.
 // Two omarchy-canvas.island bar widgets mark the island's ends and report them here

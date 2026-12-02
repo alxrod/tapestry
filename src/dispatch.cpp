@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT
 // Hyprland v0.57.1/v0.57.2 Lua API, Socket1 hyprctl commands, and config values (R9'').
 
 #include "dispatch.hpp"

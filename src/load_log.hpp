@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT
 // A record of every load and unload of the plugin, kept where a Hyprland crash can't erase it:
 // ~/.local/state/omarchy-canvas/loads.log. Each line has Hyprland's process ID, the plugin's
 // build ID and the address its code was loaded at, so a crash address from coredumpctl can be

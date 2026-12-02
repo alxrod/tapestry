@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT
 // When a canvas workspace's Working mode tiles as a row, its settings, and the three-finger
 // swipe that scrolls it.
 //

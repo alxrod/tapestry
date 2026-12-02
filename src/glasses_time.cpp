@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT
 // The glasses are looked at every few seconds; the time since the last look counts the way the
 // glasses were then, on today's date. Time asleep doesn't count: the steady clock stops in
 // suspend. The file is rewritten (atomically) about once a minute while there is new time, when

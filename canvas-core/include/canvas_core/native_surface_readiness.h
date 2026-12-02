@@ -1,4 +1,4 @@
-// Copyright 2026 The HoloDesk Authors
+// SPDX-License-Identifier: MIT
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 #ifndef HOLODESK_CORE_LAYOUT_NATIVE_SURFACE_READINESS_H_

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT
 // Map-only 9 KB 1-tile GL_REPEAT scrolling dotted ground + native Omarchy chrome (R12'', R14').
 
 #include "render_chrome.hpp"

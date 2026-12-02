@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT
 // Portable unit tests for dot_ground, chrome_layout, working_set, and build_identity.
 
 #include "aspect.hpp"

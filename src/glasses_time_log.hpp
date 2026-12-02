@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT
 // How long the XREAL glasses were connected and in use, per day, as a small tab-separated file
 // (glasses_time.cpp keeps it up to date):
 //

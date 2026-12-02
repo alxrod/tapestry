@@ -4,7 +4,7 @@
   "name": "Notifications (omarchy-canvas)",
   "version": "1.0.0",
   "author": "omarchy-canvas",
-  "license": "BSD-3-Clause",
+  "license": "MIT",
   "description": "Omarchy's own notifications, shown top-center under the clock while XREAL glasses are plugged in",
   "kinds": [
     "service"

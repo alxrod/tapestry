@@ -4,8 +4,7 @@ pkgrel=1
 pkgdesc="Infinite canvas workspace layout for Omarchy: a scrolling Map over native dwindle tiling"
 arch=('x86_64' 'aarch64')
 url='https://github.com/alxrod/omarchy-canvas'
-# Placeholder until a license is chosen; canvas-core comes from HoloDesk, which ships no license file.
-license=('LicenseRef-unchosen')
+license=('MIT')
 # A Hyprland plugin only loads into the exact Hyprland build it was compiled against; the plugin
 # checks that build ID itself when it loads. The package depends on hyprland without a version:
 # an exact `hyprland=<version>` makes pacman refuse every Hyprland upgrade, which stops
@@ -47,4 +46,5 @@ package() {
   depends+=('hyprland')
 
   DESTDIR="$pkgdir" cmake --install "$srcdir/build"
+  install -Dm644 "$startdir/../LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

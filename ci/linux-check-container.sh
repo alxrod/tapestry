@@ -52,6 +52,10 @@ step "CLI scripts"
 shellcheck -s bash /src/bin/omarchy-canvas /src/bin/omarchy-canvas-layout-toggle /src/tests/cli_test.sh /src/ci/*.sh
 bash /src/tests/cli_test.sh ${OMARCHY_BIN:+"$OMARCHY_BIN"} | tail -n 1
 
+step "passkey-push (sealed: scratch HOME, fake services and shell, fake ntfy and Bark on loopback)"
+shellcheck -x -s bash /src/passkey-push/passkey-push /src/tests/passkey_push/*.sh
+bash /src/tests/passkey_push/run.sh
+
 step "makepkg + namcap + installed file list"
 useradd -m builder >/dev/null 2>&1 || true
 rm -rf /tmp/pkgsrc && cp -r /src /tmp/pkgsrc && rm -rf /tmp/pkgsrc/build-*
@@ -60,9 +64,20 @@ su builder -c "cd /tmp/pkgsrc/packaging && CMAKE_BUILD_PARALLEL_LEVEL=$jobs make
   tail -n 40 /tmp/makepkg.log
   exit 1
 }
-pkg=$(ls /tmp/pkgsrc/packaging/omarchy-canvas-*.pkg.tar.zst)
-cp "$pkg" /out/
-expected='usr/bin/omarchy-canvas
+# check_contents PACKAGE EXPECTED: the package's files, sorted with LC_ALL=C, are EXPECTED.
+check_contents() {
+  local actual
+  actual=$(bsdtar -tf "$1" | grep -v '/$' | grep -v '^\.' | LC_ALL=C sort)
+  if [[ $actual != "$2" ]]; then
+    echo "unexpected contents in $(basename "$1"):"; diff <(echo "$2") <(echo "$actual") || true
+    exit 1
+  fi
+  echo "package contents ok: $(basename "$1")"
+}
+canvas_pkg=$(ls /tmp/pkgsrc/packaging/omarchy-canvas-*.pkg.tar.zst)
+passkey_pkg=$(ls /tmp/pkgsrc/packaging/passkey-push-*-any.pkg.tar.zst)
+cp "$canvas_pkg" "$passkey_pkg" /out/
+check_contents "$canvas_pkg" 'usr/bin/omarchy-canvas
 usr/bin/omarchy-canvas-layout-toggle
 usr/lib/omarchy-canvas/omarchy-canvas.so
 usr/lib/omarchy-canvas/xreal-ultrawide
@@ -85,15 +100,23 @@ usr/share/omarchy-canvas/omnibar/Omnibar.qml
 usr/share/omarchy-canvas/omnibar/glow-bridge.py
 usr/share/omarchy-canvas/omnibar/i18n/en.json
 usr/share/omarchy-canvas/omnibar/manifest.json'
-actual=$(bsdtar -tf "$pkg" | grep -v '/$' | grep -v '^\.' | sort)
-if [[ $actual != "$expected" ]]; then
-  echo "unexpected package contents:"; echo "$actual"
-  exit 1
-fi
-echo "package contents ok: $(basename "$pkg")"
+check_contents "$passkey_pkg" 'usr/bin/passkey-push
+usr/lib/systemd/user/passkey-push.service
+usr/share/applications/passkey-push-pair.desktop
+usr/share/licenses/passkey-push/LICENSE
+usr/share/passkey-push/chromium-extension/manifest.json
+usr/share/passkey-push/chromium-extension/route-to-usb-key.js
+usr/share/passkey-push/plugin/Card.qml
+usr/share/passkey-push/plugin/Pairing.qml
+usr/share/passkey-push/plugin/Panel.qml
+usr/share/passkey-push/plugin/manifest.json'
 # Unversioned on purpose: an exact version would block every Hyprland upgrade (see PKGBUILD).
-bsdtar -xOf "$pkg" .PKGINFO | grep -Ex 'depend = hyprland'
-namcap "$pkg" | grep -v 'LicenseRef' || true
+bsdtar -xOf "$canvas_pkg" .PKGINFO | grep -Ex 'depend = hyprland'
+bsdtar -xOf "$canvas_pkg" .PKGINFO | grep -Ex 'depend = passkey-push'
+bsdtar -xOf "$passkey_pkg" .PKGINFO | grep -Ex 'arch = any'
+bsdtar -xOf "$passkey_pkg" .PKGINFO | grep -Ex 'depend = cable-uhid-bridge'
+namcap "$canvas_pkg" | grep -v 'LicenseRef' || true
+namcap "$passkey_pkg" | grep -v 'LicenseRef' || true
 
 echo
 echo "linux checks passed"

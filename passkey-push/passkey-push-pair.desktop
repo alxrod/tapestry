@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Connect phone for passkeys
+Comment=Sign in with your phone's passkeys by tapping a notification: sets up passkey-push and connects a phone
+Exec=passkey-push pair --menu
+Icon=dialog-password
+Terminal=false
+Categories=Settings;Security;
+Keywords=passkey;passkey-push;phone;ntfy;Bark;FIDO;WebAuthn;

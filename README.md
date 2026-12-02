@@ -80,6 +80,35 @@ omarchy-canvas status
 omarchy-canvas disable    # undo; canvas workspaces tile like dwindle
 ```
 
+## passkey-push
+
+Sign in with your phone's passkeys by tapping a notification instead of scanning a QR code. It
+ships as its own package, `passkey-push`, which `omarchy-canvas` depends on and the same
+PKGBUILD builds. When a site asks for a passkey, [cable-uhid-bridge](https://github.com/baseman70/cable-uhid-bridge)
+(a virtual USB security key) makes the phone's `FIDO:/` link, and `passkey-push` sends it to your
+phone through [ntfy](https://ntfy.sh), [Bark](https://github.com/Finb/Bark) (iPhone), or both.
+
+Installing it sets nothing up. Each user who wants it runs:
+
+```sh
+passkey-push pair                  # or "Connect phone for passkeys" in the app launcher
+passkey-push unpair                # undo; --keep-settings keeps the topic and Bark keys
+```
+
+`pair` can run any number of times. It creates `~/.config/passkey-push/env` (mode 600) with an
+ntfy topic, enables the `cable-uhid-bridge` and `passkey-push` user services, and adds
+`--load-extension=/usr/share/passkey-push/chromium-extension` to `~/.config/chromium-flags.conf`.
+Restart Chromium afterwards. With Omarchy, it also copies the "Connect your phone" panel into
+`~/.config/omarchy/plugins/alex.passkey-push` and enables it, and adds a Passkeys row to the
+Omarchy menu. It then connects a phone, in that panel or in the terminal
+(`pair --terminal`). To share one phone subscription between laptops, pair the others with
+`NTFY_TOPIC=<the first laptop's topic> passkey-push pair`. Remove the package only after
+`passkey-push unpair` for each user.
+
+Other commands: `passkey-push test` sends a test notification; `passkey-push check-extension`
+tells you whether Chromium loaded the extension. Logs:
+`journalctl --user -fu passkey-push -u cable-uhid-bridge`.
+
 ## The glasses' look
 
 Plugging XREAL glasses in switches the desktop to Omarchy's own light Lupine theme (under the
@@ -321,7 +350,8 @@ line of code:
 | `config/canvas-glasses.lua` | Defaults for Working mode on XREAL glasses, copied to `~/.config/hypr/` |
 | `bin/` | `omarchy-canvas` and the four-way `omarchy-canvas-layout-toggle` |
 | `libexec/` | `xreal-ultrawide`, the one-shot that switches XREAL glasses to ultrawide |
-| `packaging/` | PKGBUILD |
+| `passkey-push/` | The `passkey-push` package: the script, its user service, launcher entry, Chromium extension and pairing panel |
+| `packaging/` | The split PKGBUILD (`omarchy-canvas`, `passkey-push`) and their install scripts |
 | `ci/` | `check.sh` runs every check; Linux checks run in a linux/amd64 Arch container with Omarchy's Hyprland |
 
 ## Checks
@@ -329,6 +359,7 @@ line of code:
 ```sh
 ci/check.sh           # host CTest + CLI tests, then container: compile, CTest, symbol check, Lua, makepkg
 ci/check.sh --host    # host only
+bash tests/passkey_push/run.sh   # passkey-push, sealed (Linux; the container runs it too)
 ```
 
 Not yet verified in a live Hyprland session.

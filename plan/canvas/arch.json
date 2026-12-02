@@ -53,8 +53,8 @@
    "shape": "service",
    "group": "orange",
    "metrics": [
-    "prototype 52 LOC",
-    "open-to-pick 1-10 ms MEASURED"
+    "46 LOC",
+    "adds p50 0 ms, p95 1 ms MEASURED"
    ]
   },
   {
@@ -71,7 +71,7 @@
    "shape": "service",
    "group": "blue",
    "metrics": [
-    "second menu +4.3 MB RSS, 2-3 ms build MEASURED"
+    "second menu +3.6 MB RSS, 2-3 ms build MEASURED"
    ]
   },
   {
@@ -81,7 +81,7 @@
    "shape": "store",
    "group": "yellow",
    "metrics": [
-    "makepkg 98 s full, 8.8 s QML-only MEASURED"
+    "makepkg 98-112 s full, 8.8 s QML-only MEASURED"
    ]
   },
   {

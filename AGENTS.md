@@ -1,0 +1,40 @@
+# Agents: tapestry is mid-transition (since 2026-12-02)
+
+This repo is the new home of **omarchy-canvas**. It was created from omarchy-canvas's history,
+rewritten to drop one copyrighted wallpaper image (file contents are otherwise identical; commit
+ids differ). The product is being renamed **tapestry** and packaged for the AUR as
+`omarchy-tapestry`. Until that lands, the code still says "canvas" everywhere.
+
+## Where to work
+
+- **Here, not in `alxrod/omarchy-canvas`.** That repo is frozen and stays private. Don't commit
+  there; port anything in flight with `git format-patch` / `git am` (the trees match).
+- **One worktree and a short PR per change**, branched from `main`:
+  `git -C ~/git/tapestry worktree add ~/git/tapestry-<topic> -b <topic> origin/main`.
+- **The plan** is `plan/package/register.json` (rstack register; render with
+  `bash plan/package/render.sh`). It lands on `main` with PR #1 (`omnibar`).
+
+## Files the packaging work is changing: coordinate before editing
+
+- `packaging/`, `ci/`, `shell/omnibar/`
+- theme handling in `bin/omarchy-canvas` (the theme moves from `enable` to `bar glasses|laptop`)
+- the Map colours in `lua/canvas.lua`
+- `updateBar()` in `src/xreal.cpp` (glasses / parked / laptop state for the glasses theme)
+- `themes/canvas-lupine` is being deleted (glasses will use Omarchy's own `lupine`)
+- line 1 of most source files (SPDX headers move to MIT)
+
+## The rename lands last
+
+Everything users see goes from canvas to tapestry (layout name, CLI `tapestry`, package
+`omarchy-tapestry`, plugin ids `tapestry.*`, config keys, docs) as one rerunnable script, just
+before the first AUR release. Internal C++/Lua names stay. A branch still open then rebases and
+reruns the script. Don't hand-rename things before that.
+
+## Builds and installs
+
+- Big builds (makepkg, `ci/check.sh`'s container run, Rust builds) run on a separate build machine, the
+  owner's build Mac, not on the Omarchy laptop the dev laptop.
+- Install on the dev laptop only to test live, one branch at a time: each install replaces the canvas
+  plugin the desktop is running.
+- The owner's machines still get canvas from omarchy-setup, which builds pinned commits of the
+  old repo; changes here reach them only after setup is pointed at tapestry.

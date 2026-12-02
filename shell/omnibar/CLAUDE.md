@@ -25,15 +25,22 @@ linked from `~/git/rstack`. Its always-applied rules:
 
 ## Plugin dev loop
 
-- The plugin is the repo root: `Omnibar.qml` (placement, skin, `shape()` blocks at the
-  top), `manifest.json` (`omarchy.clonedFrom: omarchy.menu` makes it the Omarchy menu),
-  `BarWidget.qml`. `omarchy plugin validate .` before committing; no symlinks allowed.
-- Installed as a clone of https://github.com/alxrod/omarchy-omnibar at
-  `~/.config/omarchy/plugins/alex.omnibar`; never edit that copy (updates are
-  fast-forward only). To apply a change: commit and `git push` here, then
-  `omarchy plugin update alex.omnibar` (shows the diff, validates, rolls back on
-  failure), then `omarchy restart shell` (Quickshell 0.3.2 never clears its QML cache,
-  so the update's plugin reload serves stale code).
-- New machine: `omarchy plugin add https://github.com/alxrod/omarchy-omnibar`, then
-  `omarchy plugin enable alex.omnibar`.
-- `omarchy plugin disable alex.omnibar` restores the stock menu; `enable` swaps back.
+- The plugin is `shell/omnibar/` in omarchy-canvas, id `omarchy-canvas.omnibar`:
+  `MenuSwitch.qml` (the menu entry point: the omnibar on canvas workspaces, the stock menu
+  elsewhere), `Omnibar.qml` (placement, skin, `shape()` blocks at the top), `BarWidget.qml`,
+  `glow-bridge.py`, `i18n/`, `manifest.json` (`omarchy.clonedFrom: omarchy.menu`).
+  `plan/` and `server/` live here but are not packaged. `omarchy plugin validate shell/omnibar`
+  before committing; no symlinks allowed.
+- Installed as a copy: the package puts the files in `/usr/share/omarchy-canvas/omnibar`, and
+  `omarchy-canvas enable` copies them to `~/.config/omarchy/plugins/omarchy-canvas.omnibar`.
+  Never edit that copy. Adding a file means adding it to `OMNIBAR_FILES` in `bin/omarchy-canvas`,
+  the CMake install list and the CI package list.
+- To try a change without a package build: `OMARCHY_CANVAS_OMNIBAR=$PWD/shell/omnibar
+  omarchy-canvas enable` (it also reloads Hyprland), then `omarchy restart shell`
+  (Quickshell 0.3.2 never clears its QML cache). Never symlink the plugin folder to the repo.
+- After a package upgrade the copies stay old until `omarchy-canvas enable` and
+  `omarchy restart shell`. Machines get the package through omarchy-setup's `canvas`
+  component, which runs `enable` when its pin moves.
+- Only one plugin may replace `omarchy.menu`: an enabled `alex.omnibar` (the old standalone
+  repo) must be disabled and removed first.
+- `omarchy-canvas disable` restores the stock menu everywhere.

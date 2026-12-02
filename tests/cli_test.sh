@@ -40,6 +40,14 @@ echo '{}' >"$tmp/glasses-time/i18n/en.json"
 export OMARCHY_CANVAS_GLASSES_TIME="$tmp/glasses-time"
 glasses_time="$HOME/.config/omarchy/plugins/omarchy-canvas.glasses-time"
 island="$HOME/.config/omarchy/plugins/omarchy-canvas.island"
+mkdir -p "$tmp/omnibar/i18n"
+for f in MenuSwitch.qml Omnibar.qml BarWidget.qml glow-bridge.py i18n/en.json; do echo "$f" >"$tmp/omnibar/$f"; done
+echo '{"id":"omarchy-canvas.omnibar","omarchy":{"clonedFrom":"omarchy.menu"}}' >"$tmp/omnibar/manifest.json"
+old_omnibar="$HOME/.config/omarchy/plugins/alex.omnibar"
+mkdir -p "$old_omnibar"
+echo '{"id":"alex.omnibar","omarchy":{"clonedFrom":"omarchy.menu"}}' >"$old_omnibar/manifest.json"
+export OMARCHY_CANVAS_OMNIBAR="$tmp/omnibar"
+omnibar="$HOME/.config/omarchy/plugins/omarchy-canvas.omnibar"
 mkdir -p "$tmp/canvas-lupine"
 echo 'mode = "light"' >"$tmp/canvas-lupine/colors.toml"
 export OMARCHY_CANVAS_THEME="$tmp/canvas-lupine"
@@ -145,6 +153,10 @@ check "enable copies the notifications plugin" 'cmp -s "$notif/Service.qml" "$OM
 check "enable switches notifications over" 'grep -q "omarchy plugin enable omarchy-canvas.notifications" "$log"'
 check "enable copies the dock plugin" 'cmp -s "$dock/Dock.qml" "$OMARCHY_CANVAS_DOCK/Dock.qml" && [[ ! -L $dock ]]'
 check "enable switches the dock over" 'grep -q "omarchy plugin enable omarchy-canvas.dock" "$log"'
+check "enable copies the omnibar plugin" 'diff -r "$omnibar" "$OMARCHY_CANVAS_OMNIBAR" >/dev/null && [[ ! -L $omnibar ]]'
+check "enable switches the menu over" 'grep -q "omarchy plugin enable omarchy-canvas.omnibar" "$log"'
+check "enable turns off another menu replacement first" \
+  '(( $(grep -n "omarchy plugin disable alex.omnibar" "$log" | head -1 | cut -d: -f1) < $(grep -n "omarchy plugin enable omarchy-canvas.omnibar" "$log" | head -1 | cut -d: -f1) ))'
 check "enable copies the glasses-time widget" 'cmp -s "$glasses_time/GlassesTime.qml" "$OMARCHY_CANVAS_GLASSES_TIME/GlassesTime.qml" && [[ -f $glasses_time/i18n/en.json ]]'
 check "enable copies the island widget" 'cmp -s "$island/Island.qml" "$OMARCHY_CANVAS_ISLAND/Island.qml" && [[ ! -L $island ]]'
 parse_menu() {
@@ -177,6 +189,7 @@ check "disable releases kept shapes before reloading" \
   '(( $(grep -n "hyprctl canvas-aspect release" "$log" | tail -1 | cut -d: -f1) < $(grep -n "omarchy-restart-hyprctl" "$log" | tail -1 | cut -d: -f1) ))'
 check "disable gives notifications back" 'grep -q "omarchy plugin disable omarchy-canvas.notifications" "$log" && [[ ! -e $notif ]]'
 check "disable gives the dock back" 'grep -q "omarchy plugin disable omarchy-canvas.dock" "$log" && [[ ! -e $dock ]]'
+check "disable gives the menu back" 'grep -q "omarchy plugin disable omarchy-canvas.omnibar" "$log" && [[ ! -e $omnibar ]]'
 check "disable restores the user menu exactly" 'cmp -s "$menu" "$tmp/menu.orig"'
 check "disable removes the island widget" '[[ ! -e $island ]]'
 check "disable removes the glasses-time widget" '[[ ! -e $glasses_time ]]'
@@ -282,6 +295,7 @@ check "bar laptop when nothing moved changes nothing" '[[ $(jq -S . "$shell_json
 OMARCHY_PLUGIN_FAILS=1 "$cli" disable >/dev/null 2>&1
 check "a failed plugin disable keeps the notifications plugin" '[[ -f $notif/manifest.json ]]'
 check "a failed plugin disable keeps the dock plugin" '[[ -f $dock/manifest.json ]]'
+check "a failed plugin disable keeps the omnibar plugin" '[[ -f $omnibar/manifest.json ]]'
 "$cli" disable >/dev/null
 
 exit $fail

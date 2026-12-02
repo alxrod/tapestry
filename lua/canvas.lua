@@ -38,32 +38,45 @@ end
 -- Map card titlebars follow the current Omarchy theme, the same way Omarchy's floating-mode
 -- titlebars do: the theme's raised surface, falling back to its selection color.
 local function theme_colors()
-  local colors = {}
+  local hex = {}
   local file = io.open((os.getenv("HOME") or "") .. "/.local/state/omarchy/current/theme/colors.toml", "r")
 
   if file then
     for line in file:lines() do
       local key, value = line:match('^%s*([%w_]+)%s*=%s*"#(%x%x%x%x%x%x)"')
       if key then
-        colors[key] = "rgb(" .. value .. ")"
+        hex[key] = value:lower()
       end
     end
     file:close()
   end
 
-  local background = colors.background or "rgb(1a1b26)"
-  local titlebar = colors.lighter_background
-  if not titlebar or titlebar == background then
-    titlebar = colors.selection or background
+  local function rgb(value) return value and ("rgb(" .. value .. ")") or nil end
+  -- a, shifted toward b by t (0..1), per channel.
+  local function mix(a, b, t)
+    local out = ""
+    for i = 1, 5, 2 do
+      local x, y = tonumber(a:sub(i, i + 1), 16), tonumber(b:sub(i, i + 1), 16)
+      out = out .. string.format("%02x", math.floor(x + (y - x) * t + 0.5))
+    end
+    return out
   end
 
-  -- A theme can set the Map itself with canvas_* keys, as the bundled Canvas Lupine does.
-  -- The ground is always set, so switching to a theme without them gives the dark default back.
+  local background = hex.background or "1a1b26"
+  local foreground = hex.foreground or "c0caf5"
+  local titlebar = hex.lighter_background
+  if not titlebar or titlebar == background then
+    titlebar = hex.selection or background
+  end
+
+  -- The Map's ground is the theme's own background, its dots 12% toward the foreground, unless the
+  -- theme sets them with canvas_* keys. On the glasses the plugin draws its own black ground.
+  local ground = hex.canvas_map_bg or background
   return {
-    map_bg = colors.canvas_map_bg or "rgb(121110)",
-    map_dot = colors.canvas_map_dot or "rgb(2f2b28)",
-    titlebar = colors.canvas_titlebar_bg or titlebar,
-    foreground = colors.canvas_titlebar_fg or colors.foreground or "rgb(c0caf5)",
+    map_bg = rgb(ground),
+    map_dot = rgb(hex.canvas_map_dot or mix(ground, foreground, 0.12)),
+    titlebar = rgb(hex.canvas_titlebar_bg or titlebar),
+    foreground = rgb(hex.canvas_titlebar_fg or foreground),
   }
 end
 
@@ -93,7 +106,6 @@ local GLASSES_SETTINGS = {
   scroll_speed = "number",
   snap_to_center = "boolean",
   follow_focus = "boolean",
-  center_bar = "boolean",
   laptop = "boolean",
   island = "boolean",
   dark_ground = "boolean",

@@ -2,20 +2,20 @@
 
 # omarchy-canvas: turn the canvas layout on or off for the current user.
 #
-#   omarchy-canvas enable          Load the canvas plugin, bind SUPER+E / SUPER+L, add the menu row,
-#                                  and switch the desktop to the light Canvas Lupine theme (once)
-#   omarchy-canvas disable         Undo enable: canvas workspaces tile, the earlier theme comes back
+#   omarchy-canvas enable          Load the canvas plugin, bind SUPER+E / SUPER+L, add the menu row
+#                                  and the shell plugins (dock, notifications, menu, island)
+#   omarchy-canvas disable         Undo enable: canvas workspaces tile, Omarchy's plugins come back
 #   omarchy-canvas status          Show what is installed, enabled, and loaded
 #   omarchy-canvas default MODE    Default layout for workspaces without their own (adds "canvas")
 #   omarchy-canvas xreal           Read plugged-in XREAL glasses' mode; changes nothing
-#   omarchy-canvas bar glasses     The bar's side widgets beside the clock, as with XREAL glasses
-#   omarchy-canvas bar laptop      The bar's side widgets back where they were
+#   omarchy-canvas bar glasses     As with XREAL glasses in: widgets by the clock, light Lupine theme
+#   omarchy-canvas bar laptop [parked]  Widgets back; the theme back too, unless parked
 #   omarchy-canvas wear [on|off]   XREAL wear detection: the laptop takes over while the glasses are
 #                                  off the head; prints the setting when given none
 #
 # Nothing under /usr/share/omarchy is touched. enable writes one stub file that Omarchy already
 # loads (~/.local/state/omarchy/toggles/hypr/) and one row in the user's own menu extension file.
-# It also links the bundled Canvas Lupine theme into ~/.config/omarchy/themes and applies it.
+# While XREAL glasses are in, `bar glasses` switches to Omarchy's Lupine; `bar laptop` switches back.
 
 set -euo pipefail
 
@@ -68,12 +68,10 @@ MENU_ROWS='  "appearance.workspace-layout.canvas": {"icon":"󰹑","label":"Canva
   "trigger.toggle.xreal-wear-on": {"icon":"󰊪","label":"Wear Detection On","description":"XREAL glasses: the laptop takes over while they are off the head","when":"[[ -f ~/.local/state/omarchy-canvas/wear-switch-off ]]","action":"omarchy-canvas wear on"},
   "trigger.toggle.xreal-wear-off": {"icon":"󰊪","label":"Wear Detection Off","description":"XREAL glasses: stay on whether worn or not","when":"[[ ! -f ~/.local/state/omarchy-canvas/wear-switch-off ]]","action":"omarchy-canvas wear off"},'
 MODES_DIR="$STATE_HOME/omarchy/workspace-layouts"
-# Canvas Lupine: Lupine's light palette plus the Map's own colors. Linked, not copied, so a
-# package update reaches it. THEME_BEFORE holds the theme enable switched away from; while it
-# exists, enable leaves the theme alone, so a theme picked since is kept.
-THEME_SRC=${OMARCHY_CANVAS_THEME:-/usr/share/omarchy-canvas/themes/canvas-lupine}
-THEME_NAME=canvas-lupine
-THEME_LINK="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/themes/$THEME_NAME"
+# The glasses' theme: Omarchy's own light Lupine. THEME_BEFORE holds the theme `bar glasses`
+# switched away from; while it exists the glasses' theme is in force, and a theme picked since is
+# kept (it is given back only while Lupine is still showing).
+THEME_NAME=lupine
 THEME_CURRENT="$STATE_HOME/omarchy/current/theme.name"
 THEME_BEFORE="$STATE_HOME/omarchy-canvas/theme-before"
 
@@ -172,43 +170,30 @@ current_theme() {
 }
 
 theme_add() {
-  [[ -f $THEME_SRC/colors.toml ]] || return 0
-  if [[ -e $THEME_LINK && ! -L $THEME_LINK ]]; then
-    echo "omarchy-canvas: $THEME_LINK is a folder of your own, so it was left as it is" >&2
-  else
-    mkdir -p "$(dirname "$THEME_LINK")"
-    ln -sfn "$THEME_SRC" "$THEME_LINK"
-  fi
   [[ -f $THEME_BEFORE ]] && return 0
-
-  # Already showing (picked by hand): nothing to apply, and nothing for disable to give back.
+  # Already showing (picked by hand): nothing to apply, and nothing to give back.
   local before
   before=$(current_theme)
   mkdir -p "$(dirname "$THEME_BEFORE")"
   if [[ $before == "$THEME_NAME" ]]; then
     : >"$THEME_BEFORE"
   elif omarchy theme set "$THEME_NAME"; then
-    printf '%s\n' "${before:-lupine}" >"$THEME_BEFORE"
+    printf '%s\n' "$before" >"$THEME_BEFORE"
   else
-    echo "omarchy-canvas: could not apply the $THEME_NAME theme; pick it in Style > Theme" >&2
+    echo "omarchy-canvas: could not apply the $THEME_NAME theme" >&2
   fi
 }
 
-# Only a theme enable applied is given back, and only while it is still the one showing.
-# The link stays while the theme is in use, so Omarchy can still find it.
+# Only a theme theme_add applied is given back, and only while it is still the one showing.
 theme_remove() {
-  if [[ -f $THEME_BEFORE ]]; then
-    local before
-    before=$(<"$THEME_BEFORE")
-    if [[ $(current_theme) == "$THEME_NAME" && -n $before && $before != "$THEME_NAME" ]]; then
-      omarchy theme set "$before" ||
-        echo "omarchy-canvas: could not switch back to the $before theme" >&2
-    fi
-    rm -f "$THEME_BEFORE"
+  [[ -f $THEME_BEFORE ]] || return 0
+  local before
+  before=$(<"$THEME_BEFORE")
+  if [[ $(current_theme) == "$THEME_NAME" && -n $before && $before != "$THEME_NAME" ]]; then
+    omarchy theme set "$before" ||
+      echo "omarchy-canvas: could not switch back to the $before theme" >&2
   fi
-  if [[ -L $THEME_LINK && $(readlink "$THEME_LINK") == "$THEME_SRC" && $(current_theme) != "$THEME_NAME" ]]; then
-    rm -f "$THEME_LINK"
-  fi
+  rm -f "$THEME_BEFORE"
 }
 
 island_add() {
@@ -252,7 +237,6 @@ cmd_enable() {
   glasses_time_add
   if bar_gathered; then (cmd_bar glasses) || true; fi
   menu_add
-  theme_add
   reload
   refresh_shell
   echo "Canvas enabled. Press SUPER+L until the workspace shows canvas, then SUPER+E for the Map."
@@ -298,7 +282,7 @@ cmd_status() {
   if [[ -f $THEME_BEFORE ]]; then
     local before
     before=$(<"$THEME_BEFORE")
-    echo "theme:     ${theme:-unknown}${before:+ (disable goes back to $before)}"
+    echo "theme:     ${theme:-unknown}${before:+ (unplugging the glasses goes back to $before)}"
   else
     echo "theme:     ${theme:-unknown}"
   fi
@@ -404,8 +388,14 @@ SHELL_DEFAULTS=${OMARCHY_CANVAS_SHELL_DEFAULTS:-${OMARCHY_PATH:-/usr/share/omarc
 # `bar laptop` puts back exactly those and keeps any other change made meanwhile. Both are
 # no-ops when already done, and the shell reloads shell.json on save.
 cmd_bar() {
-  local mode=${1:-}
+  local mode=${1:-} parked=${2:-}
   local program
+  [[ -z $parked || ($mode == laptop && $parked == parked) ]] || usage 1
+  # The theme first: its Hyprland reload then lands while the glasses are still veiled.
+  case $mode in
+    glasses) theme_add ;;
+    laptop) [[ $parked == parked ]] || theme_remove ;;
+  esac
   case $mode in
     glasses)
       # shellcheck disable=SC2016

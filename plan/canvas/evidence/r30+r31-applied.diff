@@ -1,0 +1,241 @@
+diff --git i/components/canvas/component.json w/components/canvas/component.json
+index 2443dc6..7b1f742 100644
+--- i/components/canvas/component.json
++++ w/components/canvas/component.json
+@@ -3,7 +3,7 @@
+   "default": "on",
+   "rollout": "ask",
+   "requires": {"channel": ["rc", "edge", "dev"]},
+-  "needs": ["gh-git"],
++  "needs": ["gh-git", "desktop"],
+   "watch_packages": ["hyprland"],
+   "files": ["~/.config/omarchy/shell.json", "~/.config/omarchy/extensions/omarchy-menu.jsonc"]
+ }
+diff --git i/components/canvas/fakes/omarchy-canvas w/components/canvas/fakes/omarchy-canvas
+index 4b52708..faea24e 100755
+--- i/components/canvas/fakes/omarchy-canvas
++++ w/components/canvas/fakes/omarchy-canvas
+@@ -9,7 +9,7 @@ case $1 in
+     [[ -e $FAKE/disabled-line ]] && cat "$FAKE/disabled-line"
+     for i in $(seq 1 20000); do echo "detail line $i"; done
+     ;;
+-  enable) touch "$FAKE/enabled" ;;
++  enable) touch "$FAKE/enabled"; echo "skip-replaced ${OMARCHY_RELOAD_SKIP_REPLACED:-}" >"$FAKE/env" ;;
+   disable) rm -f "$FAKE/enabled" ;;
+ esac
+ exit 0
+diff --git i/components/canvas/install.sh w/components/canvas/install.sh
+index 0b9cfc0..1764e25 100755
+--- i/components/canvas/install.sh
++++ w/components/canvas/install.sh
+@@ -25,6 +25,8 @@ die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+ build_id=$(readelf -n "$hyprland_bin" 2>/dev/null | sed -n 's/.*Build ID: //p' | head -n1)
+ [[ -n $build_id ]] || die "could not read the build id of $hyprland_bin"
+ want="$PIN $build_id"
++# The pin the last build used: a new pin brings new copied shell plugins, so enable runs again.
++old_pin=$(cut -d' ' -f1 "$stamp" 2>/dev/null || true)
+ 
+ # The PKGBUILD compiles the Hyprland build id into the plugin as a string, so the installed .so
+ # was built for this Hyprland exactly when that string appears in it.
+@@ -64,11 +66,12 @@ fi
+ 
+ # Capture first: grep -q exits early and SIGPIPEs the writer, which fails under pipefail.
+ st=$(omarchy-canvas status 2>/dev/null || true)
+-if grep -Eqi 'enabled[^a-z]*yes' <<<"$st"; then
++if grep -Eqi 'enabled[^a-z]*yes' <<<"$st" && [[ -z $old_pin || $old_pin == "$PIN" ]]; then
+   say "omarchy-canvas is already enabled"
+ else
+   say "enabling omarchy-canvas"
+-  omarchy-canvas enable
++  # Mid-update a replaced Hyprland must not reload (see omarchy-restart-hyprctl).
++  OMARCHY_RELOAD_SKIP_REPLACED=1 omarchy-canvas enable
+ fi
+ 
+ # Enabled is only a setting: confirm Hyprland really loaded the plugin when we can ask it.
+diff --git i/components/canvas/test.sh w/components/canvas/test.sh
+index de39e32..8dce9ec 100755
+--- i/components/canvas/test.sh
++++ w/components/canvas/test.sh
+@@ -76,6 +76,20 @@ check "  enabled once" is "$(calls 'omarchy-canvas enable')" 1
+ check "run with a long status listing succeeds" "$here/install.sh" >/dev/null
+ check "  does not enable again" is "$(calls 'omarchy-canvas enable')" 0
+ 
++reset
++echo hhh >"$FAKE/build-id"
++"$here/install.sh" >/dev/null
++git -C "$FAKE/upstream" commit -q --allow-empty -m two
++: >"$FAKE/calls"
++check "pin bump succeeds" env OMARCHY_CANVAS_PIN="$(git -C "$FAKE/upstream" rev-parse HEAD)" "$here/install.sh" >/dev/null
++check "  rebuilds" is "$(calls makepkg-build)" 1
++check "  enables again, refreshing the copied shell plugins" is "$(calls 'omarchy-canvas enable')" 1
++check "  without reloading a replaced Hyprland" grep -qx 'skip-replaced 1' "$FAKE/env"
++: >"$FAKE/calls"
++echo iii >"$FAKE/build-id"
++check "Hyprland-only rebuild succeeds" env OMARCHY_CANVAS_PIN="$(git -C "$FAKE/upstream" rev-parse HEAD)" "$here/install.sh" >/dev/null
++check "  does not enable again" is "$(calls 'omarchy-canvas enable')" 0
++
+ reset
+ echo ddd >"$FAKE/build-id"
+ check "first install succeeds" env OMARCHY_SETUP_FIRST=1 "$here/install.sh" >/dev/null
+diff --git i/components/desktop/bar.json w/components/desktop/bar.json
+index d511bcf..c87be67 100644
+--- i/components/desktop/bar.json
++++ w/components/desktop/bar.json
+@@ -45,7 +45,7 @@
+       ],
+       "left": [
+         {
+-          "id": "alex.omnibar"
++          "id": "omarchy.menu"
+         },
+         {
+           "id": "omarchy.workspaces"
+diff --git i/components/omnibar/component.json w/components/omnibar/component.json
+index c28af22..272de06 100644
+--- i/components/omnibar/component.json
++++ w/components/omnibar/component.json
+@@ -1,10 +1,19 @@
+ {
+-  "description": "Omnibar: the Omarchy menu as a placeable bar with scriptable results, replacing the built-in menu",
++  "description": "Omnibar's results server URL and token (the omnibar itself ships with canvas); removes the old alex.omnibar plugin",
+   "default": "on",
+-  "needs": ["gh-git"],
+-  "plugins": [{"repo": "https://github.com/alxrod/omarchy-omnibar.git", "id": "alex.omnibar", "ref": "8b062d0e359b5f480bc7b8e966d0124eb6dc6d4a"}],
++  "needs": [
++    "gh-git"
++  ],
+   "secrets": [
+-    {"name": "OMNIBAR_SERVER_URL", "prompt": "omnibar's results server URL (Enter skips smart results)", "optional": true},
+-    {"name": "OMNIBAR_SERVER_TOKEN", "prompt": "omnibar's results server token", "optional": true}
++    {
++      "name": "OMNIBAR_SERVER_URL",
++      "prompt": "omnibar's results server URL (Enter skips smart results)",
++      "optional": true
++    },
++    {
++      "name": "OMNIBAR_SERVER_TOKEN",
++      "prompt": "omnibar's results server token",
++      "optional": true
++    }
+   ]
+ }
+diff --git i/components/omnibar/install.sh w/components/omnibar/install.sh
+index 6bb6e79..7fa77f5 100755
+--- i/components/omnibar/install.sh
++++ w/components/omnibar/install.sh
+@@ -1,7 +1,6 @@
+ #!/usr/bin/env bash
+ # omnibar: store the results server's URL and token (mode 600, in a 700 folder) when given and
+-# changed, and turn off the built-in Omarchy menu, which omnibar replaces, but only once omnibar
+-# itself is enabled. The plugin itself comes from component.json. Safe to re-run.
++# changed, and remove the old alex.omnibar plugin. Safe to re-run.
+ set -euo pipefail
+ dir=$HOME/.config/alex.omnibar
+ 
+@@ -23,10 +22,14 @@ store_secret() {
+ store_secret server-url "${OMNIBAR_SERVER_URL:-}" "results server URL"
+ store_secret server-token "${OMNIBAR_SERVER_TOKEN:-}" "results server token"
+ 
+-# The built-in menu stays on unless alex.omnibar is really enabled (`enabled` is a field of
+-# `omarchy plugin list --json`).
+-if omarchy plugin list --json 2>/dev/null | jq -e 'any(.[]; .id == "alex.omnibar" and (.enabled // false))' >/dev/null 2>&1; then
+-  omarchy plugin disable omarchy.menu || echo "  could not disable omarchy.menu (ignored)"
+-else
+-  echo "warning: alex.omnibar is not enabled; leaving omarchy.menu on" >&2
++# The omnibar now ships with canvas (omarchy-canvas.omnibar). The old plugin goes, when it is ours:
++# disabling first gives the menu back to the built-in or the canvas omnibar.
++legacy=${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/alex.omnibar
++if [[ -d $legacy/.git && $(git -C "$legacy" config --get omarchy-setup.managed 2>/dev/null) == 1 ]]; then
++  if omarchy plugin disable alex.omnibar </dev/null >/dev/null 2>&1; then
++    rm -rf "$legacy"
++    echo "  removed the old alex.omnibar plugin"
++  else
++    echo "warning: could not disable alex.omnibar; left it in place for the next apply" >&2
++  fi
+ fi
+diff --git i/components/omnibar/test.sh w/components/omnibar/test.sh
+index 9862781..8d33138 100755
+--- i/components/omnibar/test.sh
++++ w/components/omnibar/test.sh
+@@ -19,15 +19,11 @@ mode() { stat -c %a "$1"; }
+ dir=$HOME/.config/alex.omnibar
+ url=$dir/server-url
+ token=$dir/server-token
+-enabled='[{"id":"alex.omnibar","enabled":true},{"id":"omarchy.menu","enabled":true}]'
+-disabled='[{"id":"alex.omnibar","enabled":false},{"id":"omarchy.menu","enabled":true}]'
+ install() { env -u OMNIBAR_SERVER_URL -u OMNIBAR_SERVER_TOKEN "$@" "$here/install.sh" >/dev/null 2>&1; }
+ 
+-echo "$enabled" >"$FAKE/plugins.json"
+ : >"$FAKE/calls"
+ check "install without secrets succeeds" install
+ check "  and writes no files" [ ! -e "$url" -a ! -e "$token" ]
+-check "  and disables the built-in menu" [ "$(calls 'omarchy plugin disable omarchy.menu')" -eq 1 ]
+ 
+ check "install with both secrets succeeds" install OMNIBAR_SERVER_URL=https://x.example OMNIBAR_SERVER_TOKEN=abc
+ check "  writes the URL" [ "$(<"$url")" = https://x.example ]
+@@ -48,28 +44,26 @@ check "install with the secrets unset succeeds" install
+ check "  and keeps the stored values" [ "$(<"$url")" = https://x.example -a "$(<"$token")" = def ]
+ check "  and writes no typesafe key" [ ! -e "$dir/typesafe-key" ]
+ 
+-echo "$disabled" >"$FAKE/plugins.json"
++legacy=$HOME/.config/omarchy/plugins/alex.omnibar
++mkdir -p "$legacy" && git -C "$legacy" init -q && git -C "$legacy" config omarchy-setup.managed 1
+ : >"$FAKE/calls"
+-check "install with omnibar not enabled succeeds" install
+-check "  and leaves the built-in menu on" [ "$(calls 'omarchy plugin disable omarchy.menu')" -eq 0 ]
+-echo '[]' >"$FAKE/plugins.json"
+-check "install with omnibar absent succeeds" install
+-check "  and leaves the built-in menu on" [ "$(calls 'omarchy plugin disable omarchy.menu')" -eq 0 ]
+-echo '[{"id":"alex.omnibar"}]' >"$FAKE/plugins.json"
+-check "install with no enabled field succeeds" install
+-check "  and leaves the built-in menu on" [ "$(calls 'omarchy plugin disable omarchy.menu')" -eq 0 ]
+-
+-echo "$enabled" >"$FAKE/plugins.json"
++check "install with the old managed plugin succeeds" install
++check "  disables it" [ "$(calls 'omarchy plugin disable alex.omnibar')" -eq 1 ]
++check "  removes it" [ ! -e "$legacy" ]
++check "  leaves the menu plugins alone" [ "$(grep -c 'omarchy.menu' "$FAKE/calls")" -eq 0 ]
++mkdir -p "$legacy" && git -C "$legacy" init -q
++check "install with someone's own alex.omnibar succeeds" install
++check "  keeps it" [ -d "$legacy" ]
++rm -rf "$legacy"; mkdir -p "$legacy" && git -C "$legacy" init -q && git -C "$legacy" config omarchy-setup.managed 1
+ touch "$FAKE/omarchy-fails"
+ check "install survives a failing omarchy" install
++check "  and keeps the plugin it could not disable" [ -d "$legacy" ]
+ rm "$FAKE/omarchy-fails"
+ 
+ : >"$FAKE/calls"
+ check "uninstall succeeds" "$here/uninstall.sh"
+-check "  and re-enables the built-in menu" [ "$(calls 'omarchy plugin enable omarchy.menu')" -eq 1 ]
++check "  and leaves the menu plugins alone" [ "$(grep -c 'omarchy.menu' "$FAKE/calls")" -eq 0 ]
+ check "  and keeps the files" [ -f "$url" -a -f "$token" ]
+-touch "$FAKE/omarchy-fails"
+-check "uninstall survives a failing omarchy" "$here/uninstall.sh"
+ 
+ echo "passed=$passed failed=$failed"
+ ((failed == 0))
+diff --git i/components/omnibar/uninstall.sh w/components/omnibar/uninstall.sh
+index 25929db..66fdb67 100755
+--- i/components/omnibar/uninstall.sh
++++ w/components/omnibar/uninstall.sh
+@@ -1,6 +1,5 @@
+ #!/usr/bin/env bash
+-# omnibar: give the built-in Omarchy menu back. ~/.config/alex.omnibar stays, because it holds
++# omnibar: nothing to undo; the menu belongs to canvas. ~/.config/alex.omnibar stays, because it holds
+ # the results server's URL and token; delete it by hand if you want them gone.
+ set -euo pipefail
+-omarchy plugin enable omarchy.menu || echo "  could not enable omarchy.menu (ignored)"
+ echo "  leaving ~/.config/alex.omnibar in place (it holds the results server URL and token)"
+diff --git i/lib/common.sh w/lib/common.sh
+index 556b012..4fcc3db 100644
+--- i/lib/common.sh
++++ w/lib/common.sh
+@@ -9,7 +9,7 @@ SETUP_SECRETS=$SETUP_CONFIG/local.env
+ # Omarchy's commands need this; an ssh session or a timer may not have it.
+ export OMARCHY_PATH=${OMARCHY_PATH:-/usr/share/omarchy}
+ # A timer starts with a bare PATH; Omarchy's commands live here too.
+-export PATH=$OMARCHY_PATH/bin:$PATH
++export PATH=$PATH:$OMARCHY_PATH/bin
+ # Set by component_active and secrets_for when they say no, for messages.
+ REASON=
+ # Set by preflight and sync_checkout when they refuse.

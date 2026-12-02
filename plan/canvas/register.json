@@ -1,6 +1,6 @@
 {
  "title": "Omnibar into omarchy-canvas, canvas workspaces only",
- "subtitle": "Round 5: R30 rewritten (component order, enable only on pin change, slim omnibar component); R31 seals omarchy-setup's checks.",
+ "subtitle": "Round 6 (guardrail): R29 folded into R21; R30/R31 polished. Not converged: R30 changed in rounds 4-6.",
  "architecture_components": [
   "entry",
   "hyprland",
@@ -18,7 +18,8 @@
   "confidence": "LOW_DATA_CONFIDENCE ±50%",
   "human_gates": [
    "R5 canvas-only install for other machines",
-   "R24 live switch-over on this laptop (sudo for pacman -U)"
+   "R24 live switch-over on this laptop (sudo for pacman -U)",
+   "merge the R30 omarchy-setup PR only after R24 passes from its branch"
   ],
   "rates": [
    {
@@ -97,8 +98,7 @@
      "states": "package",
      "category": "intent",
      "status": "needs-you",
-     "kind": "assumption",
-     "change": "changed"
+     "kind": "assumption"
     }
    ]
   },
@@ -360,22 +360,22 @@
      "id": "R21",
      "story": "Canvas enable installs the omnibar, disable restores the stock menu",
      "short": "install/enable",
-     "text": "CMake installs an explicit list (MenuSwitch.qml, Omnibar.qml, BarWidget.qml, glow-bridge.py, i18n/en.json, manifest.json) to /usr/share/omarchy-canvas/omnibar; enable copies that list (OMARCHY_CANVAS_OMNIBAR overrides the source, for tests and the dev loop) and enables omarchy-canvas.omnibar; disable removes it. plan/, server/, CLAUDE.md stay in the repo only. packaging/omarchy-canvas.install post_upgrade says to run `omarchy-canvas enable` and `omarchy restart shell` (pacman -U never refreshes copied plugins; `omarchy plugin update` skips non-git folders); pre_remove mentions the menu. Copy, not symlink: an uninstall without disable then still leaves a working (stock) menu. clone_add first disables any other enabled clone of the same built-in (~5 LOC), so enable never leaves two omarchy.menu clones (R11) whatever order things run in.",
+     "text": "CMake installs an explicit list (MenuSwitch.qml, Omnibar.qml, BarWidget.qml, glow-bridge.py, i18n/en.json, manifest.json) to /usr/share/omarchy-canvas/omnibar; enable copies that list (OMARCHY_CANVAS_OMNIBAR overrides the source, for tests and the dev loop) and enables omarchy-canvas.omnibar; disable removes it. plan/, server/, CLAUDE.md stay in the repo only. packaging/omarchy-canvas.install post_upgrade says to run `omarchy-canvas enable` and `omarchy restart shell` (pacman -U never refreshes copied plugins; `omarchy plugin update` skips non-git folders); pre_remove mentions the menu. Copy, not symlink: an uninstall without disable then still leaves a working (stock) menu. clone_add first disables any other enabled clone of the same built-in (~5 LOC), so enable never leaves two omarchy.menu clones (R11) whatever order things run in. Same commit: 3 cli_test checks (enable copies, enables omarchy-canvas.omnibar, disable removes) and the 6 omnibar lines in ci/linux-check-container.sh's package file list.",
      "backing": "merge built in a disposable clone: 38+/8- in 4 files + MenuSwitch.qml; cli_test 62 ok 2.97 s; shellcheck clean; makepkg 112 s, 16/16 tests; package holds exactly the 6 files; validate exit 0 with plan/server present (question round 2 (/tmp/claude-1000/canvas-q2) merge-spike.diff); round 3 upgrade-path check (question round 3 (/tmp/claude-1000/canvas-q3)); round 4: guard order replayed clean on both bar layouts; merge diff applies on origin/main 79ff9a6 (local main is behind), cli_test 68 ok (question round 4 (/tmp/claude-1000/canvas-q4))",
      "states": "package, switch",
      "category": "ops",
      "status": "unconfirmed",
      "kind": "implementation",
      "scope": {
-      "first_pass_min": 13,
+      "first_pass_min": 14,
       "depends_on": [
        "R20",
        "R12"
       ],
       "breakdown": {
        "edit": {
-        "min": 5,
-        "why": "CMake list + clone_add file list + env override + enable/disable calls (spike diff: 38+/8-)"
+        "min": 6,
+        "why": "CMake list + clone_add file list + env override + enable/disable calls (spike diff: 38+/8-) + 3 cli_test checks + 6-line CI file list"
        },
        "build_test": {
         "min": 4,
@@ -388,7 +388,8 @@
       },
       "basis": "MEASURED build times",
       "risk": "Low"
-     }
+     },
+     "change": "changed"
     },
     {
      "id": "R22",
@@ -405,7 +406,7 @@
      "id": "R24",
      "story": "This laptop switches over without losing the bar button",
      "short": "migrate laptop",
-     "text": "On this laptop, before merging R30: `omarchy-setup apply` from the R30 branch; manual fallback: sudo pacman -U <pkg>; omarchy plugin remove alex.omnibar --yes; omarchy-canvas enable. Check: bar.layout.left[0] is omarchy-canvas.omnibar, canvasGlasses marks survive, SUPER+SPACE on canvas = omnibar and on dwindle = stock; note whether `omarchy restart shell` was needed (the shell may reload changed plugin folders on its own).",
+     "text": "On this laptop, before merging R30: `omarchy-setup apply` from the R30 branch; manual fallback: sudo pacman -U <pkg>; omarchy plugin remove alex.omnibar --yes; omarchy-canvas enable. Check: bar.layout.left[0] is omarchy-canvas.omnibar, canvasGlasses marks survive, SUPER+SPACE on canvas = omnibar and on dwindle = stock; note whether `omarchy restart shell` was needed (the shell may reload changed plugin folders on its own). After the R30 PR merges: git -C ~/git/omarchy-setup switch main (apply follows the current branch).",
      "backing": "Omarchy setEnabled replayed in node on copies of shell.json (glasses and laptop layouts): canvasGlasses survives, disable puts stock back at left[0]; wrong order duplicates the button and keeps routing on alex.omnibar (R11); installed alex.omnibar is clean at 8b062d0, byte-identical to the repo (question round 3 (/tmp/claude-1000/canvas-q3) registry/replay.js)",
      "states": "package, host",
      "category": "ops",
@@ -446,8 +447,8 @@
      "id": "R30",
      "story": "omarchy updates keep the merged omnibar instead of undoing it",
      "short": "omarchy-setup delivers the merge (order fix, enable on pin change, slim omnibar component)",
-     "text": "In omarchy-setup: (1) canvas gets needs [gh-git, desktop] so desktop's bar write runs first (else a fresh rc machine ends routed to a disabled omarchy.menu: no menu, no button); (2) canvas install runs `OMARCHY_RELOAD_SKIP_REPLACED=1 omarchy-canvas enable` when the pin changes or canvas isn't enabled — not after every build, which would reload a replaced Hyprland mid-update; (3) the omnibar component shrinks to the server URL/token secrets plus a one-time `omarchy plugin disable alex.omnibar` then remove-if-disabled (dropping the plugin entry alone never removes it); (4) its uninstall.sh stops enabling omarchy.menu; (5) bump the canvas pin to the merge commit. Retiring the omnibar component is rejected: its old uninstall would run after canvas and knock out the new omnibar.",
-     "backing": "Spike in a clone of omarchy-setup origin/main: 9 files +60/-38 incl. tests; canvas, omnibar, desktop component tests pass, shellcheck clean, omarchy-setup validate passes; registry replays: fresh rc (with/without order fix), fresh stable, this laptop's update, existing stable, rollback (two buttons, working menu; `omarchy-setup resume` fixes) (question round 5 (/tmp/claude-1000/canvas-q5) evidence/r30-setup-spike.diff, replays.txt)",
+     "text": "In omarchy-setup: (1) canvas gets needs [gh-git, desktop] so desktop's bar write runs first (else a fresh rc machine ends routed to a disabled omarchy.menu: no menu, no button); (2) canvas install runs `OMARCHY_RELOAD_SKIP_REPLACED=1 omarchy-canvas enable` when the pin changes or canvas isn't enabled — not after every build, which would reload a replaced Hyprland mid-update; (3) the omnibar component shrinks to the server URL/token secrets plus a one-time `omarchy plugin disable alex.omnibar` then remove-if-disabled (dropping the plugin entry alone never removes it); (4) its uninstall.sh stops enabling omarchy.menu; (5) bump the canvas pin to the merge commit. Retiring the omnibar component is rejected: its old uninstall would run after canvas and knock out the new omnibar. Record the new pin only after omarchy-canvas.omnibar shows enabled, else exit 1 so the next apply retries; remove alex.omnibar only if its checkout is clean. Clause (3) assumes R5's canvas-only answer.",
+     "backing": "Spike in a clone of omarchy-setup origin/main: 9 files +60/-38 incl. tests; canvas, omnibar, desktop component tests pass, shellcheck clean, omarchy-setup validate passes; registry replays: fresh rc (with/without order fix), fresh stable, this laptop's update, existing stable, rollback (two buttons, working menu; `omarchy-setup resume` fixes) (question round 5 (/tmp/claude-1000/canvas-q5) evidence/r30-setup-spike.diff, replays.txt); round 6: spike diff still applies to origin/main dcf0fbe; with R31 the full ./check.sh passes sealed (42 s, no omarchy calls); cost of needs: a profile disabling desktop loses canvas (this laptop's disable= is empty) (question round 6 (plan/canvas/evidence, /tmp/claude-1000/canvas-q6))",
      "states": "installer, package",
      "category": "ops",
      "status": "unconfirmed",
@@ -465,7 +466,7 @@
        },
        "build_test": {
         "min": 4,
-        "why": "component test.sh per component (not ./check.sh, R31)"
+        "why": "./check.sh, safe after R31 (42 s measured sealed)"
        },
        "verify": {
         "min": 3,
@@ -481,13 +482,12 @@
      "id": "R31",
      "story": "Running omarchy-setup's checks can't touch the live desktop",
      "short": "check.sh sealed off",
-     "text": "omarchy-setup lib/common.sh:12 prepends /usr/share/omarchy/bin to PATH, ahead of the test fakes, so ./check.sh on an Omarchy host runs real omarchy commands (sudo prompt, shell plugin rescan/enable, notifications, shell.json rewrite). Append it instead; until fixed, never run ./check.sh on an Omarchy host.",
-     "backing": "Incident 2026-12-02 during question round 5: ./check.sh in a clone triggered a sudo/fingerprint prompt (timed out), a plugin rescan and a refused enable of a test plugin; shell.json rewritten byte-identical; nothing installed (question round 5 (/tmp/claude-1000/canvas-q5) evidence/check.baseline.log)",
+     "text": "omarchy-setup's tests reach real omarchy commands (lib/common.sh:12 puts /usr/share/omarchy/bin ahead of the fakes). Fix in tests/lib.sh: export OMARCHY_PATH=$FAKE/no-omarchy (no production change; moving the PATH entry would break omarchy-dev-link machines). AGENTS.md tells agents to run ./check.sh before committing, so this lands before R30.",
+     "backing": "origin/main: 82 would-be real omarchy calls (notifications, plugin rescan, enable, pkg-add) and 19 failing checks in a sealed run; with the OMARCHY_PATH fix 0 and 0 (question round 6 (plan/canvas/evidence, /tmp/claude-1000/canvas-q6)). Round 5's shell.json rewrite was most likely the live shell itself (rewrote it again with identical content a minute after round 6's last run)",
      "states": "installer",
      "category": "test",
      "status": "validated",
      "kind": "implementation",
-     "change": "added",
      "scope": {
       "first_pass_min": 4,
       "depends_on": [],
@@ -507,7 +507,8 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     }
+     },
+     "change": "changed"
     }
    ]
   },
@@ -539,11 +540,12 @@
      "story": "Your uncommitted canvas edits stay untouched",
      "short": "don't touch WIP",
      "text": "README.md and src/xreal.cpp have uncommitted changes in ~/git/omarchy-canvas; all merge work happens on a branch in a separate worktree.",
-     "backing": "git -C ~/git/omarchy-canvas status 2026-12-02",
+     "backing": "git -C ~/git/omarchy-canvas status 2026-12-02; round 6: canvas WIP now 13 files, none overlapping the merge; another session works in ~/git/omarchy-setup-bark (passkey-push), not R30/R31 files",
      "states": "package",
      "category": "ops",
      "status": "validated",
-     "kind": "assumption"
+     "kind": "assumption",
+     "change": "changed"
     },
     {
      "id": "R28",
@@ -585,33 +587,12 @@
      "story": "A test catches a broken switch before it ships",
      "short": "tests",
      "text": "tests/cli_test.sh checks enable copies shell/omnibar, enables omarchy-canvas.omnibar, and disable removes it. No QML load in CI: offscreen Quickshell cannot create the menu window.",
-     "backing": "offscreen quickshell: 'No PanelWindow backend loaded' CONFIRMED_INFEASIBLE (question round 1 (/tmp/claude-1000/canvas-q1)); ci/linux-check-container.sh file-count check already broken (expects 4, package has 24) (question round 2 (/tmp/claude-1000/canvas-q2))",
+     "backing": "offscreen quickshell: 'No PanelWindow backend loaded' CONFIRMED_INFEASIBLE (question round 1 (/tmp/claude-1000/canvas-q1)); ci/linux-check-container.sh file-count check already broken (expects 4, package has 24) (question round 2 (/tmp/claude-1000/canvas-q2)); DELETED: its 3 cli_test checks are already in R21's diff and verify; the 6-line CI package list must change in R21's commit; no test can load MenuSwitch.qml offscreen (question round 6 (plan/canvas/evidence, /tmp/claude-1000/canvas-q6))",
      "states": "package, switch",
      "category": "test",
      "status": "unconfirmed",
-     "kind": "implementation",
-     "scope": {
-      "first_pass_min": 5,
-      "depends_on": [
-       "R21"
-      ],
-      "breakdown": {
-       "edit": {
-        "min": 2,
-        "why": "3 cli_test checks + 6 omnibar lines in the CI package file list (upstream f5d4d5f already fixed the list)"
-       },
-       "build_test": {
-        "min": 2,
-        "why": "cli_test 3 s; ci/check.sh --host + file-list check on the host (no docker group here)"
-       },
-       "verify": {
-        "min": 1,
-        "why": "read results"
-       }
-      },
-      "basis": "ASSUMED rates",
-      "risk": "Low"
-     }
+     "kind": "assumption",
+     "change": "deleted"
     }
    ]
   }

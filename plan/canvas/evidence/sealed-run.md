@@ -1,0 +1,5 @@
+Sealed harness used for every omarchy-setup run in round 6 (nothing else was run):
+- PATH = scratch dir of symlinks to /usr/bin/* MINUS omarchy*, sudo*, pkexec, doas, run0, su, hypr*/Hyprland*, hyprctl, hypruse, notify-send, quickshell, qs, systemctl, systemd-run, makepkg, pacman, yay, paru, uwsm*, busctl, dbus-*, gdbus, wl-*, xdg-open, loginctl, fprintd*, mise, docker (+ shellcheck symlinked from mise install for check.sh)
+- env -i: no WAYLAND_DISPLAY, HYPRLAND_INSTANCE_SIGNATURE, XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS
+- HOME = scratch dir; OMARCHY_PATH = scratch "poison" dir whose bin/ holds omarchy, omarchy-pkg-add, omarchy-pkg-aur-add, omarchy-shell, omarchy-notification-send, omarchy-channel-current, omarchy-launch-floating-terminal-with-presentation, omarchy-plugin, omarchy-restart-hyprctl scripts that only append to poison.log
+- grep: no absolute /usr/share/omarchy or ~/.local/share/omarchy/bin paths in lib/, bin/, tests/; components only read MenuModel.js/omarchy-menu.jsonc via ${OMARCHY_PATH:-...}

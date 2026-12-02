@@ -106,7 +106,7 @@
    "group": "yellow",
    "metrics": [
     "apply=auto inside every omarchy update",
-    "canvas pin 79ff9a6; omnibar pin 8b062d0"
+    "canvas pin -> merge commit; omnibar component: secrets only, no plugin"
    ]
   }
  ],

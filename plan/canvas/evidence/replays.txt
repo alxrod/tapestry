@@ -1,0 +1,34 @@
+# fresh rc machine, R30 as registered: canvas (enable clone) runs before desktop (bar.json -> omarchy.menu)
+start                              left[0]={"id":"omarchy.menu"} | disabled [] | restores [] | route omarchy.menu enabled(route) true
+install:omarchy-canvas.omnibar     left[0]={"id":"omarchy.menu"} | disabled [] | restores [] | route omarchy.menu enabled(route) true
+enable:omarchy-canvas.omnibar      left[0]={"id":"omarchy-canvas.omnibar"} | disabled ["omarchy.menu"] | restores ["omarchy-canvas.omnibar"] | route omarchy-canvas.omnibar enabled(route) true
+bar:bar.menu.json                  left[0]={"id":"omarchy.menu"} | disabled ["omarchy.menu"] | restores ["omarchy-canvas.omnibar"] | route omarchy.menu enabled(route) false
+
+# fresh rc machine, canvas needs desktop (desktop first)
+start                              left[0]={"id":"omarchy.menu"} | disabled [] | restores [] | route omarchy.menu enabled(route) true
+bar:bar.menu.json                  left[0]={"id":"omarchy.menu"} | disabled [] | restores [] | route omarchy.menu enabled(route) true
+install:omarchy-canvas.omnibar     left[0]={"id":"omarchy.menu"} | disabled [] | restores [] | route omarchy.menu enabled(route) true
+enable:omarchy-canvas.omnibar      left[0]={"id":"omarchy-canvas.omnibar"} | disabled ["omarchy.menu"] | restores ["omarchy-canvas.omnibar"] | route omarchy-canvas.omnibar enabled(route) true
+
+# fresh stable machine
+start                              left[0]={"id":"omarchy.menu"} | disabled [] | restores [] | route omarchy.menu enabled(route) true
+bar:bar.menu.json                  left[0]={"id":"omarchy.menu"} | disabled [] | restores [] | route omarchy.menu enabled(route) true
+
+# this laptop on update: canvas enable with R21 guard, then omnibar component disables+removes alex.omnibar
+start                              left[0]={"id":"alex.omnibar"} | disabled ["omarchy.menu","omarchy.notifications","omarchy.dock"] | restores ["alex.omnibar","omarchy-canvas.notifications","omarchy-canvas.dock"] | route alex.omnibar enabled(route) true
+install:omarchy-canvas.omnibar     left[0]={"id":"alex.omnibar"} | disabled ["omarchy.menu","omarchy.notifications","omarchy.dock"] | restores ["alex.omnibar","omarchy-canvas.notifications","omarchy-canvas.dock"] | route alex.omnibar enabled(route) true
+disable:alex.omnibar               left[0]={"id":"omarchy.menu"} | disabled ["omarchy.notifications","omarchy.dock"] | restores ["omarchy-canvas.notifications","omarchy-canvas.dock"] | route omarchy.menu enabled(route) true
+enable:omarchy-canvas.omnibar      left[0]={"id":"omarchy-canvas.omnibar"} | disabled ["omarchy.notifications","omarchy.dock","omarchy.menu"] | restores ["omarchy-canvas.notifications","omarchy-canvas.dock","omarchy-canvas.omnibar"] | route omarchy-canvas.omnibar enabled(route) true
+disable:alex.omnibar               left[0]={"id":"omarchy-canvas.omnibar"} | disabled ["omarchy.notifications","omarchy.dock","omarchy.menu"] | restores ["omarchy-canvas.notifications","omarchy-canvas.dock","omarchy-canvas.omnibar"] | route omarchy-canvas.omnibar enabled(route) true
+uninstall:alex.omnibar             left[0]={"id":"omarchy-canvas.omnibar"} | disabled ["omarchy.notifications","omarchy.dock","omarchy.menu"] | restores ["omarchy-canvas.notifications","omarchy-canvas.dock","omarchy-canvas.omnibar"] | route omarchy-canvas.omnibar enabled(route) true
+
+# existing stable machine (no canvas): omnibar component disables+removes alex.omnibar
+start                              left[0]={"id":"alex.omnibar"} | disabled ["omarchy.menu","omarchy.notifications","omarchy.dock"] | restores ["alex.omnibar","omarchy-canvas.notifications","omarchy-canvas.dock"] | route alex.omnibar enabled(route) true
+disable:alex.omnibar               left[0]={"id":"omarchy.menu"} | disabled ["omarchy.notifications","omarchy.dock"] | restores ["omarchy-canvas.notifications","omarchy-canvas.dock"] | route omarchy.menu enabled(route) true
+uninstall:alex.omnibar             left[0]={"id":"omarchy.menu"} | disabled ["omarchy.notifications","omarchy.dock"] | restores ["omarchy-canvas.notifications","omarchy-canvas.dock"] | route omarchy.menu enabled(route) true
+
+# rollback across the R30 commit: old omnibar component re-clones and enables alex.omnibar
+start                              left[0]={"id":"omarchy-canvas.omnibar"} | disabled ["omarchy.notifications","omarchy.dock","omarchy.menu"] | restores ["omarchy-canvas.notifications","omarchy-canvas.dock","omarchy-canvas.omnibar"] | route omarchy.menu enabled(route) false
+install:alex.omnibar               left[0]={"id":"omarchy-canvas.omnibar"} | disabled ["omarchy.notifications","omarchy.dock","omarchy.menu"] | restores ["omarchy-canvas.notifications","omarchy-canvas.dock","omarchy-canvas.omnibar"] | route omarchy.menu enabled(route) false
+install:omarchy-canvas.omnibar     left[0]={"id":"omarchy-canvas.omnibar"} | disabled ["omarchy.notifications","omarchy.dock","omarchy.menu"] | restores ["omarchy-canvas.notifications","omarchy-canvas.dock","omarchy-canvas.omnibar"] | route omarchy-canvas.omnibar enabled(route) true
+enable:alex.omnibar                centerEnd[2]={"id":"alex.omnibar"} left[0]={"id":"omarchy-canvas.omnibar"} | disabled ["omarchy.notifications","omarchy.dock","omarchy.menu"] | restores ["omarchy-canvas.notifications","omarchy-canvas.dock","omarchy-canvas.omnibar"] | route alex.omnibar enabled(route) true

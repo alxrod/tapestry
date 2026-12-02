@@ -1,10 +1,11 @@
-# omarchy-canvas
+# Tapestry
 
-An infinite canvas workspace layout for stock [Omarchy](https://omarchy.org), packaged as a
-Hyprland plugin. No Omarchy files are modified.
+Tapestry is an infinite, scrolling workspace layout for stock [Omarchy](https://omarchy.org),
+packaged as a Hyprland plugin (AUR package `omarchy-tapestry`, command `tapestry`). A workspace
+set to it is a tapestry. No Omarchy files are modified.
 
 - **Map** (`SUPER+E`): every window on the workspace as a card on a scrolling, world-locked dotted
-  canvas. Pan (three-finger swipe or a mouse wheel), drag, resize, and marquee-select windows.
+  ground. Pan (three-finger swipe or a mouse wheel), drag, resize, and marquee-select windows.
   Every window keeps a card of its own. A dragged card floats over the others; when you let go,
   each card it lands on moves the least it can from where it was to clear it (out whichever side
   is nearest, so a card it passed more than halfway goes to the far side). Once settled, cards
@@ -13,23 +14,23 @@ Hyprland plugin. No Omarchy files are modified.
   it with a three-finger swipe straight down, `SUPER+E`, Esc, or by picking a card.
 - **Working mode**: the windows you select in Map are laid out as a row of columns that scrolls
   sideways with three fingers (below); the rest stay on the workspace, hidden, until you pick them
-  in Map again. Three fingers up opens the Map; three fingers down do nothing on a canvas
-  workspace (elsewhere they keep Omarchy's meaning: the Omarchy menu, switching workspace). With
-  `laptop = false` in `canvas-glasses.lua`, the laptop tiles Working mode with dwindle instead.
-- **Rounded corners**: every window on a canvas workspace has rounded corners (12 px), in
+  in Map again. Three fingers up opens the Map; three fingers down do nothing on a
+  tapestry (elsewhere they keep Omarchy's meaning: the Omarchy menu, switching workspace). With
+  `laptop = false` in `tapestry-glasses.lua`, the laptop tiles Working mode with dwindle instead.
+- **Rounded corners**: every window on a tapestry has rounded corners (12 px), in
   Working mode and as a card in the Map, while the rest of Omarchy stays square. Set
-  `hl.config({ plugin = { omarchy_canvas = { rounding = 16 } } })` for another radius, 0 for square;
+  `hl.config({ plugin = { tapestry = { rounding = 16 } } })` for another radius, 0 for square;
   a window rule's own rounding wins.
-- **Fourth layout**: `SUPER+L` cycles dwindle → scrolling → floating → canvas per workspace, saved
-  in Omarchy's own layout files. Each workspace has its own canvas.
-- **No dock**: Omarchy's dock never shows on a canvas workspace, not even at the screen edge;
-  other workspaces keep it as set. `enable` installs `omarchy-canvas.dock`, a shell plugin that
-  subclasses the built-in dock and only unmaps it on canvas workspaces; `disable` gives Omarchy's
-  back. A window minimized on a canvas workspace comes back from the dock on any other workspace.
-- **Omnibar**: on a canvas workspace, `SUPER+SPACE` (and the bar's menu button, and every
+- **Fourth layout**: `SUPER+L` cycles dwindle → scrolling → floating → tapestry per workspace,
+  saved in Omarchy's own layout files. Each workspace is its own tapestry.
+- **No dock**: Omarchy's dock never shows on a tapestry, not even at the screen edge;
+  other workspaces keep it as set. `enable` installs `tapestry.dock`, a shell plugin that
+  subclasses the built-in dock and only unmaps it on tapestries; `disable` gives Omarchy's
+  back. A window minimized on a tapestry comes back from the dock on any other workspace.
+- **Omnibar**: on a tapestry, `SUPER+SPACE` (and the bar's menu button, and every
   `omarchy-menu` picker) opens the omnibar, a single search line near the bottom of the screen
   whose results can be ranked by a Jev server; anywhere else it opens Omarchy's own menu,
-  unchanged. `enable` installs `omarchy-canvas.omnibar`, which replaces the built-in menu and
+  unchanged. `enable` installs `tapestry.omnibar`, which replaces the built-in menu and
   holds both; `disable` gives Omarchy's back. See `shell/omnibar/CLAUDE.md`.
 
 - **XREAL glasses**: plugging in XREAL glasses makes them the only display. The laptop panel turns
@@ -52,21 +53,21 @@ its seven hooks, and only what needs them is off:
 
 | Off | Hook it needs | Without it |
 | --- | --- | --- |
-| Map | `renderWindow`, `damageSurface`, `damageWindow`, `recheckSolitary` | `SUPER+E` and three fingers up show a notification instead of opening it. Nothing is hidden without the Map, so every window on a canvas workspace stays tiled. |
+| Map | `renderWindow`, `damageSurface`, `damageWindow`, `recheckSolitary` | `SUPER+E` and three fingers up show a notification instead of opening it. Nothing is hidden without the Map, so every window on a tapestry stays tiled. |
 | Glasses island | `renderLayer` | The bar on XREAL glasses stays whole. |
 | Aspect lock in fullscreen | `setPositionGlobal` | A window tagged `aspect:WxH` fills the screen when fullscreen or maximized; tiled, it still keeps its shape. |
-| Rounded corners | `renderWindow` | Windows on canvas workspaces keep Omarchy's own corners. |
+| Rounded corners | `renderWindow` | Windows on tapestries keep Omarchy's own corners. |
 | Monitor hotplug crash guard | `invalidateMonitorGeometries` | Hyprland's own code runs, including the crash it guards against (unplugging XREAL glasses with the laptop panel off). |
 
-Everything else works: the `canvas` layout, `SUPER+L`, Working mode as a row, XREAL glasses,
+Everything else works: the `tapestry` layout, `SUPER+L`, Working mode as a row, XREAL glasses,
 the dock and the notifications. At load the plugin shows one notification naming what's off, and
-`omarchy-canvas status` prints it too:
+`tapestry status` prints it too:
 
 ```
 disabled (no hooks on this CPU): Map, glasses island, aspect lock in fullscreen, rounded corners, monitor hotplug crash guard
 ```
 
-The plugin writes that list to `~/.local/state/omarchy-canvas/disabled-features` at each load, and
+The plugin writes that list to `~/.local/state/tapestry/disabled-features` at each load, and
 removes it when every hook installs. To try this path on x86_64, start Hyprland with
 `OMARCHY_CANVAS_SIMULATE_NO_HOOKS=1` in its environment: the plugin still looks every hooked
 function up (a Hyprland it wasn't built for still fails to load), but installs none.
@@ -75,15 +76,29 @@ function up (a Hyprland it wasn't built for still fails to load), but installs n
 
 ```sh
 cd packaging && makepkg -si
-omarchy-canvas enable     # once per user: loads the plugin, binds keys, adds Appearance > Workspace Layout > Canvas
-omarchy-canvas status
-omarchy-canvas disable    # undo; canvas workspaces tile like dwindle
+tapestry enable     # once per user: loads the plugin, binds keys, adds Appearance > Workspace Layout > Tapestry
+tapestry status
+tapestry disable    # undo; tapestries tile like dwindle
 ```
+
+### From omarchy-canvas
+
+Tapestry used to be called omarchy-canvas, and its layout "canvas". The package replaces
+`omarchy-canvas` (yay needs `--useask` to swap them unattended). Then `tapestry enable` moves each
+user over, and does nothing more once that is done:
+
+- removes the old toggles stub, the old post-update hook and the old menu row;
+- saves workspaces and the default that were canvas as tapestry;
+- moves `~/.local/state/omarchy-canvas` (the wear detection setting, the theme to go back to, the
+  logs) to `~/.local/state/tapestry`, and `~/.config/hypr/canvas-glasses.lua` to
+  `tapestry-glasses.lua` unless you already have one;
+- disables and deletes the `omarchy-canvas.*` shell plugins, and renames their bar entries in
+  `~/.config/omarchy/shell.json` to `tapestry.*`, keeping the bar as it was.
 
 ## passkey-push
 
 Sign in with your phone's passkeys by tapping a notification instead of scanning a QR code. It
-ships as its own package, `passkey-push`, which `omarchy-canvas` depends on and the same
+ships as its own package, `passkey-push`, which `omarchy-tapestry` depends on and the same
 PKGBUILD builds. When a site asks for a passkey, [cable-uhid-bridge](https://github.com/baseman70/cable-uhid-bridge)
 (a virtual USB security key) makes the phone's `FIDO:/` link, and `passkey-push` sends it to your
 phone through [ntfy](https://ntfy.sh), [Bark](https://github.com/Finb/Bark) (iPhone), or both.
@@ -116,10 +131,11 @@ glasses' black veil, so the switch isn't seen), gathers the bar into an island a
 draws the ground black with dots: black is unlit and see-through on the glasses. Taking them off
 the head (parked) gives the laptop its bar back but keeps the theme, so apps aren't restarted for a
 theme change each time; unplugging gives back the theme you had, unless you picked another one
-meanwhile. Without glasses canvas leaves your theme alone, and the Map's dots sit on your theme's
+meanwhile. Without glasses Tapestry leaves your theme alone, and the Map's dots sit on your theme's
 background.
 
-A theme can set the Map's colors itself, with these keys in its `colors.toml`:
+A theme can set the Map's colors itself, with these keys in its `colors.toml` (they keep their
+`canvas_` names, so themes that set them still work):
 
 ```toml
 canvas_map_bg = "#ececec"       # the ground (default: the theme's background)
@@ -130,10 +146,10 @@ canvas_titlebar_fg = "#212121"  # their text (default: the theme's foreground)
 
 The plugin only loads into the exact Hyprland build it was compiled against, so it has to be
 rebuilt after every Hyprland update. `enable` adds an Omarchy post-update hook
-(`~/.config/omarchy/hooks/post-update.d/60-omarchy-canvas`) that does it during `omarchy update`:
-`omarchy-canvas rebuild` compares Hyprland's build ID with the one compiled into the plugin and runs
-`yay -S --rebuild omarchy-canvas` when they differ (`omarchy update` keeps sudo alive and runs the
-hook after the system packages). The hook also runs `omarchy-canvas refresh`, which brings the
+(`~/.config/omarchy/hooks/post-update.d/60-tapestry`) that does it during `omarchy update`:
+`tapestry rebuild` compares Hyprland's build ID with the one compiled into the plugin and runs
+`yay -S --rebuild omarchy-tapestry` when they differ (`omarchy update` keeps sudo alive and runs the
+hook after the system packages). The hook also runs `tapestry refresh`, which brings the
 shell plugins copied into `~/.config/omarchy/plugins` up to date with the package; the plugin does
 the same each time it loads. `packaging/.omarchy/package.json` declares `rebuild_on: ["hyprland"]`
 for a package repository that rebuilds on Hyprland changes, as Omarchy's own does for its
@@ -155,7 +171,7 @@ where they were measured on a One Pro.
   glasses as they come up. Turning the panel back on from Omarchy's menu sticks until you plug the
   glasses in again. Unplugging gives the panel back through Omarchy's monitor watcher. With the
   panel mirrored, Omarchy's own command decides.
-- **Ultrawide**: the glasses start in 1920x1080 on every plug. `/usr/lib/omarchy-canvas/xreal-ultrawide`
+- **Ultrawide**: the glasses start in 1920x1080 on every plug. `/usr/lib/omarchy-tapestry/xreal-ultrawide`
   asks them for ultrawide over their USB network link (TCP 52999), once per plug. It waits until
   the glasses announce they have started (a mode change before that left a One Pro on software
   2.1.0 without working buttons, or off USB), then on software 2.x turns on the ultrawide flag,
@@ -168,44 +184,44 @@ where they were measured on a One Pro.
   desktop, the bar finding its shape and the scale change happen out of sight. The glasses need a
   picture to start, so black is what can be hidden; without one they show their own "no signal"
   screen. It lifts after 12 s whatever happens, or at once when the switch has nothing to do.
-  What happened at the last plug is in `~/.local/state/omarchy-canvas/xreal-plug.log`.
+  What happened at the last plug is in `~/.local/state/tapestry/xreal-plug.log`.
 - **The re-plug**: changing mode drops the glasses' display for about 1.6 s while their USB stays.
   The plugin holds Omarchy's monitor-watcher lock until they come back, their USB goes, or 4 s pass,
   so the panel doesn't flash on in between. The ultrawide switch asks for that hold first
-  (`hyprctl canvas-xreal-hold`), since the watcher is often still busy with the plug itself. If the
+  (`hyprctl tapestry-xreal-hold`), since the watcher is often still busy with the plug itself. If the
   panel lights anyway, it goes back off when the glasses return, as long as Omarchy's "laptop
   display off" toggle is still on. A logind lid-switch inhibitor covers the same gap.
-- **Off the head, the laptop takes over**: `/usr/lib/omarchy-canvas/xreal-wear`, started by the
+- **Off the head, the laptop takes over**: `/usr/lib/omarchy-tapestry/xreal-wear`, started by the
   plugin while One-family glasses are in, reads the glasses' wear sensor (on their control port) and
   motion sensor (TCP 52998, which streams with their display off), and tells the plugin
-  `hyprctl canvas-xreal-worn on|off`. The sensor's "taken off" counts after a second, "put on" at
+  `hyprctl tapestry-xreal-worn on|off`. The sensor's "taken off" counts after a second, "put on" at
   once; motion is a slower safety net (still for a minute, or turned over, is off). Off, the plugin
   turns the glasses' output off and the panel on, and the bar goes back to the laptop's layout; on,
   the reverse, with your workspace carried across and the bar gathered again. Both screens are painted black before they go off, since each
   keeps showing its last frame and shows it again as it next lights, and the screen taking over is
   black until it has settled. The plugin restarts the watcher if it stops, and the watcher checks
   every 10 s that the plugin shows what it decided. Each second it saw is in
-  `~/.local/state/omarchy-canvas/xreal-wear.log`.
+  `~/.local/state/tapestry/xreal-wear.log`.
 - **Wear detection on or off**: Trigger > Toggle > Wear Detection Off in the Omarchy menu, or
-  `omarchy-canvas wear off`, keeps the glasses on whether worn or not, and brings them back if
-  they were off the head; Wear Detection On (`omarchy-canvas wear on`) turns it back on. The
-  setting is kept across reloads and logins (a flag, `~/.local/state/omarchy-canvas/wear-switch-off`,
-  that `canvas.lua` turns into `xreal_wear_switch = false`). Worn time is still counted either way.
+  `tapestry wear off`, keeps the glasses on whether worn or not, and brings them back if
+  they were off the head; Wear Detection On (`tapestry wear on`) turns it back on. The
+  setting is kept across reloads and logins (a flag, `~/.local/state/tapestry/wear-switch-off`,
+  that `tapestry.lua` turns into `xreal_wear_switch = false`). Worn time is still counted either way.
 - **Scale**: 125% in ultrawide, unless you saved a scale for the glasses in Omarchy's monitor panel.
 - **Same workspaces as the laptop**: Omarchy gives each monitor its own block of ten workspace
   numbers. The plugin gives the glasses the panel's block in Omarchy's monitor state, so the
   laptop's workspace 2 is the glasses' workspace 2, with its saved layout, and SUPER+2 means the
   same on both. Workspaces Omarchy renumbered before (2 as 32) go back to their own numbers. While
   the glasses blink out to change mode, or have just been unplugged, only Hyprland's FALLBACK output
-  is left; `canvas.lua` keeps Omarchy from renumbering everything into a block of FALLBACK's own
+  is left; `tapestry.lua` keeps Omarchy from renumbering everything into a block of FALLBACK's own
   then. The workspace showing on the screen that goes is shown again on the one that takes over.
-- **A canvas keeps its layout if it is renumbered anyway**: the plugin carries the canvas layout to
+- **A tapestry keeps its layout if it is renumbered anyway**: the plugin carries the tapestry layout to
   the new number while the workspace holds it, unless that number has a layout of its own.
 
 Options, in `~/.config/hypr/hyprland.lua` or any file it loads:
 
 ```lua
-hl.config({ plugin = { omarchy_canvas = {
+hl.config({ plugin = { tapestry = {
   xreal_panel_off = true,          -- turn the laptop panel off while glasses are plugged in
   xreal_ultrawide = true,          -- switch One-family glasses to ultrawide
   xreal_ultrawide_scale = 1.25,    -- 0 leaves the scale to Omarchy
@@ -215,12 +231,12 @@ hl.config({ plugin = { omarchy_canvas = {
 } } })
 ```
 
-`omarchy-canvas xreal` reads the glasses' current mode without changing anything. The switch logs
-to `journalctl --user -t omarchy-canvas-xreal`.
+`tapestry xreal` reads the glasses' current mode without changing anything. The switch logs
+to `journalctl --user -t tapestry-xreal`.
 
 ### Working mode as a row
 
-A canvas workspace's Working mode lays out the windows you picked in the Map as a row of columns,
+A tapestry's Working mode lays out the windows you picked in the Map as a row of columns,
 on the glasses and on the laptop alike (`laptop = false` gives the laptop dwindle back). Normal
 workspaces (dwindle, scrolling, floating) and the Map are unchanged.
 
@@ -261,14 +277,14 @@ workspaces (dwindle, scrolling, floating) and the Map are unchanged.
   workspaces) move in just before the clock and its right ones (tray, network, battery and the rest)
   just after it, with a 24 px spacer either side of the clock, on every screen, and notifications
   show under the clock instead of top-right. Unplugging, or taking the glasses off, puts back exactly the widgets that moved and
-  keeps any other change made to the bar meanwhile. `omarchy-canvas bar glasses` and `bar laptop`
+  keeps any other change made to the bar meanwhile. `tapestry bar glasses` and `bar laptop`
   do the same by hand, to try it without the glasses. The notifications are Omarchy's own: `enable`
-  installs `omarchy-canvas.notifications`, a shell plugin that subclasses the built-in one and only
+  installs `tapestry.notifications`, a shell plugin that subclasses the built-in one and only
   moves the deck while the bar is gathered; `disable` gives Omarchy's back.
 - **The bar as an island**: with the widgets gathered, the bar shows only around them, a pill with
   round ends, and the dotted ground carries on up either side of it. `bar glasses` puts
-  an `omarchy-canvas.island` widget at each outer end of the group (a little padding), which
-  reports where it is (`hyprctl canvas-island DP-3 start 1310`), and the plugin fills the bar
+  a `tapestry.island` widget at each outer end of the group (a little padding), which
+  reports where it is (`hyprctl tapestry-island DP-3 start 1310`), and the plugin fills the bar
   beyond them right after Hyprland draws it. The bar keeps its own colors, text and popups.
   `enable` installs the widget; `disable` puts the bar back and removes it.
 - **A dark ground**: on the glasses the ground is pure black (`#000000`, unlit and see-through on
@@ -277,11 +293,11 @@ workspaces (dwindle, scrolling, floating) and the Map are unchanged.
   screen's edges, easing in so they stay visible most of the way out: over 40% of its height at
   the sides and bottom, around slightly rounded corners, and over 10% at the top, through the bar,
   so they show faintly beside its island and fade on into the ones below it.
-- **Glasses time in the bar**: `enable` installs `omarchy-canvas.glasses-time`, a bar widget
+- **Glasses time in the bar**: `enable` installs `tapestry.glasses-time`, a bar widget
   showing today's time in the glasses (in use; the tooltip adds connected) from the log below.
-  Put it on the bar with `omarchy bar put omarchy-canvas.glasses-time`; `"show": false` on its
+  Put it on the bar with `omarchy bar put tapestry.glasses-time`; `"show": false` on its
   entry in `~/.config/omarchy/shell.json` hides it and keeps its place, `true` brings it back.
-- **Time with the glasses**: `~/.local/state/omarchy-canvas/glasses-time.tsv` keeps, per day in
+- **Time with the glasses**: `~/.local/state/tapestry/glasses-time.tsv` keeps, per day in
   local time, how long the glasses were connected (plugged in, also while switched off because
   they're not worn) and in use (worn, by `xreal-wear`'s reading of their wear and motion sensors,
   with the session unlocked; glasses on the desk and the lock screen don't count). Glasses without
@@ -290,9 +306,9 @@ workspaces (dwindle, scrolling, floating) and the Map are unchanged.
   `h:mm:ss`), rewritten about once a minute while the glasses are in, so a crash loses at most a
   minute. Nothing leaves the computer.
 
-Every setting is in `~/.config/hypr/canvas-glasses.lua`, which `omarchy-canvas enable` copies from
-`/usr/share/omarchy-canvas/canvas-glasses.lua` when you don't have one. Hyprland reloads it on
-save. `hyprctl canvas-status` shows each row's columns and scroll offset.
+Every setting is in `~/.config/hypr/tapestry-glasses.lua`, which `tapestry enable` copies from
+`/usr/share/omarchy-tapestry/tapestry-glasses.lua` when you don't have one. Hyprland reloads it on
+save. `hyprctl tapestry-status` shows each row's columns and scroll offset.
 
 ## Windows that keep their shape
 
@@ -318,22 +334,22 @@ For an app that doesn't tag itself, a window rule that adds the tag works the sa
 - **The Map**: cards are drawn at their window's size, so the card keeps the shape too.
 
 Removing the tag (`-aspect:…`) tiles the window as usual again, and lets it fill the screen in
-fullscreen. `omarchy-canvas disable` first runs `hyprctl canvas-aspect release`, which does that
+fullscreen. `tapestry disable` first runs `hyprctl tapestry-aspect release`, which does that
 for every window while the plugin is still running, so unloading the plugin touches no window.
 
 ## When Hyprland crashes
 
-Every load and unload of the plugin adds a line to `~/.local/state/omarchy-canvas/loads.log`,
+Every load and unload of the plugin adds a line to `~/.local/state/tapestry/loads.log`,
 which a crash can't erase: Hyprland's process ID, the plugin's build ID, and the address range its
 code was loaded at. The plugin is installed with its debug information, so a crash address names a
 line of code:
 
 1. `coredumpctl info Hyprland` shows the crashed Hyprland's PID and its stack. A plugin frame is
-   either named `omarchy-canvas.so + 0x…` (that offset is the answer), or, if the plugin had
+   either named `omarchy-tapestry.so + 0x…` (that offset is the answer), or, if the plugin had
    already been unloaded, shown as a bare `0x7f…` address with `n/a`.
 2. For a bare address, find the last `load` line for that PID in `loads.log` and subtract its
    `base` from the address.
-3. `addr2line -Cfipe /usr/lib/omarchy-canvas/omarchy-canvas.so <offset>` prints the function and
+3. `addr2line -Cfipe /usr/lib/omarchy-tapestry/omarchy-tapestry.so <offset>` prints the function and
    line. Check that `readelf -n` on that file shows the logged `build_id`: an update since the
    crash replaced it.
 
@@ -342,16 +358,16 @@ line of code:
 | Path | What |
 | --- | --- |
 | `canvas-core/` | The canvas engine (pure C++20, from HoloDesk's layout core) and its tests |
-| `src/` | The Hyprland plugin: `canvas` layout, Map session, input, rendering |
-| `lua/canvas.lua` | Loaded through Omarchy's toggles folder; loads the plugin and binds keys |
+| `src/` | The Hyprland plugin: `tapestry` layout, Map session, input, rendering |
+| `lua/tapestry.lua` | Loaded through Omarchy's toggles folder; loads the plugin and binds keys |
 | `shell/notifications/` | The notifications shell plugin: Omarchy's own, top-center in glasses mode |
-| `shell/dock/` | The dock shell plugin: Omarchy's own, never shown on a canvas workspace |
-| `shell/omnibar/` | The menu shell plugin: the omnibar on canvas workspaces, Omarchy's own menu elsewhere; also its Jev server (`server/`, not packaged) and plan |
-| `config/canvas-glasses.lua` | Defaults for Working mode on XREAL glasses, copied to `~/.config/hypr/` |
-| `bin/` | `omarchy-canvas` and the four-way `omarchy-canvas-layout-toggle` |
+| `shell/dock/` | The dock shell plugin: Omarchy's own, never shown on a tapestry |
+| `shell/omnibar/` | The menu shell plugin: the omnibar on tapestries, Omarchy's own menu elsewhere; also its Jev server (`server/`, not packaged) and plan |
+| `config/tapestry-glasses.lua` | Defaults for Working mode on XREAL glasses, copied to `~/.config/hypr/` |
+| `bin/` | `tapestry` and the four-way `tapestry-layout-toggle` |
 | `libexec/` | `xreal-ultrawide`, the one-shot that switches XREAL glasses to ultrawide |
 | `passkey-push/` | The `passkey-push` package: the script, its user service, launcher entry, Chromium extension and pairing panel |
-| `packaging/` | The split PKGBUILD (`omarchy-canvas`, `passkey-push`) and their install scripts |
+| `packaging/` | The split PKGBUILD (`omarchy-tapestry`, `passkey-push`) and their install scripts |
 | `ci/` | `check.sh` runs every check; Linux checks run in a linux/amd64 Arch container with Omarchy's Hyprland |
 
 ## Checks

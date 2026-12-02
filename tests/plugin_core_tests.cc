@@ -1669,8 +1669,32 @@ void TestMapPushFlipsToTheNearSide() {
   CHECK(std::abs(b_end.y - b_home.y) < b_home.height);  // near home
 }
 
+// The bar and theme follow the glasses through plug, park (off the head), unpark and unplug: the
+// theme only goes back on the unplug, also when the glasses were parked first.
+void TestBarStateFollowsTheGlasses() {
+  using namespace omarchy::canvas::xreal;
+  struct Step { bool connected, parked; };
+  const std::vector<Step> steps = {
+      {false, false}, {true, false}, {true, true}, {true, false}, {true, true}, {false, false}, {false, false}};
+  std::optional<BarState> applied;
+  std::vector<std::string> spawned;
+  for (const auto& step : steps) {
+    const BarState state = barStateFor(step.connected, step.parked);
+    if (applied == state) continue;
+    applied = state;
+    std::string joined;
+    for (const auto& arg : barCommandFor(state)) joined += (joined.empty() ? "" : " ") + arg;
+    spawned.push_back(joined);
+  }
+  CHECK((spawned == std::vector<std::string>{
+      "omarchy-canvas bar laptop", "omarchy-canvas bar glasses", "omarchy-canvas bar laptop parked",
+      "omarchy-canvas bar glasses", "omarchy-canvas bar laptop parked", "omarchy-canvas bar laptop"}));
+  CHECK(barStateFor(false, true) == BarState::Laptop);  // parked means nothing once unplugged
+}
+
 int main() {
   TestHookStatus();
+  TestBarStateFollowsTheGlasses();
   TestMapOpensOnWorkingSet();
   TestSwipeAxis();
   TestRowEverywhereKeepsWidths();

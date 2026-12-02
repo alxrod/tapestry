@@ -12,7 +12,6 @@ license=('MIT')
 # Hyprland update instead (rebuild_on in .omarchy/package.json; omarchy-setup does it for you).
 # python and systemd: the XREAL ultrawide one-shot, journalled with systemd-cat.
 depends=('bash' 'glibc' 'libgcc' 'libstdc++' 'cairo' 'pixman' 'hyprutils' 'jq' 'python' 'systemd')
-optdepends=('omarchy-themes-backgrounds: the Lupine wallpapers the Canvas Lupine theme shows')
 install=omarchy-canvas.install
 makedepends=('cmake' 'ninja' 'pkgconf' 'binutils' 'hyprland')
 # Kept unstripped, with line info: a crash address from coredumpctl plus the load address in

@@ -195,8 +195,11 @@ do
   check("canvas_titlebar_bg wins over the theme surface", lupine.titlebar_bg == "rgb(ffffff)")
   check("titlebar text falls back to the foreground", lupine.titlebar_fg == "rgb(212121)")
   local plain = themed('background = "#1a1b26"\nforeground = "#c0caf5"\nlighter_background = "#24283b"\n')
-  check("a theme without them gets the dark ground", plain.map_bg == "rgb(121110)" and plain.map_dot == "rgb(2f2b28)")
+  check("a theme without them gets its own background, dots 12% toward its foreground",
+    plain.map_bg == "rgb(1a1b26)" and plain.map_dot == "rgb(2e303f)")
   check("a theme without them keeps its titlebar", plain.titlebar_bg == "rgb(24283b)")
+  local light = themed('background = "#fafafa"\nforeground = "#212121"\n')
+  check("a light theme gets a light Map with darker dots", light.map_bg == "rgb(fafafa)" and light.map_dot == "rgb(e0e0e0)")
   os.getenv = getenv
   os.execute("rm -rf '" .. home .. "'")
 end

@@ -75,14 +75,13 @@ return {
   -- the row to show it.
   follow_focus = true,
 
-  -- The bar's left and right widgets move in beside the clock while the glasses are plugged in,
-  -- on every screen, with a 24 px spacer either side of it, and notifications show under the
-  -- clock instead of top-right. They go back when the glasses are unplugged; a change you make
-  -- to the bar meanwhile is kept. `omarchy-canvas bar glasses` / `bar laptop` does the same by
-  -- hand, to try it on the laptop. Off: the bar and notifications stay as they are.
-  center_bar = true,
+  -- While the glasses are plugged in, the bar's left and right widgets move in beside the clock
+  -- on every screen, with a 24 px spacer either side of it, notifications show under the clock,
+  -- and the desktop switches to Omarchy's light Lupine theme. Taking the glasses off keeps the
+  -- theme; unplugging them gives back the bar and the theme you had. A change you make to the bar
+  -- meanwhile is kept. `omarchy-canvas bar glasses` / `bar laptop` does the same by hand.
 
-  -- With the widgets gathered (center_bar), the bar shows only around them, as an island with
+  -- With the widgets gathered, the bar shows only around them, as an island with
   -- round ends, and the dotted ground carries on up either side of it. Off: the bar
   -- stays a full-width strip.
   island = true,

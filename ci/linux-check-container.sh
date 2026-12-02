@@ -72,6 +72,12 @@ usr/share/omarchy-canvas/island/Island.qml
 usr/share/omarchy-canvas/island/manifest.json
 usr/share/omarchy-canvas/notifications/Service.qml
 usr/share/omarchy-canvas/notifications/manifest.json
+usr/share/omarchy-canvas/omnibar/BarWidget.qml
+usr/share/omarchy-canvas/omnibar/MenuSwitch.qml
+usr/share/omarchy-canvas/omnibar/Omnibar.qml
+usr/share/omarchy-canvas/omnibar/glow-bridge.py
+usr/share/omarchy-canvas/omnibar/i18n/en.json
+usr/share/omarchy-canvas/omnibar/manifest.json
 usr/share/omarchy-canvas/themes/canvas-lupine/backgrounds/01-starship-launch-mono.webp
 usr/share/omarchy-canvas/themes/canvas-lupine/backgrounds/02-cherry-blossom-white.webp
 usr/share/omarchy-canvas/themes/canvas-lupine/backgrounds/03-pastel-clouds.webp

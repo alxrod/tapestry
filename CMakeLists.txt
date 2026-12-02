@@ -122,6 +122,10 @@ if(OMARCHY_CANVAS_BUILD_PLUGIN)
           DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-canvas/glasses-time")
   install(FILES shell/glasses-time/i18n/en.json
           DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-canvas/glasses-time/i18n")
+  install(FILES shell/omnibar/manifest.json shell/omnibar/MenuSwitch.qml shell/omnibar/Omnibar.qml
+          shell/omnibar/BarWidget.qml shell/omnibar/glow-bridge.py
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-canvas/omnibar")
+  install(FILES shell/omnibar/i18n/en.json DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-canvas/omnibar/i18n")
   # The light theme `enable` applies. Its greyscale Starship wallpaper is its own; the other
   # backgrounds and preview.png stay symlinks into Omarchy's own Lupine (install(DIRECTORY)
   # copies links as links).

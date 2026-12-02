@@ -1,0 +1,143 @@
+{
+ "mode": "architecture",
+ "title": "Omnibar inside omarchy-canvas, active only on canvas workspaces",
+ "direction": "LR",
+ "boundaries": [
+  {
+   "id": "desk",
+   "label": "Hyprland session"
+  },
+  {
+   "id": "qs",
+   "label": "Omarchy shell (Quickshell 0.3.2)"
+  },
+  {
+   "id": "pkg",
+   "label": "omarchy-canvas package + repo"
+  },
+  {
+   "id": "cloud",
+   "label": "Cloudflare"
+  }
+ ],
+ "components": [
+  {
+   "id": "entry",
+   "label": "Menu triggers: SUPER+SPACE global shortcut, 3-finger gesture, bar button, omarchy-menu script",
+   "boundary": "desk",
+   "shape": "client",
+   "group": "blue"
+  },
+  {
+   "id": "hyprland",
+   "label": "Hyprland: focused workspace tiledLayout (canvas or not)",
+   "boundary": "desk",
+   "shape": "service",
+   "group": "teal",
+   "metrics": [
+    "SUPER+L changes layout; event unknown"
+   ]
+  },
+  {
+   "id": "host",
+   "label": "Shell plugin host: toggle/summon/hide, resolveEnabledId(omarchy.menu)",
+   "boundary": "qs",
+   "shape": "service",
+   "group": "purple"
+  },
+  {
+   "id": "switch",
+   "label": "Menu switch (new, ~40 LOC): clonedFrom omarchy.menu, picks a menu per open",
+   "boundary": "qs",
+   "shape": "service",
+   "group": "orange",
+   "metrics": [
+    "pick cost target <= 10 ms"
+   ]
+  },
+  {
+   "id": "stock",
+   "label": "Stock.Menu instance (non-canvas workspaces)",
+   "boundary": "qs",
+   "shape": "service",
+   "group": "purple"
+  },
+  {
+   "id": "omnibar",
+   "label": "Omnibar instance (canvas workspaces): Jev, glow, countdown, wrap",
+   "boundary": "qs",
+   "shape": "service",
+   "group": "blue",
+   "metrics": [
+    "second menu: RAM/startup unmeasured"
+   ]
+  },
+  {
+   "id": "package",
+   "label": "omarchy-canvas: shell/omnibar, CMake install, enable/disable",
+   "boundary": "pkg",
+   "shape": "store",
+   "group": "yellow",
+   "metrics": [
+    "makepkg cycle unmeasured"
+   ]
+  },
+  {
+   "id": "server",
+   "label": "omnibar-jev Worker (unchanged)",
+   "boundary": "cloud",
+   "shape": "external",
+   "group": "teal",
+   "metrics": [
+    "124 ms p50 MEASURED"
+   ]
+  }
+ ],
+ "edges": [
+  {
+   "from": "entry",
+   "to": "host",
+   "protocol": "global shortcut / IPC",
+   "label": "toggle omarchy.menu"
+  },
+  {
+   "from": "host",
+   "to": "switch",
+   "protocol": "QML call",
+   "label": "open(payload) / close() / opened"
+  },
+  {
+   "from": "switch",
+   "to": "hyprland",
+   "protocol": "Quickshell.Hyprland or socket",
+   "label": "focused workspace layout",
+   "metrics": [
+    "freshness after SUPER+L unknown"
+   ]
+  },
+  {
+   "from": "switch",
+   "to": "omnibar",
+   "protocol": "QML call",
+   "label": "canvas: open(payload)"
+  },
+  {
+   "from": "switch",
+   "to": "stock",
+   "protocol": "QML call",
+   "label": "else: open(payload)"
+  },
+  {
+   "from": "package",
+   "to": "switch",
+   "protocol": "omarchy-canvas enable (copy + plugin enable)",
+   "label": "installs ~/.config/omarchy/plugins/omarchy-canvas.omnibar"
+  },
+  {
+   "from": "omnibar",
+   "to": "server",
+   "protocol": "HTTPS/2 GET",
+   "label": "Jev per keystroke"
+  }
+ ]
+}

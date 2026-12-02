@@ -6,6 +6,7 @@
 #include "canvas_core/native_placement.h"
 #include "canvas_core/workspace_layout.h"
 
+#include <cmath>
 #include <functional>
 #include <limits>
 #include <set>
@@ -157,6 +158,22 @@ bool CanvasEngine::PublishNativeGeometry(NativeGeometryEpoch epoch,
                                    intent.resize.body_world, intent.from_left);
       }
     }
+  }
+  return true;
+}
+bool CanvasEngine::RefitNativeCards() {
+  if (!NativeGestureActive()) {
+    AdoptNativeExtents();
+    RefreshNativeGeometry();
+  }
+  for (const auto& card : layout_.cards) {
+    const Id window = Top(card);
+    if (!native_geometry_.IsNative(window)) continue;
+    const auto value = native_geometry_.Constraint(window);
+    if (!value || !value->geometry.available) continue;
+    if (std::abs(card.bounds.width - value->geometry.extent.width * value->logical_to_world) > 1e-6 ||
+        std::abs(card.bounds.height - value->geometry.extent.height * value->logical_to_world) > 1e-6)
+      return false;
   }
   return true;
 }

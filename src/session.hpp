@@ -134,10 +134,11 @@ class MapSession {
   // window's shape (canvas-core native windows). Republishes only when a size changed.
   void publishNativeSizes(WorkspaceId ws_id, WorkspaceCanvasState& state, double now);
   // Lay the working set's cards out the way dwindle tiles them (see arrangeMapLikeTiles).
-  void arrangeWorkingSet(WorkspaceCanvasState& state, double now, bool force);
+  void arrangeWorkingSet(WorkspaceId ws_id, WorkspaceCanvasState& state, double now, bool force);
   struct PublishedSizes {
     uint32_t configuration = 0;
     std::map<WindowId, std::pair<double, double>> sizes;
+    double scale = 1.3;  // world units per logical pixel for every card (mapCardScale)
   };
   std::map<WorkspaceId, PublishedSizes> published_sizes_;
   void showWindow(PHLWINDOW w);

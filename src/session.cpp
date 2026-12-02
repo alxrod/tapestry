@@ -4,6 +4,7 @@
 // frame loop, and polite Wayland/X11 close (R8'').
 
 #include "session.hpp"
+#include "input.hpp"
 #include "aspect_lock.hpp"
 #include "canvas_algorithm.hpp"
 #include "dot_ground.hpp"
@@ -673,6 +674,10 @@ bool MapSession::openMap(PHLMONITOR mon) {
   mon->recheckSolitary();
   damageMapViewport(mon);
   mon->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_ANIMATION);
+  // The arrow at once, not only at the next move, where the pointer is on this Map.
+  if (g_pInputManager && State::monitorState() &&
+      State::monitorState()->query().vec(g_pInputManager->getMouseCoordsInternal()).run() == mon)
+    takeMapCursor();
   return true;
 }
 
@@ -711,6 +716,8 @@ bool MapSession::closeMap(PHLMONITOR mon) {
 
   mon->recheckSolitary();
   if (g_pHyprRenderer) g_pHyprRenderer->damageBox(mon->logicalBox());
+  // The window under the pointer gets pointer focus again, and with it its own cursor.
+  if (!anyMapOpen()) releaseMapCursor();
   if (g_pInputManager) g_pInputManager->simulateMouseMovement();
   return true;
 }

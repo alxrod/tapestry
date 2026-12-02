@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT
 // A canvas workspace's Working mode as a row: the windows picked in the Map as a row of columns
 // that scrolls sideways. On XREAL glasses, and on the laptop too unless `laptop` is off. Widths are
 // fractions of the glasses' view on either screen, so a window keeps its width when they come or go.

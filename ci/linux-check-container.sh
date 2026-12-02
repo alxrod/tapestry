@@ -61,6 +61,7 @@ usr/bin/omarchy-canvas-layout-toggle
 usr/lib/omarchy-canvas/omarchy-canvas.so
 usr/lib/omarchy-canvas/xreal-ultrawide
 usr/lib/omarchy-canvas/xreal-wear
+usr/share/licenses/omarchy-canvas/LICENSE
 usr/share/omarchy-canvas/canvas-glasses.lua
 usr/share/omarchy-canvas/canvas.lua
 usr/share/omarchy-canvas/dock/Dock.qml

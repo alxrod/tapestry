@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT
 // The `canvas` tiled layout. Registered with HyprlandAPI::addTiledAlgo, so stock Omarchy's
 // o.workspace_mode({ mode = "canvas" }) selects it through an ordinary workspace rule.
 //

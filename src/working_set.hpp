@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT
 // Portable per-workspace CanvasEngine and working-set state: which windows dwindle tiles
 // and which the canvas layout hides (R2', R8'').
 #pragma once

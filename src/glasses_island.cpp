@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT
 // The bar as an island on XREAL glasses (see glasses_island.hpp).
 
 #include "glasses_island.hpp"

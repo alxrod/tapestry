@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT
 // Zero-draw-hook stock CSurfacePassElement Map card renderer (R13').
 
 #include "render_native.hpp"

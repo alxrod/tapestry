@@ -1,4 +1,4 @@
-// Copyright 2026 HoloDesk. All rights reserved.
+// SPDX-License-Identifier: MIT
 #include "canvas_core/presentation_ledger.h"
 #include "canvas_core/map_camera.h"
 

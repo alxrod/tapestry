@@ -1,4 +1,4 @@
-// Copyright 2026 HoloDesk. All rights reserved.
+// SPDX-License-Identifier: MIT
 #include "canvas_core/native_window_geometry.h"
 #include "canvas_core/motion_layer.h"
 #include "canvas_core/motion_plan.h"

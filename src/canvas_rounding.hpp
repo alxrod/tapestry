@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT
 // Slightly rounded windows on canvas workspaces, in Working mode and in the Map
 // (plugin:omarchy_canvas:rounding, logical pixels; 0 turns it off).
 //

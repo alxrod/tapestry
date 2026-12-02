@@ -1,8 +1,8 @@
 # Agents: tapestry (formerly omarchy-canvas)
 
 This repo is the new home of **omarchy-canvas**. It was created from omarchy-canvas's history,
-rewritten to drop one copyrighted wallpaper image (file contents are otherwise identical; commit
-ids differ). The product is now **Tapestry**, packaged for the AUR as `omarchy-tapestry`; the
+rewritten to drop one copyrighted wallpaper image, and rewritten again on 2026-12-02 to drop the
+plan documents and machine names before going public (commit ids differ from both earlier copies). The product is now **Tapestry**, packaged for the AUR as `omarchy-tapestry`; the
 code says "canvas" only in internal names (see "The rename" below).
 
 ## Where to work
@@ -11,8 +11,12 @@ code says "canvas" only in internal names (see "The rename" below).
   there; port anything in flight with `git format-patch` / `git am` (the trees match).
 - **One worktree and a short PR per change**, branched from `main`:
   `git -C ~/git/tapestry worktree add ~/git/tapestry-<topic> -b <topic> origin/main`.
-- **The plan** is `plan/package/register.json` (rstack register; render with
-  `bash plan/package/render.sh`). It lands on `main` with PR #1 (`omnibar`).
+- **Plans never go in this repo.** Plan documents (rstack registers, diagrams, question-round
+  dossiers, spike evidence, rendered views) name the owner's machines and accounts, and this repo
+  is public. They live in the private repo `alxrod/tapestry-plan` (`package-and-tapestry/package/`
+  for the AUR plan, `omnibar/` for the omnibar's). Write and commit plans there; reference a
+  requirement in a commit message as "plan R12", never a path in this repo. `plan/` and
+  `shell/omnibar/plan/` are gitignored here, and `ci/check.sh` fails if either is tracked.
 
 ## passkey-push lives here now
 
@@ -23,14 +27,11 @@ step is in `passkey-push pair`, and `passkey-push unpair` undoes it. Its tests
 systemctl, omarchy, omarchy-shell, notify-send and the rest first on PATH, uses a scratch HOME,
 and keeps curl on loopback. Never run `passkey-push pair` or `unpair` against a real HOME to test.
 
-## Files the packaging work is changing: coordinate before editing
+## Releases
 
-- `packaging/`, `ci/`, `shell/omnibar/`, `passkey-push/`
-- theme handling in `bin/tapestry` (the theme moves from `enable` to `bar glasses|laptop`)
-- the Map colours in `lua/tapestry.lua`
-- `updateBar()` in `src/xreal.cpp` (glasses / parked / laptop state for the glasses theme)
-- `themes/canvas-lupine` is being deleted (glasses will use Omarchy's own `lupine`)
-- line 1 of most source files (SPDX headers move to MIT)
+`packaging/PKGBUILD` is the one recipe (omarchy-tapestry + passkey-push); `packaging/aur/release.sh`
+writes the AUR copy for tag `v<pkgver>`, and `packaging/aur/cable-uhid-bridge/` is the bridge's.
+Coordinate before changing packaging or CI.
 
 ## The rename
 
@@ -41,15 +42,13 @@ config namespace `plugin:tapestry:*` (`hl.plugin.tapestry`), the hyprctl command
 rows and the docs. These keep "canvas" on purpose: internal C++/Lua identifiers, `canvas-core`,
 the CMake targets, the `OMARCHY_CANVAS_*` dev/test variables, the `canvasGlasses` marker in
 shell.json (`bar laptop` restores by it), the `canvas_*` theme keys, `~/.config/alex.omnibar`,
-the CI image name, the runtime lock dir `$XDG_RUNTIME_DIR/omarchy-canvas` and `plan/`.
+the CI image name and the runtime lock dir `$XDG_RUNTIME_DIR/omarchy-canvas`.
 `tapestry enable` moves an omarchy-canvas user over (`migrate_from_canvas` in `bin/tapestry`).
 A hyprctl command renamed again needs its `remove_prefix(N)` length changed with it.
 
 ## Builds and installs
 
-- Big builds (makepkg, `ci/check.sh`'s container run, Rust builds) run on a separate build machine, the
-  owner's build Mac, not on the Omarchy laptop the dev laptop.
-- Install on the dev laptop only to test live, one branch at a time: each install replaces the
-  plugin the desktop is running.
-- The owner's machines still get canvas from omarchy-setup, which builds pinned commits of the
-  old repo; changes here reach them only after setup is pointed at tapestry.
+- Big builds (makepkg, `ci/check.sh`'s container run, Rust builds) run on the owner's separate
+  build machine, not on the Omarchy laptop used for development.
+- Install on the development laptop only to test live, one branch at a time: each install
+  replaces the plugin the desktop is running.

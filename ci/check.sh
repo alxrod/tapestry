@@ -17,6 +17,11 @@ if [[ -n ${OMARCHY_SRC:-} ]]; then
   omarchy_bin="$OMARCHY_SRC/bin"
 fi
 
+echo "== host: no plan documents in this public repo"
+if [[ -n $(git -C "$root" ls-files -- plan shell/omnibar/plan 2>/dev/null) ]]; then
+  echo "plan/ and shell/omnibar/plan/ belong in the private repo alxrod/tapestry-plan (AGENTS.md)" >&2
+  exit 1
+fi
 echo "== host: canvas-core + plugin-core CTest"
 cmake -S . -B build-portable -DCMAKE_BUILD_TYPE=Release >/dev/null
 cmake --build build-portable --parallel 8 >/dev/null

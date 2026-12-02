@@ -12,10 +12,8 @@ linked from `~/git/rstack`. Its always-applied rules:
 @~/git/rstack/plugins/rstack/rules/requirements-first.mdc
 @~/git/rstack/plugins/rstack/rules/build-and-check-hygiene.mdc
 
-- The plan is the requirements register `plan/register.json`, sectioned by the
-  component IDs in `plan/arch.json`. Each state/question/delete round is a
-  commit, so `git log -p plan/` is the round history.
-- Render it: `bash plan/render.sh` (writes `plan/out/`, which is gitignored).
+- Its plans (rstack registers and round history) live in the private repo
+  `alxrod/tapestry-plan` under `omnibar/`, never in this repo (see the repo root's AGENTS.md).
 - rstack is used straight from one local clone at `~/git/rstack`, never copied
   into this repo, so `git -C ~/git/rstack pull` updates it everywhere. This repo
   keeps no skill links because the plugin root allows no symlinks. If

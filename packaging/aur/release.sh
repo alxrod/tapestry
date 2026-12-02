@@ -6,6 +6,7 @@
 # Test before tagging: git archive --prefix=tapestry-<pkgver>/ -o /tmp/t.tar.gz HEAD &&
 #   RELEASE_TARBALL=/tmp/t.tar.gz packaging/aur/release.sh   (then copy the tarball next to the PKGBUILD)
 set -euo pipefail
+command -v makepkg >/dev/null || { echo "release.sh: needs makepkg (run it on Arch/Omarchy)" >&2; exit 1; }
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 src="$here/.."
 out="$here/omarchy-tapestry"

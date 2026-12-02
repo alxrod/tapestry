@@ -31,6 +31,10 @@ and keeps curl on loopback. Never run `passkey-push pair` or `unpair` against a 
 
 `packaging/PKGBUILD` is the one recipe (omarchy-tapestry + passkey-push); `packaging/aur/release.sh`
 writes the AUR copy for tag `v<pkgver>`, and `packaging/aur/cable-uhid-bridge/` is the bridge's.
+Pushing tag `v<pkgver>` runs `.github/workflows/release.yml`, which builds prebuilt packages per CPU
+and channel with `ci/build-release.sh` and publishes the GitHub release `install.sh` installs from;
+`hyprland-watch.yml` adds plugin builds for new Hyprland builds. The manifest format is in
+`ci/release-manifest.py`; `install.sh` reads format 1, so a change to it needs a new format number.
 Coordinate before changing packaging or CI.
 
 ## The rename

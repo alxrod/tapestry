@@ -177,7 +177,7 @@ lua "$stub" && stub_rc=0 || stub_rc=$?
 mv "$tmp/gone.lua" "$OMARCHY_CANVAS_LUA"
 check "the stub is harmless once tapestry.lua is gone" '[[ $stub_rc == 0 ]]'
 hook="$HOME/.config/omarchy/hooks/post-update.d/60-tapestry"
-check "enable adds the post-update hook" 'grep -q "tapestry rebuild --if-needed" "$hook"'
+check "enable adds the post-update hook" 'grep -q "tapestry update --if-needed" "$hook"'
 # refresh: a copied plugin file that differs from the package is brought up to date.
 echo stale >"$dock/Dock.qml"
 "$cli" refresh
@@ -192,7 +192,8 @@ echo stale >"$omnibar/i18n/en.json"
 check "bar (run after every plugin load) refreshes the copies" 'cmp -s "$omnibar/i18n/en.json" "$OMARCHY_CANVAS_OMNIBAR/i18n/en.json"'
 # rebuild: only when Hyprland's build ID isn't the one compiled into the plugin.
 printf '#!/usr/bin/env bash\necho "    Build ID: $(cat "$FAKE_BUILD_ID")"\n' >"$stubs/readelf"; chmod +x "$stubs/readelf"
-printf '#!/usr/bin/env bash\necho "yay $*" >>"$CALLS"\n' >"$stubs/fake-yay"; chmod +x "$stubs/fake-yay"
+# yay lists the package as foreign (from the AUR): nothing recorded that it was installed otherwise.
+printf '#!/usr/bin/env bash\n[[ $1 == -Qmq ]] && { echo omarchy-tapestry; exit; }\necho "yay $*" >>"$CALLS"\n' >"$stubs/fake-yay"; chmod +x "$stubs/fake-yay"
 touch "$tmp/Hyprland"; chmod +x "$tmp/Hyprland"
 export OMARCHY_CANVAS_HYPRLAND="$tmp/Hyprland" OMARCHY_CANVAS_YAY=fake-yay FAKE_BUILD_ID="$tmp/build-id"
 echo "hyprland-build-aaa" >"$OMARCHY_CANVAS_PLUGIN"

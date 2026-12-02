@@ -1,7 +1,7 @@
 # Tapestry
 
 Tapestry is an infinite, scrolling workspace layout for stock [Omarchy](https://omarchy.org),
-packaged as a Hyprland plugin (AUR package `omarchy-tapestry`, command `tapestry`). A workspace
+packaged as a Hyprland plugin (package `omarchy-tapestry`, command `tapestry`). A workspace
 set to it is a tapestry. No Omarchy files are modified.
 
 - **Map** (`SUPER+E`): every window on the workspace as a card on a scrolling, world-locked dotted
@@ -78,11 +78,80 @@ function up (a Hyprland it wasn't built for still fails to load), but installs n
 
 ## Install
 
+On Omarchy (rc or edge channel), as your own user:
+
 ```sh
-cd packaging && makepkg -si
-tapestry enable     # once per user: loads the plugin, binds keys, adds Appearance > Workspace Layout > Tapestry
+curl -fsSL https://github.com/alxrod/tapestry/releases/latest/download/install.sh | bash
+```
+
+Or download it, read it, then run it:
+
+```sh
+curl -fsSLO https://github.com/alxrod/tapestry/releases/latest/download/install.sh
+less install.sh
+bash install.sh
+```
+
+It takes about 30 seconds. `install.sh` reads your CPU and Hyprland's build ID
+(`readelf -n /usr/bin/Hyprland`), downloads the latest release's `manifest.json`, and picks the
+`omarchy-tapestry` package built for exactly that Hyprland, plus `passkey-push` and
+`cable-uhid-bridge`. It checks each against the manifest's sha256, installs all three with one
+`sudo pacman -U` (replacing `omarchy-canvas` if it is there), and runs `tapestry enable`, which
+reloads Hyprland with the plugin loaded: no logging out.
+
+When the release has no package for your Hyprland (an unusual channel, or the hours right after a
+Hyprland update, before the release catches up), it builds the release from source instead: it
+clones the tag into `~/.cache/tapestry/src`, installs what the build needs with one `pacman -S`,
+builds with `makepkg` and installs with one `pacman -U`. That takes a few minutes.
+`bash install.sh --source` always builds. It refuses, saying why, anything that isn't Omarchy, or a
+Hyprland older than 0.57.1 (Omarchy stable today).
+
+The packages aren't signed. What you get is checked against the sha256 sums in the release's
+`manifest.json` (also in `SHA256SUMS`), downloaded over HTTPS from the same GitHub release.
+
+```sh
+tapestry enable     # once per user (install.sh runs it): loads the plugin, binds keys, adds Appearance > Workspace Layout > Tapestry
 tapestry status
 tapestry disable    # undo; tapestries tile like dwindle
+```
+
+From a checkout instead: `cd packaging/aur/cable-uhid-bridge && makepkg -si`, then
+`cd packaging && makepkg -si`.
+
+### Updates
+
+`tapestry enable` adds a hook that `omarchy update` runs after updating the system:
+`tapestry update --if-needed` (`tapestry rebuild` is its old name). When the latest release is
+newer than what is installed, or Hyprland changed and the installed plugin won't load into it, it
+downloads the matching packages and installs them (sudo is still fresh from the update), or builds
+from source when the release has none for the new Hyprland, and shows a notification. Otherwise
+it does nothing.
+
+Which it does depends on how Tapestry was installed: `install.sh` records `prebuilt` or `source`
+in `~/.local/state/tapestry/install-source`. Without that file, a package `yay` lists as foreign
+(the AUR) is rebuilt with `yay -S --rebuild omarchy-tapestry` when Hyprland changes, and a package
+built by hand gets a message saying to rebuild it.
+
+### Releases
+
+A tag `v<pkgver>` runs `.github/workflows/release.yml`: for x86_64 and aarch64 (GitHub's
+`ubuntu-24.04-arm` runner), and for the rc and edge channels, it builds the packages in a container
+that mirrors an Omarchy install on that channel (`ci/build-release.sh`), then publishes them as a
+GitHub release with `manifest.json`, `SHA256SUMS` and `install.sh`. `passkey-push` (any CPU) is
+built once, `cable-uhid-bridge` once per CPU. The plugin's file name carries the Hyprland build
+it loads into: `omarchy-tapestry-<ver>-<rel>-<arch>-hypr<12 hex>.pkg.tar.zst`.
+
+Every 6 hours `.github/workflows/hyprland-watch.yml` reads which Hyprland each channel serves
+(`ci/hyprland-watch.sh`, from the repository databases). One the latest release has no plugin for
+gets one, built from that release's tag and added to it; the older entries stay, so machines that
+haven't updated yet still find theirs.
+
+To build a release's packages yourself (Docker; an arm64 host builds aarch64 natively):
+
+```sh
+ci/build-release.sh --bridge --passkey rc x86_64 out/x86_64-rc
+ci/build-release.sh --bridge rc aarch64 out/aarch64-rc
+python3 ci/release-manifest.py --out out/release --tag v0.2.0 --version 0.2.0-1 out/*/fragment-*.json
 ```
 
 ### From omarchy-canvas
@@ -372,7 +441,9 @@ line of code:
 | `libexec/` | `xreal-ultrawide`, the one-shot that switches XREAL glasses to ultrawide |
 | `passkey-push/` | The `passkey-push` package: the script, its user service, launcher entry, Chromium extension and pairing panel |
 | `packaging/` | The split PKGBUILD (`omarchy-tapestry`, `passkey-push`) and their install scripts |
-| `ci/` | `check.sh` runs every check; Linux checks run in a linux/amd64 Arch container with Omarchy's Hyprland |
+| `install.sh` | The installer and updater: prebuilt packages from the latest release, or a source build |
+| `ci/` | `check.sh` runs every check; Linux checks run in a linux/amd64 Arch container with Omarchy's Hyprland. `build-release.sh` builds release packages (`build.Dockerfile` x86_64, `build-aarch64.Dockerfile` aarch64), `release-manifest.py` merges them into `manifest.json`, `hyprland-watch.sh` finds Hyprland builds the release lacks |
+| `.github/workflows/` | `release.yml` (tags) and `hyprland-watch.yml` (every 6 hours) |
 
 ## Checks
 
@@ -380,6 +451,8 @@ line of code:
 ci/check.sh           # host CTest + CLI tests, then container: compile, CTest, symbol check, Lua, makepkg
 ci/check.sh --host    # host only
 bash tests/passkey_push/run.sh   # passkey-push, sealed (Linux; the container runs it too)
+bash tests/install_test.sh       # install.sh and tapestry update, sealed: fake pacman, sudo and makepkg, release on loopback (Linux)
+bash tests/release_test.sh       # release-manifest.py and hyprland-watch.sh against fixture databases (Linux)
 ```
 
 Not yet verified in a live Hyprland session.

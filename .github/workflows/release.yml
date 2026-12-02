@@ -1,0 +1,116 @@
+# A tag v<pkgver> builds the release install.sh downloads: omarchy-tapestry for each CPU and the
+# Hyprland build each channel serves, passkey-push once (any CPU), cable-uhid-bridge once per CPU.
+# Then it creates the GitHub release with the packages, manifest.json, SHA256SUMS and install.sh.
+# Only the repo and GITHUB_TOKEN: no other secrets. hyprland-watch.yml adds builds for Hyprland
+# updates later.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+# One writer to the release's assets at a time (hyprland-watch.yml uses the same group).
+concurrency:
+  group: release-assets
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build ${{ matrix.arch }} ${{ matrix.channel }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+        channel: [rc, edge]
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+          - arch: x86_64
+            channel: rc
+            extra: --bridge --passkey
+          - arch: aarch64
+            channel: rc
+            extra: --bridge
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag is the PKGBUILD's version
+        run: |
+          pkgver=$(sed -n 's/^pkgver=//p' packaging/PKGBUILD)
+          if [[ "v$pkgver" != "$GITHUB_REF_NAME" ]]; then
+            echo "::error::tag $GITHUB_REF_NAME, but packaging/PKGBUILD has pkgver=$pkgver"
+            exit 1
+          fi
+      - name: Build
+        env:
+          FRESH_IMAGE: '1'
+          BUILD_FLAGS: ${{ matrix.extra }}
+          CHANNEL: ${{ matrix.channel }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          read -ra flags <<<"$BUILD_FLAGS"
+          ci/build-release.sh "${flags[@]}" "$CHANNEL" "$ARCH" "out/$ARCH-$CHANNEL"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ matrix.arch }}-${{ matrix.channel }}
+          path: |
+            out/*/*.pkg.tar.zst
+            out/*/fragment-*.json
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-${{ matrix.arch }}-${{ matrix.channel }}
+          path: out/*/*.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: packages-*
+          path: dist
+      - name: manifest.json and SHA256SUMS
+        run: |
+          pkgver=$(sed -n 's/^pkgver=//p' packaging/PKGBUILD)
+          pkgrel=$(sed -n 's/^pkgrel=//p' packaging/PKGBUILD)
+          min=$(sed -n 's/.*hyprland>=\([0-9.]*\).*/\1/p' CMakeLists.txt | head -n1)
+          mapfile -t fragments < <(find dist -name 'fragment-*.json' | sort)
+          python3 ci/release-manifest.py --out release --tag "$GITHUB_REF_NAME" \
+            --version "$pkgver-$pkgrel" --min-hyprland "$min" --asset install.sh "${fragments[@]}"
+          cp install.sh release/
+          cat release/manifest.json
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        # A draft until every asset is there: releases/latest only moves once manifest.json can
+        # be downloaded. A rerun replaces the assets of a release that already exists.
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --draft --verify-tag --title "Tapestry $TAG" --notes "$(cat <<NOTES
+          Install or update on Omarchy (rc or edge):
+
+          \`\`\`
+          curl -fsSL https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/install.sh | bash
+          \`\`\`
+
+          The packages are built for each CPU and each Hyprland build Omarchy serves (manifest.json
+          lists them). They aren't signed: install.sh checks each against the sha256 in
+          manifest.json, and SHA256SUMS has the same sums.
+          NOTES
+          )"
+          fi
+          gh release upload "$TAG" --clobber release/*.pkg.tar.zst
+          gh release upload "$TAG" --clobber release/install.sh release/SHA256SUMS release/manifest.json
+          gh release edit "$TAG" --draft=false --latest

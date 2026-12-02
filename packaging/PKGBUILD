@@ -13,7 +13,8 @@ license=('MIT')
 # checks that build ID itself when it loads. The package depends on hyprland without a version:
 # an exact `hyprland=<version>` makes pacman refuse every Hyprland upgrade, which stops
 # `omarchy update` before anything gets the chance to rebuild the plugin. Rebuild after each
-# Hyprland update instead: `tapestry enable` adds a post-update hook that does it.
+# Hyprland update instead: `tapestry enable` adds a post-update hook that does it (`tapestry
+# update`, which installs the release's package built for the new Hyprland).
 # python and systemd: the XREAL ultrawide one-shot, journalled with systemd-cat.
 # omarchy-tapestry's; makepkg checks these before building. passkey-push sets its own.
 depends=('bash' 'glibc' 'libgcc' 'libstdc++' 'cairo' 'pixman' 'hyprutils' 'jq' 'python' 'systemd')
@@ -64,6 +65,9 @@ package_omarchy-tapestry() {
   install=omarchy-tapestry.install
 
   DESTDIR="$pkgdir" cmake --install "$srcdir/build"
+  # The installer, for `tapestry update`: installs a newer release, or the plugin built for a
+  # Hyprland that changed, from the GitHub release (install.sh --update).
+  install -Dm755 "$(_root)/install.sh" "$pkgdir/usr/lib/omarchy-tapestry/install.sh"
   install -Dm644 "$(_root)/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }
 

@@ -152,6 +152,7 @@ clone_add() {
     sleep 0.3
   done
   echo "omarchy-canvas: the $id plugin is in place but not enabled; run 'omarchy-canvas enable' again once the Omarchy shell is running" >&2
+  CLONES_FAILED=1
 }
 
 # Disabling gives Omarchy's own plugin back, which it only does while the folder is still
@@ -255,6 +256,8 @@ cmd_enable() {
   reload
   refresh_shell
   echo "Canvas enabled. Press SUPER+L until the workspace shows canvas, then SUPER+E for the Map."
+  # Exit 1 so an installer (omarchy-setup) knows to run enable again.
+  [[ -z ${CLONES_FAILED:-} ]] || exit 1
 }
 
 cmd_disable() {

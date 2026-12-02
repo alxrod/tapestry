@@ -1,6 +1,6 @@
 {
  "title": "Canvas as a distributable AUR package",
- "subtitle": "Round 2: safe removal/upgrade added (R39); passkey-push arch and extension delivery are your calls.",
+ "subtitle": "Decisions applied (R8, R17, R29, R36, R37, R38); R27 (ask TypeSafe) and the R10/R14 gates remain.",
  "architecture_components": [
   "repo",
   "aur",
@@ -59,8 +59,7 @@
      "states": "aur, pkg",
      "category": "intent",
      "status": "user-specified",
-     "kind": "assumption",
-     "change": "changed"
+     "kind": "assumption"
     },
     {
      "id": "R2",
@@ -138,13 +137,34 @@
     {
      "id": "R8",
      "story": "Canvas has a license people can rely on",
-     "short": "license (MIT?) + HoloDesk copyright headers",
-     "text": "License the whole repo (recommended MIT, matching Omarchy, whose three cloned shell plugins are MIT though their manifests say BSD-3-Clause). canvas-core: all 36 source commits in holodesk-os are the engineer's, but 23 files say 'Copyright 2026 HoloDesk. All rights reserved.' — if HoloDesk is a legal entity it must consent.",
-     "backing": "holodesk-os authorship read-only; namcap errors without a license file (question round 1a (/tmp/claude-1000/pkg-q1a))",
+     "short": "MIT license",
+     "text": "MIT for the whole repo: add LICENSE, replace 'Copyright 2026 HoloDesk. All rights reserved.' in 23 canvas-core files with the MIT notice, fix the three cloned shell plugins' manifests (BSD-3-Clause -> MIT, as Omarchy), PKGBUILD license=('MIT').",
+     "backing": "USER 2026-12-02 (MIT, HoloDesk is me); holodesk-os authorship read-only; namcap errors without a license file (question round 1a (/tmp/claude-1000/pkg-q1a))",
      "states": "repo",
      "category": "legal",
-     "status": "needs-you",
-     "kind": "assumption"
+     "status": "user-specified",
+     "kind": "implementation",
+     "change": "changed",
+     "scope": {
+      "first_pass_min": 7,
+      "depends_on": [],
+      "breakdown": {
+       "edit": {
+        "min": 3,
+        "why": "LICENSE + sed over 23 headers + 3 manifests + PKGBUILD"
+       },
+       "build_test": {
+        "min": 2,
+        "why": "build + namcap"
+       },
+       "verify": {
+        "min": 2,
+        "why": "grep for leftover 'All rights reserved'"
+       }
+      },
+      "basis": "ASSUMED rates",
+      "risk": "Low"
+     }
     },
     {
      "id": "R9",
@@ -196,7 +216,8 @@
        "R26",
        "R28",
        "R30",
-       "R39"
+       "R39",
+       "R8"
       ],
       "breakdown": {
        "edit": {
@@ -214,8 +235,7 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     },
-     "change": "changed"
+     }
     },
     {
      "id": "R12",
@@ -246,15 +266,14 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     },
-     "change": "changed"
+     }
     },
     {
      "id": "R13",
      "story": "The bridge installs from the AUR, built from source",
      "short": "cable-uhid-bridge AUR",
-     "text": "New AUR package cable-uhid-bridge from upstream source at v0.1.1 (MIT/Apache-2.0), using upstream contrib/arch; udev rule, uhid module-load file, user service.",
-     "backing": "github baseman70/cable-uhid-bridge: LICENSE-MIT, LICENSE-APACHE, contrib/arch, not on AUR; built in a clean Arch container in 638 s, 61/61 tests, namcap warnings only; host build needs clang; upstream recipe misses openssl + bluez deps; option: ask upstream to publish their own AUR recipe (question round 1a (/tmp/claude-1000/pkg-q1a))",
+     "text": "New AUR package cable-uhid-bridge built from upstream source v0.1.1 (MIT/Apache-2.0) for arch=(x86_64 aarch64), adding openssl, bluez, clang deps upstream's contrib/arch misses; udev rule (uaccess), uhid modules-load, user service, no 'enable the daemon' message (pairing does it). passkey-push becomes arch=any.",
+     "backing": "github baseman70/cable-uhid-bridge: LICENSE-MIT, LICENSE-APACHE, contrib/arch, not on AUR; built in a clean Arch container in 638 s, 61/61 tests, namcap warnings only; host build needs clang; upstream recipe misses openssl + bluez deps; option: ask upstream to publish their own AUR recipe (question round 1a (/tmp/claude-1000/pkg-q1a)); USER 2026-12-02 R36 option (a)",
      "states": "bridge, aur",
      "category": "ops",
      "status": "unconfirmed",
@@ -277,7 +296,7 @@
        }
       },
       "basis": "ASSUMED rates",
-      "risk": "Medium: Rust build, uhid permissions"
+      "risk": "Medium: aarch64 build untested (~640 s Rust build on x86)"
      },
      "change": "changed"
     },
@@ -330,18 +349,17 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Medium: passkey-push assumes ~/.local paths"
-     },
-     "change": "changed"
+     }
     },
     {
      "id": "R17",
      "story": "hypruse comes with canvas",
-     "short": "hypruse optional? (overrides your decision)",
-     "text": "Make hypruse an optional dependency (optdepends): no canvas code uses it; a hard dependency pulls python-mcp, grim, wtype into every install and ties canvas to a third-party AUR maintainer (0 votes). Its per-user setup is hypruse's own commands, so enable doesn't repeat it either way. If you want it auto-installed anyway, keep depends but drop the enable step.",
-     "backing": "overrides your decision ('This will be needed'): evidence above (question round 1a (/tmp/claude-1000/pkg-q1a))",
+     "short": "hypruse required",
+     "text": "depends+=(hypruse) (AUR). enable does not repeat hypruse's own per-user setup.",
+     "backing": "USER 2026-12-02 kept hypruse required after seeing the optional-dependency evidence; overrides your decision ('This will be needed'): evidence above (question round 1a (/tmp/claude-1000/pkg-q1a))",
      "states": "pkg, hypruse",
      "category": "arch",
-     "status": "needs-you",
+     "status": "user-specified",
      "kind": "implementation",
      "scope": {
       "first_pass_min": 3,
@@ -393,7 +411,6 @@
      "category": "ops",
      "status": "unconfirmed",
      "kind": "implementation",
-     "change": "added",
      "scope": {
       "first_pass_min": 19,
       "depends_on": [],
@@ -451,8 +468,7 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Medium: restore on unplug is visible"
-     },
-     "change": "changed"
+     }
     },
     {
      "id": "R21",
@@ -499,13 +515,26 @@
     {
      "id": "R37",
      "story": "Glasses use a theme you choose",
-     "short": "canvas-lupine vs stock lupine",
+     "short": "bundled Canvas Lupine on glasses",
      "text": "Glasses could apply Omarchy's stock lupine instead of the bundled canvas-lupine; you'd lose only the white Map titlebars and the starship wallpaper, and the package stops shipping a theme (and the wallpaper's licensing question).",
-     "backing": "(question round 1b (/tmp/claude-1000/pkg-q1b))",
+     "backing": "USER 2026-12-02 keep the bundled Canvas Lupine; (question round 1b (/tmp/claude-1000/pkg-q1b))",
      "states": "glasses",
      "category": "simplify",
-     "status": "needs-you",
-     "kind": "assumption"
+     "status": "user-specified",
+     "kind": "assumption",
+     "change": "changed"
+    },
+    {
+     "id": "R40",
+     "story": "The bundled wallpaper may be redistributed",
+     "short": "Starship wallpaper license",
+     "text": "Canvas Lupine's first wallpaper is a reworked copy of Omarchy's Starship launch photo (the Starship theme's 1-starbase); the others are symlinks into Omarchy's Lupine. Confirm the photo's source/terms allow shipping a modified copy, else replace it.",
+     "backing": "README Canvas Lupine section; themes/canvas-lupine/backgrounds/01-starship-launch-mono.webp",
+     "states": "glasses",
+     "category": "legal",
+     "status": "unconfirmed",
+     "kind": "assumption",
+     "change": "added"
     }
    ]
   },
@@ -581,8 +610,7 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Medium: cap counter on free plan"
-     },
-     "change": "changed"
+     }
     },
     {
      "id": "R26",
@@ -615,8 +643,7 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     },
-     "change": "changed"
+     }
     },
     {
      "id": "R27",
@@ -667,18 +694,17 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Medium"
-     },
-     "change": "changed"
+     }
     },
     {
      "id": "R29",
      "story": "Chromium still loads our extension from a flag",
-     "short": "extension: per-user flag vs machine-wide CRX",
+     "short": "extension via per-user flag at pair",
      "text": "Extension delivery: (1, recommended) per-user --load-extension flag written at pair — no sudo, Chromium only, proven on Chromium 158; (2) the passkey-push-external-extension branch (68d5651): signed CRX + JSON under /usr/share/{chromium,google-chrome}/extensions via sudo at pair — works in Chrome, but unowned files in package dirs and machine-wide (forces security-key hints for users who never paired). Ship (1) first; only the bark branch blocks R16.",
-     "backing": "Chromium 158 headless: extension from a read-only dir via chromium-flags.conf runs; without the flag it doesn't. Alternative: the passkey-push-external-extension WIP builds a signed extension a package could install system-wide (question round 1b (/tmp/claude-1000/pkg-q1b); question round 1a (/tmp/claude-1000/pkg-q1a)); (question round 2 (/tmp/claude-1000/pkg-q2))",
+     "backing": "USER 2026-12-02 (per-user flag); Chromium 158 headless: extension from a read-only dir via chromium-flags.conf runs; without the flag it doesn't. Alternative: the passkey-push-external-extension WIP builds a signed extension a package could install system-wide (question round 1b (/tmp/claude-1000/pkg-q1b); question round 1a (/tmp/claude-1000/pkg-q1a)); (question round 2 (/tmp/claude-1000/pkg-q2))",
      "states": "passkey",
      "category": "arch",
-     "status": "needs-you",
+     "status": "user-specified",
      "kind": "assumption",
      "change": "changed"
     },
@@ -718,13 +744,14 @@
     {
      "id": "R38",
      "story": "Pairing runs in the terminal, or in a panel",
-     "short": "keep pairing panel?",
+     "short": "keep the pairing panel",
      "text": "Keep the 'Connect your phone' shell panel (528 QML + 277-line test) or pair in the terminal only (R28 drops ~7 min and the package loses a shell plugin).",
-     "backing": "(question round 1b (/tmp/claude-1000/pkg-q1b))",
+     "backing": "USER 2026-12-02 (keep the panel); (question round 1b (/tmp/claude-1000/pkg-q1b))",
      "states": "passkey",
      "category": "simplify",
-     "status": "needs-you",
-     "kind": "assumption"
+     "status": "user-specified",
+     "kind": "assumption",
+     "change": "changed"
     }
    ]
   },
@@ -747,12 +774,12 @@
     {
      "id": "R36",
      "story": "Installing canvas doesn't open the HID door wider than needed",
-     "short": "passkey-push hard dep: (a) multi-arch source build / (b) x86 only / (c) optional",
+     "short": "passkey-push hard dep, bridge multi-arch from source",
      "text": "The uhid rule is already as narrow as possible without sudo (uaccess: active local seat user), but it adds kernel-level input (reaches the lock screen, TTYs) and fake FIDO devices, granted at install, before pairing. Options: (a, recommended) build cable-uhid-bridge from source for x86_64+aarch64 and make passkey-push arch=any — keeps R1/R5, costs a ~640 s build + ~125 MiB rust/clang on first install, untested on ARM; (b) canvas x86_64-only — overrides ARM support (omarchy-setup has run canvas on ARM since 2026-12-01); (c) passkey-push as optdepends — overrides R1. Under (b)/(c) R13 becomes upstream's -bin recipe + openssl-3 + bluez (7 min; first install ~2 min; this laptop already runs cable-uhid-bridge-bin 0.1.1-1).",
-     "backing": "yay resolves deps from the AUR RPC without architecture (Jguer/yay#1388, #809; aurweb rpc.py:233-241), so depends_x86_64 doesn't help yay on ARM; makepkg honours it (toy split package) (question round 2 (/tmp/claude-1000/pkg-q2) arch-split/)",
+     "backing": "USER 2026-12-02 chose (a) multi-arch source build; yay resolves deps from the AUR RPC without architecture (Jguer/yay#1388, #809; aurweb rpc.py:233-241), so depends_x86_64 doesn't help yay on ARM; makepkg honours it (toy split package) (question round 2 (/tmp/claude-1000/pkg-q2) arch-split/)",
      "states": "bridge, pkg",
      "category": "security",
-     "status": "needs-you",
+     "status": "user-specified",
      "kind": "assumption",
      "change": "changed"
     }
@@ -810,8 +837,7 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Medium"
-     },
-     "change": "changed"
+     }
     }
    ]
   },
@@ -854,14 +880,13 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Medium"
-     },
-     "change": "changed"
+     }
     },
     {
      "id": "R35",
      "story": "Pending branches land or are dropped",
      "short": "pending branches",
-     "text": "Land or close: canvas `omnibar`, setup `canvas-omnibar` (pin approach, superseded by R34), setup `desktop-no-workspace-2`, passkey-push-bark (+1760/-197, blocks R16); passkey-push-external-extension (68d5651, committed) waits on the R29 decision.",
+     "text": "Land or close: canvas `omnibar`, setup `canvas-omnibar` (pin approach, superseded by R34), setup `desktop-no-workspace-2`, passkey-push-bark (+1760/-197, blocks R16); passkey-push-external-extension (68d5651) does not land (R29: per-user flag).",
      "backing": "git worktree list 2026-12-02",
      "states": "setup, repo",
      "category": "ops",

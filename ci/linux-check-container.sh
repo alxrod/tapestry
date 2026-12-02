@@ -79,6 +79,7 @@ passkey_pkg=$(ls /tmp/pkgsrc/packaging/passkey-push-*-any.pkg.tar.zst)
 cp "$canvas_pkg" "$passkey_pkg" /out/
 check_contents "$canvas_pkg" 'usr/bin/tapestry
 usr/bin/tapestry-layout-toggle
+usr/lib/omarchy-tapestry/install.sh
 usr/lib/omarchy-tapestry/omarchy-tapestry.so
 usr/lib/omarchy-tapestry/xreal-ultrawide
 usr/lib/omarchy-tapestry/xreal-wear

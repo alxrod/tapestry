@@ -11,7 +11,9 @@
 #   tapestry bar glasses     As with XREAL glasses in: widgets by the clock, light Lupine theme
 #   tapestry bar laptop [parked]  Widgets back; the theme back too, unless parked
 #   tapestry refresh         Bring the copied shell plugins up to date with the package
-#   tapestry rebuild         Rebuild the package when Hyprland changed (run after updates)
+#   tapestry update          Install the latest release, or the plugin for a changed Hyprland
+#                            (--if-needed: quietly, only then; the post-update hook runs it)
+#   tapestry rebuild         The same as update (its old name)
 #   tapestry wear [on|off]   XREAL wear detection: the laptop takes over while the glasses are
 #                            off the head; prints the setting when given none
 #
@@ -56,10 +58,16 @@ GLASSES_TIME_DIR="$HOME/.config/omarchy/plugins/tapestry.glasses-time"
 STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
 STUB="$STATE_HOME/omarchy/toggles/hypr/tapestry.lua"
 # Run by `omarchy update` after system packages (before AUR updates): refreshes the copied shell
-# plugins and rebuilds the plugin when Hyprland changed under it.
+# plugins, and installs a newer release or the plugin built for a Hyprland that changed under it.
 UPDATE_HOOK="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/hooks/post-update.d/60-tapestry"
 HYPRLAND_BIN=${OMARCHY_CANVAS_HYPRLAND:-/usr/bin/Hyprland}
 YAY=${OMARCHY_CANVAS_YAY:-yay}
+# install.sh, as the package ships it: downloads and installs prebuilt packages (or builds the
+# release from source when none matches this Hyprland). Written by it: prebuilt or source. No
+# file means the package came from the AUR (yay lists it as foreign) or was built by hand.
+INSTALLER=${OMARCHY_CANVAS_INSTALLER:-/usr/lib/omarchy-tapestry/install.sh}
+INSTALL_SOURCE="$STATE_HOME/tapestry/install-source"
+RELEASE_URL=${TAPESTRY_RELEASE_URL:-https://github.com/alxrod/tapestry/releases/latest/download}
 # XREAL wear detection is on unless this flag is there; tapestry.lua reads it on every config pass.
 # The menu rows look for it at ~/.local/state, like Omarchy's own toggles.
 WEAR_OFF="$STATE_HOME/tapestry/wear-switch-off"
@@ -85,7 +93,7 @@ THEME_CURRENT="$STATE_HOME/omarchy/current/theme.name"
 THEME_BEFORE="$STATE_HOME/tapestry/theme-before"
 
 usage() {
-  sed -n '3,16p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '3,18p' "$0" | sed 's/^# \{0,1\}//'
   exit "${1:-0}"
 }
 
@@ -250,23 +258,73 @@ refresh_copies() {
   done
 }
 
+# prebuilt or source (install.sh), aur (yay lists it as foreign) or manual (built by hand).
+install_source() {
+  local recorded
+  recorded=$(head -n1 "$INSTALL_SOURCE" 2>/dev/null || true)
+  case $recorded in
+    prebuilt | source) echo "$recorded"; return ;;
+  esac
+  if command -v "$YAY" >/dev/null 2>&1 && "$YAY" -Qmq 2>/dev/null | grep -qx omarchy-tapestry; then
+    echo aur
+  else
+    echo manual
+  fi
+}
+
+notify_updated() {
+  omarchy-notification-send -g 󰹑 "$1" >/dev/null 2>&1 || notify-send -a Tapestry Tapestry "$1" >/dev/null 2>&1 || true
+}
+
+# install.sh --update: the packaged copy, or the latest release's when the package has none.
+run_installer() {
+  if [[ -x $INSTALLER ]]; then
+    "$INSTALLER" --update "$@"
+    return
+  fi
+  local tmp rc=0
+  tmp=$(mktemp)
+  if curl -fsSL -o "$tmp" "$RELEASE_URL/install.sh"; then
+    bash "$tmp" --update "$@" || rc=$?
+  else
+    echo "tapestry: couldn't download $RELEASE_URL/install.sh" >&2
+    rc=1
+  fi
+  rm -f "$tmp"
+  return "$rc"
+}
+
 # The plugin only loads into the Hyprland build it was compiled against, whose build ID it keeps
-# as a string. When they differ, rebuild the package (AUR) so the next Hyprland start loads it.
-cmd_rebuild() {
+# as a string. Installed by install.sh: it installs the latest release when it is newer, or the
+# plugin built for a Hyprland that changed (building from source when the release has none).
+# From the AUR: rebuild the package with yay when Hyprland changed (yay updates it otherwise).
+cmd_update() {
   [[ -f $PLUGIN && -x $HYPRLAND_BIN ]] || return 0
+  local if_needed=""
+  [[ ${1:-} == --if-needed ]] && if_needed=--if-needed
+  local source
+  if [[ -f $INSTALL_SOURCE ]]; then
+    source=$(install_source)
+    if [[ $source == prebuilt || $source == source ]]; then
+      run_installer ${if_needed:+"$if_needed"}
+      return
+    fi
+  fi
   local id
   id=$(readelf -n "$HYPRLAND_BIN" 2>/dev/null | sed -n 's/.*Build ID: //p' | head -n1)
   [[ -n $id ]] || return 0
   if grep -aqF "$id" "$PLUGIN"; then
-    [[ ${1:-} == --if-needed ]] || echo "tapestry: built for this Hyprland ($id)"
+    [[ -n $if_needed ]] || echo "tapestry: built for this Hyprland ($id)"
     return 0
   fi
-  if ! command -v "$YAY" >/dev/null; then
-    echo "tapestry: Hyprland changed; rebuild the package (yay -S --rebuild omarchy-tapestry)" >&2
+  source=$(install_source)
+  if [[ $source != aur ]]; then
+    echo "tapestry: Hyprland changed; rebuild the package (makepkg -si in packaging/, or yay -S --rebuild omarchy-tapestry)" >&2
     return 1
   fi
   echo "tapestry: Hyprland changed; rebuilding omarchy-tapestry"
   "$YAY" -S --rebuild --noconfirm --answerdiff None --answerclean None omarchy-tapestry
+  notify_updated "Tapestry rebuilt for the new Hyprland. It loads with it."
 }
 
 hook_add() {
@@ -275,7 +333,7 @@ hook_add() {
 # tapestry: added by `tapestry enable`, removed by `tapestry disable`.
 command -v tapestry >/dev/null || exit 0
 tapestry refresh
-tapestry rebuild --if-needed
+tapestry update --if-needed
 HOOK
 }
 
@@ -615,7 +673,7 @@ cmd_wear() {
 case ${1:-} in
   enable) cmd_enable ;;
   refresh) refresh_copies ;;
-  rebuild) shift; cmd_rebuild "$@" ;;
+  update | rebuild) shift; cmd_update "$@" ;;
   disable) cmd_disable ;;
   status) cmd_status ;;
   default) shift; cmd_default "$@" ;;

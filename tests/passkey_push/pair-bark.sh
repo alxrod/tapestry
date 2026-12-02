@@ -5,34 +5,8 @@
 # must save the Bark settings, keeping the rest of the env file, and restart the watcher; no
 # tap or a bad key must save nothing. No key may reach an output it isn't meant for, or any
 # command line. Nothing reaches ntfy.sh, api.day.app, the real config or the running services.
-set -uo pipefail
-
-here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-script=$(cd "$here/.." && pwd)/passkey-push
-work=$(mktemp -d)
-pids=()
-cleanup() {
-  ((${#pids[@]} == 0)) || kill "${pids[@]}" 2>/dev/null
-  rm -rf "$work"
-}
-trap cleanup EXIT
-
-passed=0
-failed=0
-check() { # description, command...
-  local what=$1
-  shift
-  if "$@"; then passed=$((passed + 1)); else failed=$((failed + 1)); echo "FAIL: $what"; fi
-}
-eq() { [[ $1 == "$2" ]]; }
-has() { grep -qF -- "$1" "$2" 2>/dev/null; } # has TEXT FILE
-has_line() { grep -qxF -- "$1" "$2" 2>/dev/null; }
-lacks() { ! grep -qF -- "$1" "$2" 2>/dev/null; }
-same() { cmp -s "$1" "$2"; }
-lines() { if [[ -e $1 ]]; then wc -l <"$1"; else echo 0; fi; }
-free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
-# last FILE EXPR: EXPR (Python, over the last JSON line as r) of FILE.
-last() { python3 -c 'import json,sys; r=json.loads(open(sys.argv[1]).read().splitlines()[-1]); print(eval(sys.argv[2]))' "$1" "$2"; }
+# shellcheck source-path=SCRIPTDIR source=lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 ntfy_port=$(free_port)
 bark_port=$(free_port)
@@ -50,28 +24,22 @@ bark=http://127.0.0.1:$bark_port
 echo "$device_key" >"$work/bark/device-key"
 phone() { echo "$1" >"$work/bark/phone"; }
 
-# A fake systemctl that only records, and recorders for every curl, openssl, od and tr.
-mkdir -p "$work/bin" "$work/home/.config/passkey-push"
-printf '#!/usr/bin/env bash\necho "systemctl $*" >>"%s"\n' "$work/systemctl" >"$work/bin/systemctl"
-for tool in curl openssl od tr; do
-  real=$(command -v "$tool")
-  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "%s $*" >>"%s"\nexec %q "$@"\n' "$tool" "$work/argv" "$real" >"$work/bin/$tool"
-done
-chmod +x "$work/bin"/*
-export PATH=$work/bin:$PATH HOME=$work/home XDG_CONFIG_HOME=$work/home/.config PASSKEY_PUSH_PAIR_TIMEOUT=3
-unset NTFY_TOPIC NTFY_SERVER BARK_KEY BARK_SERVER BARK_ENCRYPTION_KEY
+mkdir -p "$work/home/.config/passkey-push"
+export PASSKEY_PUSH_PAIR_TIMEOUT=3
 env_file=$XDG_CONFIG_HOME/passkey-push/env
 
-# fresh_env: the env file install.sh writes, plus lines of the user's own.
+# fresh_env: the env file pair writes, plus lines of the user's own.
 fresh_env() {
   printf '%s\n' "NTFY_TOPIC=$topic" "# my own note" "NTFY_SERVER=http://127.0.0.1:$ntfy_port" "OTHER_SETTING=1" >"$env_file"
   chmod 600 "$env_file"
   cp "$env_file" "$work/env.before"
-  : >"$work/systemctl"
+  : >"$FAKE_CALLS"
 }
-restarted() { has "systemctl --user restart passkey-push.service" "$work/systemctl"; }
-not_restarted() { ! restarted; }
-mode() { stat -c %a "$1"; }
+# restarts: how often passkey-push.service was restarted since fresh_env. The terminal flow
+# (pair --terminal) restarts it once while setting up, and again when it saves Bark settings.
+restarts() { grep -c "^systemctl --user restart passkey-push.service$" "$FAKE_CALLS"; }
+restarted() { (($(restarts) > 0)); }
+not_restarted() { (($(restarts) == 0)); }
 key_like() { [[ $1 =~ ^[abcdefghjkmnpqrstuvwxyz23456789]{32}$ ]]; }
 
 # Events mode, as the panel drives it -------------------------------------------------------
@@ -164,7 +132,8 @@ stop_events
 fresh_env
 start_events
 next_state >/dev/null
-say "bark-key UnknownDeviceKey23456789"
+# As a URL, so it goes to the fake Bark server (the env file names none).
+say "bark-key $bark/UnknownDeviceKey23456789"
 check "events (unknown key): accepted as a key" eq "$(next_state)" bark-ready
 shown encryptionKey >"$work/bark/encryption-key"
 say "bark-send"
@@ -176,8 +145,9 @@ check "events (unknown key): nothing saved" same "$env_file" "$work/env.before"
 check "events (unknown key): nothing restarted" not_restarted
 stop_events
 
-# Bark pairing needs no ntfy topic: only the env file.
-printf 'OTHER_SETTING=1\n' >"$env_file"
+# Bark pairing needs no ntfy topic: only the env file (here with the ntfy server for the
+# tap check, which would otherwise be ntfy.sh).
+printf 'OTHER_SETTING=1\nNTFY_SERVER=http://127.0.0.1:%s\n' "$ntfy_port" >"$env_file"
 start_events
 check "events (no topic): ready, with no topic" eq "$(next_state) [$(shown topic)]" "ready []"
 say send
@@ -225,7 +195,7 @@ check "terminal: saved the key" has_line "BARK_KEY=$device_key" "$env_file"
 check "terminal: kept the server, once" eq "$(grep -c '^BARK_SERVER=' "$env_file") $(grep '^BARK_SERVER=' "$env_file")" "1 BARK_SERVER=$bark"
 check "terminal: kept the other lines" eq "$(grep -v '^BARK_' "$env_file")" "$(grep -v '^BARK_' "$work/env.before")"
 check "terminal: mode 600" eq "$(mode "$env_file")" 600
-check "terminal: restarted the watcher" restarted
+check "terminal: restarted the watcher to use them, after setting up" eq "$(restarts)" 2
 
 term_env
 phone none
@@ -234,7 +204,7 @@ check "terminal (no tap): fails" eq "$status" 1
 check "terminal (no tap): gives the checklist" has "No tap arrived" "$work/term.out"
 check "terminal (no tap): names Bark's decryption failure" has 'If it says "Decryption Failed"' "$work/term.out"
 check "terminal (no tap): nothing saved" same "$env_file" "$work/env.before"
-check "terminal (no tap): nothing restarted" not_restarted
+check "terminal (no tap): only setup restarted the watcher" eq "$(restarts)" 1
 
 term_env
 before=$(lines "$work/bark/pushes")
@@ -261,5 +231,4 @@ for secret in "$device_key" UnknownDeviceKey; do
   check "no output has ${secret:0:6}…" lacks "$secret" "$work/all-output"
 done
 
-echo "pair (Bark): $passed passed, $failed failed"
-((failed == 0))
+finish "pair (Bark)"

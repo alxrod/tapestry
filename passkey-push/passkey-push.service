@@ -1,13 +1,13 @@
 [Unit]
 Description=Push passkey sign-in links from cable-uhid-bridge to your phone via ntfy or Bark
-Documentation=file://%h/.local/share/passkey-push/README.md
+Documentation=https://github.com/alxrod/tapestry#passkey-push
 After=cable-uhid-bridge.service
 PartOf=cable-uhid-bridge.service
 
 [Service]
 Type=simple
 EnvironmentFile=%h/.config/passkey-push/env
-ExecStart=%h/.local/bin/passkey-push watch
+ExecStart=/usr/bin/passkey-push watch
 Restart=always
 RestartSec=3s
 

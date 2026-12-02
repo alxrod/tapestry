@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Render the "Connect your phone" card offscreen in each state, with the current Omarchy
-# theme, to PNGs in passkey-push/plan/out/ (gitignored). Never opens a window on the
+# theme, to PNGs in build-passkey-panel/ at the top of the repo (gitignored), or the folder given
+# as the first argument. Never opens a window on the
 # desktop and never touches the running shell. Needs quickshell and $OMARCHY_PATH.
 #
 # Two sets:
@@ -18,8 +19,9 @@
 set -uo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-root=$(cd "$here/.." && pwd)
-out=$root/plan/out
+repo=$(cd "$here/../.." && pwd)
+root=$repo/passkey-push
+out=${1:-$repo/build-passkey-panel}
 mkdir -p "$out"
 : "${OMARCHY_PATH:?OMARCHY_PATH is not set}"
 
@@ -256,17 +258,18 @@ render "$work/config"
 status=$?
 
 # The whole panel. Its layer-shell window can't exist offscreen, so a copy swaps it for a
-# plain window; everything else is Panel.qml as shipped. It runs the pairing script from
-# ~/.local/bin, so HOME is a temp one holding the fake-topic wrapper, with the theme and
-# font settings linked in read-only.
-mkdir -p "$work/home/.local/bin" "$work/home/.local/state" "$work/home/.config/omarchy" "$work/panel"
-ln -s "$work/pair" "$work/home/.local/bin/passkey-push"
+# plain window, and Pairing.qml runs the fake-topic wrapper in place of /usr/bin/passkey-push;
+# everything else is the panel as shipped. HOME is a temp one, with the theme and font
+# settings linked in read-only.
+mkdir -p "$work/home/.local/state" "$work/home/.config/omarchy" "$work/panel"
 [[ ! -e $HOME/.local/state/omarchy ]] || ln -s "$HOME/.local/state/omarchy" "$work/home/.local/state/omarchy"
 [[ ! -e $HOME/.config/fontconfig ]] || ln -s "$HOME/.config/fontconfig" "$work/home/.config/fontconfig"
 for f in shell.toml language; do
   [[ ! -e $HOME/.config/omarchy/$f ]] || ln -s "$HOME/.config/omarchy/$f" "$work/home/.config/omarchy/$f"
 done
 cp "$root"/plugin/*.qml "$work/panel/"
+sed -i "s|\"/usr/bin/passkey-push\", \"pair\", \"--events\"|\"$work/pair\"|" "$work/panel/Pairing.qml"
+grep -qF "[\"$work/pair\"]" "$work/panel/Pairing.qml" || { echo "RENDER_ERROR couldn't point Pairing.qml at the fake"; exit 1; }
 sed -i -e 's/^  OverlayWindow {/  FloatingWindow {\n    property bool shown\n    visible: shown\n    implicitWidth: 1280\n    implicitHeight: 800/' \
   -e '/WlrLayershell.namespace/d' "$work/panel/Panel.qml"
 mkdir -p "$work/config-panel"

@@ -304,7 +304,7 @@ BorderSurface {
       note: card.ntfyAvailable || card.phase === "starting" ? "" : "not set up"
       available: card.ntfyAvailable || card.phase === "starting"
       detail: card.ntfyAvailable || card.phase === "starting" ? "iPhone or Android."
-        : "iPhone or Android. No ntfy topic is set up: re-run passkey-push/install.sh to make one."
+        : "iPhone or Android. No ntfy topic is set up: run passkey-push pair in a terminal to make one."
       onPicked: card.choose("ntfy")
     }
 
@@ -510,7 +510,7 @@ BorderSurface {
               : card.phase === "connected" ? "Your phone received the notification and opened its link. You can close the page it opened."
               : card.phase === "no-tap" ? "Check that:"
               : card.phase === "error" ? card.message
-              : card.phase === "broken" ? (card.message !== "" ? card.message : "Couldn’t start passkey-push. Run passkey-push/install.sh, then open this again.")
+              : card.phase === "broken" ? (card.message !== "" ? card.message : "Couldn’t start passkey-push. Run passkey-push pair in a terminal.")
               : ""
           }
 

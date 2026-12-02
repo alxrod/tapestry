@@ -2,49 +2,19 @@
 # Tests for `passkey-push pair` against a fake ntfy server and phone (fake-ntfy.py) on
 # 127.0.0.1, with a fake topic, a temp HOME and a fake omarchy-shell. Nothing reaches
 # ntfy.sh, the real config or the running desktop.
-set -uo pipefail
-
-here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-script=$(cd "$here/.." && pwd)/passkey-push
-work=$(mktemp -d)
-server_pid=""
-cleanup() {
-  [[ -z $server_pid ]] || kill "$server_pid" 2>/dev/null
-  rm -rf "$work"
-}
-trap cleanup EXIT
-
-passed=0
-failed=0
-check() { # description, command...
-  local what=$1
-  shift
-  if "$@"; then passed=$((passed + 1)); else failed=$((failed + 1)); echo "FAIL: $what"; fi
-}
-eq() { [[ $1 == "$2" ]]; }
-has() { grep -qF -- "$1" "$2" 2>/dev/null; } # has TEXT FILE
-lacks() { ! grep -qF -- "$1" "$2" 2>/dev/null; }
-missing_file() { [[ ! -e $1 ]]; }
-
-# free_port: a TCP port nothing listens on right now.
-free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
+# shellcheck source-path=SCRIPTDIR source=lib.sh disable=SC2016 # fakes expand their own variables
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 port=$(free_port)
 state=$work/ntfy
 mkdir -p "$state"
 python3 "$here/fake-ntfy.py" "$port" "$state" &
-server_pid=$!
+pids+=($!)
 for _ in {1..50}; do [[ -e $state/ready ]] && break; sleep 0.1; done
 [[ -e $state/ready ]] || { echo "fake ntfy server didn't start"; exit 1; }
 
 topic=pk-faketopic0000000000000000
-export HOME=$work/home XDG_CONFIG_HOME=$work/home/.config
-mkdir -p "$XDG_CONFIG_HOME/passkey-push" "$work/bin"
-# Never the real services: a fake systemctl that only records.
-printf '#!/usr/bin/env bash\necho "systemctl $*" >>"%s"\n' "$work/systemctl" >"$work/bin/systemctl"
-chmod +x "$work/bin/systemctl"
-export PATH=$work/bin:$PATH
-unset BARK_KEY BARK_SERVER BARK_ENCRYPTION_KEY
+mkdir -p "$XDG_CONFIG_HOME/passkey-push"
 export NTFY_TOPIC=$topic NTFY_SERVER=http://127.0.0.1:$port PASSKEY_PUSH_PAIR_TIMEOUT=3
 phone() { echo "$1" >"$state/phone"; }
 
@@ -130,12 +100,17 @@ check "events (bad topic): error" eq "$(next_state)" error
 check "events (bad topic): no topic echoed" lacks 'bad topic' "$work/events.log"
 stop_events
 
-# Terminal flow ----------------------------------------------------------------------------
+check "the panel's side (--events) never touches the services, even when ntfy connects" lacks "systemctl" "$FAKE_CALLS"
+
+# Terminal flow: pair sets up first, then walks through it ----------------------------------------------------------------------------
 phone tap
-check "terminal: a tap connects" "$script" pair --terminal <<<$'2\n\n' >"$work/term.out" 2>&1
+"$script" pair --terminal <<<$'2\n\n' >"$work/term.out" 2>&1
+check "terminal: a tap connects" eq "$?" 0
 check "terminal: offers Bark and ntfy" has "1. Bark" "$work/term.out"
 check "terminal: says connected" has "Connected." "$work/term.out"
 check "terminal: shows the topic" has "$topic" "$work/term.out"
+check "terminal: saved the topic it was given" has_line "NTFY_TOPIC=$topic" "$XDG_CONFIG_HOME/passkey-push/env"
+check "terminal: restarted the watcher once set up" has "systemctl --user restart passkey-push.service" "$FAKE_CALLS"
 phone none
 printf '2\n\n\n' | "$script" pair --terminal >"$work/term.out" 2>&1
 check "terminal: no tap gives the checklist" has "No tap arrived" "$work/term.out"
@@ -145,19 +120,13 @@ check "terminal (unreachable): says so" has "Couldn't reach" "$work/term.out"
 
 # Choosing the panel or the terminal --------------------------------------------------------
 # A fake omarchy-shell answers summon with $FAKE_SUMMON and records the call.
-cat >"$work/bin/omarchy-shell" <<'EOF'
-#!/usr/bin/env bash
-echo "$*" >>"$FAKE_CALLS"
-echo "$FAKE_SUMMON"
-EOF
-chmod +x "$work/bin/omarchy-shell"
-export FAKE_CALLS=$work/calls
+fake omarchy-shell '[[ $1 == shell && $2 == summon ]] && echo "$FAKE_SUMMON"'
 printf 'NTFY_TOPIC=%s\nNTFY_SERVER=%s\n' "$topic" "$NTFY_SERVER" >"$XDG_CONFIG_HOME/passkey-push/env"
-pair_default() { (unset NTFY_TOPIC NTFY_SERVER; PATH=$work/bin:$PATH "$script" pair "$@" <<<$'2\n\n' >"$work/pair.out" 2>&1); }
+pair_default() { (unset NTFY_TOPIC NTFY_SERVER; "$script" pair "$@" <<<$'2\n\n' >"$work/pair.out" 2>&1); }
 
 : >"$FAKE_CALLS"
 FAKE_SUMMON=ok pair_default
-check "pair: opens the panel when the shell has it" has "shell summon alex.passkey-push {}" "$FAKE_CALLS"
+check "pair: opens the panel when the shell has it" has "omarchy-shell shell summon alex.passkey-push {}" "$FAKE_CALLS"
 check "pair: says where it opened" has 'Opened "Connect your phone" on your screen.' "$work/pair.out"
 check "pair: no terminal flow then" lacks "enter this topic exactly" "$work/pair.out"
 phone tap
@@ -165,22 +134,17 @@ FAKE_SUMMON=unknown pair_default
 check "pair: falls back to the terminal without the plugin" has "Connected." "$work/pair.out"
 : >"$FAKE_CALLS"
 FAKE_SUMMON=ok pair_default --terminal
-check "pair --terminal: never summons" eq "$(wc -l <"$FAKE_CALLS")" 0
+check "pair --terminal: never summons" lacks "summon" "$FAKE_CALLS"
 check "pair --terminal: runs the terminal flow" has "Connected." "$work/pair.out"
 : >"$FAKE_CALLS"
-(PATH=$work/bin:$PATH FAKE_SUMMON=ok "$script" pair <<<$'2\n\n' >"$work/pair.out" 2>&1)
-check "pair: a topic from the environment stays in the terminal" eq "$(wc -l <"$FAKE_CALLS")" 0
+(FAKE_SUMMON=ok "$script" pair <<<$'2\n\n' >"$work/pair.out" 2>&1)
+check "pair: a topic from the environment stays in the terminal" lacks "summon" "$FAKE_CALLS"
 
 # From the Omarchy menu (pair --menu): the panel, or the terminal flow in a new terminal -----
-# The fake terminal helper records its arguments; it is on PATH only when $work/term is.
-mkdir -p "$work/term"
-cat >"$work/term/omarchy-launch-floating-terminal-with-presentation" <<'EOF'
-#!/usr/bin/env bash
-printf '%s\n' "$#" "$1" >"$FAKE_TERMINAL"
-EOF
-chmod +x "$work/term/omarchy-launch-floating-terminal-with-presentation"
+# The fake terminal helper records its arguments.
+fake omarchy-launch-floating-terminal-with-presentation 'printf "%s\n" "$#" "$1" >"$FAKE_TERMINAL"'
 export FAKE_TERMINAL=$work/terminal
-pair_menu() { (unset NTFY_TOPIC NTFY_SERVER; PATH=$work/term:$work/bin:$PATH "$script" pair --menu </dev/null >"$work/pair.out" 2>&1); }
+pair_menu() { (unset NTFY_TOPIC NTFY_SERVER; "$script" pair --menu </dev/null >"$work/pair.out" 2>&1); }
 # opened_terminal: the helper got one argument that bash -c runs as "<this script> pair --terminal".
 opened_terminal() {
   local -a words
@@ -191,8 +155,8 @@ opened_terminal() {
 
 : >"$FAKE_CALLS"; rm -f "$FAKE_TERMINAL"
 FAKE_SUMMON=ok pair_menu
-check "pair --menu: opens the panel" has "shell summon alex.passkey-push {}" "$FAKE_CALLS"
-check "pair --menu: no terminal when the panel opened" missing_file "$FAKE_TERMINAL"
+check "pair --menu: opens the panel" has "omarchy-shell shell summon alex.passkey-push {}" "$FAKE_CALLS"
+check "pair --menu: no terminal when the panel opened" missing "$FAKE_TERMINAL"
 rm -f "$FAKE_TERMINAL"
 FAKE_SUMMON=unknown pair_menu
 check "pair --menu: without the panel, opens a terminal" opened_terminal
@@ -201,15 +165,27 @@ phone tap
 (unset NTFY_TOPIC NTFY_SERVER; bash -c "$(sed -n 2p "$FAKE_TERMINAL")" <<<$'2\n\n' >"$work/pair.out" 2>&1)
 check "pair --menu: the terminal's command runs the pairing" has "Connected." "$work/pair.out"
 
+# A user who never paired: pair --menu (the launcher entry) sets everything up first, then
+# opens the panel.
 mv "$XDG_CONFIG_HOME/passkey-push/env" "$work/env.saved"
 : >"$FAKE_CALLS"; rm -f "$FAKE_TERMINAL"
 FAKE_SUMMON=ok pair_menu
-check "pair --menu (not set up): no panel" eq "$(wc -l <"$FAKE_CALLS")" 0
-check "pair --menu (not set up): still opens a terminal, to show why" opened_terminal
-(unset NTFY_TOPIC NTFY_SERVER; bash -c "$(sed -n 2p "$FAKE_TERMINAL")" >"$work/pair.out" 2>&1)
-check "pair --menu (not set up): which then fails" eq "$?" 1
-check "pair --menu (not set up): and says to run install.sh" has "run install.sh" "$work/pair.out"
+check "pair --menu (never paired): makes the env file, with a new topic" \
+  grep -qxE 'NTFY_TOPIC=pk-[0-9a-f]{24}' "$XDG_CONFIG_HOME/passkey-push/env"
+check "pair --menu (never paired): enables the services" has "systemctl --user enable --now cable-uhid-bridge.service" "$FAKE_CALLS"
+check "pair --menu (never paired): installs the panel" has "omarchy plugin enable alex.passkey-push" "$FAKE_CALLS"
+check "pair --menu (never paired): then opens it" has "omarchy-shell shell summon alex.passkey-push {}" "$FAKE_CALLS"
+check "pair --menu (never paired): no terminal" missing "$FAKE_TERMINAL"
 mv "$work/env.saved" "$XDG_CONFIG_HOME/passkey-push/env"
+
+# A topic ntfy wouldn't take stops pairing before anything is set up.
+cp "$XDG_CONFIG_HOME/passkey-push/env" "$work/env.saved"
+: >"$FAKE_CALLS"
+NTFY_TOPIC=pk-short "$script" pair --terminal <<<$'2\n\n' >"$work/pair.out" 2>&1
+check "pair (short topic): fails" eq "$?" 1
+check "pair (short topic): says what a topic is" has "must be 16-64 letters" "$work/pair.out"
+check "pair (short topic): sets nothing up" lacks "systemctl" "$FAKE_CALLS"
+check "pair (short topic): the env file is as it was" same "$XDG_CONFIG_HOME/passkey-push/env" "$work/env.saved"
 
 # A PATH with only what that path needs, as the real helper and notify-send are in /usr/bin.
 mkdir -p "$work/min"
@@ -223,9 +199,6 @@ chmod +x "$work/min/notify-send"
 check "pair --menu (no panel, no terminal helper): fails" eq "$?" 1
 check "pair --menu (no panel, no terminal helper): says what to run" has "run 'passkey-push pair' in a terminal" "$work/pair.out"
 check "pair --menu (no panel, no terminal helper): and notifies, as there's no terminal" has "notify-send passkey-push" "$FAKE_CALLS"
-check "pair --menu (no panel, no terminal helper): opened nothing" missing_file "$FAKE_TERMINAL"
+check "pair --menu (no panel, no terminal helper): opened nothing" missing "$FAKE_TERMINAL"
 
-check "ntfy pairing never restarts the service" eq "$(cat "$work/systemctl" 2>/dev/null)" ""
-
-echo "pair: $passed passed, $failed failed"
-((failed == 0))
+finish pair

@@ -4,7 +4,7 @@
  "states": [
   {
    "id": "Add",
-   "label": "omarchy pkg aur add omarchy-canvas",
+   "label": "omarchy pkg aur add omarchy-tapestry",
    "group": "yellow"
   },
   {
@@ -17,12 +17,12 @@
   },
   {
    "id": "Enable",
-   "label": "user: omarchy-canvas enable",
+   "label": "user: tapestry enable",
    "group": "blue"
   },
   {
    "id": "Use",
-   "label": "SUPER+L canvas, SUPER+E Map, omnibar on canvas",
+   "label": "SUPER+L tapestry, SUPER+E Map, omnibar on tapestry",
    "group": "teal",
    "final": true
   },
@@ -33,7 +33,7 @@
   },
   {
    "id": "Rebuild",
-   "label": "post-update hook: yay -S --rebuild omarchy-canvas",
+   "label": "post-update hook: yay -S --rebuild omarchy-tapestry",
    "group": "pink"
   }
  ],

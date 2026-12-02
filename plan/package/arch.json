@@ -1,6 +1,6 @@
 {
  "mode": "architecture",
- "title": "Canvas as a distributable AUR package",
+ "title": "Tapestry as a distributable AUR package",
  "direction": "LR",
  "boundaries": [
   {
@@ -27,21 +27,21 @@
  "components": [
   {
    "id": "repo",
-   "label": "Public repos + license (omarchy-canvas, canvas-core from HoloDesk)",
+   "label": "Public repo alxrod/tapestry (rewritten history, MIT)",
    "boundary": "pub",
    "shape": "store",
    "group": "yellow"
   },
   {
    "id": "aur",
-   "label": "AUR recipes: omarchy-canvas, cable-uhid-bridge, mac-remote",
+   "label": "AUR recipes: omarchy-tapestry + passkey-push, cable-uhid-bridge, mac-remote",
    "boundary": "pub",
    "shape": "store",
    "group": "yellow"
   },
   {
    "id": "pkg",
-   "label": "One PKGBUILD, split: omarchy-canvas (.so, lua, CLI, shell plugins, post-update rebuild hook) + passkey-push",
+   "label": "One PKGBUILD, split: omarchy-tapestry (.so, lua, `tapestry` CLI, shell plugins, post-update rebuild hook) + passkey-push",
    "boundary": "sys",
    "shape": "service",
    "group": "orange",
@@ -69,7 +69,7 @@
   },
   {
    "id": "enable",
-   "label": "omarchy-canvas enable (per user): canvas toggle, shell plugin copies, menu rows",
+   "label": "tapestry enable (per user): layout toggle, shell plugin copies, menu rows, rebuild hook",
    "boundary": "user",
    "shape": "service",
    "group": "blue"
@@ -83,7 +83,7 @@
   },
   {
    "id": "omnibar",
-   "label": "Omnibar (canvas workspaces): Jev suggestions off by default, menu toggle",
+   "label": "Omnibar (tapestry workspaces): Jev off in the package; on where omarchy-setup installs server-url + token",
    "boundary": "user",
    "shape": "service",
    "group": "blue"
@@ -97,10 +97,13 @@
   },
   {
    "id": "jev",
-   "label": "omnibar-jev Worker: public, no token, server-side hash, body/shape check; Free plan 100k/day + prepaid credits as ceiling",
+   "label": "omnibar-jev Worker (unchanged): device tokens, engineer's machines only",
    "boundary": "cloud",
    "shape": "external",
-   "group": "pink"
+   "group": "pink",
+   "metrics": [
+    "124 ms p50 MEASURED"
+   ]
   },
   {
    "id": "macremote",
@@ -127,7 +130,7 @@
   {
    "from": "aur",
    "to": "pkg",
-   "protocol": "yay / omarchy pkg aur add",
+   "protocol": "yay / omarchy pkg aur add omarchy-tapestry",
    "label": "build + install"
   },
   {
@@ -163,8 +166,8 @@
   {
    "from": "omnibar",
    "to": "jev",
-   "protocol": "HTTPS GET, no token",
-   "label": "only when toggled on"
+   "protocol": "HTTPS GET + device token",
+   "label": "only with omarchy-setup's server-url/token"
   },
   {
    "from": "pkg",

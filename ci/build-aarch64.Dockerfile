@@ -41,6 +41,9 @@ RUN set -eu; \
       cmake ninja pkgconf binutils git lua jq python \
       hyprland cairo pixman pango libdrm libinput wayland wayland-protocols libxkbcommon; \
     pacman -Scc --noconfirm; \
+    # Arch Linux ARM's makepkg.conf writes .pkg.tar.xz; the release and installer expect .zst.
+    sed -i "s/^PKGEXT=.*/PKGEXT='.pkg.tar.zst'/" /etc/makepkg.conf; \
+    grep -qx "PKGEXT='.pkg.tar.zst'" /etc/makepkg.conf; \
     echo "$OMARCHY_CHANNEL" > /etc/omarchy-canvas-build-channel
 
 WORKDIR /src

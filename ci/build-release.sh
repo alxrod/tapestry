@@ -120,7 +120,8 @@ su builder -c "cd '$src/packaging' && CMAKE_BUILD_PARALLEL_LEVEL=$jobs makepkg -
 }
 built=$src/packaging/omarchy-tapestry-$version-$arch.pkg.tar.zst
 # The build ID is compiled in as a string; a package without it would never load.
-bsdtar -xOf "$built" usr/lib/omarchy-tapestry/omarchy-tapestry.so | grep -aqF "$build_id" ||
+# grep -q would close the pipe early and, under pipefail, fail on bsdtar's broken pipe.
+bsdtar -xOf "$built" usr/lib/omarchy-tapestry/omarchy-tapestry.so | grep -aF "$build_id" >/dev/null ||
   { echo "build-release.sh: the plugin doesn't carry Hyprland's build ID $build_id" >&2; exit 1; }
 plugin=$outdir/omarchy-tapestry-$version-$arch-hypr${build_id:0:12}.pkg.tar.zst
 cp "$built" "$plugin"

@@ -170,6 +170,18 @@ class MapSession {
   std::map<Monitor::CMonitor*, CloseHold> close_holds_;
   void beginCloseHold(PHLMONITOR mon, WorkspaceId ws_id);
   bool closeHoldActive(PHLMONITOR mon);
+  void riseFromCards(PHLMONITOR mon, const CloseHold& hold);
+  // Opening the Map: each window of the working set shrinks from its tile (monitor-local) into
+  // its card while the other cards fade in, on Hyprland's windowsMove curve, like the rise out.
+  struct OpenDescent {
+    WorkspaceId workspace = 0;
+    std::map<WindowId, holodesk::canvas::Bounds> tiles;
+    PHLANIMVAR<float> progress;
+  };
+  std::map<Monitor::CMonitor*, OpenDescent> descents_;
+  void beginDescent(PHLMONITOR mon, WorkspaceId ws_id, std::map<WindowId, holodesk::canvas::Bounds> tiles);
+  // How far the descent on `mon` has got (0 to 1; a springy curve can pass 1), while it runs.
+  std::optional<double> descentProgress(PHLMONITOR mon, WorkspaceId ws_id);
   uint64_t pending_focus_fix_seq_ = 0;
 
   // Resolved via HyprlandAPI::findFunctionsByName (0 hooks) for polite X11 WM_DELETE_WINDOW close.

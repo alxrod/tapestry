@@ -14,9 +14,18 @@ ids differ). The product is being renamed **tapestry** and packaged for the AUR 
 - **The plan** is `plan/package/register.json` (rstack register; render with
   `bash plan/package/render.sh`). It lands on `main` with PR #1 (`omnibar`).
 
+## passkey-push lives here now
+
+`passkey-push/` came from omarchy-setup's `components/passkey-push` at 9eee402 and is packaged
+as `passkey-push` (split from the same PKGBUILD). Installing configures nothing: every per-user
+step is in `passkey-push pair`, and `passkey-push unpair` undoes it. Its tests
+(`tests/passkey_push/run.sh`) must stay sealed: they source `lib.sh`, which puts fakes for
+systemctl, omarchy, omarchy-shell, notify-send and the rest first on PATH, uses a scratch HOME,
+and keeps curl on loopback. Never run `passkey-push pair` or `unpair` against a real HOME to test.
+
 ## Files the packaging work is changing: coordinate before editing
 
-- `packaging/`, `ci/`, `shell/omnibar/`
+- `packaging/`, `ci/`, `shell/omnibar/`, `passkey-push/`
 - theme handling in `bin/omarchy-canvas` (the theme moves from `enable` to `bar glasses|laptop`)
 - the Map colours in `lua/canvas.lua`
 - `updateBar()` in `src/xreal.cpp` (glasses / parked / laptop state for the glasses theme)

@@ -1,6 +1,6 @@
 {
  "title": "Canvas as a distributable AUR package",
- "subtitle": "Decisions applied (R8, R17, R29, R36, R37, R38); R27 (ask TypeSafe) and the R10/R14 gates remain.",
+ "subtitle": "Round 3: aarch64 bridge cross-built; passkey retirement bug fixed in plan; wallpaper needs a call.",
  "architecture_components": [
   "repo",
   "aur",
@@ -138,20 +138,19 @@
      "id": "R8",
      "story": "Canvas has a license people can rely on",
      "short": "MIT license",
-     "text": "MIT for the whole repo: add LICENSE, replace 'Copyright 2026 HoloDesk. All rights reserved.' in 23 canvas-core files with the MIT notice, fix the three cloned shell plugins' manifests (BSD-3-Clause -> MIT, as Omarchy), PKGBUILD license=('MIT').",
+     "text": "MIT for the whole repo: add LICENSE, replace 'Copyright 2026 HoloDesk. All rights reserved.' in 23 canvas-core files with the MIT notice, fix the three cloned shell plugins' manifests (BSD-3-Clause -> MIT, as Omarchy), PKGBUILD license=('MIT'). Also 39 files with 'SPDX-License-Identifier: BSD-3-Clause' and 4 shell manifests (not 3); the omnibar manifest has no license.",
      "backing": "USER 2026-12-02 (MIT, HoloDesk is me); holodesk-os authorship read-only; namcap errors without a license file (question round 1a (/tmp/claude-1000/pkg-q1a))",
      "states": "repo",
      "category": "legal",
      "status": "user-specified",
      "kind": "implementation",
-     "change": "changed",
      "scope": {
-      "first_pass_min": 7,
+      "first_pass_min": 8,
       "depends_on": [],
       "breakdown": {
        "edit": {
-        "min": 3,
-        "why": "LICENSE + sed over 23 headers + 3 manifests + PKGBUILD"
+        "min": 4,
+        "why": "sed over 23 headers + 39 SPDX lines + 5 manifests"
        },
        "build_test": {
         "min": 2,
@@ -164,7 +163,8 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     }
+     },
+     "change": "changed"
     },
     {
      "id": "R9",
@@ -199,7 +199,7 @@
      "id": "R11",
      "story": "The AUR recipe builds a tagged release",
      "short": "tagged source",
-     "text": "PKGBUILD source=() becomes a GitHub tag tarball with sha256; pkgver from the tag; .SRCINFO generated; tag v0.2.0. Gated on R8 (license) before publishing. It is the last step: the v0.2.0 tag and its sha256 must contain everything else.",
+     "text": "PKGBUILD source=() becomes a GitHub tag tarball with sha256; pkgver from the tag; .SRCINFO generated; tag v0.2.0. Gated on R8 (license) before publishing. It is the last step: the v0.2.0 tag and its sha256 must contain everything else. Drop the redundant omarchy-themes-backgrounds optdepend (depends on omarchy).",
      "backing": "packaging/PKGBUILD builds from its own checkout today; spike recipe /tmp/claude-1000/pkg-q1a/canvas-aur/PKGBUILD (question round 1a (/tmp/claude-1000/pkg-q1a))",
      "states": "aur, repo",
      "category": "ops",
@@ -216,7 +216,9 @@
        "R26",
        "R28",
        "R30",
+       "R35",
        "R39",
+       "R40",
        "R8"
       ],
       "breakdown": {
@@ -235,13 +237,14 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     }
+     },
+     "change": "changed"
     },
     {
      "id": "R12",
      "story": "AUR users find out when canvas must be rebuilt",
      "short": "post-update hook rebuilds canvas",
-     "text": "`omarchy-canvas enable` installs a ~9-line ~/.config/omarchy/hooks/post-update.d hook: compares Hyprland's build id with the one compiled into the plugin and runs `yay -S --rebuild --noconfirm omarchy-canvas` when they differ. On Omarchy every upgrade goes through `omarchy update` (its update-guard pacman hook aborts a direct pacman -Syu), which runs post-update.d after system packages, before AUR updates, with sudo still cached. The plugin's 'rebuild required' message (src/build_identity.hpp:112) names the command for anyone else. Guard `command -v yay`; name the rebuild command in the C++ 'rebuild required' message.",
+     "text": "`omarchy-canvas enable` installs a ~9-line ~/.config/omarchy/hooks/post-update.d hook: compares Hyprland's build id with the one compiled into the plugin and runs `yay -S --rebuild --noconfirm omarchy-canvas` when they differ. On Omarchy every upgrade goes through `omarchy update` (its update-guard pacman hook aborts a direct pacman -Syu), which runs post-update.d after system packages, before AUR updates, with sudo still cached. The plugin's 'rebuild required' message (src/build_identity.hpp:112) names the command for anyone else. Guard `command -v yay`; name the rebuild command in the C++ 'rebuild required' message. Update packaging/.omarchy/package.json and README/PKGBUILD lines that say omarchy-setup rebuilds it.",
      "backing": "Omarchy's Hyprland ships no hyprpm; other AUR plugins (hy3) pin Hyprland; Hyprland changed twice in 27 days here; hook spiked sealed with fakes (question round 1a (/tmp/claude-1000/pkg-q1a)); unattended OK: omarchy-update keeps sudo alive every 60 s (lines 18-36), runs post-update.d at 134 between system (113) and AUR (142) updates; a failed hook only prints 'Hook failed'; yay 13.1.0 has --rebuild (question round 2 (/tmp/claude-1000/pkg-q2))",
      "states": "aur, pkg",
      "category": "ops",
@@ -266,20 +269,21 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     }
+     },
+     "change": "changed"
     },
     {
      "id": "R13",
      "story": "The bridge installs from the AUR, built from source",
      "short": "cable-uhid-bridge AUR",
      "text": "New AUR package cable-uhid-bridge built from upstream source v0.1.1 (MIT/Apache-2.0) for arch=(x86_64 aarch64), adding openssl, bluez, clang deps upstream's contrib/arch misses; udev rule (uaccess), uhid modules-load, user service, no 'enable the daemon' message (pairing does it). passkey-push becomes arch=any.",
-     "backing": "github baseman70/cable-uhid-bridge: LICENSE-MIT, LICENSE-APACHE, contrib/arch, not on AUR; built in a clean Arch container in 638 s, 61/61 tests, namcap warnings only; host build needs clang; upstream recipe misses openssl + bluez deps; option: ask upstream to publish their own AUR recipe (question round 1a (/tmp/claude-1000/pkg-q1a)); USER 2026-12-02 R36 option (a)",
+     "backing": "github baseman70/cable-uhid-bridge: LICENSE-MIT, LICENSE-APACHE, contrib/arch, not on AUR; built in a clean Arch container in 638 s, 61/61 tests, namcap warnings only; host build needs clang; upstream recipe misses openssl + bluez deps; option: ask upstream to publish their own AUR recipe (question round 1a (/tmp/claude-1000/pkg-q1a)); USER 2026-12-02 R36 option (a); aarch64: no x86-only code in source or vendor/; Arch Linux ARM has rust 1.100.1, clang 23.1.5; cross-build against ALARM sysroot rc=0 (433 crates, 147 s); binary under qemu-aarch64 created a virtual FIDO token, kernel sent UHID_START. Pending on cataca: native aarch64 makepkg time, 61 tests, check() double-compile cost (question round 3 (/tmp/claude-1000/pkg-q3))",
      "states": "bridge, aur",
      "category": "ops",
      "status": "unconfirmed",
      "kind": "implementation",
      "scope": {
-      "first_pass_min": 19,
+      "first_pass_min": 23,
       "depends_on": [],
       "breakdown": {
        "edit": {
@@ -287,8 +291,8 @@
         "why": "upstream contrib/arch + openssl, bluez, clang deps"
        },
        "build_test": {
-        "min": 11,
-        "why": "one clean bridge build 638 s + 17 s pacman"
+        "min": 15,
+        "why": "x86_64 + native aarch64 makepkg on cataca (with and without check)"
        },
        "verify": {
         "min": 4,
@@ -296,7 +300,7 @@
        }
       },
       "basis": "ASSUMED rates",
-      "risk": "Medium: aarch64 build untested (~640 s Rust build on x86)"
+      "risk": "Low"
      },
      "change": "changed"
     },
@@ -305,11 +309,12 @@
      "story": "Publishing to the AUR is set up",
      "short": "AUR account",
      "text": "AUR account + SSH key; push omarchy-canvas, cable-uhid-bridge, mac-remote repos with PKGBUILD + .SRCINFO.",
-     "backing": "—",
+     "backing": "—; names free on the AUR: omarchy-canvas, passkey-push, cable-uhid-bridge, mac-remote, openssc (question round 3 (/tmp/claude-1000/pkg-q3))",
      "states": "aur",
      "category": "ops",
      "status": "needs-you",
-     "kind": "assumption"
+     "kind": "assumption",
+     "change": "changed"
     }
    ]
   },
@@ -322,7 +327,7 @@
      "id": "R16",
      "story": "The package carries passkey-push",
      "short": "passkey files",
-     "text": "Copy (not subtree) passkey-push into omarchy-canvas after its open branches land (R35); rewrite 4 hard-coded ~/.local paths (2 in passkey-push.service, 1 in plugin/Pairing.qml, 1 in passkey-push); install /usr/bin/passkey-push, extension under /usr/share, user service under /usr/lib/systemd/user, plugin under /usr/share/omarchy-canvas, launcher entry. Files under /usr/share/passkey-push; passkey-push pre_remove says to run unpair first. Split costs: installing passkey-push alone still compiles the plugin; shared pkgver; pacman -Rs omarchy-canvas removes a dependency-installed passkey-push.",
+     "text": "Copy (not subtree) passkey-push into omarchy-canvas from the passkey-push-bark branch tip (9eee402, already includes main); rewrite 4 hard-coded ~/.local paths (2 in passkey-push.service, 1 in plugin/Pairing.qml, 1 in passkey-push); install /usr/bin/passkey-push, extension under /usr/share, user service under /usr/lib/systemd/user, plugin under /usr/share/omarchy-canvas, launcher entry. Files under /usr/share/passkey-push; passkey-push pre_remove says to run unpair first. Split costs: installing passkey-push alone still compiles the plugin; shared pkgver; pacman -Rs omarchy-canvas removes a dependency-installed passkey-push.",
      "backing": "omarchy-setup components/passkey-push (install.sh, passkey-push, plugin/, chromium-extension/); unmerged passkey-push-bark (+1760/-197) and uncommitted passkey-push-external-extension would fork if it moves first (question round 1a (/tmp/claude-1000/pkg-q1a))",
      "states": "pkg, passkey",
      "category": "arch",
@@ -330,9 +335,7 @@
      "kind": "implementation",
      "scope": {
       "first_pass_min": 21,
-      "depends_on": [
-       "R35"
-      ],
+      "depends_on": [],
       "breakdown": {
        "edit": {
         "min": 8,
@@ -349,13 +352,14 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Medium: passkey-push assumes ~/.local paths"
-     }
+     },
+     "change": "changed"
     },
     {
      "id": "R17",
      "story": "hypruse comes with canvas",
      "short": "hypruse required",
-     "text": "depends+=(hypruse) (AUR). enable does not repeat hypruse's own per-user setup.",
+     "text": "depends+=(hypruse) (AUR; it and its deps exist on Arch Linux ARM). enable does not repeat hypruse's own per-user setup.",
      "backing": "USER 2026-12-02 kept hypruse required after seeing the optional-dependency evidence; overrides your decision ('This will be needed'): evidence above (question round 1a (/tmp/claude-1000/pkg-q1a))",
      "states": "pkg, hypruse",
      "category": "arch",
@@ -521,20 +525,39 @@
      "states": "glasses",
      "category": "simplify",
      "status": "user-specified",
-     "kind": "assumption",
-     "change": "changed"
+     "kind": "assumption"
     },
     {
      "id": "R40",
      "story": "The bundled wallpaper may be redistributed",
-     "short": "Starship wallpaper license",
-     "text": "Canvas Lupine's first wallpaper is a reworked copy of Omarchy's Starship launch photo (the Starship theme's 1-starbase); the others are symlinks into Omarchy's Lupine. Confirm the photo's source/terms allow shipping a modified copy, else replace it.",
-     "backing": "README Canvas Lupine section; themes/canvas-lupine/backgrounds/01-starship-launch-mono.webp",
+     "short": "Starship wallpaper: symlink Omarchy's still (recommended)",
+     "text": "No license to redistribute: Omarchy d38b70c3 says the photographs remain copyright SpaceX and are not MIT. Recommended: make 01-starship-launch-mono a symlink to Omarchy's own Starship still like the other five Lupine wallpapers (keeps Canvas Lupine, loses the greyscale). Alternatives: generate the greyscale copy per user with ImageMagick at enable, or keep shipping the copy (not allowed).",
+     "backing": "Omarchy commit d38b70c3; original theme's third-party notices (question round 3 (/tmp/claude-1000/pkg-q3))",
      "states": "glasses",
      "category": "legal",
-     "status": "unconfirmed",
-     "kind": "assumption",
-     "change": "added"
+     "status": "needs-you",
+     "kind": "implementation",
+     "change": "changed",
+     "scope": {
+      "first_pass_min": 3,
+      "depends_on": [],
+      "breakdown": {
+       "edit": {
+        "min": 1,
+        "why": "replace file with symlink"
+       },
+       "build_test": {
+        "min": 1,
+        "why": "package build keeps links"
+       },
+       "verify": {
+        "min": 1,
+        "why": "theme shows it"
+       }
+      },
+      "basis": "ASSUMED rates",
+      "risk": "Low"
+     }
     }
    ]
   },
@@ -705,8 +728,7 @@
      "states": "passkey",
      "category": "arch",
      "status": "user-specified",
-     "kind": "assumption",
-     "change": "changed"
+     "kind": "assumption"
     },
     {
      "id": "R30",
@@ -745,7 +767,7 @@
      "id": "R38",
      "story": "Pairing runs in the terminal, or in a panel",
      "short": "keep the pairing panel",
-     "text": "Keep the 'Connect your phone' shell panel (528 QML + 277-line test) or pair in the terminal only (R28 drops ~7 min and the package loses a shell plugin).",
+     "text": "Keep the 'Connect your phone' shell panel (528 QML + 277-line test) or pair in the terminal only (R28 drops ~7 min and the package loses a shell plugin). Omarchy loads plugins only from ~/.config/omarchy/plugins and rejects symlinks: the package installs the panel to /usr/share/passkey-push/plugin/, and pair copies it in and enables it (re-copying each time), unpair removes it. Pairing.qml:13 still points at ~/.local/bin.",
      "backing": "USER 2026-12-02 (keep the panel); (question round 1b (/tmp/claude-1000/pkg-q1b))",
      "states": "passkey",
      "category": "simplify",
@@ -775,7 +797,7 @@
      "id": "R36",
      "story": "Installing canvas doesn't open the HID door wider than needed",
      "short": "passkey-push hard dep, bridge multi-arch from source",
-     "text": "The uhid rule is already as narrow as possible without sudo (uaccess: active local seat user), but it adds kernel-level input (reaches the lock screen, TTYs) and fake FIDO devices, granted at install, before pairing. Options: (a, recommended) build cable-uhid-bridge from source for x86_64+aarch64 and make passkey-push arch=any — keeps R1/R5, costs a ~640 s build + ~125 MiB rust/clang on first install, untested on ARM; (b) canvas x86_64-only — overrides ARM support (omarchy-setup has run canvas on ARM since 2026-12-01); (c) passkey-push as optdepends — overrides R1. Under (b)/(c) R13 becomes upstream's -bin recipe + openssl-3 + bluez (7 min; first install ~2 min; this laptop already runs cable-uhid-bridge-bin 0.1.1-1).",
+     "text": "The uhid rule is already as narrow as possible without sudo (uaccess: active local seat user), but it adds kernel-level input (reaches the lock screen, TTYs) and fake FIDO devices, granted at install, before pairing. Options: (a, recommended) build cable-uhid-bridge from source for x86_64+aarch64 and make passkey-push arch=any — keeps R1/R5, costs a ~640 s build + ~125 MiB rust/clang on first install, untested on ARM; (b) canvas x86_64-only — overrides ARM support (omarchy-setup has run canvas on ARM since 2026-12-01); (c) passkey-push as optdepends — overrides R1. Under (b)/(c) R13 becomes upstream's -bin recipe + openssl-3 + bluez (7 min; first install ~2 min; this laptop already runs cable-uhid-bridge-bin 0.1.1-1). ARM caveat: on aarch64 Hyprland can't install function hooks, so canvas loads without the Map, glasses island drawing, rounded corners and the hotplug guard (src/hook_status.hpp).",
      "backing": "USER 2026-12-02 chose (a) multi-arch source build; yay resolves deps from the AUR RPC without architecture (Jguer/yay#1388, #809; aurweb rpc.py:233-241), so depends_x86_64 doesn't help yay on ARM; makepkg honours it (toy split package) (question round 2 (/tmp/claude-1000/pkg-q2) arch-split/)",
      "states": "bridge, pkg",
      "category": "security",
@@ -850,62 +872,64 @@
      "id": "R34",
      "story": "Your machines get canvas from the AUR too",
      "short": "setup uses AUR",
-     "text": "canvas component installs the AUR package (the components accept an \"aur\": [...] list) and drops ~45 of 100 lines in components/canvas/install.sh (the R12 hook rebuilds); passkey-push component goes (R16); omnibar component and its secrets go (R24); mac-remote component stays until its package ships.",
-     "backing": "components/canvas/install.sh pin build",
+     "text": "canvas component installs the AUR package (the components accept an \"aur\": [...] list) and drops ~45 of 100 lines in components/canvas/install.sh (the R12 hook rebuilds); passkey-push component goes (R16); omnibar component and its secrets go (R24); mac-remote component stays until its package ships. Retire setup's passkey-push component in two steps: its old uninstall.sh (run after installs, lib/apply.sh:139) disables passkey-push.service (same unit the package ships) and rm -rf ~/.config/passkey-push (ntfy topic, Bark keys). Step 1 ships a version that removes only the old ~/.local files and keeps the pairing; step 2 deletes the component. ARM machines need the from-source bridge (no -bin).",
+     "backing": "components/canvas/install.sh pin build; (question round 3 (/tmp/claude-1000/pkg-q3))",
      "states": "setup",
      "category": "ops",
      "status": "unconfirmed",
      "kind": "implementation",
      "scope": {
-      "first_pass_min": 16,
+      "first_pass_min": 24,
       "depends_on": [
        "R11",
+       "R13",
        "R23",
        "R26",
        "R28"
       ],
       "breakdown": {
        "edit": {
-        "min": 6,
-        "why": "canvas component to aur list, delete passkey/omnibar components"
+        "min": 10,
+        "why": "aur list + two-step passkey retirement + delete omnibar component"
        },
        "build_test": {
-        "min": 5,
-        "why": "sealed check.sh 40 s"
+        "min": 7,
+        "why": "sealed check.sh"
        },
        "verify": {
-        "min": 5,
-        "why": "apply on this laptop"
+        "min": 7,
+        "why": "apply here; pairing survives"
        }
       },
       "basis": "ASSUMED rates",
       "risk": "Medium"
-     }
+     },
+     "change": "changed"
     },
     {
      "id": "R35",
      "story": "Pending branches land or are dropped",
      "short": "pending branches",
-     "text": "Land or close: canvas `omnibar`, setup `canvas-omnibar` (pin approach, superseded by R34), setup `desktop-no-workspace-2`, passkey-push-bark (+1760/-197, blocks R16); passkey-push-external-extension (68d5651) does not land (R29: per-user flag).",
+     "text": "Land canvas `omnibar`; close setup `canvas-omnibar` (superseded by R34) and passkey-push-external-extension (R29); copy passkey-push from bark's tip (R16) instead of landing it in omarchy-setup. desktop-no-workspace-2 is separate from this plan.",
      "backing": "git worktree list 2026-12-02",
      "states": "setup, repo",
      "category": "ops",
      "status": "unconfirmed",
      "kind": "implementation",
      "scope": {
-      "first_pass_min": 20,
+      "first_pass_min": 10,
       "depends_on": [],
       "breakdown": {
        "edit": {
-        "min": 8,
-        "why": "rebase/close 3 branches, land 2 passkey-push branches"
+        "min": 4,
+        "why": "merge omnibar, close 2 branches"
        },
        "build_test": {
-        "min": 6,
-        "why": "tests per repo"
+        "min": 3,
+        "why": "cli_test"
        },
        "verify": {
-        "min": 6,
+        "min": 3,
         "why": "PRs"
        }
       },

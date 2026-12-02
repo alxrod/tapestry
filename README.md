@@ -151,7 +151,7 @@ To build a release's packages yourself (Docker; an arm64 host builds aarch64 nat
 ```sh
 ci/build-release.sh --bridge --passkey rc x86_64 out/x86_64-rc
 ci/build-release.sh --bridge rc aarch64 out/aarch64-rc
-python3 ci/release-manifest.py --out out/release --tag v0.2.0 --version 0.2.0-1 out/*/fragment-*.json
+python3 ci/release-manifest.py --out out/release --tag v0.1.0 --version 0.1.0-1 out/*/fragment-*.json
 ```
 
 ### From omarchy-canvas

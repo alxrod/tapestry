@@ -33,6 +33,16 @@ namespace omarchy::canvas {
 
 inline constexpr const char* kCanvasLayoutName = "tapestry";
 
+// Shows a window the canvas hid. Hyprland doesn't tell a hidden window when its workspace changes
+// screen (CWindow::updateSurfaceScaleTransformDetails returns early for one), and showing it again
+// doesn't catch up, so a window hidden while the glasses came or went would keep drawing at the old
+// screen's scale: fuzzy on the laptop. Forcing the update sends it the screen and scale it is on.
+inline void unhideWindow(const PHLWINDOW& w) {
+  if (!w) return;
+  w->setHidden(false);
+  w->updateSurfaceScaleTransformDetails(true);
+}
+
 // A Map arrangement resolved to layout targets (see WorkingArrangement in working_set.hpp).
 struct TargetArrangement {
   SP<Layout::ITarget> target;  // leaves only
@@ -89,7 +99,7 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
     const bool in_row = rowContains(target);
     forget(target);
     if (hidden) {
-      if (auto w = target->window()) w->setHidden(false);
+      unhideWindow(target->window());
     } else if (in_row) {
       rowRemove(target);
       recalculate();
@@ -189,7 +199,7 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
   void show(const SP<Layout::ITarget>& target) {
     if (!target || !isHiddenByCanvas(target)) return;
     std::erase_if(m_hidden, [&](const auto& ref) { return ref.lock() == target; });
-    if (auto w = target->window()) w->setHidden(false);
+    unhideWindow(target->window());
     if (m_row) {
       rowAdd(target, std::nullopt);
       return;
@@ -301,7 +311,7 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
       CDwindleAlgorithm::movedTarget(t, focal);
     else
       CDwindleAlgorithm::newTarget(t);
-    if (auto w = t->window()) w->setHidden(false);
+    unhideWindow(t->window());
     for (const auto& placed : targets())
       if (!isHiddenByCanvas(placed)) placed->warpPositionSize();
   }

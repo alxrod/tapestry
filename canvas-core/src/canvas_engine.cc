@@ -2323,6 +2323,12 @@ void CanvasEngine::PointerMove(Point p, double now) {
   const double dx = p.x - gesture_.start.x, dy = p.y - gesture_.start.y;
   if (std::hypot(dx, dy) < policy_.drag_threshold && !gesture_.moved) return;
   if (gesture_.kind == GestureKind::kMapPan && !gesture_.moved) pan_velocity_ = {};
+  // A press on a Map window's content opens it on release; dragged instead,
+  // it draws the selection rectangle, as on empty canvas.
+  if (gesture_.kind == GestureKind::kMapOpen) {
+    gesture_.kind = GestureKind::kSelection;
+    gesture_.card = gesture_.window = 0;
+  }
   gesture_.moved = true;
   if (gesture_.kind == GestureKind::kStackDrag) {
     // Past the drag threshold the member detaches: the spread gathers and the
@@ -2412,9 +2418,19 @@ void CanvasEngine::PointerMove(Point p, double now) {
     UpdateDockHold(now);
   } else if (gesture_.kind == GestureKind::kSelection) {
     const auto end = ToWorld(p, viewport_, layout_.camera_x, layout_.camera_y);
-    auto ids = ExpandMapSelection(
-        layout_, SelectRectangle(layout_.cards,
-                                 SelectionBounds(gesture_.world_start, end)));
+    const auto region = SelectionBounds(gesture_.world_start, end);
+    auto touched = SelectRectangle(layout_.cards, region);
+    // Any overlap with a window as drawn picks it: a native card's title bar
+    // sits above its window, which reaches past the card's world bounds.
+    const auto box =
+        ProjectMap(region, viewport_, layout_.camera_x, layout_.camera_y);
+    if (box.width > 0 && box.height > 0)
+      for (const auto& shown : Project(now).cards)
+        if (!shown.retiring && Intersects(shown.bounds, box) &&
+            std::ranges::find(touched, shown.card) == touched.end() &&
+            FindCard(layout_, shown.card))
+          touched.push_back(shown.card);
+    auto ids = ExpandMapSelection(layout_, touched);
     if (ids != gesture_.selection) {
       gesture_.selection = ids;
       Id next = layout_.next_id;

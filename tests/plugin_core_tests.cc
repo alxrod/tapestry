@@ -1404,6 +1404,68 @@ void TestHookStatus() {
   CHECK(kHooks[static_cast<std::size_t>(Hook::kSetPositionGlobal)].args == "Layout::STargetBox const&");
 }
 
+// A marquee can start on a Map window's content, and it picks every window it touches as drawn,
+// even just the bottom edge of one, which sits below the card's world bounds under its title bar.
+void TestMapMarqueeFromContentPicksAnyOverlap() {
+  for (int graze_case = 0; graze_case < 2; ++graze_case) {
+    WorkspaceCanvasManager mgr;
+    const Bounds area{0, 30, 3072, 834};
+    auto* ws = &mgr.ensureState(1, area);
+    CHECK(ws->admitWindow(1, true, 10));
+    CHECK(ws->admitWindow(2, true, 20));
+    CHECK(ws->admitWindow(3, false, 30));
+    auto& engine = ws->engine();
+    engine.SetViewport(area, 40);
+    std::map<Id, NativeWindowConstraint> sizes;
+    for (auto [id, w, h] : {std::tuple<Id, double, double>{1, 902, 814}, {2, 902, 814}, {3, 1256, 750}}) {
+      CHECK(engine.TrackNativeWindow(id));
+      NativeWindowConstraint c;
+      c.geometry.available = true;
+      c.geometry.extent = {w, h};
+      c.logical_to_world = 1.3;
+      sizes.emplace(id, c);
+    }
+    CHECK(engine.PublishNativeGeometry({1, 1}, sizes, 1.0));
+    ws->setMapOpen(true);
+    double now = 3000;
+    engine.Tick(now);
+    const auto shown = [&](WindowId w) {
+      for (const auto& c : engine.Project(now).cards)
+        if (c.window == w) return c;
+      return holodesk::canvas::PresentedCard{};
+    };
+    const auto picked = [&] {
+      std::set<WindowId> out;
+      for (const auto& c : engine.Project(now).cards)
+        if (c.selected) out.insert(c.window);
+      return out;
+    };
+    if (graze_case == 0) {
+      // Pressed on window 1's content and dragged: a marquee, not an open on release.
+      const auto body = shown(1).hits.content;
+      CHECK(body.width > 0);
+      const Point start{body.x + body.width / 2, body.y + body.height / 2};
+      CHECK(engine.PointerDown(start, 1, 1, now));
+      engine.PointerMove({start.x + 40, start.y + 30}, now += 16);
+      CHECK(engine.Project(now).selection_box.has_value());
+      CHECK(picked() == std::set<WindowId>({1}));
+      engine.PointerUp({start.x + 40, start.y + 30}, 1, now += 16);
+      continue;
+    }
+    // Grazing a window's bottom edge by 2 px, from the empty canvas below it, picks it.
+    for (WindowId w : {1, 2, 3}) {
+      const auto c = shown(w);
+      CHECK(c.bounds.height > 0);
+      const Point below{c.bounds.x + c.bounds.width / 2, c.bounds.bottom() + 8};
+      const Point graze{below.x + 60, c.bounds.bottom() - 2};
+      CHECK(engine.PointerDown(below, 1, 1, now));
+      engine.PointerMove(graze, now += 16);
+      CHECK(picked() == std::set<WindowId>({w}));
+      engine.Cancel(now += 16);
+    }
+  }
+}
+
 // A dragged Map card floats over the others, which stay put until it is released; then they move
 // clear, and every card is 24 px from the next on screen, with the plugin's own policy and native
 // windows.
@@ -1645,6 +1707,7 @@ int main() {
   TestWorkingSetLifecycle();
   TestElfBuildIdParser();
   TestMapDragKeepsTheGap();
+  TestMapMarqueeFromContentPicksAnyOverlap();
   TestMapPushedGapsAreEven();
   TestMapPushFlipsToTheNearSide();
   if (failures != 0) {

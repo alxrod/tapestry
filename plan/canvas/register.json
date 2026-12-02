@@ -1,6 +1,6 @@
 {
  "title": "Omnibar into omarchy-canvas, canvas workspaces only",
- "subtitle": "Round 4: omarchy-setup is the real installer; it gets its own requirement (R30).",
+ "subtitle": "Round 5: R30 rewritten (component order, enable only on pin change, slim omnibar component); R31 seals omarchy-setup's checks.",
  "architecture_components": [
   "entry",
   "hyprland",
@@ -93,7 +93,7 @@
      "story": "Other machines get the omnibar only through the canvas package",
      "short": "canvas-only install: confirm or keep old repo frozen",
      "text": "Today `omarchy plugin add` installs the omnibar on stock Omarchy; after the merge it needs the canvas package (rc/edge channel, Hyprland 0.57.2) and a canvas workspace.",
-     "backing": "Inferred consequence of R1+R2; canvas README requires rc/edge; stock-Omarchy machines and any machine whose Hyprland no longer matches the canvas .so lose the omnibar (tiledLayout falls back to dwindle -> stock). Option: keep github.com/alxrod/omarchy-omnibar frozen as their fallback, zero code (question round 1 (/tmp/claude-1000/canvas-q1)); round 3: a canvas workspace whose plugin can't load reports dwindle (Hyprland 0.57.2 Commands.cpp:605-609, WorkspaceAlgoMatcher.cpp:92-95, plugin refuses on build-id mismatch runtime.cpp:258-269), so the switch shows stock, never a broken omnibar. omarchy-setup's canvas component rebuilds on every Hyprland change (watch_packages), so the gap is one update cycle (question round 3 (/tmp/claude-1000/canvas-q3)); round 4: 'keep the old repo frozen' = limit omarchy-setup's omnibar component to the stable channel (question round 4 (/tmp/claude-1000/canvas-q4))",
+     "backing": "Inferred consequence of R1+R2; canvas README requires rc/edge; stock-Omarchy machines and any machine whose Hyprland no longer matches the canvas .so lose the omnibar (tiledLayout falls back to dwindle -> stock). Option: keep github.com/alxrod/omarchy-omnibar frozen as their fallback, zero code (question round 1 (/tmp/claude-1000/canvas-q1)); round 3: a canvas workspace whose plugin can't load reports dwindle (Hyprland 0.57.2 Commands.cpp:605-609, WorkspaceAlgoMatcher.cpp:92-95, plugin refuses on build-id mismatch runtime.cpp:258-269), so the switch shows stock, never a broken omnibar. omarchy-setup's canvas component rebuilds on every Hyprland change (watch_packages), so the gap is one update cycle (question round 3 (/tmp/claude-1000/canvas-q3)); round 4: 'keep the old repo frozen' = limit omarchy-setup's omnibar component to the stable channel (question round 4 (/tmp/claude-1000/canvas-q4)); round 5: under canvas-only, stable machines and rc machines that never accepted canvas fall back to the stock menu; 'keep old repo for stable' means the server secrets also have to live in the canvas component (question round 5 (/tmp/claude-1000/canvas-q5))",
      "states": "package",
      "category": "intent",
      "status": "needs-you",
@@ -214,8 +214,7 @@
       },
       "basis": "prototype + ASSUMED rates",
       "risk": "Low: host contract fully mapped (R10)"
-     },
-     "change": "changed"
+     }
     },
     {
      "id": "R13",
@@ -317,8 +316,7 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     },
-     "change": "changed"
+     }
     }
    ]
   },
@@ -390,8 +388,7 @@
       },
       "basis": "MEASURED build times",
       "risk": "Low"
-     },
-     "change": "changed"
+     }
     },
     {
      "id": "R22",
@@ -408,7 +405,7 @@
      "id": "R24",
      "story": "This laptop switches over without losing the bar button",
      "short": "migrate laptop",
-     "text": "Through `omarchy-setup apply` (R30); manual fallback: sudo pacman -U <pkg>; omarchy plugin remove alex.omnibar --yes; omarchy-canvas enable; omarchy restart shell. Check: bar.layout.left[0] is omarchy-canvas.omnibar, canvasGlasses marks survive, SUPER+SPACE on canvas = omnibar and on dwindle = stock.",
+     "text": "On this laptop, before merging R30: `omarchy-setup apply` from the R30 branch; manual fallback: sudo pacman -U <pkg>; omarchy plugin remove alex.omnibar --yes; omarchy-canvas enable. Check: bar.layout.left[0] is omarchy-canvas.omnibar, canvasGlasses marks survive, SUPER+SPACE on canvas = omnibar and on dwindle = stock; note whether `omarchy restart shell` was needed (the shell may reload changed plugin folders on its own).",
      "backing": "Omarchy setEnabled replayed in node on copies of shell.json (glasses and laptop layouts): canvasGlasses survives, disable puts stock back at left[0]; wrong order duplicates the button and keeps routing on alex.omnibar (R11); installed alex.omnibar is clean at 8b062d0, byte-identical to the repo (question round 3 (/tmp/claude-1000/canvas-q3) registry/replay.js)",
      "states": "package, host",
      "category": "ops",
@@ -448,35 +445,68 @@
     {
      "id": "R30",
      "story": "omarchy updates keep the merged omnibar instead of undoing it",
-     "short": "omarchy-setup delivers the merge",
-     "text": "In omarchy-setup: bump the canvas pin to the merge commit; run `omarchy-canvas enable` after every build, not only the first (else a pin bump never copies omarchy-canvas.omnibar in); drop the alex.omnibar plugin entry from the omnibar component, keeping its server URL/token secrets; stop the omnibar uninstall.sh from re-enabling omarchy.menu (it would disable omarchy-canvas.omnibar); point the desktop component's bar at omarchy.menu instead of alex.omnibar. Otherwise the next Hyprland update rebuilds the pre-merge pin, any omnibar component change re-enables alex.omnibar (breaks R11), and a fresh rc machine runs canvas before omnibar (two bar buttons).",
-     "backing": "components/omnibar/component.json pins alex.omnibar 8b062d0; components/omnibar/uninstall.sh runs `omarchy plugin enable omarchy.menu`; components/canvas/install.sh:67-71 enables only when not yet enabled, pin 79ff9a6; registry replay (question round 4 (/tmp/claude-1000/canvas-q4))",
+     "short": "omarchy-setup delivers the merge (order fix, enable on pin change, slim omnibar component)",
+     "text": "In omarchy-setup: (1) canvas gets needs [gh-git, desktop] so desktop's bar write runs first (else a fresh rc machine ends routed to a disabled omarchy.menu: no menu, no button); (2) canvas install runs `OMARCHY_RELOAD_SKIP_REPLACED=1 omarchy-canvas enable` when the pin changes or canvas isn't enabled — not after every build, which would reload a replaced Hyprland mid-update; (3) the omnibar component shrinks to the server URL/token secrets plus a one-time `omarchy plugin disable alex.omnibar` then remove-if-disabled (dropping the plugin entry alone never removes it); (4) its uninstall.sh stops enabling omarchy.menu; (5) bump the canvas pin to the merge commit. Retiring the omnibar component is rejected: its old uninstall would run after canvas and knock out the new omnibar.",
+     "backing": "Spike in a clone of omarchy-setup origin/main: 9 files +60/-38 incl. tests; canvas, omnibar, desktop component tests pass, shellcheck clean, omarchy-setup validate passes; registry replays: fresh rc (with/without order fix), fresh stable, this laptop's update, existing stable, rollback (two buttons, working menu; `omarchy-setup resume` fixes) (question round 5 (/tmp/claude-1000/canvas-q5) evidence/r30-setup-spike.diff, replays.txt)",
      "states": "installer, package",
      "category": "ops",
      "status": "unconfirmed",
      "kind": "implementation",
-     "change": "added",
      "scope": {
       "first_pass_min": 13,
       "depends_on": [
-       "R21"
+       "R21",
+       "R31"
       ],
       "breakdown": {
        "edit": {
-        "min": 5,
-        "why": "~30 LOC across components/canvas, components/omnibar, components/desktop"
+        "min": 6,
+        "why": "spike diff: 9 files +60/-38"
        },
        "build_test": {
         "min": 4,
-        "why": "component test.sh fakes + ./check.sh"
+        "why": "component test.sh per component (not ./check.sh, R31)"
        },
        "verify": {
-        "min": 4,
-        "why": "omarchy-setup apply on this laptop (also does R24)"
+        "min": 3,
+        "why": "replays + validate; the live apply is R24"
        }
       },
       "basis": "ASSUMED rates",
-      "risk": "Medium: the merge must be pushed before the pin can move; omarchy-setup is a third repo"
+      "risk": "Medium: every canvas machine takes it at its next omarchy update once merged, so apply the branch here first (R24) and merge after"
+     },
+     "change": "changed"
+    },
+    {
+     "id": "R31",
+     "story": "Running omarchy-setup's checks can't touch the live desktop",
+     "short": "check.sh sealed off",
+     "text": "omarchy-setup lib/common.sh:12 prepends /usr/share/omarchy/bin to PATH, ahead of the test fakes, so ./check.sh on an Omarchy host runs real omarchy commands (sudo prompt, shell plugin rescan/enable, notifications, shell.json rewrite). Append it instead; until fixed, never run ./check.sh on an Omarchy host.",
+     "backing": "Incident 2026-12-02 during question round 5: ./check.sh in a clone triggered a sudo/fingerprint prompt (timed out), a plugin rescan and a refused enable of a test plugin; shell.json rewritten byte-identical; nothing installed (question round 5 (/tmp/claude-1000/canvas-q5) evidence/check.baseline.log)",
+     "states": "installer",
+     "category": "test",
+     "status": "validated",
+     "kind": "implementation",
+     "change": "added",
+     "scope": {
+      "first_pass_min": 4,
+      "depends_on": [],
+      "breakdown": {
+       "edit": {
+        "min": 1,
+        "why": "one PATH line"
+       },
+       "build_test": {
+        "min": 2,
+        "why": "./check.sh inside a no-omarchy container or with omarchy bin absent"
+       },
+       "verify": {
+        "min": 1,
+        "why": "no omarchy calls in a traced run"
+       }
+      },
+      "basis": "ASSUMED rates",
+      "risk": "Low"
      }
     }
    ]
@@ -548,8 +578,7 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     },
-     "change": "changed"
+     }
     },
     {
      "id": "R29",
@@ -582,8 +611,7 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     },
-     "change": "changed"
+     }
     }
    ]
   }

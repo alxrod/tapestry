@@ -100,7 +100,7 @@
   },
   {
    "id": "installer",
-   "label": "omarchy-setup components: canvas (pinned build, enable) and omnibar (plugin checkout, server secrets)",
+   "label": "omarchy-setup: desktop (bar) -> canvas (pinned build, enable on pin change) ; omnibar component = server secrets only",
    "boundary": "setup",
    "shape": "service",
    "group": "yellow",

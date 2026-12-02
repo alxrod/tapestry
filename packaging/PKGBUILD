@@ -1,4 +1,8 @@
-pkgname=omarchy-canvas
+# Split: omarchy-canvas (the plugin, built here) and passkey-push (shell scripts, arch any),
+# which omarchy-canvas depends on. One pkgver for both, and installing passkey-push alone still
+# builds the plugin.
+pkgbase=omarchy-canvas
+pkgname=(omarchy-canvas passkey-push)
 pkgver=0.1.0
 pkgrel=1
 pkgdesc="Infinite canvas workspace layout for Omarchy: a scrolling Map over native dwindle tiling"
@@ -11,8 +15,8 @@ license=('MIT')
 # `omarchy update` before anything gets the chance to rebuild the plugin. Rebuild after each
 # Hyprland update instead (rebuild_on in .omarchy/package.json; omarchy-setup does it for you).
 # python and systemd: the XREAL ultrawide one-shot, journalled with systemd-cat.
+# omarchy-canvas's; makepkg checks these before building. passkey-push sets its own.
 depends=('bash' 'glibc' 'libgcc' 'libstdc++' 'cairo' 'pixman' 'hyprutils' 'jq' 'python' 'systemd')
-install=omarchy-canvas.install
 makedepends=('cmake' 'ninja' 'pkgconf' 'binutils' 'hyprland')
 # Kept unstripped, with line info: a crash address from coredumpctl plus the load address in
 # ~/.local/state/omarchy-canvas/loads.log names the line of plugin code (README). The debug
@@ -41,9 +45,33 @@ check() {
   ctest --test-dir "$srcdir/build" --output-on-failure --no-tests=error
 }
 
-package() {
-  depends+=('hyprland')
+package_omarchy-canvas() {
+  depends+=('hyprland' 'passkey-push')
+  install=omarchy-canvas.install
 
   DESTDIR="$pkgdir" cmake --install "$srcdir/build"
+  install -Dm644 "$startdir/../LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
+
+package_passkey-push() {
+  pkgdesc="Sign in with your phone's passkeys by tapping a notification instead of scanning a QR code"
+  arch=('any')
+  # cable-uhid-bridge: the virtual USB security key whose QR links it forwards (AUR, built from
+  # source). curl: ntfy and Bark. openssl 3.6 or newer: Bark encryption, with the key read from a
+  # pipe (-skeyuri). procps-ng: pgrep finds the bridge's QR window and Chromium. systemd:
+  # systemctl and journalctl. coreutils, gawk, grep, sed: the rest of the script.
+  depends=('bash' 'cable-uhid-bridge' 'coreutils' 'curl' 'gawk' 'grep' 'openssl>=3.6' 'procps-ng' 'sed' 'systemd')
+  optdepends=('chromium: the bundled extension sends website passkey requests to the bridge')
+  install=passkey-push.install
+
+  # Installing sets nothing up: `passkey-push pair`, run by each user, does (passkey-push/passkey-push).
+  local src="${OMARCHY_CANVAS_SRC_DIR:-$startdir/..}/passkey-push"
+  install -Dm755 "$src/passkey-push" "$pkgdir/usr/bin/passkey-push"
+  install -Dm644 "$src/passkey-push.service" "$pkgdir/usr/lib/systemd/user/passkey-push.service"
+  install -Dm644 "$src/passkey-push-pair.desktop" "$pkgdir/usr/share/applications/passkey-push-pair.desktop"
+  install -Dm644 -t "$pkgdir/usr/share/passkey-push/chromium-extension" \
+    "$src/chromium-extension/manifest.json" "$src/chromium-extension/route-to-usb-key.js"
+  install -Dm644 -t "$pkgdir/usr/share/passkey-push/plugin" \
+    "$src/plugin/manifest.json" "$src/plugin/Panel.qml" "$src/plugin/Pairing.qml" "$src/plugin/Card.qml"
   install -Dm644 "$startdir/../LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

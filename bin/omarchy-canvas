@@ -50,6 +50,8 @@ ISLAND_DIR="$HOME/.config/omarchy/plugins/omarchy-canvas.island"
 # `omarchy bar put omarchy-canvas.glasses-time` puts it on the bar, and "show": false on its entry
 # in shell.json hides it again.
 GLASSES_TIME_SRC=${OMARCHY_CANVAS_GLASSES_TIME:-/usr/share/omarchy-canvas/glasses-time}
+# passkey-push's pairing panel, copied in by `passkey-push pair`; refresh keeps that copy current.
+PASSKEY_PLUGIN_SRC=${OMARCHY_CANVAS_PASSKEY_PLUGIN:-/usr/share/passkey-push/plugin}
 GLASSES_TIME_DIR="$HOME/.config/omarchy/plugins/omarchy-canvas.glasses-time"
 STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
 STUB="$STATE_HOME/omarchy/toggles/hypr/omarchy-canvas.lua"
@@ -234,7 +236,8 @@ refresh_copies() {
   local spec src id file dir
   for spec in "$NOTIFICATIONS_SRC|$NOTIFICATIONS_ID|Service.qml" "$DOCK_SRC|$DOCK_ID|Dock.qml" \
     "$OMNIBAR_SRC|$OMNIBAR_ID|${OMNIBAR_FILES[*]}" "$ISLAND_SRC|omarchy-canvas.island|Island.qml" \
-    "$GLASSES_TIME_SRC|omarchy-canvas.glasses-time|GlassesTime.qml i18n/en.json"; do
+    "$GLASSES_TIME_SRC|omarchy-canvas.glasses-time|GlassesTime.qml i18n/en.json" \
+    "$PASSKEY_PLUGIN_SRC|alex.passkey-push|Card.qml Pairing.qml Panel.qml"; do
     IFS='|' read -r src id file <<<"$spec"
     dir="$HOME/.config/omarchy/plugins/$id"
     [[ -d $dir && -f $src/manifest.json ]] || continue

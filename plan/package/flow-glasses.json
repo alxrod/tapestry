@@ -14,7 +14,7 @@
   },
   {
    "id": "Glasses",
-   "label": "Light theme, black dotted Map, island bar",
+   "label": "Lupine theme, black dotted Map, island bar",
    "group": "teal",
    "metrics": [
     "theme set 108-145 ms warm, under the veil"
@@ -22,7 +22,7 @@
   },
   {
    "id": "Parked",
-   "label": "Glasses parked (off the head, still connected): theme stays light",
+   "label": "Parked: bar laptop parked (theme stays Lupine)",
    "group": "yellow"
   },
   {
@@ -70,7 +70,8 @@
   },
   {
    "from": "Parked",
-   "to": "Unplug"
+   "to": "Unplug",
+   "guard": "unplug from parked: bar laptop restores theme"
   }
  ]
 }

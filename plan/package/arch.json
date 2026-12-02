@@ -76,7 +76,7 @@
   },
   {
    "id": "glasses",
-   "label": "Glasses mode: island bar, light theme, black dotted Map; laptop: user's theme",
+   "label": "Glasses mode: island bar, Omarchy's Lupine, black dotted Map; parked keeps it; laptop: user's theme",
    "boundary": "user",
    "shape": "service",
    "group": "blue"
@@ -175,7 +175,7 @@
   {
    "from": "setup",
    "to": "aur",
-   "protocol": "omarchy pkg aur add",
+   "protocol": "yay -S --needed",
    "label": "your machines"
   },
   {

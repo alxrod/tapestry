@@ -10,6 +10,8 @@
 #   omarchy-canvas xreal           Read plugged-in XREAL glasses' mode; changes nothing
 #   omarchy-canvas bar glasses     As with XREAL glasses in: widgets by the clock, light Lupine theme
 #   omarchy-canvas bar laptop [parked]  Widgets back; the theme back too, unless parked
+#   omarchy-canvas refresh         Bring the copied shell plugins up to date with the package
+#   omarchy-canvas rebuild         Rebuild the package when Hyprland changed (run after updates)
 #   omarchy-canvas wear [on|off]   XREAL wear detection: the laptop takes over while the glasses are
 #                                  off the head; prints the setting when given none
 #
@@ -51,6 +53,11 @@ GLASSES_TIME_SRC=${OMARCHY_CANVAS_GLASSES_TIME:-/usr/share/omarchy-canvas/glasse
 GLASSES_TIME_DIR="$HOME/.config/omarchy/plugins/omarchy-canvas.glasses-time"
 STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
 STUB="$STATE_HOME/omarchy/toggles/hypr/omarchy-canvas.lua"
+# Run by `omarchy update` after system packages (before AUR updates): refreshes the copied shell
+# plugins and rebuilds the plugin when Hyprland changed under it.
+UPDATE_HOOK="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/hooks/post-update.d/60-omarchy-canvas"
+HYPRLAND_BIN=${OMARCHY_CANVAS_HYPRLAND:-/usr/bin/Hyprland}
+YAY=${OMARCHY_CANVAS_YAY:-yay}
 # XREAL wear detection is on unless this flag is there; canvas.lua reads it on every config pass.
 # The menu rows look for it at ~/.local/state, like Omarchy's own toggles.
 WEAR_OFF="$STATE_HOME/omarchy-canvas/wear-switch-off"
@@ -65,8 +72,8 @@ MENU_IDS=('"appearance.workspace-layout.canvas"' '"trigger.toggle.xreal-wear-on"
 MENU_MARK='  // omarchy-canvas: added by `omarchy-canvas enable`, removed by `omarchy-canvas disable`'
 # shellcheck disable=SC2016
 MENU_ROWS='  "appearance.workspace-layout.canvas": {"icon":"󰹑","label":"Canvas","when":"[[ -f /usr/lib/omarchy-canvas/omarchy-canvas.so ]]","checked":"[[ $(omarchy-hyprland-workspace-layout-default) == \"canvas\" ]]","action":"omarchy-canvas default canvas"},
-  "trigger.toggle.xreal-wear-on": {"icon":"󰊪","label":"Wear Detection On","description":"XREAL glasses: the laptop takes over while they are off the head","when":"[[ -f ~/.local/state/omarchy-canvas/wear-switch-off ]]","action":"omarchy-canvas wear on"},
-  "trigger.toggle.xreal-wear-off": {"icon":"󰊪","label":"Wear Detection Off","description":"XREAL glasses: stay on whether worn or not","when":"[[ ! -f ~/.local/state/omarchy-canvas/wear-switch-off ]]","action":"omarchy-canvas wear off"},'
+  "trigger.toggle.xreal-wear-on": {"icon":"󰊪","label":"Wear Detection On","description":"XREAL glasses: the laptop takes over while they are off the head","when":"[[ -x /usr/bin/omarchy-canvas && -f ~/.local/state/omarchy-canvas/wear-switch-off ]]","action":"omarchy-canvas wear on"},
+  "trigger.toggle.xreal-wear-off": {"icon":"󰊪","label":"Wear Detection Off","description":"XREAL glasses: stay on whether worn or not","when":"[[ -x /usr/bin/omarchy-canvas && ! -f ~/.local/state/omarchy-canvas/wear-switch-off ]]","action":"omarchy-canvas wear off"},'
 MODES_DIR="$STATE_HOME/omarchy/workspace-layouts"
 # The glasses' theme: Omarchy's own light Lupine. THEME_BEFORE holds the theme `bar glasses`
 # switched away from; while it exists the glasses' theme is in force, and a theme picked since is
@@ -76,7 +83,7 @@ THEME_CURRENT="$STATE_HOME/omarchy/current/theme.name"
 THEME_BEFORE="$STATE_HOME/omarchy-canvas/theme-before"
 
 usage() {
-  sed -n '3,14p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '3,16p' "$0" | sed 's/^# \{0,1\}//'
   exit "${1:-0}"
 }
 
@@ -221,10 +228,60 @@ require_installed() {
   fi
 }
 
+# Package upgrades never touch the copies in ~/.config/omarchy/plugins: bring any file that
+# differs from the packaged one up to date (only for plugins that are installed).
+refresh_copies() {
+  local spec src id file dir
+  for spec in "$NOTIFICATIONS_SRC|$NOTIFICATIONS_ID|Service.qml" "$DOCK_SRC|$DOCK_ID|Dock.qml" \
+    "$OMNIBAR_SRC|$OMNIBAR_ID|${OMNIBAR_FILES[*]}" "$ISLAND_SRC|omarchy-canvas.island|Island.qml" \
+    "$GLASSES_TIME_SRC|omarchy-canvas.glasses-time|GlassesTime.qml i18n/en.json"; do
+    IFS='|' read -r src id file <<<"$spec"
+    dir="$HOME/.config/omarchy/plugins/$id"
+    [[ -d $dir && -f $src/manifest.json ]] || continue
+    for file in $file manifest.json; do
+      [[ -f $src/$file ]] || continue
+      cmp -s "$src/$file" "$dir/$file" && continue
+      mkdir -p "$dir/$(dirname "$file")"
+      cp -f "$src/$file" "$dir/$file"
+    done
+  done
+}
+
+# The plugin only loads into the Hyprland build it was compiled against, whose build ID it keeps
+# as a string. When they differ, rebuild the package (AUR) so the next Hyprland start loads it.
+cmd_rebuild() {
+  [[ -f $PLUGIN && -x $HYPRLAND_BIN ]] || return 0
+  local id
+  id=$(readelf -n "$HYPRLAND_BIN" 2>/dev/null | sed -n 's/.*Build ID: //p' | head -n1)
+  [[ -n $id ]] || return 0
+  if grep -aqF "$id" "$PLUGIN"; then
+    [[ ${1:-} == --if-needed ]] || echo "omarchy-canvas: built for this Hyprland ($id)"
+    return 0
+  fi
+  if ! command -v "$YAY" >/dev/null; then
+    echo "omarchy-canvas: Hyprland changed; rebuild the package (yay -S --rebuild omarchy-canvas)" >&2
+    return 1
+  fi
+  echo "omarchy-canvas: Hyprland changed; rebuilding omarchy-canvas"
+  "$YAY" -S --rebuild --noconfirm --answerdiff None --answerclean None omarchy-canvas
+}
+
+hook_add() {
+  mkdir -p "$(dirname "$UPDATE_HOOK")"
+  cat >"$UPDATE_HOOK" <<'HOOK'
+# omarchy-canvas: added by `omarchy-canvas enable`, removed by `omarchy-canvas disable`.
+command -v omarchy-canvas >/dev/null || exit 0
+omarchy-canvas refresh
+omarchy-canvas rebuild --if-needed
+HOOK
+}
+
 cmd_enable() {
   require_installed
   mkdir -p "$(dirname "$STUB")"
-  printf 'dofile("%s")\n' "$CANVAS_LUA" >"$STUB"
+  # Guarded: if the package goes without `disable`, a missing canvas.lua must not stop the rest of
+  # Omarchy's toggles from loading.
+  printf 'local f = io.open("%s")\nif f then f:close(); dofile("%s") end\n' "$CANVAS_LUA" "$CANVAS_LUA" >"$STUB"
   # The user's own copy to edit; one already there is theirs and stays as it is.
   if [[ -f $GLASSES_DEFAULTS && ! -e $GLASSES_FILE ]]; then
     mkdir -p "$(dirname "$GLASSES_FILE")"
@@ -237,6 +294,7 @@ cmd_enable() {
   glasses_time_add
   if bar_gathered; then (cmd_bar glasses) || true; fi
   menu_add
+  hook_add
   reload
   refresh_shell
   echo "Canvas enabled. Press SUPER+L until the workspace shows canvas, then SUPER+E for the Map."
@@ -248,7 +306,7 @@ cmd_disable() {
   # Windows kept at a fixed shape (an aspect tag) go back to ordinary tiles while the plugin is
   # still fully running, so unloading it touches no window. A moment lets that settle first.
   if hyprctl canvas-aspect release >/dev/null 2>&1; then sleep 0.3; fi
-  rm -f "$STUB"
+  rm -f "$STUB" "$UPDATE_HOOK"
   # The bar as it was before the glasses, without the island's ends, whose widget goes next.
   (cmd_bar laptop) || true
   rm -rf "$ISLAND_DIR" "$GLASSES_TIME_DIR"
@@ -391,6 +449,8 @@ cmd_bar() {
   local mode=${1:-} parked=${2:-}
   local program
   [[ -z $parked || ($mode == laptop && $parked == parked) ]] || usage 1
+  # The plugin runs this after every load, so a package upgrade's shell plugins arrive here.
+  refresh_copies
   # The theme first: its Hyprland reload then lands while the glasses are still veiled.
   case $mode in
     glasses) theme_add ;;
@@ -483,6 +543,8 @@ cmd_wear() {
 
 case ${1:-} in
   enable) cmd_enable ;;
+  refresh) refresh_copies ;;
+  rebuild) shift; cmd_rebuild "$@" ;;
   disable) cmd_disable ;;
   status) cmd_status ;;
   default) shift; cmd_default "$@" ;;

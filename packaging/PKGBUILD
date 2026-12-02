@@ -43,7 +43,7 @@ build() {
 
   cmake -S "$(_root)" -B "$srcdir/build" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -g -ffile-prefix-map=$srcdir=." \
+    -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -g -ffile-prefix-map=$(_root)=." \
     -DCMAKE_INSTALL_PREFIX=/usr \
     -DBUILD_TESTING=ON \
     -DOMARCHY_CANVAS_BUILD_PLUGIN=ON \

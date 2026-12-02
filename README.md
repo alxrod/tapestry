@@ -75,30 +75,26 @@ function up (a Hyprland it wasn't built for still fails to load), but installs n
 
 ```sh
 cd packaging && makepkg -si
-omarchy-canvas enable     # once per user: loads the plugin, binds keys, adds Appearance > Workspace Layout > Canvas,
-                          # and switches the desktop to the light Canvas Lupine theme
+omarchy-canvas enable     # once per user: loads the plugin, binds keys, adds Appearance > Workspace Layout > Canvas
 omarchy-canvas status
-omarchy-canvas disable    # undo; canvas workspaces tile like dwindle, and the earlier theme comes back
+omarchy-canvas disable    # undo; canvas workspaces tile like dwindle
 ```
 
-## Canvas Lupine theme
+## The glasses' look
 
-The package bundles a light theme, Canvas Lupine, in `/usr/share/omarchy-canvas/themes/canvas-lupine`.
-Its palette is Omarchy's Lupine. Its first wallpaper is Omarchy's Starship launch photo (the Starship
-theme's `1-starbase`) in greyscale, with deeper shadows and more contrast, in place of Lupine's
-cherry blossom bokeh; the rest are Lupine's own, linked rather than copied. It also sets the Map's colors, which a stock theme can't: a light dotted ground and white
-card titlebars, where every other theme gets the dark ground.
+Plugging XREAL glasses in switches the desktop to Omarchy's own light Lupine theme (under the
+glasses' black veil, so the switch isn't seen), gathers the bar into an island at the clock, and
+draws the ground black with dots: black is unlit and see-through on the glasses. Taking them off
+the head (parked) gives the laptop its bar back but keeps the theme, so apps aren't restarted for a
+theme change each time; unplugging gives back the theme you had, unless you picked another one
+meanwhile. Without glasses canvas leaves your theme alone, and the Map's dots sit on your theme's
+background.
 
-`enable` links the theme into `~/.config/omarchy/themes/` and applies it with `omarchy theme set`,
-which retints everything Omarchy themes: the bar, menus, notifications, GTK and Qt apps, the
-browser, terminals and editors. It only does so once: pick another theme afterwards and a later
-`enable` keeps it. `disable` goes back to the theme you had before, unless you've changed it since.
-
-Any theme can set the Map the same way, with these keys in its `colors.toml`:
+A theme can set the Map's colors itself, with these keys in its `colors.toml`:
 
 ```toml
-canvas_map_bg = "#ececec"       # the ground (default: dark, #121110)
-canvas_map_dot = "#c6c6c6"      # its dots (default: #2f2b28)
+canvas_map_bg = "#ececec"       # the ground (default: the theme's background)
+canvas_map_dot = "#c6c6c6"      # its dots (default: the background, 12% toward the foreground)
 canvas_titlebar_bg = "#ffffff"  # card titlebars (default: the theme's lighter_background)
 canvas_titlebar_fg = "#212121"  # their text (default: the theme's foreground)
 ```
@@ -241,8 +237,8 @@ workspaces (dwindle, scrolling, floating) and the Map are unchanged.
   beyond them right after Hyprland draws it. The bar keeps its own colors, text and popups.
   `enable` installs the widget; `disable` puts the bar back and removes it.
 - **A dark ground**: on the glasses the ground is pure black (`#000000`, unlit and see-through on
-  them) with bigger, brighter dots further apart (`#6e6964`, 36 px apart), whatever the theme; a
-  light theme like Canvas Lupine still lightens the laptop's Map. The dots fade out toward the
+  them) with bigger, brighter dots further apart (`#6e6964`, 36 px apart), whatever the theme; on the
+  laptop the Map's ground follows the theme. The dots fade out toward the
   screen's edges, easing in so they stay visible most of the way out: over 40% of its height at
   the sides and bottom, around slightly rounded corners, and over 10% at the top, through the bar,
   so they show faintly beside its island and fade on into the ones below it.

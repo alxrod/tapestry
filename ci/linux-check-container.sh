@@ -78,14 +78,7 @@ usr/share/omarchy-canvas/omnibar/MenuSwitch.qml
 usr/share/omarchy-canvas/omnibar/Omnibar.qml
 usr/share/omarchy-canvas/omnibar/glow-bridge.py
 usr/share/omarchy-canvas/omnibar/i18n/en.json
-usr/share/omarchy-canvas/omnibar/manifest.json
-usr/share/omarchy-canvas/themes/canvas-lupine/backgrounds/02-cherry-blossom-white.webp
-usr/share/omarchy-canvas/themes/canvas-lupine/backgrounds/03-pastel-clouds.webp
-usr/share/omarchy-canvas/themes/canvas-lupine/backgrounds/04-elegant-blue-wave.webp
-usr/share/omarchy-canvas/themes/canvas-lupine/backgrounds/05-abstract-wave.webp
-usr/share/omarchy-canvas/themes/canvas-lupine/backgrounds/06-omarchy.webp
-usr/share/omarchy-canvas/themes/canvas-lupine/colors.toml
-usr/share/omarchy-canvas/themes/canvas-lupine/preview.png'
+usr/share/omarchy-canvas/omnibar/manifest.json'
 actual=$(bsdtar -tf "$pkg" | grep -v '/$' | grep -v '^\.' | sort)
 if [[ $actual != "$expected" ]]; then
   echo "unexpected package contents:"; echo "$actual"

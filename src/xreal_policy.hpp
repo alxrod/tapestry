@@ -505,4 +505,25 @@ inline std::string formatMerged(const std::vector<MergedWorkspace>& entries) {
   return out;
 }
 
+// What the bar and theme should be, from whether glasses are in and parked. Worn: the bar gathered
+// at the clock and the glasses' light theme. Parked (off the head, still plugged in): the laptop's
+// bar back, but the theme stays, so taking the glasses off doesn't restart apps for a theme change.
+// Unplugged: the laptop's bar and the user's own theme. `omarchy-canvas bar` does each, and does
+// nothing when it's already done.
+enum class BarState { Laptop, Glasses, Parked };
+
+inline BarState barStateFor(bool connected, bool parked) {
+  if (!connected) return BarState::Laptop;
+  return parked ? BarState::Parked : BarState::Glasses;
+}
+
+inline std::vector<std::string> barCommandFor(BarState state) {
+  switch (state) {
+    case BarState::Glasses: return {"omarchy-canvas", "bar", "glasses"};
+    case BarState::Parked: return {"omarchy-canvas", "bar", "laptop", "parked"};
+    case BarState::Laptop: break;
+  }
+  return {"omarchy-canvas", "bar", "laptop"};
+}
+
 }  // namespace omarchy::canvas::xreal

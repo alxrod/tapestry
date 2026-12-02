@@ -48,9 +48,6 @@ mkdir -p "$old_omnibar"
 echo '{"id":"alex.omnibar","omarchy":{"clonedFrom":"omarchy.menu"}}' >"$old_omnibar/manifest.json"
 export OMARCHY_CANVAS_OMNIBAR="$tmp/omnibar"
 omnibar="$HOME/.config/omarchy/plugins/omarchy-canvas.omnibar"
-mkdir -p "$tmp/canvas-lupine"
-echo 'mode = "light"' >"$tmp/canvas-lupine/colors.toml"
-export OMARCHY_CANVAS_THEME="$tmp/canvas-lupine"
 theme_name="$HOME/.local/state/omarchy/current/theme.name"
 mkdir -p "$(dirname "$theme_name")"
 echo tokyo-night >"$theme_name"
@@ -173,11 +170,7 @@ check "menu keeps user entries and adds canvas" '[[ $(parse_menu "$menu") == "ap
 "$cli" enable >/dev/null
 check "enabling twice adds one row" '[[ $(grep -c "appearance.workspace-layout.canvas" "$menu") == 1 && $(grep -c "trigger.toggle.xreal-wear-on" "$menu") == 1 ]]'
 check "enable reloads Hyprland" 'grep -q "omarchy-restart-hyprctl" "$log"'
-theme_link="$HOME/.config/omarchy/themes/canvas-lupine"
-check "enable links the bundled theme" '[[ $(readlink "$theme_link") == "$OMARCHY_CANVAS_THEME" ]]'
-check "enable applies Canvas Lupine" '[[ $(<"$theme_name") == canvas-lupine ]]'
-check "enable applies the theme once" '[[ $(grep -c "omarchy theme set canvas-lupine" "$log") == 1 ]]'
-check "status names the theme to go back to" '"$cli" status >"$tmp/status" && grep -qx "theme:     canvas-lupine (disable goes back to tokyo-night)" "$tmp/status"'
+check "enable leaves the theme alone" '[[ $(<"$theme_name") == tokyo-night ]] && ! grep -q "omarchy theme set" "$log"'
 
 "$cli" default canvas >/dev/null
 check "default canvas is saved" 'grep -qx "o.workspace_mode({ default = \"canvas\" })" "$modes/default.lua"'
@@ -194,24 +187,7 @@ check "disable restores the user menu exactly" 'cmp -s "$menu" "$tmp/menu.orig"'
 check "disable removes the island widget" '[[ ! -e $island ]]'
 check "disable removes the glasses-time widget" '[[ ! -e $glasses_time ]]'
 check "disable drops a canvas default" '[[ ! -f $modes/default.lua ]]'
-check "disable gives the earlier theme back" '[[ $(<"$theme_name") == tokyo-night ]]'
-check "disable removes the theme link" '[[ ! -e $theme_link && ! -L $theme_link ]]'
-
-# A theme picked after enable is kept: enable doesn't apply its own again, disable leaves it.
-"$cli" enable >/dev/null
-omarchy theme set rose-pine
-"$cli" enable >/dev/null
-check "enable again keeps a theme picked since" '[[ $(<"$theme_name") == rose-pine ]]'
-"$cli" disable >/dev/null
-check "disable keeps a theme picked since" '[[ $(<"$theme_name") == rose-pine ]]'
-# Picked by hand, Canvas Lupine stays through disable, and so does its link.
-"$cli" enable >/dev/null
-"$cli" disable >/dev/null
-omarchy theme set canvas-lupine
-"$cli" enable >/dev/null
-"$cli" disable >/dev/null
-check "disable keeps a Canvas Lupine picked by hand" '[[ $(<"$theme_name") == canvas-lupine && -L $theme_link ]]'
-echo tokyo-night >"$theme_name"
+check "disable leaves the theme alone" '[[ $(<"$theme_name") == tokyo-night ]]'
 
 # A user with no menu file gets a valid one.
 rm -f "$menu"
@@ -264,7 +240,11 @@ cat >"$shell_json" <<'EOF'
 EOF
 cp "$shell_json" "$tmp/shell.orig"
 ids() { jq -r --arg s "$1" '[.bar.layout[$s][] | if type == "object" then .id else . end] | join(" ")' "$shell_json"; }
+: >"$log"
 "$cli" bar glasses
+check "bar glasses switches to Lupine" '[[ $(<"$theme_name") == lupine && $(grep -c "omarchy theme set lupine" "$log") == 1 ]]'
+check "the theme switches before the bar" '[[ $(grep -n "omarchy theme set" "$log" | head -1 | cut -d: -f1) -le 1 ]]'
+check "status names the theme to go back to" '"$cli" status >"$tmp/status" && grep -qx "theme:     lupine (unplugging the glasses goes back to tokyo-night)" "$tmp/status"'
 check "bar glasses empties the sides" '[[ -z $(ids left) && -z $(ids right) ]]'
 check "left widgets sit before the clock" '[[ $(ids centerBegin) == "omarchy-canvas.island omarchy.menu omarchy.workspaces omarchy.indicators omarchy.spacer" ]]'
 check "right widgets sit after the clock" '[[ $(ids centerEnd) == "omarchy.spacer omarchy.weather omarchy.network omarchy.power omarchy-canvas.island" ]]'
@@ -273,6 +253,12 @@ check "the spacers are 24 px" '[[ $(jq "[.bar.layout[][] | objects | select(.id 
 inode=$(stat -c %i "$shell_json")
 "$cli" bar glasses
 check "bar glasses twice leaves the file alone" '[[ $(stat -c %i "$shell_json") == "$inode" ]]'
+check "bar glasses twice sets the theme once" '[[ $(grep -c "omarchy theme set lupine" "$log") == 1 ]]'
+"$cli" bar laptop parked
+check "parked: the laptop gets its bar back" '[[ $(ids left) == "omarchy.menu omarchy.workspaces" ]]'
+check "parked: the theme stays Lupine" '[[ $(<"$theme_name") == lupine ]]'
+"$cli" bar glasses
+check "back on: still one theme switch" '[[ $(grep -c "omarchy theme set" "$log") == 1 ]]'
 # A bar gathered before the island widget existed gets its ends, once.
 jq '.bar.layout |= map_values(if type == "array" then map(select((type == "object" and .canvasGlasses == "island") | not)) else . end)' "$shell_json" >"$tmp/s" && mv "$tmp/s" "$shell_json"
 "$cli" enable >/dev/null
@@ -282,6 +268,7 @@ check "bar glasses keeps one pair of ends" '[[ $(grep -c "omarchy-canvas.island"
 # A widget added meanwhile stays where it was put.
 jq '.bar.layout.centerEnd += [{"id":"omarchy.camera"}]' "$shell_json" >"$tmp/s" && mv "$tmp/s" "$shell_json"
 "$cli" bar laptop
+check "unplugged: the theme comes back" '[[ $(<"$theme_name") == tokyo-night ]]'
 check "bar laptop puts the side widgets back" '[[ $(ids left) == "omarchy.menu omarchy.workspaces" && $(ids right) == "omarchy.network omarchy.power" ]]'
 check "bar laptop removes the spacers" '[[ $(ids centerBegin) == "omarchy.indicators" && $(ids centerEnd) == "omarchy.weather omarchy.camera" ]]'
 check "bar laptop drops its marks" '! grep -q canvasGlasses "$shell_json"'
@@ -289,6 +276,26 @@ jq '.bar.layout.centerEnd |= map(select(.id != "omarchy.camera"))' "$shell_json"
 check "bar glasses then laptop is a round trip" '[[ $(jq -S . "$shell_json") == "$(jq -S . "$tmp/shell.orig")" ]]'
 "$cli" bar laptop
 check "bar laptop when nothing moved changes nothing" '[[ $(jq -S . "$shell_json") == "$(jq -S . "$tmp/shell.orig")" ]]'
+# A theme picked while the glasses are in is kept when they go.
+"$cli" bar glasses
+omarchy theme set rose-pine
+"$cli" bar laptop
+check "a theme picked meanwhile is kept" '[[ $(<"$theme_name") == rose-pine ]]'
+# Already on Lupine: nothing to switch, nothing to give back.
+omarchy theme set lupine
+: >"$log"
+"$cli" bar glasses
+"$cli" bar laptop
+check "a Lupine picked by hand stays" '[[ $(<"$theme_name") == lupine ]] && ! grep -q "omarchy theme set" "$log"'
+# No shell.json: the theme still follows the glasses.
+echo tokyo-night >"$theme_name"
+mv "$shell_json" "$tmp/shell.keep"
+"$cli" bar glasses
+"$cli" bar laptop
+check "without a shell.json the theme still comes back" '[[ $(<"$theme_name") == tokyo-night ]]'
+mv "$tmp/shell.keep" "$shell_json"
+"$cli" bar glasses parked >/dev/null 2>&1 && bad_rc=0 || bad_rc=$?
+check "parked only goes with laptop" '[[ $bad_rc == 1 ]]'
 
 # A disable the shell refuses leaves the plugin in place, so Omarchy can still give its own back.
 "$cli" enable >/dev/null

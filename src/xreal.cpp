@@ -74,6 +74,9 @@ namespace omarchy::canvas {
 namespace {
 
 namespace fs = std::filesystem;
+using xreal::BarState;
+using xreal::barCommandFor;
+using xreal::barStateFor;
 using xreal::Kind;
 
 constexpr const char* kUltrawideSwitch = "/usr/lib/omarchy-canvas/xreal-ultrawide";
@@ -156,8 +159,8 @@ struct XrealState {
   PHLWORKSPACEREF wantedWorkspace;
   int64_t wantedUntilMs = 0;
   std::optional<int64_t> connectionEndedMs;
-  // What the bar was last told: gathered at the clock, or back as it was.
-  std::optional<bool> barApplied;
+  // What the bar (and with it the theme) was last told.
+  std::optional<BarState> barApplied;
   // Set once the plugin has looked at the monitors after loading. Until then it can't tell
   // whether glasses are in, so the bar is left alone: the config reload that follows every load
   // would otherwise un-gather it while glasses are in, for the 1.5 s until the look, and for good
@@ -421,14 +424,10 @@ void showWantedWorkspace() {
 // session that ended with the glasses in is put back at the first check.
 void updateBar() {
   if (!g_xreal.monitorsSeen) return;
-  const bool centered = g_xreal.connection.connected() && !g_xreal.connection.parked() && glassesCenterBar();
-  if (g_xreal.barApplied == centered) return;
-  g_xreal.barApplied = centered;
-  if (centered) {
-    spawn({"omarchy-canvas", "bar", "glasses"});
-  } else {
-    spawn({"omarchy-canvas", "bar", "laptop"});
-  }
+  const BarState state = barStateFor(g_xreal.connection.connected(), g_xreal.connection.parked());
+  if (g_xreal.barApplied == state) return;
+  g_xreal.barApplied = state;
+  spawn(barCommandFor(state));
 }
 
 void connectionMayHaveEnded(bool was_connected) {

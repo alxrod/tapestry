@@ -57,7 +57,6 @@ struct RowConfig {
   SP<CFloatValue> scrollSpeed;
   SP<CBoolValue> snapToCenter;
   SP<CBoolValue> followFocus;
-  SP<CBoolValue> centerBar;
   SP<CBoolValue> laptop;
 };
 
@@ -194,9 +193,6 @@ bool toggleFocusedFullWidth() {
   return algo && algo->rowMode() && algo->toggleFullWidth();
 }
 
-bool glassesCenterBar() {
-  return !g_cfg.centerBar || g_cfg.centerBar->value();
-}
 
 std::optional<bool> glassesRowWanted(const PHLWORKSPACE& ws) {
   if (!g_installed || !ws) return std::nullopt;
@@ -265,12 +261,10 @@ void installGlassesRow(HANDLE handle) {
                                              "Scroll the row to show a window focused off screen", true);
   g_cfg.laptop = makeShared<CBoolValue>("plugin:omarchy_canvas:glasses_laptop",
                                         "Lay canvas Working mode out as the row on the laptop too, not just on XREAL glasses", true);
-  g_cfg.centerBar = makeShared<CBoolValue>("plugin:omarchy_canvas:glasses_center_bar",
-                                           "While XREAL glasses are plugged in, put the bar's side widgets beside the clock and notifications under it", true);
   for (const auto& value : std::initializer_list<SP<Config::Values::IValue>>{
            g_cfg.enabled, g_cfg.singleWindowWidth, g_cfg.windowWidth, g_cfg.maxStack,
            g_cfg.newWindow, g_cfg.scrollFingers, g_cfg.scrollSpeed, g_cfg.snapToCenter, g_cfg.followFocus,
-           g_cfg.centerBar, g_cfg.laptop}) {
+           g_cfg.laptop}) {
     HyprlandAPI::addConfigValueV2(handle, value);
   }
 

@@ -41,12 +41,12 @@
   },
   {
    "id": "pkg",
-   "label": "omarchy-canvas package: Hyprland .so, lua, CLI, shell plugins (omnibar, island...), passkey-push files, launcher entries",
+   "label": "One PKGBUILD, split: omarchy-canvas (.so, lua, CLI, shell plugins, post-update rebuild hook) + passkey-push",
    "boundary": "sys",
    "shape": "service",
    "group": "orange",
    "metrics": [
-    "makepkg 98-225 s"
+    "makepkg 95 s from tarball"
    ]
   },
   {
@@ -54,7 +54,10 @@
    "label": "cable-uhid-bridge package (from source): uhid udev rule, module, user service",
    "boundary": "sys",
    "shape": "service",
-   "group": "orange"
+   "group": "orange",
+   "metrics": [
+    "Rust build ~10 min (clang)"
+   ]
   },
   {
    "id": "hypruse",
@@ -93,7 +96,7 @@
   },
   {
    "id": "jev",
-   "label": "omnibar-jev Worker: public, no token; rate limit, daily cap, off switch, metrics",
+   "label": "omnibar-jev Worker: public, no token, server-side hash, body/shape check; Free plan 100k/day + prepaid credits as ceiling",
    "boundary": "cloud",
    "shape": "external",
    "group": "pink"

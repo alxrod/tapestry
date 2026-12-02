@@ -1,6 +1,6 @@
 {
  "title": "Canvas as a distributable AUR package",
- "subtitle": "Round 0: initial unconstrained plan.",
+ "subtitle": "Round 1: all risks spiked; R15, R19, R24 deleted; 5 decisions for you.",
  "architecture_components": [
   "repo",
   "aur",
@@ -55,77 +55,84 @@
      "story": "Anyone on Omarchy can install canvas from the AUR",
      "short": "AUR package",
      "text": "One AUR package, omarchy-canvas, carries canvas, the omnibar, the glasses island and look, and passkey-push; hypruse is a dependency.",
-     "backing": "USER 2026-12-02 (bundle canvas, omnibar, apps and setup in an AUR package; hypruse needed; passkey-push absolutely required)",
+     "backing": "USER 2026-12-02 (bundle canvas, omnibar, apps and setup in an AUR package; hypruse needed; passkey-push absolutely required); validated by question round 1a (/tmp/claude-1000/pkg-q1a): no personal settings in the package",
      "states": "aur, pkg",
      "category": "intent",
      "status": "user-specified",
-     "kind": "assumption"
+     "kind": "assumption",
+     "change": "changed"
     },
     {
      "id": "R2",
      "story": "mac-remote installs as its own AUR package",
      "short": "mac-remote separate",
      "text": "mac-remote is not in omarchy-canvas; it gets its own AUR package.",
-     "backing": "USER 2026-12-02 (lets plan on putting that in a different AUR package)",
+     "backing": "USER 2026-12-02 (lets plan on putting that in a different AUR package); validated by question round 1a (/tmp/claude-1000/pkg-q1a): no personal settings in the package",
      "states": "macremote",
      "category": "intent",
      "status": "user-specified",
-     "kind": "assumption"
+     "kind": "assumption",
+     "change": "changed"
     },
     {
      "id": "R3",
      "story": "Jev suggestions are off until the user turns them on",
      "short": "Jev opt-in",
      "text": "Default off; a toggle turns them on; no token at all; the engineer's machines use the same public flow; cost and abuse are watched server side.",
-     "backing": "USER 2026-12-02 (off by default, configurable to be on; drop the token entirely; my machines should use the public flow; we will monitor cost and abuse server side)",
+     "backing": "USER 2026-12-02 (off by default, configurable to be on; drop the token entirely; my machines should use the public flow; we will monitor cost and abuse server side); outcomes hold (question round 1b (/tmp/claude-1000/pkg-q1b))",
      "states": "omnibar, jev",
      "category": "intent",
      "status": "user-specified",
-     "kind": "assumption"
+     "kind": "assumption",
+     "change": "changed"
     },
     {
      "id": "R4",
      "story": "On glasses canvas looks the same for everyone",
      "short": "glasses look",
      "text": "Glasses mode: enforced light theme, black Map background with dots, the dynamic island bar (whatever widgets it holds). Laptop mode: the user's own theme; Map dots on a background matching it.",
-     "backing": "USER 2026-12-02 (enforced light theme when connected to glasses with the dark background and the dynamic island; force the black background with dots for glasses; laptop: dots with background matching the user's theme; island for everyone, contents don't matter)",
+     "backing": "USER 2026-12-02 (enforced light theme when connected to glasses with the dark background and the dynamic island; force the black background with dots for glasses; laptop: dots with background matching the user's theme; island for everyone, contents don't matter); outcomes hold (question round 1b (/tmp/claude-1000/pkg-q1b))",
      "states": "glasses",
      "category": "intent",
      "status": "user-specified",
-     "kind": "assumption"
+     "kind": "assumption",
+     "change": "changed"
     },
     {
      "id": "R5",
      "story": "passkey-push changes nothing until the user pairs a phone",
      "short": "pair-only",
      "text": "Installing configures nothing; pairing turns on the services, the Chromium extension and the topic.",
-     "backing": "USER 2026-12-02 (Passkey-push shouldnt config anything until the user tries to pair; fold these enable steps into pairing)",
+     "backing": "USER 2026-12-02 (Passkey-push shouldnt config anything until the user tries to pair; fold these enable steps into pairing); outcomes hold (question round 1b (/tmp/claude-1000/pkg-q1b))",
      "states": "passkey",
      "category": "intent",
      "status": "user-specified",
-     "kind": "assumption"
+     "kind": "assumption",
+     "change": "changed"
     },
     {
      "id": "R6",
      "story": "Personal settings stay out of the package",
      "short": "no personal config",
      "text": "Out: branding art, default agent, workspace 2, default layout, dock, idle, touchpad (natural scrolling, tap-to-click, click-by-finger-count). Fonts and foot are personal too (not discussed; assumed out).",
-     "backing": "USER 2026-12-02 (dont include default agent / ws2 / default layout / dock / idle; tap and finger-count out; natural scrolling out for now; don't care about the art)",
+     "backing": "USER 2026-12-02 (dont include default agent / ws2 / default layout / dock / idle; tap and finger-count out; natural scrolling out for now; don't care about the art); validated by question round 1a (/tmp/claude-1000/pkg-q1a): no personal settings in the package",
      "states": "setup",
      "category": "intent",
      "status": "user-specified",
-     "kind": "assumption"
+     "kind": "assumption",
+     "change": "changed"
     },
     {
      "id": "R7",
      "story": "Every risk is spiked before anything ships",
      "short": "spike first",
      "text": "/auto-plan with spikes before publishing.",
-     "backing": "USER 2026-12-02 (/auto-plan on this package plan)",
+     "backing": "USER 2026-12-02 (/auto-plan on this package plan); validated by question round 1a (/tmp/claude-1000/pkg-q1a): no personal settings in the package",
      "states": "—",
      "category": "intent",
      "status": "user-specified",
-     "kind": "assumption"
+     "kind": "assumption",
+     "change": "changed"
     }
    ]
   },
@@ -137,44 +144,26 @@
     {
      "id": "R8",
      "story": "Canvas has a license people can rely on",
-     "short": "license",
-     "text": "Pick one license for omarchy-canvas; confirm the engineer owns canvas-core (from HoloDesk, private, no license) and can license it.",
-     "backing": "PKGBUILD: license=('LicenseRef-unchosen'); holodesk-os private, no LICENSE",
+     "short": "license (MIT?) + HoloDesk copyright headers",
+     "text": "License the whole repo (recommended MIT, matching Omarchy, whose three cloned shell plugins are MIT though their manifests say BSD-3-Clause). canvas-core: all 36 source commits in holodesk-os are the engineer's, but 23 files say 'Copyright 2026 HoloDesk. All rights reserved.' — if HoloDesk is a legal entity it must consent.",
+     "backing": "holodesk-os authorship read-only; namcap errors without a license file (question round 1a (/tmp/claude-1000/pkg-q1a))",
      "states": "repo",
      "category": "legal",
      "status": "needs-you",
-     "kind": "assumption"
+     "kind": "assumption",
+     "change": "changed"
     },
     {
      "id": "R9",
-     "story": "Going public leaks nothing private",
+     "story": "Going public leaks nothing private (scanned)",
      "short": "history scan",
      "text": "Before making omarchy-canvas public, scan all history (incl. the omnibar subtree's plan evidence, deploy scripts, workers.dev subdomain, emails, machine paths) for secrets and personal data; rewrite or squash if needed.",
-     "backing": "omnibar subtree brought plan/ dossiers and server/ into history",
+     "backing": "gitleaks over all refs (233 commits) and public refs (103): 1 false positive (Omarchy's public PGP fingerprint in ci/build.Dockerfile); 0 tokens/keys/topics/IPs; 4 home paths in plan dossiers; 9 workers.dev URLs (public anyway per R24); emails = public GitHub email. Never `git push --mirror`: 176 local refs/t3 checkpoints carry a built packaging/pkg/.BUILDINFO (question round 1a (/tmp/claude-1000/pkg-q1a))",
      "states": "repo",
      "category": "security",
-     "status": "unconfirmed",
-     "kind": "implementation",
-     "scope": {
-      "first_pass_min": 15,
-      "depends_on": [],
-      "breakdown": {
-       "edit": {
-        "min": 4,
-        "why": "run gitleaks + grep for emails/tokens/paths"
-       },
-       "build_test": {
-        "min": 6,
-        "why": "review findings"
-       },
-       "verify": {
-        "min": 5,
-        "why": "decide rewrite vs keep"
-       }
-      },
-      "basis": "ASSUMED rates",
-      "risk": "Medium: a find may force a history rewrite"
-     }
+     "status": "validated",
+     "kind": "assumption",
+     "change": "changed"
     },
     {
      "id": "R10",
@@ -198,98 +187,99 @@
      "id": "R11",
      "story": "The AUR recipe builds a tagged release",
      "short": "tagged source",
-     "text": "PKGBUILD source=() becomes a GitHub tag tarball with sha256; pkgver from the tag; .SRCINFO generated; tag v0.2.0.",
-     "backing": "packaging/PKGBUILD builds from its own checkout today",
+     "text": "PKGBUILD source=() becomes a GitHub tag tarball with sha256; pkgver from the tag; .SRCINFO generated; tag v0.2.0. Gated on R8 (license) before publishing.",
+     "backing": "packaging/PKGBUILD builds from its own checkout today; spike recipe /tmp/claude-1000/pkg-q1a/canvas-aur/PKGBUILD (question round 1a (/tmp/claude-1000/pkg-q1a))",
      "states": "aur, repo",
      "category": "ops",
      "status": "unconfirmed",
      "kind": "implementation",
      "scope": {
-      "first_pass_min": 17,
-      "depends_on": [
-       "R9"
-      ],
+      "first_pass_min": 9,
+      "depends_on": [],
       "breakdown": {
        "edit": {
-        "min": 5,
-        "why": "source/sha256/pkgver/.SRCINFO"
+        "min": 3,
+        "why": "4-line diff from packaging/PKGBUILD (source tarball, sha256, pkgver) + depends=(omarchy python-gobject)"
        },
        "build_test": {
-        "min": 8,
-        "why": "makepkg from tarball in a clean chroot"
+        "min": 4,
+        "why": "makepkg from tarball 95.3 s, 16/16 tests"
        },
        "verify": {
-        "min": 4,
+        "min": 2,
         "why": "namcap"
        }
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     }
+     },
+     "change": "changed"
     },
     {
      "id": "R12",
      "story": "AUR users find out when canvas must be rebuilt",
-     "short": "rebuild after Hyprland",
-     "text": "The .so only loads into the exact Hyprland build; Omarchy's rebuild_on metadata only drives Omarchy's own repo. Options: a pacman hook that warns on hyprland upgrade, the plugin's load-failure notification naming `yay -S --rebuild omarchy-canvas`, or a user unit that rebuilds.",
-     "backing": "README: rebuild after every Hyprland update; packaging/.omarchy/package.json rebuild_on",
+     "short": "post-update hook rebuilds canvas",
+     "text": "`omarchy-canvas enable` installs a ~9-line ~/.config/omarchy/hooks/post-update.d hook: compares Hyprland's build id with the one compiled into the plugin and runs `yay -S --rebuild --noconfirm omarchy-canvas` when they differ. On Omarchy every upgrade goes through `omarchy update` (its update-guard pacman hook aborts a direct pacman -Syu), which runs post-update.d after system packages, before AUR updates, with sudo still cached. The plugin's 'rebuild required' message (src/build_identity.hpp:112) names the command for anyone else.",
+     "backing": "Omarchy's Hyprland ships no hyprpm; other AUR plugins (hy3) pin Hyprland; Hyprland changed twice in 27 days here; hook spiked sealed with fakes (question round 1a (/tmp/claude-1000/pkg-q1a))",
      "states": "aur, pkg",
      "category": "ops",
      "status": "unconfirmed",
      "kind": "implementation",
      "scope": {
-      "first_pass_min": 16,
+      "first_pass_min": 12,
       "depends_on": [
        "R11"
       ],
       "breakdown": {
        "edit": {
-        "min": 6,
-        "why": "pacman hook or notification text"
+        "min": 5,
+        "why": "9-line hook + enable install/disable remove + message text"
        },
        "build_test": {
-        "min": 6,
-        "why": "simulate a mismatched build"
+        "min": 4,
+        "why": "sealed fake run"
        },
        "verify": {
-        "min": 4,
-        "why": "read the message as a user"
+        "min": 3,
+        "why": "next real Hyprland update"
        }
       },
       "basis": "ASSUMED rates",
-      "risk": "Medium: no auto-rebuild for AUR packages"
-     }
+      "risk": "Low"
+     },
+     "change": "changed"
     },
     {
      "id": "R13",
      "story": "The bridge installs from the AUR, built from source",
      "short": "cable-uhid-bridge AUR",
      "text": "New AUR package cable-uhid-bridge from upstream source at v0.1.1 (MIT/Apache-2.0), using upstream contrib/arch; udev rule, uhid module-load file, user service.",
-     "backing": "github baseman70/cable-uhid-bridge: LICENSE-MIT, LICENSE-APACHE, contrib/arch, not on AUR",
+     "backing": "github baseman70/cable-uhid-bridge: LICENSE-MIT, LICENSE-APACHE, contrib/arch, not on AUR; built in a clean Arch container in 638 s, 61/61 tests, namcap warnings only; host build needs clang; upstream recipe misses openssl + bluez deps; option: ask upstream to publish their own AUR recipe (question round 1a (/tmp/claude-1000/pkg-q1a))",
      "states": "bridge, aur",
      "category": "ops",
      "status": "unconfirmed",
      "kind": "implementation",
      "scope": {
-      "first_pass_min": 20,
+      "first_pass_min": 17,
       "depends_on": [],
       "breakdown": {
        "edit": {
-        "min": 5,
-        "why": "adapt contrib/arch PKGBUILD"
+        "min": 4,
+        "why": "upstream contrib/arch + openssl, bluez, clang deps"
        },
        "build_test": {
-        "min": 10,
-        "why": "cargo build in a clean chroot"
+        "min": 9,
+        "why": "~10 min Rust build in container"
        },
        "verify": {
-        "min": 5,
-        "why": "bridge runs, sees /dev/uhid"
+        "min": 4,
+        "why": "bridge sees /dev/uhid"
        }
       },
       "basis": "ASSUMED rates",
       "risk": "Medium: Rust build, uhid permissions"
-     }
+     },
+     "change": "changed"
     },
     {
      "id": "R14",
@@ -307,7 +297,7 @@
      "story": "Every package builds clean before it's pushed",
      "short": "clean-chroot CI",
      "text": "Each PKGBUILD builds in a clean chroot (or the existing Arch container in ci/) and passes namcap.",
-     "backing": "ci/linux-check-container.sh builds the package in a container",
+     "backing": "ci/linux-check-container.sh builds the package in a container; DELETED: ci/linux-check-container.sh already runs makepkg + namcap in a container; bridge clean build done in the question round (question round 1a (/tmp/claude-1000/pkg-q1a))",
      "states": "aur",
      "category": "test",
      "status": "unconfirmed",
@@ -334,7 +324,8 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     }
+     },
+     "change": "deleted"
     }
    ]
   },
@@ -347,8 +338,8 @@
      "id": "R16",
      "story": "The package carries passkey-push",
      "short": "passkey files",
-     "text": "Move passkey-push into omarchy-canvas (subtree from omarchy-setup) and install: /usr/bin/passkey-push, chromium extension under /usr/share, user service file under /usr/lib/systemd/user, its shell plugin under /usr/share/omarchy-canvas, a launcher entry. Depends on cable-uhid-bridge.",
-     "backing": "omarchy-setup components/passkey-push (install.sh, passkey-push, plugin/, chromium-extension/)",
+     "text": "Copy (not subtree) passkey-push into omarchy-canvas after its open branches land (R35); rewrite 4 hard-coded ~/.local paths (2 in passkey-push.service, 1 in plugin/Pairing.qml, 1 in passkey-push); install /usr/bin/passkey-push, extension under /usr/share, user service under /usr/lib/systemd/user, plugin under /usr/share/omarchy-canvas, launcher entry.",
+     "backing": "omarchy-setup components/passkey-push (install.sh, passkey-push, plugin/, chromium-extension/); unmerged passkey-push-bark (+1760/-197) and uncommitted passkey-push-external-extension would fork if it moves first (question round 1a (/tmp/claude-1000/pkg-q1a))",
      "states": "pkg, passkey",
      "category": "arch",
      "status": "unconfirmed",
@@ -356,7 +347,8 @@
      "scope": {
       "first_pass_min": 21,
       "depends_on": [
-       "R11"
+       "R11",
+       "R35"
       ],
       "breakdown": {
        "edit": {
@@ -374,51 +366,54 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Medium: passkey-push assumes ~/.local paths"
-     }
+     },
+     "change": "changed"
     },
     {
      "id": "R17",
      "story": "hypruse comes with canvas",
-     "short": "hypruse dep",
-     "text": "depends+=(hypruse) (AUR). Its per-user step (skill link into ~/.agents/skills) is either hypruse's own or part of enable.",
-     "backing": "hypruse is on the AUR; omarchy-setup links its skill",
+     "short": "hypruse optional? (overrides your decision)",
+     "text": "Make hypruse an optional dependency (optdepends): no canvas code uses it; a hard dependency pulls python-mcp, grim, wtype into every install and ties canvas to a third-party AUR maintainer (0 votes). Its per-user setup is hypruse's own commands, so enable doesn't repeat it either way. If you want it auto-installed anyway, keep depends but drop the enable step.",
+     "backing": "overrides your decision ('This will be needed'): evidence above (question round 1a (/tmp/claude-1000/pkg-q1a))",
      "states": "pkg, hypruse",
      "category": "arch",
-     "status": "unconfirmed",
+     "status": "needs-you",
      "kind": "implementation",
      "scope": {
-      "first_pass_min": 7,
+      "first_pass_min": 3,
       "depends_on": [
        "R11"
       ],
       "breakdown": {
        "edit": {
-        "min": 2,
-        "why": "depends line + enable skill link"
+        "min": 1,
+        "why": "optdepends line"
        },
        "build_test": {
-        "min": 3,
+        "min": 1,
         "why": "build"
        },
        "verify": {
-        "min": 2,
-        "why": "skill visible"
+        "min": 1,
+        "why": "namcap"
        }
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     }
+     },
+     "change": "changed"
     },
     {
      "id": "R18",
      "story": "Canvas is a product others would want",
-     "short": "bundle fit",
-     "text": "An AUR package bundling a layout, a menu and a passkey bridge may read as a personal bundle; splitting passkey-push into its own AUR package (canvas depending on it) may fit AUR norms better.",
-     "backing": "AUR submission guidelines: useful to more than a few people",
+     "short": "split package canvas + passkey-push",
+     "text": "One PKGBUILD, split packages: pkgname=(omarchy-canvas passkey-push). omarchy-canvas depends on passkey-push, so installing canvas still installs it (R1); passkey-push can also be installed alone.",
+     "backing": "AUR rules don't forbid bundling; the split keeps one recipe and lets passkey-push stand alone (question round 1a (/tmp/claude-1000/pkg-q1a))",
      "states": "pkg, aur",
      "category": "arch",
-     "status": "unconfirmed",
-     "kind": "assumption"
+     "status": "validated",
+     "kind": "assumption",
+     "change": "changed"
     }
    ]
   },
@@ -432,7 +427,7 @@
      "story": "Enable no longer changes the user's theme",
      "short": "no theme on enable",
      "text": "Drop theme_add/theme_remove from enable/disable; the theme link stays so glasses mode can apply it.",
-     "backing": "bin/omarchy-canvas theme_add applies canvas-lupine once",
+     "backing": "bin/omarchy-canvas theme_add applies canvas-lupine once; DELETED: merged into R20: theme_add/theme_remove just move from enable/disable into cmd_bar glasses/laptop (question round 1b (/tmp/claude-1000/pkg-q1b))",
      "states": "enable, glasses",
      "category": "arch",
      "status": "unconfirmed",
@@ -456,7 +451,8 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     }
+     },
+     "change": "deleted"
     }
    ]
   },
@@ -469,76 +465,89 @@
      "id": "R20",
      "story": "Plugging in the glasses switches to the light theme",
      "short": "theme on plug",
-     "text": "On glasses plug (under the existing veil), apply canvas-lupine and remember the user's theme; on unplug restore it. A theme the user picks while on glasses is respected until unplug.",
-     "backing": "src/xreal.cpp veil; omarchy theme set retints the whole desktop",
+     "text": "Move theme_add/theme_remove from enable/disable into `omarchy-canvas bar glasses|laptop`, which the plugin already spawns on plug/unplug (src/xreal.cpp:415-430). Theme switch first, then the bar edit, so the Hyprland reload lands under the veil (the unveil waits for the island to sit still 600 ms). One-time migration: delete ~/.local/state/omarchy-canvas/theme-before (holds 'lupine') or the first bar laptop switches the laptop to lupine. No C++ change.",
+     "backing": "omarchy theme set sealed: 108-145 ms warm (86-114 with OMARCHY_THEME_SKIP_BACKGROUND=1), up to 1,556 ms under load; its Hyprland reload keeps the plugin's glasses state (real trace: 603 config reloaded ... 2853 settled); visible: the unplug restore (840 ms cross-fade on the laptop) (question round 1b (/tmp/claude-1000/pkg-q1b))",
      "states": "glasses",
      "category": "arch",
      "status": "unconfirmed",
      "kind": "implementation",
      "scope": {
-      "first_pass_min": 22,
-      "depends_on": [
-       "R19"
-      ],
+      "first_pass_min": 20,
+      "depends_on": [],
       "breakdown": {
        "edit": {
-        "min": 8,
-        "why": "plug/unplug hooks + state file"
+        "min": 6,
+        "why": "move two calls + ordering + migration"
        },
        "build_test": {
         "min": 8,
-        "why": "simulate plug via bar glasses"
+        "why": "cli_test + sealed theme stub"
        },
        "verify": {
         "min": 6,
-        "why": "real glasses plug"
+        "why": "real glasses plug/unplug"
        }
       },
       "basis": "ASSUMED rates",
-      "risk": "High: theme switch duration vs veil; flicker"
-     }
+      "risk": "Medium: restore on unplug is visible"
+     },
+     "change": "changed"
     },
     {
      "id": "R21",
      "story": "The Map is black with dots on glasses",
      "short": "black dotted Map",
-     "text": "Glasses: map_bg black, dots dim; laptop: map_bg = theme background, dots derived from it. canvas.lua already has glasses setting dark_ground.",
-     "backing": "lua/canvas.lua theme_colors, GLASSES_SETTINGS.dark_ground",
+     "text": "Glasses half already ships: dark_ground defaults true and forces the black dotted ground (src/session.cpp:565). Laptop half: canvas.lua uses the theme's background for the Map and mixes dots 12% toward its foreground (spiked, 48 tests pass).",
+     "backing": "(question round 1b (/tmp/claude-1000/pkg-q1b))",
      "states": "glasses",
      "category": "arch",
      "status": "unconfirmed",
      "kind": "implementation",
      "scope": {
-      "first_pass_min": 14,
+      "first_pass_min": 8,
       "depends_on": [],
       "breakdown": {
        "edit": {
-        "min": 5,
-        "why": "lua colors per mode"
+        "min": 3,
+        "why": "canvas.lua colors"
        },
        "build_test": {
-        "min": 5,
-        "why": "reload in both modes"
+        "min": 3,
+        "why": "tests"
        },
        "verify": {
-        "min": 4,
-        "why": "look on glasses"
+        "min": 2,
+        "why": "look in laptop mode"
        }
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     }
+     },
+     "change": "changed"
     },
     {
      "id": "R22",
      "story": "The island works with anyone's bar",
      "short": "island any bar",
-     "text": "`bar glasses` gathers whatever widgets a user has into the island; nothing assumes the engineer's bar.",
-     "backing": "bin/omarchy-canvas cmd_bar glasses",
+     "text": "`bar glasses` gathers whatever widgets a user has into the island; nothing assumes the engineer's bar. Fix (~2 lines jq): for a user who never edited their bar, the first plug must not write Omarchy's whole default layout into shell.json (they'd stop getting default-bar updates).",
+     "backing": "exact jq run against 10 synthetic bars: 8 work, idempotent, bar laptop restores; 2 malformed left untouched with an error (question round 1b (/tmp/claude-1000/pkg-q1b))",
      "states": "glasses",
      "category": "arch",
-     "status": "unconfirmed",
-     "kind": "assumption"
+     "status": "validated",
+     "kind": "assumption",
+     "change": "changed"
+    },
+    {
+     "id": "R37",
+     "story": "Glasses use a theme you choose",
+     "short": "canvas-lupine vs stock lupine",
+     "text": "Glasses could apply Omarchy's stock lupine instead of the bundled canvas-lupine; you'd lose only the white Map titlebars and the starship wallpaper, and the package stops shipping a theme (and the wallpaper's licensing question).",
+     "backing": "(question round 1b (/tmp/claude-1000/pkg-q1b))",
+     "states": "glasses",
+     "category": "simplify",
+     "status": "needs-you",
+     "kind": "assumption",
+     "change": "added"
     }
    ]
   },
@@ -550,40 +559,41 @@
     {
      "id": "R23",
      "story": "A menu row turns smart suggestions on and off",
-     "short": "Jev toggle",
-     "text": "Default off; omarchy-canvas adds Smart Suggestions On/Off rows (like wear detection) writing a state file the omnibar watches; turning on shows a privacy note.",
-     "backing": "bin/omarchy-canvas MENU_ROWS pattern",
+     "short": "Jev opt-in rows + built-in URL, no token",
+     "text": "Default off. omarchy-canvas adds Smart Suggestions On/Off menu rows (like the XREAL wear rows) that create/delete a state file; Omnibar.qml's server() returns the built-in Worker URL only when it says on, and sends no token. The privacy note (incl. TypeSafe's retention, R27) is the On row's description. server-url/server-token files and omarchy-setup secrets go away.",
+     "backing": "Quickshell FileView sees the state file created/deleted (spike) (question round 1b (/tmp/claude-1000/pkg-q1b))",
      "states": "omnibar",
      "category": "arch",
      "status": "unconfirmed",
      "kind": "implementation",
      "scope": {
-      "first_pass_min": 15,
+      "first_pass_min": 16,
       "depends_on": [],
       "breakdown": {
        "edit": {
         "min": 6,
-        "why": "menu rows + FileView + note"
+        "why": "rows + server() + delete token code"
        },
        "build_test": {
         "min": 5,
         "why": "cli_test + harness"
        },
        "verify": {
-        "min": 4,
-        "why": "toggle live"
+        "min": 5,
+        "why": "toggle live, Jev answers"
        }
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     }
+     },
+     "change": "changed"
     },
     {
      "id": "R24",
      "story": "The server URL is built in; no token anywhere",
      "short": "baked URL",
      "text": "Omnibar.qml defaults to the Worker URL; no Authorization header; server-url/server-token files and omarchy-setup secrets go away.",
-     "backing": "Omnibar.qml serverUrl/serverToken FileViews",
+     "backing": "Omnibar.qml serverUrl/serverToken FileViews; DELETED: merged into R23: every Jev call already checks server(); opt-in = server() returns the built-in URL only when the state file says on (question round 1b (/tmp/claude-1000/pkg-q1b))",
      "states": "omnibar, jev",
      "category": "arch",
      "status": "unconfirmed",
@@ -609,7 +619,8 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     }
+     },
+     "change": "deleted"
     }
    ]
   },
@@ -621,53 +632,54 @@
     {
      "id": "R25",
      "story": "Strangers can't run up the bill",
-     "short": "limits",
-     "text": "Per-IP rate limit (Workers rate-limiting binding), a daily global cap, an off switch secret, and request metrics in Cloudflare's dashboard.",
-     "backing": "server/src/index.js has only device-token auth",
+     "short": "body/shape checks; Free plan + credits as ceiling",
+     "text": "No code for the off switch (deploy.sh's workers.dev subdomain off) or metrics (Cloudflare dashboard; keep Workers Logs off — typed text is in the URL). Daily ceiling: Workers Free stops at 100k requests/day (error 1027, ~$25/day of TypeSafe worst case) and TypeSafe prepaid credits without auto-refill cap spend (MCA §8.2(a)). Add: 64 KB body cap (413) and a shape check on questions. Per-IP rate-limit binding: Free-plan availability undocumented, try at deploy; code works without it. Optional lower cap: ~15-LOC Durable Object counter (spiked).",
+     "backing": "workerd spikes: body cap 413, DO cap 50 -> 57 allowed (question round 1b (/tmp/claude-1000/pkg-q1b))",
      "states": "jev",
      "category": "security",
      "status": "unconfirmed",
      "kind": "implementation",
      "scope": {
-      "first_pass_min": 26,
+      "first_pass_min": 14,
       "depends_on": [],
       "breakdown": {
        "edit": {
-        "min": 10,
-        "why": "rate limit + cap + switch"
+        "min": 5,
+        "why": "body cap + shape check + optional rate-limit binding"
        },
        "build_test": {
-        "min": 10,
-        "why": "workerd tests"
+        "min": 5,
+        "why": "workerd"
        },
        "verify": {
-        "min": 6,
-        "why": "deploy + watch metrics"
+        "min": 4,
+        "why": "deploy + dashboard"
        }
       },
       "basis": "ASSUMED rates",
       "risk": "Medium: cap counter on free plan"
-     }
+     },
+     "change": "changed"
     },
     {
      "id": "R26",
      "story": "The deployed Worker accepts requests without a token",
      "short": "drop tokens",
-     "text": "Remove allowed()/DEVICE_* check; delete DEVICE_* secrets after the client ships.",
-     "backing": "server/src/index.js allowed()",
+     "text": "Remove allowed()/DEVICE_*; the server computes the questions hash itself (md5 matches the client's), so nobody can overwrite another user's cached questions; delete DEVICE_* secrets after the client ships.",
+     "backing": "workerd spike: client-supplied hash let an attacker drop a victim's questions 2 -> 1; server-computed md5 fixed it (question round 1b (/tmp/claude-1000/pkg-q1b))",
      "states": "jev",
      "category": "security",
      "status": "unconfirmed",
      "kind": "implementation",
      "scope": {
-      "first_pass_min": 9,
+      "first_pass_min": 10,
       "depends_on": [
        "R25"
       ],
       "breakdown": {
        "edit": {
-        "min": 3,
-        "why": "delete auth"
+        "min": 4,
+        "why": "delete auth + server-side hash"
        },
        "build_test": {
         "min": 3,
@@ -680,18 +692,20 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     }
+     },
+     "change": "changed"
     },
     {
      "id": "R27",
      "story": "Serving the public with your TypeSafe key is allowed",
-     "short": "TypeSafe terms",
-     "text": "TypeSafe's terms permit proxying public end users through one account key.",
-     "backing": "Unknown",
+     "short": "ask TypeSafe: public omnibar use OK?",
+     "text": "TypeSafe MCA §2.2 allows the API inside 'software applications developed and operated by Customer'; §2.3(a) forbids making it 'available as a standalone service' — today's Worker forwards any questions, close to that (R25's shape check narrows it to the omnibar). §4.1(c): TypeSafe keeps inputs in perpetuity for telemetry/abuse. Ask TypeSafe to confirm public omnibar use and the usage limits in your order.",
+     "backing": "https://typesafe.ai/legal/mca (question round 1b (/tmp/claude-1000/pkg-q1b))",
      "states": "jev",
      "category": "legal",
-     "status": "unconfirmed",
-     "kind": "assumption"
+     "status": "needs-you",
+     "kind": "assumption",
+     "change": "changed"
     }
    ]
   },
@@ -704,55 +718,57 @@
      "id": "R28",
      "story": "Pairing a phone turns everything on",
      "short": "pair does setup",
-     "text": "`passkey-push pair`: create topic, enable cable-uhid-bridge + passkey-push user services, add the Chromium --load-extension flag, (shell plugin?); `passkey-push unpair` undoes it.",
+     "text": "`passkey-push pair` does: create topic, enable cable-uhid-bridge + passkey-push user services, Chromium --load-extension flag, install the panel on demand; new `unpair` (~40 lines) undoes it. Existing test/pair.sh and test/menu.sh hard-code ~/.local/bin. Option (needs-you): delete the 'Connect your phone' panel (528 QML lines + 277-line test) and keep the terminal flow (R28 ~25 min).",
      "backing": "passkey-push install.sh does these at install today",
      "states": "passkey",
      "category": "arch",
      "status": "unconfirmed",
      "kind": "implementation",
      "scope": {
-      "first_pass_min": 22,
+      "first_pass_min": 32,
       "depends_on": [
        "R16"
       ],
       "breakdown": {
        "edit": {
-        "min": 8,
-        "why": "move install steps into pair/unpair"
+        "min": 12,
+        "why": "move steps + unpair ~40 lines"
        },
        "build_test": {
-        "min": 8,
-        "why": "tests in throwaway HOME"
+        "min": 12,
+        "why": "rewrite path-bound tests"
        },
        "verify": {
-        "min": 6,
+        "min": 8,
         "why": "pair a phone live"
        }
       },
       "basis": "ASSUMED rates",
       "risk": "Medium"
-     }
+     },
+     "change": "changed"
     },
     {
      "id": "R29",
      "story": "Chromium still loads our extension from a flag",
      "short": "extension flag",
      "text": "Chromium 158 honours --load-extension from ~/.config/chromium-flags.conf for an unpacked extension under /usr/share.",
-     "backing": "works today from ~/.local/share; Chrome removed --load-extension in branded builds (137+)",
+     "backing": "Chromium 158 headless: extension from a read-only dir via chromium-flags.conf runs; without the flag it doesn't. Alternative: the passkey-push-external-extension WIP builds a signed extension a package could install system-wide (question round 1b (/tmp/claude-1000/pkg-q1b); question round 1a (/tmp/claude-1000/pkg-q1a))",
      "states": "passkey",
      "category": "arch",
-     "status": "unconfirmed",
-     "kind": "assumption"
+     "status": "validated",
+     "kind": "assumption",
+     "change": "changed"
     },
     {
      "id": "R30",
      "story": "A launcher entry starts pairing",
      "short": "launcher entry",
      "text": "/usr/share/applications/passkey-push-pair.desktop runs passkey-push pair (no per-user menu file needed).",
-     "backing": "Omarchy menu rows live in ~/.config, which a package can't write",
+     "backing": "Omarchy's menu lists /usr/share/applications (question round 1b (/tmp/claude-1000/pkg-q1b))",
      "states": "passkey",
      "category": "arch",
-     "status": "unconfirmed",
+     "status": "validated",
      "kind": "implementation",
      "scope": {
       "first_pass_min": 5,
@@ -775,7 +791,20 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     }
+     },
+     "change": "changed"
+    },
+    {
+     "id": "R38",
+     "story": "Pairing runs in the terminal, or in a panel",
+     "short": "keep pairing panel?",
+     "text": "Keep the 'Connect your phone' shell panel (528 QML + 277-line test) or pair in the terminal only (R28 drops ~7 min and the package loses a shell plugin).",
+     "backing": "(question round 1b (/tmp/claude-1000/pkg-q1b))",
+     "states": "passkey",
+     "category": "simplify",
+     "status": "needs-you",
+     "kind": "assumption",
+     "change": "added"
     }
    ]
   },
@@ -789,11 +818,24 @@
      "story": "The bridge works from a source build",
      "short": "bridge from source",
      "text": "A from-source build links the system openssl (the -bin needed openssl-3 compat) and works with /dev/uhid via its udev rule.",
-     "backing": "passkey-push install.sh: libssl.so.3 check",
+     "backing": "from-source build links the system OpenSSL 4; no openssl-3 workaround (question round 1a (/tmp/claude-1000/pkg-q1a))",
      "states": "bridge",
      "category": "arch",
+     "status": "validated",
+     "kind": "assumption",
+     "change": "changed"
+    },
+    {
+     "id": "R36",
+     "story": "Installing canvas doesn't open the HID door wider than needed",
+     "short": "uhid rule scope",
+     "text": "cable-uhid-bridge's udev rule gives the session access to /dev/uhid, which lets any process in it create virtual keyboards and other HID devices; canvas depending on passkey-push forces that and a ~10-minute Rust build (clang) on every canvas user. Check how narrowly the rule grants it; consider passkey-push as optdepends if you'd rather not force it.",
+     "backing": "contrib/arch 70-uhid.rules (question round 1a (/tmp/claude-1000/pkg-q1a); question round 1b (/tmp/claude-1000/pkg-q1b))",
+     "states": "bridge, pkg",
+     "category": "security",
      "status": "unconfirmed",
-     "kind": "assumption"
+     "kind": "assumption",
+     "change": "added"
     }
    ]
   },
@@ -807,11 +849,12 @@
      "story": "hypruse installs cleanly as a dependency",
      "short": "hypruse AUR",
      "text": "The AUR hypruse package builds on Omarchy and needs nothing else per user except the skill link.",
-     "backing": "AUR rpc: hypruse exists",
+     "backing": "hypruse already built and installed from the AUR on this laptop (question round 1a (/tmp/claude-1000/pkg-q1a))",
      "states": "hypruse",
      "category": "arch",
-     "status": "unconfirmed",
-     "kind": "assumption"
+     "status": "validated",
+     "kind": "assumption",
+     "change": "changed"
     }
    ]
   },
@@ -824,7 +867,7 @@
      "id": "R33",
      "story": "mac-remote has its own AUR recipe",
      "short": "mac-remote PKGBUILD",
-     "text": "Move mac-remote out of omarchy-setup into its own repo/PKGBUILD: openssc built with cargo, mac-connect, lua module, shell plugin; per-user `mac-remote enable`.",
+     "text": "Move mac-remote out of omarchy-setup into its own repo/PKGBUILD: openssc built with cargo, mac-connect, lua module, shell plugin; per-user `mac-remote enable`. openssc (not on the AUR) is a second source in the recipe with the existing 140-line patch (offer it upstream). Replace your Mac's real Tailscale IP and host names in tests/plan (73 lines) before publishing.",
      "backing": "omarchy-setup components/mac-remote",
      "states": "macremote",
      "category": "ops",
@@ -849,7 +892,8 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Medium"
-     }
+     },
+     "change": "changed"
     }
    ]
   },
@@ -862,67 +906,68 @@
      "id": "R34",
      "story": "Your machines get canvas from the AUR too",
      "short": "setup uses AUR",
-     "text": "canvas component: `omarchy pkg aur add omarchy-canvas` + rebuild on Hyprland change instead of a pinned build; passkey-push and omnibar components shrink or go; mac-remote component installs its AUR package; drop branding/touchpad from defaults as decided.",
+     "text": "canvas component installs the AUR package (the components accept an \"aur\": [...] list) and drops ~45 of 100 lines in components/canvas/install.sh (the R12 hook rebuilds); passkey-push component goes (R16); omnibar component and its secrets go (R24); mac-remote component stays until its package ships.",
      "backing": "components/canvas/install.sh pin build",
      "states": "setup",
      "category": "ops",
      "status": "unconfirmed",
      "kind": "implementation",
      "scope": {
-      "first_pass_min": 24,
+      "first_pass_min": 16,
       "depends_on": [
-       "R11",
-       "R13",
-       "R33"
+       "R12",
+       "R16"
       ],
       "breakdown": {
        "edit": {
-        "min": 10,
-        "why": "rewrite canvas/passkey/omnibar/mac-remote components"
+        "min": 6,
+        "why": "canvas component to aur list, delete passkey/omnibar components"
        },
        "build_test": {
-        "min": 8,
-        "why": "sealed check.sh"
+        "min": 5,
+        "why": "sealed check.sh 40 s"
        },
        "verify": {
-        "min": 6,
+        "min": 5,
         "why": "apply on this laptop"
        }
       },
       "basis": "ASSUMED rates",
       "risk": "Medium"
-     }
+     },
+     "change": "changed"
     },
     {
      "id": "R35",
      "story": "Pending branches land or are dropped",
      "short": "pending branches",
-     "text": "canvas `omnibar` (omnibar merge), setup `canvas-omnibar` (pin approach, superseded by R34), setup `desktop-no-workspace-2`; plus another session's WIP on canvas local main.",
+     "text": "canvas `omnibar` (omnibar merge), setup `canvas-omnibar` (pin approach, superseded by R34), setup `desktop-no-workspace-2`; plus another session's WIP on canvas local main. Also passkey-push-bark (unmerged, +1760/-197) and the uncommitted passkey-push-external-extension worktree must land before R16 copies passkey-push.",
      "backing": "git worktree list 2026-12-02",
      "states": "setup, repo",
      "category": "ops",
      "status": "unconfirmed",
      "kind": "implementation",
      "scope": {
-      "first_pass_min": 12,
+      "first_pass_min": 20,
       "depends_on": [],
       "breakdown": {
        "edit": {
-        "min": 4,
-        "why": "rebase/close"
+        "min": 8,
+        "why": "rebase/close 3 branches, land 2 passkey-push branches"
        },
        "build_test": {
-        "min": 4,
-        "why": "tests"
+        "min": 6,
+        "why": "tests per repo"
        },
        "verify": {
-        "min": 4,
+        "min": 6,
         "why": "PRs"
        }
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     }
+     },
+     "change": "changed"
     }
    ]
   }

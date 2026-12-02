@@ -12,7 +12,7 @@
    "label": "yay builds .so for this Hyprland (+ cable-uhid-bridge, hypruse)",
    "group": "orange",
    "metrics": [
-    "~2-4 min"
+    "~12 min first install (bridge Rust build)"
    ]
   },
   {
@@ -33,7 +33,7 @@
   },
   {
    "id": "Rebuild",
-   "label": "rebuild omarchy-canvas (how users learn to)",
+   "label": "post-update hook: yay -S --rebuild omarchy-canvas",
    "group": "pink"
   }
  ],

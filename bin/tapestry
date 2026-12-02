@@ -279,8 +279,76 @@ tapestry rebuild --if-needed
 HOOK
 }
 
+# The package was called omarchy-canvas, its layout "canvas". enable moves a user of it over and
+# leaves nothing of the old name behind; once that is done it changes nothing, so it can run again.
+OLD_NAME=omarchy-canvas
+migrate_from_canvas() {
+  local config="${XDG_CONFIG_HOME:-$HOME/.config}" file entry id
+  # A stub whose dofile target went with the old package stops the rest of Omarchy's toggles.
+  rm -f "$STATE_HOME/omarchy/toggles/hypr/$OLD_NAME.lua" "$STATE_HOME/omarchy/toggles/hypr/$OLD_NAME-glasses-off.lua"
+  rm -f "$config/omarchy/hooks/post-update.d/60-$OLD_NAME"
+  # Saved layouts: Hyprland would tile an unknown "canvas" like dwindle.
+  for file in "$MODES_DIR"/*.lua; do
+    if [[ -f $file ]] && grep -qE '(mode|default) = "canvas"' "$file"; then
+      sed -i -E 's/(mode|default) = "canvas"/\1 = "tapestry"/g' "$file"
+    fi
+  done
+  # The wear-switch-off flag, theme-before and the logs. Anything already in the new place stays.
+  local old_state="$STATE_HOME/$OLD_NAME" new_state="$STATE_HOME/tapestry"
+  if [[ -d $old_state && ! -e $new_state ]]; then
+    mv "$old_state" "$new_state"
+  elif [[ -d $old_state && -d $new_state ]]; then
+    while IFS= read -r -d '' entry; do
+      [[ -e $new_state/${entry##*/} ]] || mv "$entry" "$new_state/"
+    done < <(find "$old_state" -mindepth 1 -maxdepth 1 -print0)
+    rmdir "$old_state" 2>/dev/null || true
+  fi
+  # The user's own glasses settings, unless they already have new ones.
+  if [[ -f ${GLASSES_FILE%/*}/canvas-glasses.lua && ! -e $GLASSES_FILE ]]; then
+    mv "${GLASSES_FILE%/*}/canvas-glasses.lua" "$GLASSES_FILE"
+  fi
+  # The old shell plugins. Disabling gives Omarchy's own back, so a folder goes only once that worked.
+  for id in dock notifications island glasses-time omnibar; do
+    [[ -d $HOME/.config/omarchy/plugins/$OLD_NAME.$id ]] || continue
+    if omarchy plugin disable "$OLD_NAME.$id" >/dev/null 2>&1; then
+      rm -rf "$HOME/.config/omarchy/plugins/$OLD_NAME.$id"
+    else
+      echo "tapestry: could not disable $OLD_NAME.$id, so it was left in place; run 'tapestry enable' again once the Omarchy shell is running" >&2
+      CLONES_FAILED=1
+    fi
+  done
+  # Bar entries (island ends, glasses time, omnibar) take the new ids; their canvasGlasses marks stay.
+  if [[ -f $SHELL_JSON ]] && grep -qF "\"$OLD_NAME." "$SHELL_JSON"; then
+    local next
+    # shellcheck disable=SC2016
+    if next=$(jq --indent 2 --arg old "$OLD_NAME." '
+        def renamed: if startswith($old) then "tapestry." + .[($old | length):] else . end;
+        if (.bar.layout | type) == "object" then
+          .bar.layout |= map_values(if type == "array" then map(
+            if type == "string" then renamed
+            elif type == "object" and (.id | type) == "string" then .id |= renamed
+            else . end) else . end)
+        else . end' "$SHELL_JSON"); then
+      printf '%s\n' "$next" >"$SHELL_JSON.tapestry"
+      mv "$SHELL_JSON.tapestry" "$SHELL_JSON"
+    else
+      echo "tapestry: could not read $SHELL_JSON, so its $OLD_NAME bar entries were left as they are" >&2
+    fi
+  fi
+  # The old menu mark and layout row; menu_add replaces the wear rows, whose ids didn't change.
+  local old_rows=(-e "$OLD_NAME: added by" -e '"appearance.workspace-layout.canvas"')
+  if [[ -f $MENU_FILE ]] && grep -qF "${old_rows[@]}" "$MENU_FILE"; then
+    local tmp
+    tmp=$(mktemp "$MENU_FILE.XXXXXX")
+    grep -vF "${old_rows[@]}" "$MENU_FILE" >"$tmp" || true
+    cat "$tmp" >"$MENU_FILE"
+    rm -f "$tmp"
+  fi
+}
+
 cmd_enable() {
   require_installed
+  migrate_from_canvas
   mkdir -p "$(dirname "$STUB")"
   # Guarded: if the package goes without `disable`, a missing tapestry.lua must not stop the rest of
   # Omarchy's toggles from loading.

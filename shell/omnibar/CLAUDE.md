@@ -27,7 +27,7 @@ linked from `~/git/rstack`. Its always-applied rules:
   `MenuSwitch.qml` (the menu entry point: the omnibar on tapestries, the stock menu
   elsewhere), `Omnibar.qml` (placement, skin, `shape()` blocks at the top), `BarWidget.qml`,
   `glow-bridge.py`, `i18n/`, `manifest.json` (`omarchy.clonedFrom: omarchy.menu`).
-  `plan/` and `server/` live here but are not packaged. `omarchy plugin validate shell/omnibar`
+  `server/` lives here but is not packaged. `omarchy plugin validate shell/omnibar`
   before committing; no symlinks allowed.
 - Installed as a copy: the package puts the files in `/usr/share/omarchy-tapestry/omnibar`, and
   `tapestry enable` copies them to `~/.config/omarchy/plugins/tapestry.omnibar`.

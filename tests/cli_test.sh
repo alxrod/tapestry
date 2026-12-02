@@ -182,6 +182,11 @@ check "enable adds the post-update hook" 'grep -q "omarchy-canvas rebuild --if-n
 echo stale >"$dock/Dock.qml"
 "$cli" refresh
 check "refresh brings a stale copy up to date" 'cmp -s "$dock/Dock.qml" "$OMARCHY_CANVAS_DOCK/Dock.qml"'
+mkdir -p "$tmp/passkey-plugin" "$HOME/.config/omarchy/plugins/alex.passkey-push"
+for f in manifest.json Card.qml Pairing.qml Panel.qml; do echo "new $f" >"$tmp/passkey-plugin/$f"; echo old >"$HOME/.config/omarchy/plugins/alex.passkey-push/$f"; done
+OMARCHY_CANVAS_PASSKEY_PLUGIN="$tmp/passkey-plugin" "$cli" refresh
+check "refresh also brings a paired passkey panel up to date" 'cmp -s "$HOME/.config/omarchy/plugins/alex.passkey-push/Panel.qml" "$tmp/passkey-plugin/Panel.qml"'
+rm -rf "$HOME/.config/omarchy/plugins/alex.passkey-push"
 echo stale >"$omnibar/i18n/en.json"
 "$cli" bar laptop
 check "bar (run after every plugin load) refreshes the copies" 'cmp -s "$omnibar/i18n/en.json" "$OMARCHY_CANVAS_OMNIBAR/i18n/en.json"'

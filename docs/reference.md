@@ -164,7 +164,7 @@ user over, and does nothing more once that is done:
 
 - removes the old toggles stub, the old post-update hook and the old menu row;
 - saves workspaces and the default that were canvas as tapestry;
-- moves `~/.local/state/omarchy-canvas` (the wear detection setting, the theme to go back to, the
+- moves `~/.local/state/omarchy-canvas` (the wear detection setting, your laptop theme, the
   logs) to `~/.local/state/tapestry`, and `~/.config/hypr/canvas-glasses.lua` to
   `tapestry-glasses.lua` unless you already have one;
 - disables and deletes the `omarchy-canvas.*` shell plugins, and renames their bar entries in
@@ -201,13 +201,17 @@ tells you whether Chromium loaded the extension. Logs:
 
 ## The glasses' look
 
-Plugging XREAL glasses in switches the desktop to Omarchy's own light Lupine theme (under the
-glasses' black veil, so the switch isn't seen), gathers the bar into an island at the clock, and
-draws the ground black with dots: black is unlit and see-through on the glasses. Taking them off
-the head (parked) gives the laptop its bar back but keeps the theme, so apps aren't restarted for a
-theme change each time; unplugging gives back the theme you had, unless you picked another one
-meanwhile. Without glasses Tapestry leaves your theme alone, and the Map's dots sit on your theme's
-background.
+While XREAL glasses show, the desktop is in Omarchy's own light Lupine theme, the bar is gathered
+into an island at the clock, and the ground is black with dots: black is unlit and see-through on
+the glasses. While the laptop shows (the glasses unplugged, or off the head), it is in your own
+theme. The theme follows the screen each time it changes: putting the glasses on or plugging them
+in switches to Lupine and remembers the theme it replaced as your laptop theme; taking them off or
+unplugging them switches back to it. A theme you pick while the laptop shows becomes your laptop
+theme. One you pick while wearing the glasses does too, and the glasses go back to Lupine (`enable`
+adds an Omarchy `theme-set` hook for this). A theme change takes Omarchy several seconds, so the
+screen shows first and restyles a moment later; the glasses keep their scale through the reload
+that ends it. Without glasses Tapestry leaves your theme alone, and the Map's dots sit on your
+theme's background.
 
 A theme can set the Map's colors itself, with these keys in its `colors.toml` (they keep their
 `canvas_` names, so themes that set them still work):

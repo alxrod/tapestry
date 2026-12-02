@@ -178,6 +178,8 @@ mv "$tmp/gone.lua" "$OMARCHY_CANVAS_LUA"
 check "the stub is harmless once tapestry.lua is gone" '[[ $stub_rc == 0 ]]'
 hook="$HOME/.config/omarchy/hooks/post-update.d/60-tapestry"
 check "enable adds the post-update hook" 'grep -q "tapestry update --if-needed" "$hook"'
+theme_hook="$HOME/.config/omarchy/hooks/theme-set.d/60-tapestry"
+check "enable adds the theme-set hook" 'grep -q "tapestry theme-changed" "$theme_hook"'
 # refresh: a copied plugin file that differs from the package is brought up to date.
 echo stale >"$dock/Dock.qml"
 "$cli" refresh
@@ -225,6 +227,7 @@ check "disable removes the island widget" '[[ ! -e $island ]]'
 check "disable removes the glasses-time widget" '[[ ! -e $glasses_time ]]'
 check "disable drops a tapestry default" '[[ ! -f $modes/default.lua ]]'
 check "disable leaves the theme alone" '[[ $(<"$theme_name") == tokyo-night ]]'
+check "disable removes the theme-set hook" '[[ ! -e $theme_hook ]]'
 
 # A user with no menu file gets a valid one.
 rm -f "$menu"
@@ -281,7 +284,7 @@ ids() { jq -r --arg s "$1" '[.bar.layout[$s][] | if type == "object" then .id el
 "$cli" bar glasses
 check "bar glasses switches to Lupine" '[[ $(<"$theme_name") == lupine && $(grep -c "omarchy theme set lupine" "$log") == 1 ]]'
 check "the theme switches before the bar" '[[ $(grep -n "omarchy theme set" "$log" | head -1 | cut -d: -f1) -le 1 ]]'
-check "status names the theme to go back to" '"$cli" status >"$tmp/status" && grep -qx "theme:     lupine (unplugging the glasses goes back to tokyo-night)" "$tmp/status"'
+check "status names the laptop theme" '"$cli" status >"$tmp/status" && grep -qx "theme:     lupine (laptop theme: tokyo-night)" "$tmp/status"'
 check "bar glasses empties the sides" '[[ -z $(ids left) && -z $(ids right) ]]'
 check "left widgets sit before the clock" '[[ $(ids centerBegin) == "tapestry.island omarchy.menu omarchy.workspaces omarchy.indicators omarchy.spacer" ]]'
 check "right widgets sit after the clock" '[[ $(ids centerEnd) == "omarchy.spacer omarchy.weather omarchy.network omarchy.power tapestry.island" ]]'
@@ -293,13 +296,23 @@ check "bar glasses twice leaves the file alone" '[[ $(stat -c %i "$shell_json") 
 check "bar glasses twice sets the theme once" '[[ $(grep -c "omarchy theme set lupine" "$log") == 1 ]]'
 "$cli" bar laptop parked
 check "parked: the laptop gets its bar back" '[[ $(ids left) == "omarchy.menu omarchy.workspaces" ]]'
-check "parked: the theme stays Lupine" '[[ $(<"$theme_name") == lupine ]]'
+check "parked: the laptop gets its theme back" '[[ $(<"$theme_name") == tokyo-night ]]'
 "$cli" bar glasses
-check "back on: still one theme switch" '[[ $(grep -c "omarchy theme set" "$log") == 1 ]]'
+check "back on: Lupine again" '[[ $(<"$theme_name") == lupine && $(grep -c "omarchy theme set lupine" "$log") == 2 ]]'
 # A bar gathered before the island widget existed gets its ends, once.
 jq '.bar.layout |= map_values(if type == "array" then map(select((type == "object" and .canvasGlasses == "island") | not)) else . end)' "$shell_json" >"$tmp/s" && mv "$tmp/s" "$shell_json"
 "$cli" enable >/dev/null
 check "enable adds the island ends to a gathered bar" '[[ $(grep -c "tapestry.island" "$shell_json") == 2 ]]'
+# A bar still gathered while the laptop shows (its `bar laptop` under way): enable leaves the
+# screen and the theme to the plugin.
+echo laptop >"$HOME/.local/state/tapestry/screen"
+echo tokyo-night >"$theme_name"
+: >"$log"
+"$cli" enable >/dev/null
+check "enable doesn't take a gathered bar for the glasses" \
+  '[[ $(<"$HOME/.local/state/tapestry/screen") == laptop && $(<"$theme_name") == tokyo-night ]] && ! grep -q "omarchy theme set" "$log"'
+echo glasses >"$HOME/.local/state/tapestry/screen"
+echo lupine >"$theme_name"
 "$cli" bar glasses
 check "bar glasses keeps one pair of ends" '[[ $(grep -c "tapestry.island" "$shell_json") == 2 ]]'
 # A widget added meanwhile stays where it was put.
@@ -313,17 +326,31 @@ jq '.bar.layout.centerEnd |= map(select(.id != "omarchy.camera"))' "$shell_json"
 check "bar glasses then laptop is a round trip" '[[ $(jq -S . "$shell_json") == "$(jq -S . "$tmp/shell.orig")" ]]'
 "$cli" bar laptop
 check "bar laptop when nothing moved changes nothing" '[[ $(jq -S . "$shell_json") == "$(jq -S . "$tmp/shell.orig")" ]]'
-# A theme picked while the glasses are in is kept when they go.
+# A theme picked while the glasses show (Omarchy then runs the theme-set hook) becomes the laptop
+# theme, and the glasses go back to Lupine.
 "$cli" bar glasses
 omarchy theme set rose-pine
+"$cli" theme-changed rose-pine
+check "a theme picked on the glasses gives way to Lupine" '[[ $(<"$theme_name") == lupine ]]'
+check "and becomes the laptop theme" '[[ $(<"$HOME/.local/state/tapestry/theme-before") == rose-pine ]]'
+"$cli" theme-changed lupine
+check "Lupine on the glasses changes nothing" '[[ $(<"$HOME/.local/state/tapestry/theme-before") == rose-pine ]]'
 "$cli" bar laptop
-check "a theme picked meanwhile is kept" '[[ $(<"$theme_name") == rose-pine ]]'
-# Already on Lupine: nothing to switch, nothing to give back.
+check "the laptop gets the theme picked on the glasses" '[[ $(<"$theme_name") == rose-pine ]]'
+# A theme picked while the laptop shows is the laptop theme, Lupine too.
+omarchy theme set catppuccin
+"$cli" theme-changed catppuccin
+"$cli" bar glasses
+"$cli" bar laptop
+check "a theme picked on the laptop comes back after the glasses" '[[ $(<"$theme_name") == catppuccin ]]'
 omarchy theme set lupine
+"$cli" theme-changed lupine
 : >"$log"
 "$cli" bar glasses
 "$cli" bar laptop
-check "a Lupine picked by hand stays" '[[ $(<"$theme_name") == lupine ]] && ! grep -q "omarchy theme set" "$log"'
+check "a Lupine picked on the laptop stays" '[[ $(<"$theme_name") == lupine ]] && ! grep -q "omarchy theme set" "$log"'
+"$cli" theme-changed >/dev/null 2>&1 && bad_rc=0 || bad_rc=$?
+check "theme-changed needs a theme" '[[ $bad_rc == 1 ]]'
 # No shell.json: the theme still follows the glasses.
 echo tokyo-night >"$theme_name"
 mv "$shell_json" "$tmp/shell.keep"

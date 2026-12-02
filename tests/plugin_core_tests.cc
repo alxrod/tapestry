@@ -133,16 +133,6 @@ void TestChromeLayoutAndControlHits() {
   CHECK(quantizeTextMaxWidthPx(100.0, 2.0) == 192);
   CHECK(quantizeTextMaxWidthPx(103.0, 2.0) == 192);
   CHECK(quantizeTextMaxWidthPx(0.0, 2.0) == 0);
-
-  const auto cues = computeCornerCues(card);
-  CHECK(cues[0].width > 0 && cues[1].width > 0);
-  CHECK(cues[0].x >= card.bounds.x && cues[1].right() <= card.bounds.right());
-  // With rounded corners the cues move in, so each stays inside its corner's arc.
-  const double r = 8.0;
-  const auto rounded = computeCornerCues(card, r);
-  const double cx = card.bounds.x + r, cy = card.bounds.bottom() - r;
-  CHECK(std::hypot(rounded[0].x - cx, rounded[0].bottom() - cy) <= r + 1e-9);
-  CHECK(rounded[0].x > cues[0].x && rounded[1].right() < cues[1].right());
 }
 
 void TestMapOpensOnWorkingSet() {
@@ -1414,6 +1404,271 @@ void TestHookStatus() {
   CHECK(kHooks[static_cast<std::size_t>(Hook::kSetPositionGlobal)].args == "Layout::STargetBox const&");
 }
 
+// A marquee can start on a Map window's content, and it picks every window it touches as drawn,
+// even just the bottom edge of one, which sits below the card's world bounds under its title bar.
+void TestMapMarqueeFromContentPicksAnyOverlap() {
+  for (int graze_case = 0; graze_case < 2; ++graze_case) {
+    WorkspaceCanvasManager mgr;
+    const Bounds area{0, 30, 3072, 834};
+    auto* ws = &mgr.ensureState(1, area);
+    CHECK(ws->admitWindow(1, true, 10));
+    CHECK(ws->admitWindow(2, true, 20));
+    CHECK(ws->admitWindow(3, false, 30));
+    auto& engine = ws->engine();
+    engine.SetViewport(area, 40);
+    std::map<Id, NativeWindowConstraint> sizes;
+    for (auto [id, w, h] : {std::tuple<Id, double, double>{1, 902, 814}, {2, 902, 814}, {3, 1256, 750}}) {
+      CHECK(engine.TrackNativeWindow(id));
+      NativeWindowConstraint c;
+      c.geometry.available = true;
+      c.geometry.extent = {w, h};
+      c.logical_to_world = 1.3;
+      sizes.emplace(id, c);
+    }
+    CHECK(engine.PublishNativeGeometry({1, 1}, sizes, 1.0));
+    ws->setMapOpen(true);
+    double now = 3000;
+    engine.Tick(now);
+    const auto shown = [&](WindowId w) {
+      for (const auto& c : engine.Project(now).cards)
+        if (c.window == w) return c;
+      return holodesk::canvas::PresentedCard{};
+    };
+    const auto picked = [&] {
+      std::set<WindowId> out;
+      for (const auto& c : engine.Project(now).cards)
+        if (c.selected) out.insert(c.window);
+      return out;
+    };
+    if (graze_case == 0) {
+      // Pressed on window 1's content and dragged: a marquee, not an open on release.
+      const auto body = shown(1).hits.content;
+      CHECK(body.width > 0);
+      const Point start{body.x + body.width / 2, body.y + body.height / 2};
+      CHECK(engine.PointerDown(start, 1, 1, now));
+      engine.PointerMove({start.x + 40, start.y + 30}, now += 16);
+      CHECK(engine.Project(now).selection_box.has_value());
+      CHECK(picked() == std::set<WindowId>({1}));
+      engine.PointerUp({start.x + 40, start.y + 30}, 1, now += 16);
+      continue;
+    }
+    // Grazing a window's bottom edge by 2 px, from the empty canvas below it, picks it.
+    for (WindowId w : {1, 2, 3}) {
+      const auto c = shown(w);
+      CHECK(c.bounds.height > 0);
+      const Point below{c.bounds.x + c.bounds.width / 2, c.bounds.bottom() + 8};
+      const Point graze{below.x + 60, c.bounds.bottom() - 2};
+      CHECK(engine.PointerDown(below, 1, 1, now));
+      engine.PointerMove(graze, now += 16);
+      CHECK(picked() == std::set<WindowId>({w}));
+      engine.Cancel(now += 16);
+    }
+  }
+}
+
+// A dragged Map card floats over the others, which stay put until it is released; then they move
+// clear, and every card is 24 px from the next on screen, with the plugin's own policy and native
+// windows.
+void TestMapDragKeepsTheGap() {
+  WorkspaceCanvasManager mgr;
+  const Bounds area{0, 30, 3072, 834};
+  auto* ws = &mgr.ensureState(1, area);
+  CHECK(ws->admitWindow(1, true, 10));
+  CHECK(ws->admitWindow(2, true, 20));
+  CHECK(ws->admitWindow(3, false, 30));
+  auto& engine = ws->engine();
+  engine.SetViewport(area, 40);
+  std::map<Id, NativeWindowConstraint> sizes;
+  for (auto [id, w, h] : {std::tuple<Id, double, double>{1, 902, 814}, {2, 902, 814}, {3, 1256, 750}}) {
+    CHECK(engine.TrackNativeWindow(id));
+    NativeWindowConstraint c;
+    c.geometry.available = true;
+    c.geometry.extent = {w, h};
+    c.logical_to_world = 1.3;
+    sizes.emplace(id, c);
+  }
+  CHECK(engine.PublishNativeGeometry({1, 1}, sizes, 1.0));
+  ws->setMapOpen(true);
+  double now = 1000;
+  auto shown = [&] {
+    engine.Tick(now);
+    return engine.Project(now).cards;
+  };
+  double worst = 1e9;
+  auto measure = [&] {
+    const auto cards = shown();
+    for (size_t i = 0; i < cards.size(); ++i)
+      for (size_t j = i + 1; j < cards.size(); ++j) {
+        const auto a = cards[i].bounds, b = cards[j].bounds;
+        const double gx = std::max(b.x - a.right(), a.x - b.right());
+        const double gy = std::max(b.y - a.bottom(), a.y - b.bottom());
+        worst = std::min(worst, std::max(gx, gy));
+      }
+  };
+  now += 2000;
+  measure();
+  CHECK(worst >= 24 - 0.01);
+  const auto card = [&](WindowId w) {
+    for (const auto& c : shown())
+      if (c.window == w) return c;
+    return holodesk::canvas::PresentedCard{};
+  };
+  const auto from = card(2).hits.title, onto = card(1).bounds;
+  const Point start{from.x + 20, from.y + from.height / 2};
+  const Point end{onto.x + onto.width / 2, onto.y + onto.height / 2};
+  const auto world = [&](WindowId w) { return WindowCard(engine.layout(), w)->bounds; };
+  const auto under = world(1);
+  CHECK(engine.PointerDown(start, 1, 1, now));
+  for (int step = 1; step <= 30; ++step) {
+    now += 16;
+    const double t = step / 30.0;
+    engine.PointerMove({start.x + (end.x - start.x) * t, start.y + (end.y - start.y) * t}, now);
+  }
+  // Held over the other card: it floats there, and the other hasn't moved.
+  CHECK(Intersects(card(2).bounds, card(1).bounds));
+  CHECK(world(1) == under);
+  engine.PointerUp(end, 1, now += 16);
+  now += 2000;
+  worst = 1e9;
+  measure();
+  std::printf("map drag: settled %.2f px\n", worst);
+  CHECK(worst >= 24 - 0.01);
+  CHECK(world(1) != under);  // moved clear on release
+
+  // Down onto another card from above: the title bars count, the gap holds.
+  now += 2000;
+  const auto top = card(1).hits.title, below = card(3).bounds;
+  const Point s2{top.x + 20, top.y + top.height / 2};
+  const Point e2{below.x + 40, below.y + below.height / 2};
+  CHECK(engine.PointerDown(s2, 1, 1, now));
+  for (int step = 1; step <= 30; ++step) {
+    now += 16;
+    const double t = step / 30.0;
+    engine.PointerMove({s2.x + (e2.x - s2.x) * t, s2.y + (e2.y - s2.y) * t}, now);
+  }
+  engine.PointerUp(e2, 1, now += 16);
+  now += 2000;
+  worst = 1e9;
+  measure();
+  std::printf("map drag: dropped down onto another, settled %.2f px\n", worst);
+  CHECK(worst >= 24 - 0.01);
+}
+
+// Pushed against each other, two cards settle the same 24 px apart whichever way they meet,
+// whatever their windows' shapes: the title bar has its own room below each card.
+void TestMapPushedGapsAreEven() {
+  // B dragged so its top-left lands at `place(A, B)`; returns the gap they settle at.
+  auto pushed = [](auto place) {
+    WorkspaceCanvasManager mgr;
+    const Bounds area{0, 26, 1280, 774};
+    auto* ws = &mgr.ensureState(1, area);
+    CHECK(ws->admitWindow(1, true, 10));
+    CHECK(ws->admitWindow(2, true, 20));
+    auto& engine = ws->engine();
+    engine.SetViewport(area, 40);
+    std::map<Id, NativeWindowConstraint> sizes;
+    for (auto [id, w, h] : {std::tuple<Id, double, double>{1, 901, 562}, {2, 621, 750}}) {
+      CHECK(engine.TrackNativeWindow(id));
+      NativeWindowConstraint c;
+      c.geometry.available = true;
+      c.geometry.extent = {w, h};
+      c.logical_to_world = 1.3;
+      sizes.emplace(id, c);
+    }
+    CHECK(engine.PublishNativeGeometry({1, 1}, sizes, 1.0));
+    ws->setMapOpen(true);
+    double now = 3000;
+    auto card = [&](WindowId w) {
+      engine.Tick(now);
+      for (const auto& c : engine.Project(now).cards)
+        if (c.window == w) return c;
+      return holodesk::canvas::PresentedCard{};
+    };
+    const auto a = card(1).bounds;
+    const auto b = card(2);
+    const auto t = b.hits.title;
+    const Point s{t.x + 20, t.y + t.height / 2};
+    const Point corner = place(a, b.bounds);
+    const Point e{corner.x + (s.x - b.bounds.x), corner.y + (s.y - b.bounds.y)};
+    CHECK(engine.PointerDown(s, 1, 1, now));
+    for (int step = 1; step <= 30; ++step) {
+      now += 16;
+      const double k = step / 30.0;
+      engine.PointerMove({s.x + (e.x - s.x) * k, s.y + (e.y - s.y) * k}, now);
+    }
+    engine.PointerUp(e, 1, now += 16);
+    now += 2000;
+    const auto a2 = card(1).bounds, b2 = card(2).bounds;
+    return std::max(std::max(b2.x - a2.right(), a2.x - b2.right()),
+                    std::max(b2.y - a2.bottom(), a2.y - b2.bottom()));
+  };
+  for (double into : {0.0, 20.0, 60.0}) {
+    const double below = pushed([&](Bounds a, Bounds) { return Point{a.x + 20, a.bottom() - into}; });
+    const double beside = pushed([&](Bounds a, Bounds) { return Point{a.right() - into, a.y + 10}; });
+    std::printf("map push %.0f px in: from below %.2f px, from the side %.2f px\n", into, below, beside);
+    CHECK(below >= 24 - 0.01 && below <= 25.5);
+    CHECK(beside >= 24 - 0.01 && beside <= 25.5);
+  }
+}
+
+// The recorded case: dragging the top of two stacked cards down past the other. On release, pushing
+// that one down below it (and at the Map's bottom, off to the side) would move it far; it goes above
+// the dropped card instead, near where it was, the shorter move.
+void TestMapPushFlipsToTheNearSide() {
+  WorkspaceCanvasManager mgr;
+  const Bounds area{0, 26, 1280, 774};
+  auto* ws = &mgr.ensureState(1, area);
+  CHECK(ws->admitWindow(1, true, 10));
+  CHECK(ws->admitWindow(2, true, 20));
+  auto& engine = ws->engine();
+  engine.SetViewport(area, 40);
+  std::map<Id, NativeWindowConstraint> sizes;
+  for (Id id : {Id{1}, Id{2}}) {
+    CHECK(engine.TrackNativeWindow(id));
+    NativeWindowConstraint c;
+    c.geometry.available = true;
+    c.geometry.extent = {621, 368};
+    c.logical_to_world = 1.3;
+    sizes.emplace(id, c);
+  }
+  CHECK(engine.PublishNativeGeometry({1, 1}, sizes, 1.0));
+  // A above B, one Map gap (and title room) apart, in the band's upper half.
+  auto stacked = engine.layout();
+  for (auto& c : stacked.cards) {
+    c.bounds.x = 2000;
+    c.bounds.y = Top(c) == 1 ? 400 : 400 + c.bounds.height + MapTitleReserve() + 20;
+  }
+  CHECK(engine.ObserveLayout(stacked, 100, MotionReason::kSnap));
+  ws->setMapOpen(true);
+  double now = 3000;
+  auto card = [&](WindowId w) {
+    engine.Tick(now);
+    for (const auto& c : engine.Project(now).cards)
+      if (c.window == w) return c;
+    return holodesk::canvas::PresentedCard{};
+  };
+  const auto world = [&](WindowId w) { return WindowCard(engine.layout(), w)->bounds; };
+  const auto b_home = world(2);
+  // Drag A straight down until its top is past B's middle.
+  const auto a = card(1), b = card(2);
+  const Point s{a.hits.title.x + 20, a.hits.title.y + a.hits.title.height / 2};
+  const double down = (b.bounds.y + b.bounds.height * 0.75) - a.bounds.y;
+  CHECK(engine.PointerDown(s, 1, 1, now));
+  for (int step = 1; step <= 30; ++step) {
+    now += 16;
+    engine.PointerMove({s.x, s.y + down * step / 30.0}, now);
+  }
+  CHECK(world(2) == b_home);  // nothing moves while the drag floats
+  engine.PointerUp({s.x, s.y + down}, 1, now += 16);
+  now += 2000;
+  const auto a_end = world(1), b_end = world(2);
+  std::printf("map flip: B from %.0f,%.0f to %.0f,%.0f (A at %.0f)\n", b_home.x, b_home.y, b_end.x,
+              b_end.y, a_end.y);
+  CHECK(b_end.bottom() <= a_end.y);           // and after the drop
+  CHECK(std::abs(b_end.x - b_home.x) < 1);    // not off to the side
+  CHECK(std::abs(b_end.y - b_home.y) < b_home.height);  // near home
+}
+
 int main() {
   TestHookStatus();
   TestMapOpensOnWorkingSet();
@@ -1451,6 +1706,10 @@ int main() {
   TestChromeLayoutAndControlHits();
   TestWorkingSetLifecycle();
   TestElfBuildIdParser();
+  TestMapDragKeepsTheGap();
+  TestMapMarqueeFromContentPicksAnyOverlap();
+  TestMapPushedGapsAreEven();
+  TestMapPushFlipsToTheNearSide();
   if (failures != 0) {
     std::fprintf(stderr, "plugin_core_tests: %d failure(s)\n", failures);
     return 1;

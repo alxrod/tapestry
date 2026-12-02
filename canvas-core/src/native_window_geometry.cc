@@ -107,14 +107,32 @@ std::optional<PresentedCard> ResolveNativeCard(
   if (!Valid(constraint) || !NativeExtentWithinLimits(constraint.geometry, constraint.geometry.extent) ||
       !Finite(card.bounds) || !std::isfinite(zoom) || zoom <= 0 ||
       !std::isfinite(dip_to_logical) || dip_to_logical <= 0) return {};
-  const auto scale = PlacementFixed(constraint.logical_to_world * zoom * dip_to_logical);
+  auto scale = PlacementFixed(constraint.logical_to_world * zoom * dip_to_logical);
   if (!scale || *scale <= 0) return {};
+  // With a screen gap floor (map_min_screen_gap), the window fills the inset
+  // rectangle that floor is measured on, both ways, with its title bar above
+  // it in the room MapTitleReserve keeps below the card: drawn at its full
+  // size from the inset corner, it would reach into the gap on the far sides.
+  const bool fit_map = mode == Mode::kMap && policy.map_min_screen_gap > 0 &&
+                       card.bounds.width > 0 && card.bounds.height > 0;
+  const double slot_width = card.bounds.width;
+  if (fit_map) {
+    if (const auto full = ProjectNativeDimension(constraint.geometry.extent.width, *scale)) {
+      const double full_width = *full / 256. / dip_to_logical;
+      // Rounded down: the scale has 1/256 steps, and a step up would draw the
+      // window a few pixels past its inset, into the gap.
+      const double fit = std::floor(*scale * slot_width / full_width);
+      if (slot_width < full_width - 1e-6 && fit >= 1) scale = static_cast<std::int32_t>(fit);
+    }
+  }
   const auto width = ProjectNativeDimension(constraint.geometry.extent.width, *scale);
   const auto height = ProjectNativeDimension(constraint.geometry.extent.height, *scale);
   if (!width || !height) return {};
   const auto dip = [dip_to_logical](std::int32_t value) { return value / 256. / dip_to_logical; };
-  const double body_width = dip(*width);
-  const double body_height = dip(*height);
+  // Fitted, the box is the inset rectangle exactly; the window is drawn to
+  // cover it, cropping a few pixels of one side when the shapes differ.
+  const double body_width = fit_map ? slot_width : dip(*width);
+  const double body_height = fit_map ? card.bounds.height : dip(*height);
   double origin_x = card.bounds.x;
   double origin_y = card.bounds.y;
   const double title = mode == Mode::kMultitask && policy.hairline_title_bars

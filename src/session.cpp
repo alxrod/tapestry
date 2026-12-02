@@ -4,6 +4,7 @@
 // frame loop, and polite Wayland/X11 close (R8'').
 
 #include "session.hpp"
+#include "input.hpp"
 #include "aspect_lock.hpp"
 #include "canvas_algorithm.hpp"
 #include "dot_ground.hpp"
@@ -652,6 +653,7 @@ bool MapSession::openMap(PHLMONITOR mon) {
   auto* st = manager_.findState(ws_id);
   if (!st) return false;
 
+  setMapTitleReserve(workingAreaLocal(mon), st->engine().policy());
   st->engine().SetViewport(workingAreaLocal(mon), now);
   publishNativeSizes(ws_id, *st, now);
   // The working set's cards sit together the way dwindle tiles them, others pushed aside, and the
@@ -672,6 +674,10 @@ bool MapSession::openMap(PHLMONITOR mon) {
   mon->recheckSolitary();
   damageMapViewport(mon);
   mon->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_ANIMATION);
+  // The arrow at once, not only at the next move, where the pointer is on this Map.
+  if (g_pInputManager && State::monitorState() &&
+      State::monitorState()->query().vec(g_pInputManager->getMouseCoordsInternal()).run() == mon)
+    takeMapCursor();
   return true;
 }
 
@@ -710,6 +716,8 @@ bool MapSession::closeMap(PHLMONITOR mon) {
 
   mon->recheckSolitary();
   if (g_pHyprRenderer) g_pHyprRenderer->damageBox(mon->logicalBox());
+  // The window under the pointer gets pointer focus again, and with it its own cursor.
+  if (!anyMapOpen()) releaseMapCursor();
   if (g_pInputManager) g_pInputManager->simulateMouseMovement();
   return true;
 }
@@ -1069,6 +1077,7 @@ void MapSession::onMonitorRemoved(PHLMONITOR mon) {
     for (const auto& m : State::monitorState()->monitors()) {
       if (m && isMapOpenOn(m)) {
         if (auto* st = activeMapStateForMonitor(m)) {
+          setMapTitleReserve(workingAreaLocal(m), st->engine().policy());
           st->engine().SetViewport(workingAreaLocal(m), nowMs());
           damageMapViewport(m);
         }
@@ -1115,6 +1124,7 @@ void MapSession::onRenderStage(Event::SRenderStageEvent event) {
 
     const double now = nowMs();
     const auto draw_box = workingAreaLocal(mon);
+    setMapTitleReserve(draw_box, st->engine().policy());
     st->engine().SetViewport(draw_box, now);
     publishNativeSizes(*ws_id, *st, now);
     st->engine().Tick(now);
@@ -1257,6 +1267,19 @@ std::string MapSession::debugJson() const {
           out += std::format(",\"surface\":[{:.0f},{:.0f}],\"buffer\":[{:.0f},{:.0f}],\"subsurfaces\":{}",
                              surf->m_current.size.x, surf->m_current.size.y, surf->m_current.bufferSize.x,
                              surf->m_current.bufferSize.y, surf->m_subsurfaces.size());
+        }
+      }
+      // The window's Map card: its world rectangle, and where the Map last drew it on screen.
+      if (const auto* card = holodesk::canvas::WindowCard(st.engine().layout(), wid)) {
+        const auto& b = card->bounds;
+        out += std::format(",\"card_world\":[{:.1f},{:.1f},{:.1f},{:.1f}]", b.x, b.y, b.width, b.height);
+        for (const auto& [mon, frame] : frames_) {
+          if (!frame.valid || frame.workspace_id != id) continue;
+          for (const auto& pc : frame.presentation.cards) {
+            if (pc.window != wid) continue;
+            out += std::format(",\"card_shown\":[{:.1f},{:.1f},{:.1f},{:.1f}]", pc.bounds.x, pc.bounds.y,
+                               pc.bounds.width, pc.bounds.height);
+          }
         }
       }
       out += '}';

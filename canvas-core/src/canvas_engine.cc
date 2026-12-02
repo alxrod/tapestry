@@ -2323,6 +2323,12 @@ void CanvasEngine::PointerMove(Point p, double now) {
   const double dx = p.x - gesture_.start.x, dy = p.y - gesture_.start.y;
   if (std::hypot(dx, dy) < policy_.drag_threshold && !gesture_.moved) return;
   if (gesture_.kind == GestureKind::kMapPan && !gesture_.moved) pan_velocity_ = {};
+  // A press on a Map window's content opens it on release; dragged instead,
+  // it draws the selection rectangle, as on empty canvas.
+  if (gesture_.kind == GestureKind::kMapOpen) {
+    gesture_.kind = GestureKind::kSelection;
+    gesture_.card = gesture_.window = 0;
+  }
   gesture_.moved = true;
   if (gesture_.kind == GestureKind::kStackDrag) {
     // Past the drag threshold the member detaches: the spread gathers and the
@@ -2373,7 +2379,8 @@ void CanvasEngine::PointerMove(Point p, double now) {
     }
     // Linking pushes on contact to arm a hold; otherwise the card floats over
     // its neighbours and PointerUp nudges them clear.
-    if (!policy_.linking_enabled && !FindMapDock(layout_, gesture_.card)) {
+    if (!policy_.linking_enabled && policy_.map_drag_floats &&
+        !FindMapDock(layout_, gesture_.card)) {
       gesture_.floating = ClampMap(r);
       gesture_.drop = PreviewMapMerge(gesture_.card, p);
       return;
@@ -2390,18 +2397,40 @@ void CanvasEngine::PointerMove(Point p, double now) {
       draft = layout_;
       draft.cards = PushMapGroups(draft, gesture_.card, ClampMap(group),
                                   policy_.map_gap);
+    } else if (!policy_.linking_enabled) {
+      // Cards that never overlap: each step starts again from the layout the
+      // drag began with, and every card met moves the least it can from its
+      // own place, out whichever side is nearest. A card pushed far ahead
+      // flips back past the dragged one, near home, once that is the shorter
+      // move.
+      draft.cards =
+          NudgeMapGroups(draft, gesture_.card, ClampMap(r), policy_.map_gap);
     } else {
       draft = layout_;
       draft.cards =
           PushMapGroups(draft, gesture_.card, ClampMap(r), policy_.map_gap);
     }
+    // The push lets the dragged card touch its neighbours, for linking's
+    // contact. Without linking, they keep the whole Map gap from it.
+    if (!policy_.linking_enabled)
+      draft.cards = RepairMapGroups(draft, gesture_.card, policy_.map_gap);
     layout_ = std::move(draft);
     UpdateDockHold(now);
   } else if (gesture_.kind == GestureKind::kSelection) {
     const auto end = ToWorld(p, viewport_, layout_.camera_x, layout_.camera_y);
-    auto ids = ExpandMapSelection(
-        layout_, SelectRectangle(layout_.cards,
-                                 SelectionBounds(gesture_.world_start, end)));
+    const auto region = SelectionBounds(gesture_.world_start, end);
+    auto touched = SelectRectangle(layout_.cards, region);
+    // Any overlap with a window as drawn picks it: a native card's title bar
+    // sits above its window, which reaches past the card's world bounds.
+    const auto box =
+        ProjectMap(region, viewport_, layout_.camera_x, layout_.camera_y);
+    if (box.width > 0 && box.height > 0)
+      for (const auto& shown : Project(now).cards)
+        if (!shown.retiring && Intersects(shown.bounds, box) &&
+            std::ranges::find(touched, shown.card) == touched.end() &&
+            FindCard(layout_, shown.card))
+          touched.push_back(shown.card);
+    auto ids = ExpandMapSelection(layout_, touched);
     if (ids != gesture_.selection) {
       gesture_.selection = ids;
       Id next = layout_.next_id;
@@ -2958,6 +2987,10 @@ bool CanvasEngine::Replace(Layout l, double now) {
 bool CanvasEngine::ObserveLayout(Layout accepted, double now, MotionReason reason) {
   const auto sync = SyncOnReturn(now);
   if (!policy_.linking_enabled) accepted.map_docks.clear();
+  // Where cards keep a screen gap, a host's layout gets the Map gap too.
+  if ((!policy_.map_drag_floats || policy_.map_min_screen_gap > 0) && !policy_.linking_enabled &&
+      MapCardsCrowded(accepted.cards, policy_.map_gap))
+    accepted.cards = RepairMapGroups(accepted, accepted.active, policy_.map_gap);
   if (const auto error = ValidateRuntimeLayout(accepted); !error.empty()) {
     notice_ = error;
     return false;

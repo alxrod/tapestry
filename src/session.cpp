@@ -13,6 +13,8 @@
 #include "render_native.hpp"
 #include "runtime.hpp"
 
+#include <hyprland/src/animation/AnimationManager.hpp>
+#include <hyprland/src/config/shared/animation/AnimationTree.hpp>
 #include <hyprland/src/config/shared/workspace/WorkspaceRuleManager.hpp>
 #include <hyprland/src/debug/log/Logger.hpp>
 #include <hyprland/src/desktop/state/FocusState.hpp>
@@ -195,6 +197,7 @@ void MapSession::uninstall() {
   fullscreen_restore_.clear();
   published_sizes_.clear();
   close_holds_.clear();
+  descents_.clear();
   if (pending_focus_fix_seq_ != 0 && g_pEventLoopManager) {
     g_pEventLoopManager->removeDoLater(pending_focus_fix_seq_);
     pending_focus_fix_seq_ = 0;
@@ -347,6 +350,31 @@ void MapSession::showWindow(PHLWINDOW w) {
 
 namespace {
 
+// `card` with its window drawn in `content` instead: the frame goes with it at its own size, the
+// title bar keeping its height on top and the stack edges theirs underneath.
+holodesk::canvas::PresentedCard cardAround(const holodesk::canvas::PresentedCard& card,
+                                           const holodesk::canvas::Bounds& content) {
+  auto out = card;
+  const auto& was = card.hits.content;
+  const double dx = content.x - was.x, dy = content.y - was.y;
+  const double dw = content.width - was.width, dh = content.height - was.height;
+  const auto around = [&](const holodesk::canvas::Bounds& b) {  // encloses the window
+    return holodesk::canvas::Bounds{b.x + dx, b.y + dy, b.width + dw, b.height + dh};
+  };
+  const auto above = [&](const holodesk::canvas::Bounds& b) {
+    return holodesk::canvas::Bounds{b.x + dx, b.y + dy, b.width + dw, b.height};
+  };
+  const auto below = [&](const holodesk::canvas::Bounds& b) {
+    return holodesk::canvas::Bounds{b.x + dx, b.y + dy + dh, b.width + dw, b.height};
+  };
+  out.bounds = around(card.bounds);
+  out.hits.content = content;
+  out.hits.title = above(card.hits.title);
+  out.stack_cue.footprint = around(card.stack_cue.footprint);
+  for (auto& edge : out.stack_cue.edge_bounds) edge = below(edge);
+  return out;
+}
+
 // World units per logical pixel for a window's card. 1.3 makes a half-screen tile's card 30%
 // larger than 1:1 while keeping full-height tiles under canvas-core's Map card height limit.
 constexpr double kNativeLogicalToWorld = 1.3;
@@ -493,11 +521,57 @@ bool MapSession::closeHoldActive(PHLMONITOR mon) {
     }
   }
   if (waiting) return true;
+  if (activeNumberedWorkspaceId(mon) == hold.workspace) riseFromCards(mon, hold);
   close_holds_.erase(it);
   frames_.erase(mon.get());
   mon->recheckSolitary();
   if (g_pHyprRenderer) g_pHyprRenderer->damageBox(mon->logicalBox());
   return false;
+}
+
+// Hyprland takes over from the Map's last frame. Each window of the working set starts its move
+// (windowsMove) from where that frame drew it, its card, and grows up into its tile. Hyprland would
+// otherwise start it from the tile it had before the Map opened, often well to one side.
+void MapSession::riseFromCards(PHLMONITOR mon, const CloseHold& hold) {
+  const auto* st = manager_.findState(hold.workspace);
+  if (!st || st->mapOpen()) return;
+  for (const auto& card : hold.frame.presentation.cards) {
+    if (!st->activeWindows().contains(card.window)) continue;
+    const auto& from = card.hits.content;
+    if (from.width < 1 || from.height < 1) continue;
+    auto w = findWindowById(card.window);
+    if (!w || !w->mapped()) continue;
+    // setValue keeps the goal (the tile) and restarts the move toward it from here.
+    w->positionAnimation()->setValue(Vector2D{mon->m_position.x + from.x, mon->m_position.y + from.y});
+    w->sizeAnimation()->setValue(Vector2D{from.width, from.height});
+  }
+}
+
+void MapSession::beginDescent(PHLMONITOR mon, WorkspaceId ws_id,
+                              std::map<WindowId, holodesk::canvas::Bounds> tiles) {
+  descents_.erase(mon.get());
+  const auto* st = manager_.findState(ws_id);
+  if (!st || !Animation::mgr() || !Config::animationTree()) return;
+  std::erase_if(tiles, [&](const auto& t) { return !st->activeWindows().contains(t.first); });
+  if (tiles.empty()) return;
+  auto& descent = descents_[mon.get()];
+  descent.workspace = ws_id;
+  descent.tiles = std::move(tiles);
+  Animation::mgr()->createAnimation(0.F, descent.progress,
+                                    Config::animationTree()->getAnimationPropertyConfig("windowsMove"),
+                                    AVARDAMAGE_NONE);
+  *descent.progress = 1.F;
+}
+
+std::optional<double> MapSession::descentProgress(PHLMONITOR mon, WorkspaceId ws_id) {
+  const auto it = descents_.find(mon.get());
+  if (it == descents_.end()) return std::nullopt;
+  const auto& descent = it->second;
+  if (descent.workspace != ws_id || !descent.progress || !descent.progress->isBeingAnimated()) {
+    descents_.erase(it);
+    return std::nullopt;
+  }
+  return descent.progress->value();
 }
 
 bool MapSession::mapDrawsWindow(PHLWINDOW w, PHLMONITOR mon) const noexcept {
@@ -634,6 +708,17 @@ bool MapSession::openMap(PHLMONITOR mon) {
     manager_.eraseWorkspace(*ws_id_opt);  // the workspace left the canvas layout
     return false;
   }
+  // Where the working set is on screen now (a fullscreen one at full screen), for the descent.
+  std::map<WindowId, holodesk::canvas::Bounds> tiles;
+  if (Desktop::windowState()) {
+    for (const auto& w : Desktop::windowState()->windows()) {
+      if (!w || !w->mapped() || !w->m_workspace || w->m_workspace->numberedID() != *ws_id_opt) continue;
+      if (!isCanvasEligibleWindow(w) || isHiddenByCanvas(w)) continue;
+      const auto pos = w->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT) - mon->m_position;
+      const auto size = w->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+      if (size.x >= 1 && size.y >= 1) tiles[stableWindowId(w)] = {pos.x, pos.y, size.x, size.y};
+    }
+  }
   // A fullscreen window on this canvas steps out of fullscreen for the Map, like Mission
   // Control. closeMap() (or picking just that window) puts it back.
   if (Fullscreen::controller() && mon->m_activeWorkspace) {
@@ -662,6 +747,7 @@ bool MapSession::openMap(PHLMONITOR mon) {
   st->centerOnWorkingSet(now);
   if (auto* algo = canvasAlgorithmFor(mon->m_activeWorkspace)) algo->setFrozen(true);
   st->setMapOpen(true);
+  beginDescent(mon, ws_id, std::move(tiles));
 
   // Clear keyboard focus off dwindle windows while Map is open (never stealing qconsole/dialogs).
   if (Desktop::focusState()) {
@@ -705,6 +791,7 @@ bool MapSession::closeMap(PHLMONITOR mon) {
   st->engine().Deactivate(now);
   st->setMapOpen(false);
   frames_.erase(mon.get());
+  descents_.erase(mon.get());
   if (const auto ws_id = activeNumberedWorkspaceId(mon)) restoreFullscreen(*ws_id, std::nullopt);
 
   // Restore focus to an active dwindle window on this workspace if nothing non-canvas holds focus.
@@ -1067,6 +1154,7 @@ void MapSession::onWindowFullscreen(PHLWINDOW w) {
 
 void MapSession::onMonitorRemoved(PHLMONITOR mon) {
   if (mon) frames_.erase(mon.get());
+  if (mon) descents_.erase(mon.get());
   if (!g_pEventLoopManager) return;
   if (pending_monitor_reconcile_seq_ != 0) {
     g_pEventLoopManager->removeDoLater(pending_monitor_reconcile_seq_);
@@ -1152,7 +1240,7 @@ void MapSession::onRenderStage(Event::SRenderStageEvent event) {
     frame.presentation = next_pres;
     frame.camera_x = cam_x;
     frame.camera_y = cam_y;
-    frame.needs_next_frame = st->engine().animating(now);
+    frame.needs_next_frame = st->engine().animating(now) || descentProgress(mon, *ws_id).has_value();
     frame.valid = true;
 
     // Add damage BEFORE beginRender() snapshots m_damage so animating frames never stall!
@@ -1182,22 +1270,47 @@ void MapSession::onRenderStage(Event::SRenderStageEvent event) {
     const auto theme = themeFor(mon);
     renderDotGroundPass(ctx, mon, it->second, theme);
     // 2) Per-card interleaved back-to-front: stack edges -> Omarchy header -> native surface -> border
-    for (const auto& card : it->second.presentation.cards) {
-      auto w = findWindowById(card.window);
-      // A closed window's card can linger while it animates out: never draw an empty card.
-      if (!w || !w->mapped()) continue;
+    // While the Map opens (descentProgress), the other cards fade in, and each working-set card is
+    // drawn last, on top, its window on the way from its tile into the card with the card's frame
+    // around it all the way (cardAround).
+    const auto descent = descentProgress(mon, it->second.workspace_id);
+    const auto draw = [&](const holodesk::canvas::PresentedCard& card, PHLWINDOW w) {
       const bool is_active_in_dwindle = st->activeWindows().contains(card.window);
       const bool is_hidden = st->isHiddenWindow(card.window);
       renderCardChromeUnder(ctx, mon, card, w, is_active_in_dwindle, it->second.draw_box, theme);
-      if (w && w->mapped()) {
-        // Hidden windows stay idle in Map unless they still owe a card-shaped buffer.
-        renderNativeCardSurface(ctx, mon, w, card, it->second.draw_box, !is_hidden);
-      }
+      // Hidden windows stay idle in Map unless they still owe a card-shaped buffer.
+      renderNativeCardSurface(ctx, mon, w, card, it->second.draw_box, !is_hidden);
       // The windows of the latest working set (what leaving the Map returns to), plus whatever
       // the Map has selected.
       const bool highlight = card.selected || is_active_in_dwindle;
       renderCardChromeOver(ctx, mon, card, highlight, it->second.draw_box, theme);
+    };
+    std::vector<std::pair<holodesk::canvas::PresentedCard, PHLWINDOW>> landing;
+    for (const auto& card : it->second.presentation.cards) {
+      auto w = findWindowById(card.window);
+      // A closed window's card can linger while it animates out: never draw an empty card.
+      if (!w || !w->mapped()) continue;
+      if (!descent) {
+        draw(card, w);
+        continue;
+      }
+      const auto& tiles = descents_[mon.get()].tiles;
+      if (const auto tile = tiles.find(card.window); tile != tiles.end()) {
+        const auto& from = tile->second;
+        const auto& to = card.hits.content;
+        const double p = *descent;
+        landing.emplace_back(cardAround(card, {from.x + (to.x - from.x) * p,
+                                               from.y + (to.y - from.y) * p,
+                                               from.width + (to.width - from.width) * p,
+                                               from.height + (to.height - from.height) * p}),
+                             w);
+        continue;
+      }
+      auto faded = card;
+      faded.opacity *= std::clamp(*descent, 0.0, 1.0);
+      draw(faded, w);
     }
+    for (const auto& [card, w] : landing) draw(card, w);
     // 3) Front overlays: selection marquee & drop highlight
     renderMapOverlays(ctx, mon, it->second, theme);
     return;

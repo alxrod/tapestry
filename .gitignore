@@ -7,3 +7,4 @@ build*/
 __pycache__/
 packaging/pkg/
 packaging/src/
+plan/out/

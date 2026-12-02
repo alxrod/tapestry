@@ -139,7 +139,7 @@ EOF
 cp "$menu" "$tmp/menu.orig"
 "$cli" enable >/dev/null
 stub="$HOME/.local/state/omarchy/toggles/hypr/omarchy-canvas.lua"
-check "enable writes the toggle stub" 'grep -qx "dofile(\"$OMARCHY_CANVAS_LUA\")" "$stub"'
+check "enable writes the toggle stub" 'grep -qF "dofile(\"$OMARCHY_CANVAS_LUA\")" "$stub"'
 glasses="$HOME/.config/hypr/canvas-glasses.lua"
 check "enable copies the glasses settings" 'cmp -s "$glasses" "$OMARCHY_CANVAS_GLASSES"'
 echo 'return { window_width = 0.25 }' >"$glasses"
@@ -171,6 +171,36 @@ check "menu keeps user entries and adds canvas" '[[ $(parse_menu "$menu") == "ap
 check "enabling twice adds one row" '[[ $(grep -c "appearance.workspace-layout.canvas" "$menu") == 1 && $(grep -c "trigger.toggle.xreal-wear-on" "$menu") == 1 ]]'
 check "enable reloads Hyprland" 'grep -q "omarchy-restart-hyprctl" "$log"'
 check "enable leaves the theme alone" '[[ $(<"$theme_name") == tokyo-night ]] && ! grep -q "omarchy theme set" "$log"'
+check "the stub loads canvas.lua when it is there" '[[ $(lua -e "dofile = function(p) io.write(p) end" "$stub") == "$OMARCHY_CANVAS_LUA" ]]'
+mv "$OMARCHY_CANVAS_LUA" "$tmp/gone.lua"
+lua "$stub" && stub_rc=0 || stub_rc=$?
+mv "$tmp/gone.lua" "$OMARCHY_CANVAS_LUA"
+check "the stub is harmless once canvas.lua is gone" '[[ $stub_rc == 0 ]]'
+hook="$HOME/.config/omarchy/hooks/post-update.d/60-omarchy-canvas"
+check "enable adds the post-update hook" 'grep -q "omarchy-canvas rebuild --if-needed" "$hook"'
+# refresh: a copied plugin file that differs from the package is brought up to date.
+echo stale >"$dock/Dock.qml"
+"$cli" refresh
+check "refresh brings a stale copy up to date" 'cmp -s "$dock/Dock.qml" "$OMARCHY_CANVAS_DOCK/Dock.qml"'
+echo stale >"$omnibar/i18n/en.json"
+"$cli" bar laptop
+check "bar (run after every plugin load) refreshes the copies" 'cmp -s "$omnibar/i18n/en.json" "$OMARCHY_CANVAS_OMNIBAR/i18n/en.json"'
+# rebuild: only when Hyprland's build ID isn't the one compiled into the plugin.
+printf '#!/usr/bin/env bash\necho "    Build ID: $(cat "$FAKE_BUILD_ID")"\n' >"$stubs/readelf"; chmod +x "$stubs/readelf"
+printf '#!/usr/bin/env bash\necho "yay $*" >>"$CALLS"\n' >"$stubs/fake-yay"; chmod +x "$stubs/fake-yay"
+touch "$tmp/Hyprland"; chmod +x "$tmp/Hyprland"
+export OMARCHY_CANVAS_HYPRLAND="$tmp/Hyprland" OMARCHY_CANVAS_YAY=fake-yay FAKE_BUILD_ID="$tmp/build-id"
+echo "hyprland-build-aaa" >"$OMARCHY_CANVAS_PLUGIN"
+echo aaa >"$FAKE_BUILD_ID"
+: >"$log"
+"$cli" rebuild --if-needed
+check "rebuild does nothing for the Hyprland it was built for" '! grep -q "^yay" "$log"'
+echo bbb >"$FAKE_BUILD_ID"
+"$cli" rebuild --if-needed >/dev/null
+check "rebuild rebuilds the package when Hyprland changed" 'grep -qx "yay -S --rebuild --noconfirm --answerdiff None --answerclean None omarchy-canvas" "$log"'
+OMARCHY_CANVAS_YAY=no-such-yay "$cli" rebuild --if-needed >/dev/null 2>&1 && no_yay_rc=0 || no_yay_rc=$?
+check "rebuild without yay says what to run and fails" '[[ $no_yay_rc == 1 ]]'
+: >"$OMARCHY_CANVAS_PLUGIN"
 
 "$cli" default canvas >/dev/null
 check "default canvas is saved" 'grep -qx "o.workspace_mode({ default = \"canvas\" })" "$modes/default.lua"'
@@ -178,6 +208,7 @@ check "busy workspace keeps its own layout" '[[ $(omarchy-hyprland-workspace-lay
 
 "$cli" disable >/dev/null
 check "disable removes the stub" '[[ ! -f $stub ]]'
+check "disable removes the post-update hook" '[[ ! -f $hook ]]'
 check "disable releases kept shapes before reloading" \
   '(( $(grep -n "hyprctl canvas-aspect release" "$log" | tail -1 | cut -d: -f1) < $(grep -n "omarchy-restart-hyprctl" "$log" | tail -1 | cut -d: -f1) ))'
 check "disable gives notifications back" 'grep -q "omarchy plugin disable omarchy-canvas.notifications" "$log" && [[ ! -e $notif ]]'

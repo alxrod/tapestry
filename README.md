@@ -99,10 +99,16 @@ canvas_titlebar_bg = "#ffffff"  # card titlebars (default: the theme's lighter_b
 canvas_titlebar_fg = "#212121"  # their text (default: the theme's foreground)
 ```
 
-The plugin only loads into the exact Hyprland build it was compiled against, so rebuild it after
-every Hyprland update. `packaging/.omarchy/package.json` declares `rebuild_on: ["hyprland"]`, the
-same metadata Omarchy's titlebars plugin package uses, and
-[omarchy-setup](https://github.com/alxrod/omarchy-setup) rebuilds it after each Hyprland update.
+The plugin only loads into the exact Hyprland build it was compiled against, so it has to be
+rebuilt after every Hyprland update. `enable` adds an Omarchy post-update hook
+(`~/.config/omarchy/hooks/post-update.d/60-omarchy-canvas`) that does it during `omarchy update`:
+`omarchy-canvas rebuild` compares Hyprland's build ID with the one compiled into the plugin and runs
+`yay -S --rebuild omarchy-canvas` when they differ (`omarchy update` keeps sudo alive and runs the
+hook after the system packages). The hook also runs `omarchy-canvas refresh`, which brings the
+shell plugins copied into `~/.config/omarchy/plugins` up to date with the package; the plugin does
+the same each time it loads. `packaging/.omarchy/package.json` declares `rebuild_on: ["hyprland"]`
+for a package repository that rebuilds on Hyprland changes, as Omarchy's own does for its
+titlebars plugin.
 The package depends on `hyprland` without a version: an exact version would make pacman refuse
 Hyprland upgrades, stopping `omarchy update` before anything could rebuild the plugin. Between a
 Hyprland upgrade and the rebuild, the plugin's own build ID check keeps it from loading.

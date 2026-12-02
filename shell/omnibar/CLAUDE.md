@@ -25,22 +25,22 @@ linked from `~/git/rstack`. Its always-applied rules:
 
 ## Plugin dev loop
 
-- The plugin is `shell/omnibar/` in omarchy-canvas, id `omarchy-canvas.omnibar`:
-  `MenuSwitch.qml` (the menu entry point: the omnibar on canvas workspaces, the stock menu
+- The plugin is `shell/omnibar/` in tapestry, id `tapestry.omnibar`:
+  `MenuSwitch.qml` (the menu entry point: the omnibar on tapestries, the stock menu
   elsewhere), `Omnibar.qml` (placement, skin, `shape()` blocks at the top), `BarWidget.qml`,
   `glow-bridge.py`, `i18n/`, `manifest.json` (`omarchy.clonedFrom: omarchy.menu`).
   `plan/` and `server/` live here but are not packaged. `omarchy plugin validate shell/omnibar`
   before committing; no symlinks allowed.
-- Installed as a copy: the package puts the files in `/usr/share/omarchy-canvas/omnibar`, and
-  `omarchy-canvas enable` copies them to `~/.config/omarchy/plugins/omarchy-canvas.omnibar`.
-  Never edit that copy. Adding a file means adding it to `OMNIBAR_FILES` in `bin/omarchy-canvas`,
+- Installed as a copy: the package puts the files in `/usr/share/omarchy-tapestry/omnibar`, and
+  `tapestry enable` copies them to `~/.config/omarchy/plugins/tapestry.omnibar`.
+  Never edit that copy. Adding a file means adding it to `OMNIBAR_FILES` in `bin/tapestry`,
   the CMake install list and the CI package list.
 - To try a change without a package build: `OMARCHY_CANVAS_OMNIBAR=$PWD/shell/omnibar
-  omarchy-canvas enable` (it also reloads Hyprland), then `omarchy restart shell`
+  tapestry enable` (it also reloads Hyprland), then `omarchy restart shell`
   (Quickshell 0.3.2 never clears its QML cache). Never symlink the plugin folder to the repo.
-- After a package upgrade the copies stay old until `omarchy-canvas enable` and
+- After a package upgrade the copies stay old until `tapestry enable` and
   `omarchy restart shell`. Machines get the package through omarchy-setup's `canvas`
   component, which runs `enable` when its pin moves.
 - Only one plugin may replace `omarchy.menu`: an enabled `alex.omnibar` (the old standalone
   repo) must be disabled and removed first.
-- `omarchy-canvas disable` restores the stock menu everywhere.
+- `tapestry disable` restores the stock menu everywhere.

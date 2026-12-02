@@ -12,6 +12,10 @@ set to it is a tapestry. No Omarchy files are modified.
   never overlap and stay at least 24 px apart on screen at any zoom. The selected cards have
   Omarchy's window border; the rest a 1 px hairline. Leave
   it with a three-finger swipe straight down, `SUPER+E`, Esc, or by picking a card.
+  To take windows that aren't next to each other, hold Shift and click each card (click again
+  to take one back out; a Shift marquee adds what it touches): the picked cards get the border,
+  the rest dim, and letting go of Shift leaves the Map with just those, laid out the way their
+  cards sit. Esc with Shift still held drops the pick.
 - **Working mode**: the windows you select in Map are laid out as a row of columns that scrolls
   sideways with three fingers (below); the rest stay on the workspace, hidden, until you pick them
   in Map again. Three fingers up opens the Map; three fingers down do nothing on a

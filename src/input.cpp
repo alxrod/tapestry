@@ -23,6 +23,7 @@
 #include <wayland-server-protocol.h>
 
 #include <cmath>
+#include <utility>
 #include <vector>
 
 namespace omarchy::canvas {
@@ -65,6 +66,33 @@ DoubleClickTracker g_clicks;
 uint32_t g_held_buttons = 0;  // bit (canvas button index) per held button
 
 constexpr uint32_t heldBit(int btn) noexcept { return 1u << btn; }
+
+// A left press that picked a card with Shift: its release is the pick's too, not the engine's.
+bool g_pick_press = false;
+
+// Shift, and no other modifier: Shift-clicks pick windows to take to Working mode together.
+bool shiftOnly() noexcept {
+  if (!g_pInputManager) return false;
+  const Input::ModifierMask mods = g_pInputManager->getModsFromAllKBs();
+  const auto others = Input::ModifierMask(Input::HL_MODIFIER_META) | Input::HL_MODIFIER_CTRL |
+                      Input::HL_MODIFIER_ALT;
+  return (mods & Input::HL_MODIFIER_SHIFT) && !(mods & others);
+}
+
+bool shiftHeld() noexcept {
+  return g_pInputManager && (g_pInputManager->getModsFromAllKBs() & Input::HL_MODIFIER_SHIFT);
+}
+
+// The window whose card (title bar included) is topmost under `p`, if any.
+WindowId cardWindowAt(WorkspaceCanvasState& st, holodesk::canvas::Point p, double now) {
+  const auto view = st.engine().Project(now);
+  for (auto it = view.cards.rbegin(); it != view.cards.rend(); ++it) {
+    if (it->retiring || !it->window) continue;
+    if (it->bounds.contains(p) || it->hits.title.contains(p) || it->stack_cue.footprint.contains(p))
+      return it->window;
+  }
+  return 0;
+}
 
 bool shellAt(Vector2D pos, PHLMONITOR mon) noexcept {
   if (!mon || !Desktop::viewState()) return false;
@@ -128,6 +156,12 @@ namespace {
 
 void onMouseMove(Vector2D pos, Event::SCallbackInfo& info) {
   if (!g_session.anyMapOpen()) return;
+  // Shift was let go where the Map didn't see it (another surface had the keyboard): the pick
+  // goes now.
+  if (g_session.anyMapPick() && !shiftHeld()) {
+    g_session.commitMapPicks();
+    if (!g_session.anyMapOpen()) return;
+  }
   PHLMONITOR mon;
   if (shouldYieldPointer(pos, mon)) {
     releaseMapCursor();  // Hyprland's handling sets the cursor for what is under it
@@ -154,6 +188,7 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
   const int btn = linuxButtonToCanvas(event.button);
   const bool pressed = event.state == WL_POINTER_BUTTON_STATE_PRESSED;
   if (!pressed && btn != 0) g_held_buttons &= ~heldBit(btn);
+  const bool pick_release = btn == 1 && !pressed && std::exchange(g_pick_press, false);
 
   if (!g_session.anyMapOpen() || !g_pInputManager) return;
   const Vector2D pos = g_pInputManager->getMouseCoordsInternal();
@@ -171,9 +206,35 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
   const double now = g_session.nowMs();
   const auto local = toMonitorLocal(pos, mon);
 
+  if (pick_release) {
+    info.cancelled = true;
+    return;
+  }
+
   // Zero-hook cached-entry-pixel mitigation (InputManager.cpp:259): synthesize PointerMove at
   // the exact current pointer coordinate on every press and release before PointerDown/Up.
   st->engine().PointerMove(local, now);
+
+  // Shift-click on a card picks its window, or takes it back out of the pick; letting go of Shift
+  // leaves the Map with everything picked (onKeyboardKey). Shift on empty canvas still draws a
+  // marquee, whose windows join the pick on release.
+  if (btn == 1 && pressed && shiftOnly() &&
+      st->engine().gesture().kind == holodesk::canvas::GestureKind::kIdle) {
+    if (const WindowId win = cardWindowAt(*st, local, now)) {
+      st->togglePick(win);
+      g_pick_press = true;
+      g_clicks.reset();
+      g_session.onMapInputMutated(mon, *st, now);
+      info.cancelled = true;
+      return;
+    }
+  }
+  if (btn == 1 && !pressed && shiftOnly() && st->engine().gesture().moved &&
+      st->pickMarquee(now)) {
+    g_session.onMapInputMutated(mon, *st, now);
+    info.cancelled = true;
+    return;
+  }
 
   if (pressed) {
     // Intercept host-drawn Omarchy x close and [N] stack badges / layered edges (Policy::control_size=0)
@@ -346,6 +407,13 @@ void onSwipeEnd(IPointer::SSwipeEndEvent event, Event::SCallbackInfo& info) {
 
 void onKeyboardKey(IKeyboard::SKeyEvent event, Event::SCallbackInfo& info) {
   if (!g_session.anyMapOpen() || !g_pInputManager || !Desktop::focusState()) return;
+  // Letting go of Shift sends the Shift-click pick to Working mode. The release still reaches
+  // whatever has the keyboard, so nothing is left thinking Shift is down.
+  if (event.state == WL_KEYBOARD_KEY_STATE_RELEASED &&
+      (event.keycode == KEY_LEFTSHIFT || event.keycode == KEY_RIGHTSHIFT)) {
+    if (g_session.anyMapPick()) g_session.commitMapPicks();
+    return;
+  }
   if (event.state != WL_KEYBOARD_KEY_STATE_PRESSED) return;
   if (g_pSessionLockManager && g_pSessionLockManager->isSessionLocked()) return;
   if (!g_pInputManager->m_exclusiveKeyboardLSes.empty()) return;
@@ -367,8 +435,14 @@ void onKeyboardKey(IKeyboard::SKeyEvent event, Event::SCallbackInfo& info) {
   const bool other_mods =
       static_cast<bool>(mods & (Input::ModifierMask(Input::HL_MODIFIER_CTRL) | Input::HL_MODIFIER_ALT));
 
-  if (event.keycode == KEY_ESC && no_mods) {
-    if (st->engine().gesture().kind != holodesk::canvas::GestureKind::kIdle) {
+  if (event.keycode == KEY_ESC && (no_mods || (shift_held && !super_held && !other_mods))) {
+    if (st->picking()) {
+      // Esc with Shift still down drops the pick and stays in the Map.
+      st->clearPick();
+      g_session.onMapInputMutated(mon, *st, g_session.nowMs());
+    } else if (!no_mods) {
+      return;
+    } else if (st->engine().gesture().kind != holodesk::canvas::GestureKind::kIdle) {
       const double now = g_session.nowMs();
       st->engine().Cancel(now);
       g_session.onMapInputMutated(mon, *st, now);
@@ -416,6 +490,7 @@ void removeMapInput() {
   g_input_listeners.clear();
   g_clicks.reset();
   g_held_buttons = 0;
+  g_pick_press = false;
   g_swipe_mon = nullptr;
 }
 

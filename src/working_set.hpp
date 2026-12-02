@@ -13,6 +13,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace omarchy::canvas {
@@ -174,7 +175,60 @@ class WorkspaceCanvasState {
   const holodesk::canvas::CanvasEngine& engine() const noexcept { return engine_; }
 
   bool mapOpen() const noexcept { return map_open_; }
-  void setMapOpen(bool open) noexcept { map_open_ = open; }
+  void setMapOpen(bool open) noexcept {
+    map_open_ = open;
+    if (!open) picked_.clear();
+  }
+
+  // Shift-click picks in the Map: windows gathered one at a time, wherever their cards are, that
+  // go to Working mode together when Shift is let go. In the order they were picked.
+  const std::vector<WindowId>& pickedWindows() const noexcept { return picked_; }
+  bool picking() const noexcept { return !picked_.empty(); }
+  bool isPicked(WindowId id) const noexcept {
+    return std::find(picked_.begin(), picked_.end(), id) != picked_.end();
+  }
+  void clearPick() noexcept { picked_.clear(); }
+
+  // Add `id` to the pick, or take it back out if it is already there. Returns whether it is
+  // picked now.
+  bool togglePick(WindowId id) {
+    if (!map_open_ || !ownsWindow(id)) return false;
+    if (const auto it = std::find(picked_.begin(), picked_.end(), id); it != picked_.end()) {
+      picked_.erase(it);
+      return false;
+    }
+    picked_.push_back(id);
+    return true;
+  }
+
+  // A Shift-held marquee adds the windows it touches to the pick instead of leaving the Map with
+  // them. Returns whether the engine was drawing one.
+  bool pickMarquee(double now) {
+    const auto& g = engine_.gesture();
+    if (!map_open_ || g.kind != holodesk::canvas::GestureKind::kSelection) return false;
+    const auto cards = g.selection;
+    engine_.Cancel(now);
+    for (const auto card_id : cards) {
+      const auto* card = holodesk::canvas::FindCard(engine_.layout(), card_id);
+      const WindowId top = card ? holodesk::canvas::Top(*card) : 0;
+      if (top && ownsWindow(top) && !isPicked(top)) picked_.push_back(top);
+    }
+    return true;
+  }
+
+  // Turn the pick into the Map's selection, as if it had been marqueed: one window focuses it,
+  // several tile together, laid out the way their cards sit relative to each other. The next
+  // consumeMapSelectionIfReady() then leaves the Map with them. The pick is used up either way;
+  // false when nothing usable was picked or the windows can't share the screen.
+  bool commitPick(double now) {
+    auto picked = std::exchange(picked_, {});
+    std::erase_if(picked, [&](WindowId w) { return !ownsWindow(w); });
+    if (!map_open_ || picked.empty()) return false;
+    engine_.Cancel(now);
+    if (picked.size() == 1)
+      return engine_.PerformForWindow(picked.front(), holodesk::canvas::Action::kFocus, now);
+    return engine_.TileWindows(picked, now);
+  }
 
   const std::set<WindowId>& activeWindows() const noexcept { return active_; }
   const std::set<WindowId>& hiddenWindows() const noexcept { return hidden_; }
@@ -381,7 +435,7 @@ class WorkspaceCanvasState {
     if (!ownsWindow(id)) return diff;
     engine_.Cancel(now);
     engine_.Deactivate(now);
-    map_open_ = false;
+    setMapOpen(false);
     diff.selection_committed = true;
     diff.selected = {id};
     WorkingArrangement leaf;
@@ -439,6 +493,7 @@ class WorkspaceCanvasState {
     if (active_.contains(id)) last_closed_centre = cardCentre(id);
     active_.erase(id);
     hidden_.erase(id);
+    std::erase(picked_, id);
     engine_.ClosedWindow(id, /*approved=*/true, now);
     keepCardsUnstacked(now);
     if (!map_open_) engine_.Deactivate(now);
@@ -500,7 +555,7 @@ class WorkspaceCanvasState {
     // Always settle back to Mode::kMap cleanly so re-opening Map has zero phantom zoom.
     engine_.Perform(holodesk::canvas::Action::kMap, now);
     engine_.Deactivate(now);
-    map_open_ = false;
+    setMapOpen(false);
 
     if (diff.selected.empty()) return diff;
     diff.selection_committed = true;
@@ -555,7 +610,7 @@ class WorkspaceCanvasState {
     std::vector<WindowId> result(hidden_.begin(), hidden_.end());
     for (WindowId w : result) active_.insert(w);
     hidden_.clear();
-    map_open_ = false;
+    setMapOpen(false);
     return result;
   }
 
@@ -580,6 +635,7 @@ class WorkspaceCanvasState {
   std::set<WindowId> arranged_windows_;
   std::set<WindowId> active_;
   std::set<WindowId> hidden_;
+  std::vector<WindowId> picked_;
   bool map_open_ = false;
 };
 

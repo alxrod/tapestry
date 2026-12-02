@@ -876,6 +876,26 @@ void MapSession::onMapInputMutated(PHLMONITOR mon, WorkspaceCanvasState& state, 
   mon->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_ANIMATION);
 }
 
+bool MapSession::anyMapPick() const noexcept {
+  for (const auto& [_, st] : manager_.states()) {
+    if (st.mapOpen() && st.picking()) return true;
+  }
+  return false;
+}
+
+void MapSession::commitMapPicks() {
+  if (!State::monitorState()) return;
+  for (const auto& mon : State::monitorState()->monitors()) {
+    if (!isMapOpenOn(mon)) continue;
+    auto* st = activeMapStateForMonitor(mon);
+    if (!st || !st->picking()) continue;
+    const double now = nowMs();
+    // A pick that can't share the screen leaves the Map open with nothing picked.
+    st->commitPick(now);
+    onMapInputMutated(mon, *st, now);
+  }
+}
+
 void MapSession::politeCloseWindow(PHLWINDOW w) {
   if (!w || !w->mapped()) return;
   if (!w->backend().isX11()) {
@@ -1274,15 +1294,21 @@ void MapSession::onRenderStage(Event::SRenderStageEvent event) {
     // drawn last, on top, its window on the way from its tile into the card with the card's frame
     // around it all the way (cardAround).
     const auto descent = descentProgress(mon, it->second.workspace_id);
-    const auto draw = [&](const holodesk::canvas::PresentedCard& card, PHLWINDOW w) {
+    // While Shift-clicks gather a pick, it is the highlighted set and every other card dims, the
+    // way a marquee spotlights what it touches.
+    const bool picking = st->picking();
+    const double pick_dim = st->engine().policy().dim_opacity;
+    const auto draw = [&](holodesk::canvas::PresentedCard card, PHLWINDOW w) {
       const bool is_active_in_dwindle = st->activeWindows().contains(card.window);
       const bool is_hidden = st->isHiddenWindow(card.window);
+      const bool picked = picking && st->isPicked(card.window);
+      if (picking && !picked) card.opacity *= pick_dim;
       renderCardChromeUnder(ctx, mon, card, w, is_active_in_dwindle, it->second.draw_box, theme);
       // Hidden windows stay idle in Map unless they still owe a card-shaped buffer.
       renderNativeCardSurface(ctx, mon, w, card, it->second.draw_box, !is_hidden);
       // The windows of the latest working set (what leaving the Map returns to), plus whatever
-      // the Map has selected.
-      const bool highlight = card.selected || is_active_in_dwindle;
+      // the Map has selected; while picking, the pick alone.
+      const bool highlight = picking ? picked : (card.selected || is_active_in_dwindle);
       renderCardChromeOver(ctx, mon, card, highlight, it->second.draw_box, theme);
     };
     std::vector<std::pair<holodesk::canvas::PresentedCard, PHLWINDOW>> landing;

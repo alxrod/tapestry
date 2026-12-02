@@ -82,6 +82,10 @@ class MapSession {
   // Map-mode interaction helpers called by input.cpp.
   double nowMs() const noexcept;
   void onMapInputMutated(PHLMONITOR mon, WorkspaceCanvasState& state, double now);
+  // Shift-click picks (input.cpp): whether any open Map holds one, and letting go of Shift,
+  // which sends each one to Working mode.
+  bool anyMapPick() const noexcept;
+  void commitMapPicks();
   void applyWorkingSetDiff(WorkspaceId ws_id, PHLMONITOR mon, const WorkingSetDiff& diff);
   void leaveMapWithOnly(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanvasState& st, WindowId wid);
   void damageMapViewport(PHLMONITOR mon);

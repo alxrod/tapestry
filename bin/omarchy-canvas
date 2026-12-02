@@ -49,6 +49,9 @@ STUB="$STATE_HOME/omarchy/toggles/hypr/omarchy-canvas.lua"
 # XREAL wear detection is on unless this flag is there; canvas.lua reads it on every config pass.
 # The menu rows look for it at ~/.local/state, like Omarchy's own toggles.
 WEAR_OFF="$STATE_HOME/omarchy-canvas/wear-switch-off"
+# Written by the plugin at each load when some Hyprland function hooks didn't install (always, off
+# x86_64): why, and which features are off. Removed when every hook installed, and at unload.
+DISABLED_FEATURES="$STATE_HOME/omarchy-canvas/disabled-features"
 MENU_FILE="$HOME/.config/omarchy/extensions/omarchy-menu.jsonc"
 # Rows are found again by their ids, so a row from an older version is replaced, not repeated.
 MENU_IDS=('"appearance.workspace-layout.canvas"' '"trigger.toggle.xreal-wear-on"' '"trigger.toggle.xreal-wear-off"')
@@ -288,7 +291,18 @@ cmd_status() {
   echo "wear detection: $(wear_state)"
   if [[ $loaded == yes ]]; then
     echo "plugin: $(hyprctl canvas-status 2>/dev/null)"
+    disabled_features
   fi
+}
+
+# One line naming the features the loaded plugin switched off; nothing when all are on.
+disabled_features() {
+  [[ -s $DISABLED_FEATURES ]] || return 0
+  local reason features
+  reason=$(sed -n 's/^reason=//p' "$DISABLED_FEATURES" | head -n 1)
+  features=$(sed -n 's/^features=//p' "$DISABLED_FEATURES" | head -n 1)
+  [[ -n $features ]] || return 0
+  echo "disabled (${reason:-hooks missing}): $features"
 }
 
 # Omarchy's own omarchy-hyprland-workspace-layout-default only accepts dwindle, scrolling, and

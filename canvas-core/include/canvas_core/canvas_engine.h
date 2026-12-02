@@ -89,6 +89,12 @@ class CanvasEngine {
   bool TrackNativeWindow(Id window);
   bool PublishNativeGeometry(NativeGeometryEpoch,
       std::map<Id, NativeWindowConstraint>, double dip_to_logical);
+  // Every native card back to its window's observed size (extent times logical_to_world), its
+  // neighbours repaired around it, as a publication of changed sizes does for the windows that
+  // changed. A card something other than an observation resized, or whose earlier fit was
+  // refused, gets its window's size again. False while a native card still doesn't match: the
+  // fit was refused (notice() says why) or a gesture holds the layout.
+  bool RefitNativeCards();
   bool BindNativeGeometry(NativeGeometryEpoch, Id window, NativeWindowConstraint);
   // Asynchronous card_geometry observation on the same configure epoch without
   // bumping configure.serial or blocking on a match frame.

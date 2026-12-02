@@ -572,6 +572,57 @@ void TestMapFollowsTiling() {
   CHECK(!Intersects(chromeb, t3b) && !Intersects(chromeb, termb));
 }
 
+// The plugin publishes each window as fixed at its size (minimum and maximum the size itself),
+// so canvas-core never requests a resize it would wait on: a card follows its window whatever
+// changed the card in between, and RefitNativeCards brings back one changed since.
+void TestMapCardsFollowWindows() {
+  const auto same = [](double a, double b) { return std::abs(a - b) < 0.01; };
+  WorkspaceCanvasManager mgr;
+  auto* ws = &mgr.ensureState(1, {0, 26, 1920, 1054});
+  CHECK(ws->admitWindow(1, true, 10));  // T3
+  CHECK(ws->admitWindow(2, true, 20));  // Files
+  ws->setMapOpen(true);
+  auto& engine = ws->engine();
+  const auto fixed = [](double w, double h) {
+    NativeWindowConstraint c;
+    c.geometry.available = true;
+    c.geometry.extent = c.geometry.minimum = c.geometry.maximum = {w, h};
+    c.logical_to_world = 1.3;
+    return c;
+  };
+  std::map<Id, NativeWindowConstraint> sizes{{1, fixed(901, 750)}, {2, fixed(901, 750)}};
+  for (Id id : {Id{1}, Id{2}}) CHECK(engine.TrackNativeWindow(id));
+  CHECK(engine.PublishNativeGeometry({1, 1}, sizes, 1.0));
+  const auto card = [&](Id w) { return WindowCard(engine.layout(), w)->bounds; };
+  CHECK(same(card(1).width, 901 * 1.3) && same(card(1).height, 750 * 1.3));
+
+  // Something other than the window resizes T3's card (a repair, say)...
+  auto draft = engine.layout();
+  for (auto& c : draft.cards)
+    if (Top(c) == 1) c.bounds.width = 1500;
+  engine.ObserveLayout(draft, 50, MotionReason::kSnap);
+  CHECK(engine.native_geometry().Pending().empty());  // ...and asks the app for nothing.
+  // Refitting gives the card its window's size again.
+  CHECK(engine.RefitNativeCards());
+  CHECK(same(card(1).width, 901 * 1.3));
+
+  // Changed again, then Working mode tiles T3 wider: the Map takes the new size.
+  draft = engine.layout();
+  for (auto& c : draft.cards)
+    if (Top(c) == 1) c.bounds.width = 1500;
+  engine.ObserveLayout(draft, 60, MotionReason::kSnap);
+  sizes[1] = fixed(1340, 750);
+  CHECK(engine.PublishNativeGeometry({1, 2}, sizes, 1.0));
+  CHECK(same(card(1).width, 1340 * 1.3));
+  sizes[1] = fixed(700, 750);
+  CHECK(engine.PublishNativeGeometry({1, 3}, sizes, 1.0));
+  CHECK(same(card(1).width, 700 * 1.3));
+  CHECK(engine.native_geometry().Pending().empty());
+  // A fixed size leaves no corner to resize the card by.
+  const auto frame = engine.Project(100);
+  for (const auto& pc : frame.cards) CHECK(pc.hits.resize.width == 0 && pc.hits.resize_left.width == 0);
+}
+
 void TestMapFollowsStackedTiling() {
   WorkspaceCanvasManager mgr;
   auto* ws = &mgr.ensureState(1, {0, 26, 1280, 774});
@@ -1797,6 +1848,7 @@ int main() {
   TestXrealWear();
   TestXrealSavedScale();
   TestMapFollowsFourTileLayout();
+  TestMapCardsFollowWindows();
   TestMapFollowsStackedTiling();
   TestArrangementFromTileRects();
   TestMapFollowsTiling();

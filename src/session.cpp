@@ -376,8 +376,18 @@ holodesk::canvas::PresentedCard cardAround(const holodesk::canvas::PresentedCard
 }
 
 // World units per logical pixel for a window's card. 1.3 makes a half-screen tile's card 30%
-// larger than 1:1 while keeping full-height tiles under canvas-core's Map card height limit.
+// larger than 1:1 while keeping laptop-height tiles under canvas-core's Map card height limit.
 constexpr double kNativeLogicalToWorld = 1.3;
+
+// One scale for every card on a workspace, so cards keep the proportions of their windows: 1.3,
+// or less when the tallest window would otherwise pass canvas-core's Map card height limit (a
+// full-height tile on the glasses, say), which then shrinks every card alike.
+double mapCardScale(const std::map<WindowId, std::pair<double, double>>& sizes, const holodesk::canvas::Policy& policy) {
+  double tallest = 0;
+  for (const auto& [wid, wh] : sizes) tallest = std::max(tallest, wh.second);
+  const double limit = holodesk::canvas::MapMaxCardHeight(policy) * 0.98;
+  return tallest > 0 ? std::min(kNativeLogicalToWorld, limit / tallest) : kNativeLogicalToWorld;
+}
 
 // The size the app has actually drawn at, in logical pixels.
 Vector2D appliedLogicalSize(const PHLWINDOW& w) noexcept {
@@ -391,7 +401,7 @@ Vector2D appliedLogicalSize(const PHLWINDOW& w) noexcept {
 
 }  // namespace
 
-void MapSession::arrangeWorkingSet(WorkspaceCanvasState& state, double now, bool force) {
+void MapSession::arrangeWorkingSet(WorkspaceId ws_id, WorkspaceCanvasState& state, double now, bool force) {
   std::vector<std::pair<WindowId, holodesk::canvas::Bounds>> tiles;
   for (WindowId wid : state.activeWindows()) {
     auto w = findWindowById(wid);
@@ -400,7 +410,9 @@ void MapSession::arrangeWorkingSet(WorkspaceCanvasState& state, double now, bool
     const auto size = w->size(Desktop::View::IGeometric::GEOMETRIC_GOAL);
     tiles.emplace_back(wid, holodesk::canvas::Bounds{pos.x, pos.y, size.x, size.y});
   }
-  state.arrangeMapLikeTiles(tiles, kNativeLogicalToWorld, now, force);
+  const auto published = published_sizes_.find(ws_id);
+  const double scale = published != published_sizes_.end() ? published->second.scale : kNativeLogicalToWorld;
+  state.arrangeMapLikeTiles(tiles, scale, now, force);
 }
 
 void MapSession::publishNativeSizes(WorkspaceId ws_id, WorkspaceCanvasState& state, double now) {
@@ -418,25 +430,28 @@ void MapSession::publishNativeSizes(WorkspaceId ws_id, WorkspaceCanvasState& sta
   if (published.configuration != 0 && published.sizes == sizes) return;
 
   auto& engine = state.engine();
+  const double scale = mapCardScale(sizes, engine.policy());
   std::map<holodesk::canvas::Id, holodesk::canvas::NativeWindowConstraint> observations;
   for (const auto& [wid, wh] : sizes) {
     if (!engine.TrackNativeWindow(wid)) continue;
     holodesk::canvas::NativeWindowConstraint c;
     c.geometry.available = true;
     c.geometry.extent = {wh.first, wh.second};
-    // A card taller than canvas-core's Map limit can't be fitted (it would be drawn over its
-    // neighbours), so an unusually tall window is drawn a little smaller instead.
-    const double tallest = holodesk::canvas::MapMaxCardHeight(engine.policy()) * 0.98;
-    c.logical_to_world = std::min(kNativeLogicalToWorld, tallest / wh.second);
+    // The window's size is the card's, and the Map never asks the app for another: a minimum and
+    // maximum of the size itself leave canvas-core no resize to request (one the plugin never
+    // sends would hold the card at the size it asked for), and no corners to resize the card by.
+    c.geometry.minimum = c.geometry.maximum = c.geometry.extent;
+    c.logical_to_world = scale;
     observations.emplace(wid, c);
   }
   // Each publication is a new configuration of the same session.
   if (engine.PublishNativeGeometry({1, published.configuration + 1}, std::move(observations), 1.0)) {
     ++published.configuration;
     published.sizes = std::move(sizes);
+    published.scale = scale;
     // canvas-core re-fits cards to new sizes with its own collision repair, which can nudge the
     // working set out of its tiled arrangement: lay it out again while the Map shows it.
-    if (state.mapOpen()) arrangeWorkingSet(state, now, /*force=*/true);
+    if (state.mapOpen()) arrangeWorkingSet(ws_id, state, now, /*force=*/true);
   }
 }
 
@@ -741,9 +756,14 @@ bool MapSession::openMap(PHLMONITOR mon) {
   setMapTitleReserve(workingAreaLocal(mon), st->engine().policy());
   st->engine().SetViewport(workingAreaLocal(mon), now);
   publishNativeSizes(ws_id, *st, now);
+  // Every card at its window's size, whatever resized it since (a repair, an earlier fit
+  // canvas-core refused): the Map shows each window as Working mode left it.
+  if (!st->engine().RefitNativeCards())
+    Log::logger->log(Log::WARN, "tapestry: a Map card doesn't match its window's size: {}",
+                     st->engine().notice().empty() ? "a gesture holds the layout" : st->engine().notice());
   // The working set's cards sit together the way dwindle tiles them, others pushed aside, and the
   // Map opens scrolled to them: centered on the average of their cards, wherever it was before.
-  arrangeWorkingSet(*st, now, /*force=*/false);
+  arrangeWorkingSet(ws_id, *st, now, /*force=*/false);
   st->centerOnWorkingSet(now);
   if (auto* algo = canvasAlgorithmFor(mon->m_activeWorkspace)) algo->setFrozen(true);
   st->setMapOpen(true);
@@ -1412,6 +1432,14 @@ std::string MapSession::debugJson() const {
       if (const auto* card = holodesk::canvas::WindowCard(st.engine().layout(), wid)) {
         const auto& b = card->bounds;
         out += std::format(",\"card_world\":[{:.1f},{:.1f},{:.1f},{:.1f}]", b.x, b.y, b.width, b.height);
+        // The card's size as the window's last published size gives it, and whether it has it.
+        if (const auto pub = published_sizes_.find(id); pub != published_sizes_.end()) {
+          if (const auto size = pub->second.sizes.find(wid); size != pub->second.sizes.end()) {
+            const double ew = size->second.first * pub->second.scale, eh = size->second.second * pub->second.scale;
+            out += std::format(",\"card_expected\":[{:.1f},{:.1f}],\"card_matches\":{}", ew, eh,
+                               std::abs(b.width - ew) < 0.5 && std::abs(b.height - eh) < 0.5 ? "true" : "false");
+          }
+        }
         for (const auto& [mon, frame] : frames_) {
           if (!frame.valid || frame.workspace_id != id) continue;
           for (const auto& pc : frame.presentation.cards) {

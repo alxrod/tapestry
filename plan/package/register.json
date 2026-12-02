@@ -1,6 +1,6 @@
 {
  "title": "Tapestry as a distributable AUR package",
- "subtitle": "Decisions: new public repo alxrod/tapestry; user-visible rename canvas -> tapestry; Jev disabled in v1, Worker kept for your machines.",
+ "subtitle": "Plan final after a scoped review of the decisions; ready to implement.",
  "architecture_components": [
   "repo",
   "aur",
@@ -20,7 +20,7 @@
   "reference": "omarchy-omnibar/canvas work 2026-11-30..12-02 (no merged PR history)",
   "confidence": "LOW_DATA_CONFIDENCE ±50%",
   "human_gates": [
-   "R42 git-filter-repo install + create alxrod/tapestry",
+   "R42 create private alxrod/tapestry + push",
    "R10 make alxrod/tapestry public",
    "R14 AUR account + SSH key",
    "sudo for installs"
@@ -63,8 +63,7 @@
      "states": "aur, pkg",
      "category": "intent",
      "status": "user-specified",
-     "kind": "assumption",
-     "change": "changed"
+     "kind": "assumption"
     },
     {
      "id": "R2",
@@ -86,8 +85,7 @@
      "states": "omnibar, jev",
      "category": "intent",
      "status": "user-specified",
-     "kind": "assumption",
-     "change": "changed"
+     "kind": "assumption"
     },
     {
      "id": "R4",
@@ -141,31 +139,37 @@
      "status": "user-specified",
      "category": "intent",
      "states": "pkg, enable, glasses, omnibar, setup",
-     "change": "added",
-     "text": "Rename user-visible 'canvas' to 'tapestry': the Hyprland layout name (SUPER+L cycle, Omarchy's layout menu, workspace-layouts files), the CLI (`tapestry enable|disable|status|bar|wear|xreal`), the AUR package omarchy-tapestry (split with passkey-push), shell plugin ids tapestry.* (dock, notifications, island, glasses-time, omnibar), the Hyprland plugin config namespace, Lua/state/config paths, menu rows, README/docs, and the omnibar's MenuSwitch check (tiledLayout 'tapestry'). Internal C++/Lua identifiers (canvas-core engine, class names) stay. Behaviour unchanged for now; glasses-first changes come later. Migration on the engineer's machines (omarchy-setup R34): saved workspace layouts with mode canvas -> tapestry, the toggles stub, copied plugin folders and shell.json bar ids, menu rows.",
-     "backing": "USER 2026-12-02 ('call this new repo tapestry ... this specific type of workspace ... a tapestry ... optimized for viewing in the glasses'; rename everything users see; package omarchy-tapestry; naming only for now). Size: 'canvas' appears ~3,050 times in 145 files (incl. internals that stay); AUR names tapestry / omarchy-tapestry free",
+     "text": "Rename user-visible 'canvas' to 'tapestry': the Hyprland layout name (SUPER+L cycle, Omarchy's layout menu, workspace-layouts files), the CLI (`tapestry enable|disable|status|bar|wear|xreal`), the AUR package omarchy-tapestry (split with passkey-push), shell plugin ids tapestry.* (dock, notifications, island, glasses-time, omnibar), the Hyprland plugin config namespace, Lua/state/config paths, menu rows, README/docs, and the omnibar's MenuSwitch check (tiledLayout 'tapestry'). Internal C++/Lua identifiers (canvas-core engine, class names) stay. Behaviour unchanged for now; glasses-first changes come later. Migration on the engineer's machines (omarchy-setup R34): saved workspace layouts with mode canvas -> tapestry, the toggles stub, copied plugin folders and shell.json bar ids, menu rows. Done as a rerunnable script (5 git mv + 26 ordered sed rules; 'omarchy-canvas' maps to CLI tapestry, package omarchy-tapestry, plugin prefix tapestry.) on the final tree just before R11, plus ~25 strings and 32 README lines by hand. Fix by hand: hard-coded hyprctl command lengths (dispatch.cpp:154, :173, glasses_island.cpp:86); CMake OUTPUT_NAME must match the .so path lua/menu row/setup expect. Keep: the canvasGlasses shell.json marker, OMARCHY_CANVAS_* dev vars, CMake target names, ~/.config/alex.omnibar. Omarchy needs no change (its scripts read any layout name).",
+     "backing": "USER 2026-12-02 ('call this new repo tapestry ... this specific type of workspace ... a tapestry ... optimized for viewing in the glasses'; rename everything users see; package omarchy-tapestry; naming only for now). Size: 'canvas' appears ~3,050 times in 145 files (incl. internals that stay); AUR names tapestry / omarchy-tapestry free; spike: 52 files/433 lines in 0.085 s, cli_test 67/70 (3 expected-string fails), lua 48/48, python ok (review round 7 (/tmp/claude-1000/pkg-q7) spike/rename.sh)",
      "scope": {
-      "first_pass_min": 75,
+      "first_pass_min": 70,
       "depends_on": [
-       "R35"
+       "R8",
+       "R12",
+       "R16",
+       "R20",
+       "R21",
+       "R39",
+       "R40"
       ],
       "breakdown": {
        "edit": {
-        "min": 40,
-        "why": "user-visible identifiers across CLI, lua, plugin registration, shell plugins, packaging, CI, tests, README"
+        "min": 30,
+        "why": "script + 25 strings + README + 3 length fixes"
        },
        "build_test": {
-        "min": 20,
-        "why": "plugin build + cli_test + plugin_core_tests on cataca"
+        "min": 25,
+        "why": "makepkg + ctest + ci/check.sh + namcap on cataca"
        },
        "verify": {
         "min": 15,
-        "why": "grep for leftover user-visible 'canvas'; enable on a scratch HOME; layout menu shows Tapestry"
+        "why": "grep leftovers; enable on scratch HOME"
        }
       },
       "basis": "ASSUMED rates",
       "risk": "Medium: many touch points; migration of saved layouts"
-     }
+     },
+     "change": "changed"
     }
    ]
   },
@@ -225,34 +229,33 @@
      "states": "repo",
      "category": "ops",
      "status": "needs-you",
-     "kind": "assumption",
-     "change": "changed"
+     "kind": "assumption"
     },
     {
      "id": "R42",
      "story": "The public history carries no SpaceX image",
      "short": "history rewrite into a new public repo alxrod/tapestry",
-     "text": "Rewrite with git filter-repo (sudo pacman -S git-filter-repo) in a fresh mirror clone that also fetches the local omnibar branch (never in ~/git/omarchy-canvas: 177 refs/t3 checkpoints; never rebase omnibar: it has merge commits): `git clone --mirror https://github.com/alxrod/omarchy-canvas.git /tmp/canvas-rewrite.git; cd /tmp/canvas-rewrite.git; git fetch ~/git/omarchy-canvas refs/heads/omnibar:refs/heads/omnibar; git repack -adq; git filter-repo --sensitive-data-removal --invert-paths --path themes/canvas-lupine/backgrounds/01-starship-launch-mono.webp`. All 8 branches get new ids (signed squash 409fe19 is on every branch). GitHub's read-only refs/pull/12/head and 13/head keep b8616d8 after a force-push; only Support can remove them. Options: (a) force-push + Support ticket, wait before R10; (b, chosen) create a new alxrod/tapestry and push the rewritten branches; alxrod/omarchy-canvas stays private as it is (no protection/rulesets/secrets/.github to move; the 13 PR pages stay private); (c) accept the leftover (the original 1-starbase.webp ships publicly in omarchy-themes-backgrounds). Same sitting: update omarchy-setup's canvas pin from filter-repo's commit-map (79ff9a6 disappears); afterwards `git reset --keep origin/main` in ~/git/omarchy-canvas (keeps its 3 uncommitted files) and `git reset --keep origin/omnibar` in the omnibar worktree. Open no new canvas PRs before the rewrite.",
-     "backing": "USER 2026-12-02 chose (b) with the new repo named tapestry; filter-branch imitation on a mirror clone: 8/8 branches and 9/13 PR refs changed, trees identical minus the image, blob gone after cleanup (question round 6 (/tmp/claude-1000/pkg-q6))",
+     "text": "Rewrite main and the local omnibar branch with git's built-in filter-branch (0.69 s on main; no image left; tree identical minus the image) instead of installing git-filter-repo; push only main and omnibar to a new private alxrod/tapestry (the 7 other remote branches are already merged; PR refs stay in the private old repo). No setup pin or reset steps: alxrod/omarchy-canvas stays private and unchanged (pin 79ff9a6 still resolves). New work continues from a fresh clone of alxrod/tapestry.",
+     "backing": "USER 2026-12-02 chose (b) with the new repo named tapestry; filter-branch imitation on a mirror clone: 8/8 branches and 9/13 PR refs changed, trees identical minus the image, blob gone after cleanup (question round 6 (/tmp/claude-1000/pkg-q6)); (review round 7 (/tmp/claude-1000/pkg-q7))",
      "states": "repo",
      "category": "legal",
      "status": "user-specified",
      "kind": "implementation",
      "scope": {
-      "first_pass_min": 17,
+      "first_pass_min": 8,
       "depends_on": [],
       "breakdown": {
        "edit": {
-        "min": 5,
-        "why": "mirror clone + omnibar fetch + filter-repo"
+        "min": 3,
+        "why": "mirror clone + filter-branch on main and omnibar"
        },
        "build_test": {
-        "min": 4,
-        "why": "verify blob gone, commit-map"
+        "min": 2,
+        "why": "rev-list --objects --all | grep starship = none"
        },
        "verify": {
-        "min": 8,
-        "why": "new repo or force-push, setup pin, reset local checkouts"
+        "min": 3,
+        "why": "create private repo, push 2 branches"
        }
       },
       "basis": "ASSUMED rates",
@@ -271,7 +274,7 @@
      "id": "R11",
      "story": "The AUR recipe builds a tagged release",
      "short": "tagged source",
-     "text": "PKGBUILD source=() becomes a GitHub tag tarball with sha256; pkgver from the tag; .SRCINFO generated; tag v0.2.0. Gated on R8 (license) before publishing. It is the last step: the v0.2.0 tag and its sha256 must contain everything else. Drop the redundant omarchy-themes-backgrounds optdepend (depends on omarchy). python-gobject (only the Superwhisper glow uses it) moves to optdepends.",
+     "text": "PKGBUILD source=() becomes a GitHub tag tarball with sha256; pkgver from the tag; .SRCINFO generated; tag v0.2.0. Gated on R8 (license) before publishing. It is the last step: the v0.2.0 tag and its sha256 must contain everything else. Drop the redundant omarchy-themes-backgrounds optdepend (depends on omarchy). python-gobject (only the Superwhisper glow uses it) moves to optdepends. PKGBUILD: conflicts=(omarchy-canvas) replaces=(omarchy-canvas) (else both install and two plugins load).",
      "backing": "packaging/PKGBUILD builds from its own checkout today; spike recipe /tmp/claude-1000/pkg-q1a/canvas-aur/PKGBUILD (question round 1a (/tmp/claude-1000/pkg-q1a))",
      "states": "aur, repo",
      "category": "ops",
@@ -642,125 +645,13 @@
    "id": "omnibar",
    "name": "Omnibar",
    "summary": "Jev suggestions opt-in.",
-   "requirements": [
-    {
-     "id": "R23",
-     "story": "A menu row turns smart suggestions on and off",
-     "short": "Jev opt-in rows + built-in URL, no token",
-     "text": "Default off. omarchy-canvas adds Smart Suggestions On/Off menu rows (like the XREAL wear rows) that create/delete a state file; Omnibar.qml's server() returns the built-in Worker URL only when it says on, and sends no token. The privacy note (incl. TypeSafe's retention, R27) is the On row's description. server-url/server-token files and omarchy-setup secrets go away.",
-     "backing": "Quickshell FileView sees the state file created/deleted (spike) (question round 1b (/tmp/claude-1000/pkg-q1b)); DELETED: USER 2026-12-02: Jev is disabled in the distributed v1 and the Worker keeps device tokens for the engineer's machines",
-     "states": "omnibar",
-     "category": "arch",
-     "status": "unconfirmed",
-     "kind": "implementation",
-     "scope": {
-      "first_pass_min": 16,
-      "depends_on": [],
-      "breakdown": {
-       "edit": {
-        "min": 6,
-        "why": "rows + server() + delete token code"
-       },
-       "build_test": {
-        "min": 5,
-        "why": "cli_test + harness"
-       },
-       "verify": {
-        "min": 5,
-        "why": "toggle live, Jev answers"
-       }
-      },
-      "basis": "ASSUMED rates",
-      "risk": "Low"
-     },
-     "change": "deleted"
-    }
-   ]
+   "requirements": []
   },
   {
    "id": "jev",
    "name": "Jev server",
    "summary": "The Cloudflare Worker in public mode.",
-   "requirements": [
-    {
-     "id": "R25",
-     "story": "Strangers can't run up the bill",
-     "short": "body/shape checks; Free plan + credits as ceiling",
-     "text": "No code for the off switch (deploy.sh's workers.dev subdomain off) or metrics (Cloudflare dashboard; keep Workers Logs off — typed text is in the URL). Daily ceiling: Workers Free stops at 100k requests/day (error 1027, ~$25/day of TypeSafe worst case) and TypeSafe prepaid credits without auto-refill cap spend (MCA §8.2(a)). Add: 64 KB body cap (413) and a shape check on questions. Per-IP rate-limit binding: Free-plan availability undocumented, try at deploy; code works without it. Optional lower cap: ~15-LOC Durable Object counter (spiked). The shape check must accept every shipped client version; 64 KB = 3x today's catalog; 64-entry cache per isolate + 100k/day cap public use at a few hundred daily users.",
-     "backing": "workerd spikes: body cap 413, DO cap 50 -> 57 allowed (question round 1b (/tmp/claude-1000/pkg-q1b)); DELETED: USER 2026-12-02: Jev is disabled in the distributed v1 and the Worker keeps device tokens for the engineer's machines",
-     "states": "jev",
-     "category": "security",
-     "status": "unconfirmed",
-     "kind": "implementation",
-     "scope": {
-      "first_pass_min": 14,
-      "depends_on": [],
-      "breakdown": {
-       "edit": {
-        "min": 5,
-        "why": "body cap + shape check + optional rate-limit binding"
-       },
-       "build_test": {
-        "min": 5,
-        "why": "workerd"
-       },
-       "verify": {
-        "min": 4,
-        "why": "deploy + dashboard"
-       }
-      },
-      "basis": "ASSUMED rates",
-      "risk": "Medium: cap counter on free plan"
-     },
-     "change": "deleted"
-    },
-    {
-     "id": "R26",
-     "story": "The deployed Worker accepts requests without a token",
-     "short": "drop tokens",
-     "text": "Remove allowed()/DEVICE_*; the server computes the questions hash itself (md5 matches the client's), so nobody can overwrite another user's cached questions; delete DEVICE_* secrets after the client ships.",
-     "backing": "workerd spike: client-supplied hash let an attacker drop a victim's questions 2 -> 1; server-computed md5 fixed it (question round 1b (/tmp/claude-1000/pkg-q1b)); server md5 == Qt.md5 for ›, emoji, integer-like keys, U+2028, escapes (qml6 offscreen + node); lone surrogate differs but only costs one fallback POST, never loops (question round 2 (/tmp/claude-1000/pkg-q2) hash/); DELETED: USER 2026-12-02: Jev is disabled in the distributed v1 and the Worker keeps device tokens for the engineer's machines",
-     "states": "jev",
-     "category": "security",
-     "status": "validated",
-     "kind": "implementation",
-     "scope": {
-      "first_pass_min": 10,
-      "depends_on": [
-       "R25"
-      ],
-      "breakdown": {
-       "edit": {
-        "min": 4,
-        "why": "delete auth + server-side hash"
-       },
-       "build_test": {
-        "min": 3,
-        "why": "workerd"
-       },
-       "verify": {
-        "min": 3,
-        "why": "curl without token"
-       }
-      },
-      "basis": "ASSUMED rates",
-      "risk": "Low"
-     },
-     "change": "deleted"
-    },
-    {
-     "id": "R27",
-     "story": "Serving the public with your TypeSafe key is allowed",
-     "short": "ask TypeSafe: public omnibar use OK?",
-     "text": "TypeSafe MCA §2.2 allows the API inside 'software applications developed and operated by Customer'; §2.3(a) forbids making it 'available as a standalone service' — today's Worker forwards any questions, close to that (R25's shape check narrows it to the omnibar). §4.1(c): TypeSafe keeps inputs in perpetuity for telemetry/abuse. Ask TypeSafe to confirm public omnibar use and the usage limits in your order.",
-     "backing": "https://typesafe.ai/legal/mca (question round 1b (/tmp/claude-1000/pkg-q1b)); DELETED: USER 2026-12-02: Jev is disabled in the distributed v1 and the Worker keeps device tokens for the engineer's machines",
-     "states": "jev",
-     "category": "legal",
-     "status": "needs-you",
-     "kind": "assumption",
-     "change": "deleted"
-    }
-   ]
+   "requirements": []
   },
   {
    "id": "passkey",
@@ -951,14 +842,14 @@
      "id": "R34",
      "story": "Your machines get canvas from the AUR too",
      "short": "setup uses AUR",
-     "text": "In omarchy-setup: canvas component runs `yay -S --needed omarchy-canvas` explicitly (omarchy-pkg-aur-add skips installed packages, and the setup applies from post-update before the AUR update) and re-runs `omarchy-canvas enable` whenever the installed version changes (so the R12 hook reaches existing machines). Retire the passkey-push component and shrink the omnibar component (it keeps the server URL/token secrets for the Worker) in two steps: phase 1 makes each uninstall.sh a no-op (passkey-push's disables passkey-push.service and rm -rf ~/.config/passkey-push; omnibar's enables omarchy.menu, which displaces the canvas omnibar), adds \"aur\": [\"passkey-push\"], and adopts the existing pairing (disable+delete the ~/.config unit, re-copy the panel from /usr/share, rewrite the chromium-flags extension path, keep the env file); phase 2 deletes the components after every machine applied phase 1. Reuse from branch canvas-omnibar (35ab045): no-op omnibar uninstall, bar.json -> omarchy.menu, enable on version change, tests/lib.sh OMARCHY_PATH seal. After the explicit yay, check `pacman -Q omarchy-canvas` (as omarchy-pkg-aur-add does). Machines on cable-uhid-bridge-bin keep it (it provides cable-uhid-bridge; a forced swap fails on the unattended conflict prompt). One-time: delete ~/.local/state/omarchy-canvas/theme-before and switch canvas-lupine users to lupine before yay installs the theme-less package. The cleanup also deletes the ~/.config/omarchy/themes/canvas-lupine link (Omarchy lists symlinked themes, so a broken one stays in the picker), and runs only while the installed version is below 0.2.0. Rename the canvas component to tapestry with the package (R43).",
-     "backing": "sealed apply test (retire.test.sh, passed=9): one-step deletion wiped ~/.config/passkey-push and re-enabled omarchy.menu; two-step kept both; lib/apply.sh:139-153; omarchy-pkg-aur-add:6-7; omarchy-update:134 vs 142; canvas/install.sh:67 (question round 4 (/tmp/claude-1000/pkg-q4))",
+     "text": "In omarchy-setup: canvas component runs `yay -S --needed omarchy-canvas` explicitly (omarchy-pkg-aur-add skips installed packages, and the setup applies from post-update before the AUR update) and re-runs `omarchy-canvas enable` whenever the installed version changes (so the R12 hook reaches existing machines). Retire the passkey-push component and shrink the omnibar component (it keeps the server URL/token secrets for the Worker) in two steps: phase 1 makes each uninstall.sh a no-op (passkey-push's disables passkey-push.service and rm -rf ~/.config/passkey-push; omnibar's enables omarchy.menu, which displaces the canvas omnibar), adds \"aur\": [\"passkey-push\"], and adopts the existing pairing (disable+delete the ~/.config unit, re-copy the panel from /usr/share, rewrite the chromium-flags extension path, keep the env file); phase 2 deletes the components after every machine applied phase 1. Reuse from branch canvas-omnibar (35ab045): no-op omnibar uninstall, bar.json -> omarchy.menu, enable on version change, tests/lib.sh OMARCHY_PATH seal. After the explicit yay, check `pacman -Q omarchy-canvas` (as omarchy-pkg-aur-add does). Machines on cable-uhid-bridge-bin keep it (it provides cable-uhid-bridge; a forced swap fails on the unattended conflict prompt). One-time: delete ~/.local/state/omarchy-canvas/theme-before and switch canvas-lupine users to lupine before yay installs the theme-less package. The cleanup also deletes the ~/.config/omarchy/themes/canvas-lupine link (Omarchy lists symlinked themes, so a broken one stays in the picker), and runs only while the installed version is below 0.2.0. Keep the setup component folder named `canvas` (renaming it ran the old uninstall = `omarchy-canvas disable` and only offered tapestry, in a sealed apply test). Install with `yay -S --needed --noconfirm --useask omarchy-tapestry` (plain --noconfirm answers No to removing omarchy-canvas). Migration before the swap (spiked, rerunnable): remove the old toggles stub, rewrite mode canvas -> tapestry in saved layout files, move ~/.local/state/omarchy-canvas (wear-switch-off flag) and canvas-glasses.lua, disable+delete the 4 old plugin folders, rewrite 3 bar ids in shell.json, remove 4 menu lines; desktop bar.json:86 and test.sh:67 get the new ids; the omnibar component's menu-toggling block goes.",
+     "backing": "sealed apply test (retire.test.sh, passed=9): one-step deletion wiped ~/.config/passkey-push and re-enabled omarchy.menu; two-step kept both; lib/apply.sh:139-153; omarchy-pkg-aur-add:6-7; omarchy-update:134 vs 142; canvas/install.sh:67 (question round 4 (/tmp/claude-1000/pkg-q4)); sealed pacman root: --noconfirm fails the swap, --ask 4 swaps (review round 7 (/tmp/claude-1000/pkg-q7) spike/migrate.sh, setup-rename.test.sh)",
      "states": "setup",
      "category": "ops",
      "status": "unconfirmed",
      "kind": "implementation",
      "scope": {
-      "first_pass_min": 31,
+      "first_pass_min": 45,
       "depends_on": [
        "R11",
        "R13",
@@ -967,16 +858,16 @@
       ],
       "breakdown": {
        "edit": {
-        "min": 14,
-        "why": "+ pacman -Q check, theme-before cleanup, lupine switch"
+        "min": 20,
+        "why": "+ rename migration script"
        },
        "build_test": {
-        "min": 8,
-        "why": "sealed apply tests"
+        "min": 12,
+        "why": "sealed apply tests incl. migration"
        },
        "verify": {
-        "min": 9,
-        "why": "apply here; pairing, omnibar, theme survive"
+        "min": 13,
+        "why": "apply here; layouts, wear flag, bar, pairing survive"
        }
       },
       "basis": "ASSUMED rates",
@@ -988,7 +879,7 @@
      "id": "R35",
      "story": "Pending branches land or are dropped",
      "short": "pending branches",
-     "text": "Land canvas `omnibar` (77 ahead, 2 behind origin/main, clean merge); fold setup `canvas-omnibar` (35ab045) pieces into R34 rather than closing it blind; close passkey-push-external-extension (R29). Note: ~/git/omarchy-setup main has an uncommitted tests/lib.sh change, which makes setup refuse every apply until it's committed or reverted. Lands after R42 (no new canvas PRs before the rewrite).",
+     "text": "Land canvas `omnibar` (77 ahead, 2 behind origin/main, clean merge); fold setup `canvas-omnibar` (35ab045) pieces into R34 rather than closing it blind; close passkey-push-external-extension (R29). Note: ~/git/omarchy-setup main has an uncommitted tests/lib.sh change, which makes setup refuse every apply until it's committed or reverted. In alxrod/tapestry after R42.",
      "backing": "git worktree list 2026-12-02",
      "states": "setup, repo",
      "category": "ops",
@@ -996,9 +887,7 @@
      "kind": "implementation",
      "scope": {
       "first_pass_min": 10,
-      "depends_on": [
-       "R42"
-      ],
+      "depends_on": [],
       "breakdown": {
        "edit": {
         "min": 4,
@@ -1015,7 +904,8 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     }
+     },
+     "change": "changed"
     }
    ]
   }

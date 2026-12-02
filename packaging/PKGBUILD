@@ -3,7 +3,7 @@
 # builds the plugin.
 pkgbase=omarchy-tapestry
 pkgname=(omarchy-tapestry passkey-push)
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="Tapestry workspace layout for Omarchy: an infinite, scrolling Map over native dwindle tiling"
 arch=('x86_64' 'aarch64')
@@ -13,7 +13,7 @@ license=('MIT')
 # checks that build ID itself when it loads. The package depends on hyprland without a version:
 # an exact `hyprland=<version>` makes pacman refuse every Hyprland upgrade, which stops
 # `omarchy update` before anything gets the chance to rebuild the plugin. Rebuild after each
-# Hyprland update instead (rebuild_on in .omarchy/package.json; omarchy-setup does it for you).
+# Hyprland update instead: `tapestry enable` adds a post-update hook that does it.
 # python and systemd: the XREAL ultrawide one-shot, journalled with systemd-cat.
 # omarchy-tapestry's; makepkg checks these before building. passkey-push sets its own.
 depends=('bash' 'glibc' 'libgcc' 'libstdc++' 'cairo' 'pixman' 'hyprutils' 'jq' 'python' 'systemd')
@@ -22,18 +22,28 @@ makedepends=('cmake' 'ninja' 'pkgconf' 'binutils' 'hyprland')
 # ~/.local/state/tapestry/loads.log names the line of plugin code (README). The debug
 # sections aren't loaded into memory.
 options=('!lto' '!debug' '!strip')
+# This checkout builds itself (source=() below). The AUR recipe in packaging/aur/omarchy-tapestry
+# is this file with the release tarball as its source: packaging/aur/release.sh writes it.
 source=()
 sha256sums=()
+
+# The source tree: the unpacked release tarball (AUR), else this checkout (or OMARCHY_CANVAS_SRC_DIR).
+_root() {
+  if [[ -d $srcdir/tapestry-$pkgver ]]; then
+    echo "$srcdir/tapestry-$pkgver"
+  else
+    realpath -- "${OMARCHY_CANVAS_SRC_DIR:-$startdir/..}"
+  fi
+}
 
 build() {
   local build_id
   build_id=$(readelf -n /usr/bin/Hyprland | sed -n 's/.*Build ID: //p')
   [[ $build_id =~ ^[0-9a-f]+$ ]] || return 1
 
-  local src_root="${OMARCHY_CANVAS_SRC_DIR:-$startdir/..}"
-  cmake -S "$src_root" -B "$srcdir/build" -G Ninja \
+  cmake -S "$(_root)" -B "$srcdir/build" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -g" \
+    -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -g -ffile-prefix-map=$srcdir=. -ffile-prefix-map=$(_root)=." \
     -DCMAKE_INSTALL_PREFIX=/usr \
     -DBUILD_TESTING=ON \
     -DOMARCHY_CANVAS_BUILD_PLUGIN=ON \
@@ -54,7 +64,7 @@ package_omarchy-tapestry() {
   install=omarchy-tapestry.install
 
   DESTDIR="$pkgdir" cmake --install "$srcdir/build"
-  install -Dm644 "$startdir/../LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$(_root)/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }
 
 package_passkey-push() {
@@ -69,7 +79,8 @@ package_passkey-push() {
   install=passkey-push.install
 
   # Installing sets nothing up: `passkey-push pair`, run by each user, does (passkey-push/passkey-push).
-  local src="${OMARCHY_CANVAS_SRC_DIR:-$startdir/..}/passkey-push"
+  local src
+  src="$(_root)/passkey-push"
   install -Dm755 "$src/passkey-push" "$pkgdir/usr/bin/passkey-push"
   install -Dm644 "$src/passkey-push.service" "$pkgdir/usr/lib/systemd/user/passkey-push.service"
   install -Dm644 "$src/passkey-push-pair.desktop" "$pkgdir/usr/share/applications/passkey-push-pair.desktop"
@@ -77,5 +88,5 @@ package_passkey-push() {
     "$src/chromium-extension/manifest.json" "$src/chromium-extension/route-to-usb-key.js"
   install -Dm644 -t "$pkgdir/usr/share/passkey-push/plugin" \
     "$src/plugin/manifest.json" "$src/plugin/Panel.qml" "$src/plugin/Pairing.qml" "$src/plugin/Card.qml"
-  install -Dm644 "$startdir/../LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$(_root)/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

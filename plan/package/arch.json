@@ -1,0 +1,184 @@
+{
+ "mode": "architecture",
+ "title": "Canvas as a distributable AUR package",
+ "direction": "LR",
+ "boundaries": [
+  {
+   "id": "pub",
+   "label": "Public: GitHub + AUR"
+  },
+  {
+   "id": "sys",
+   "label": "Machine (pacman, root)"
+  },
+  {
+   "id": "user",
+   "label": "Each user's session"
+  },
+  {
+   "id": "cloud",
+   "label": "Cloudflare + TypeSafe"
+  },
+  {
+   "id": "personal",
+   "label": "Your machines only"
+  }
+ ],
+ "components": [
+  {
+   "id": "repo",
+   "label": "Public repos + license (omarchy-canvas, canvas-core from HoloDesk)",
+   "boundary": "pub",
+   "shape": "store",
+   "group": "yellow"
+  },
+  {
+   "id": "aur",
+   "label": "AUR recipes: omarchy-canvas, cable-uhid-bridge, mac-remote",
+   "boundary": "pub",
+   "shape": "store",
+   "group": "yellow"
+  },
+  {
+   "id": "pkg",
+   "label": "omarchy-canvas package: Hyprland .so, lua, CLI, shell plugins (omnibar, island...), passkey-push files, launcher entries",
+   "boundary": "sys",
+   "shape": "service",
+   "group": "orange",
+   "metrics": [
+    "makepkg 98-225 s"
+   ]
+  },
+  {
+   "id": "bridge",
+   "label": "cable-uhid-bridge package (from source): uhid udev rule, module, user service",
+   "boundary": "sys",
+   "shape": "service",
+   "group": "orange"
+  },
+  {
+   "id": "hypruse",
+   "label": "hypruse (AUR dependency)",
+   "boundary": "sys",
+   "shape": "external",
+   "group": "teal"
+  },
+  {
+   "id": "enable",
+   "label": "omarchy-canvas enable (per user): canvas toggle, shell plugin copies, menu rows",
+   "boundary": "user",
+   "shape": "service",
+   "group": "blue"
+  },
+  {
+   "id": "glasses",
+   "label": "Glasses mode: island bar, light theme, black dotted Map; laptop: user's theme",
+   "boundary": "user",
+   "shape": "service",
+   "group": "blue"
+  },
+  {
+   "id": "omnibar",
+   "label": "Omnibar (canvas workspaces): Jev suggestions off by default, menu toggle",
+   "boundary": "user",
+   "shape": "service",
+   "group": "blue"
+  },
+  {
+   "id": "passkey",
+   "label": "passkey-push: nothing until `pair`; pair enables services, extension, topic",
+   "boundary": "user",
+   "shape": "service",
+   "group": "blue"
+  },
+  {
+   "id": "jev",
+   "label": "omnibar-jev Worker: public, no token; rate limit, daily cap, off switch, metrics",
+   "boundary": "cloud",
+   "shape": "external",
+   "group": "pink"
+  },
+  {
+   "id": "macremote",
+   "label": "mac-remote package (separate)",
+   "boundary": "sys",
+   "shape": "service",
+   "group": "purple"
+  },
+  {
+   "id": "setup",
+   "label": "omarchy-setup: personal layer, installs the AUR packages",
+   "boundary": "personal",
+   "shape": "service",
+   "group": "purple"
+  }
+ ],
+ "edges": [
+  {
+   "from": "repo",
+   "to": "aur",
+   "protocol": "tagged release tarball + sha256",
+   "label": "PKGBUILD source"
+  },
+  {
+   "from": "aur",
+   "to": "pkg",
+   "protocol": "yay / omarchy pkg aur add",
+   "label": "build + install"
+  },
+  {
+   "from": "pkg",
+   "to": "bridge",
+   "protocol": "depends",
+   "label": "passkey bridge"
+  },
+  {
+   "from": "pkg",
+   "to": "hypruse",
+   "protocol": "depends",
+   "label": "agent desktop control"
+  },
+  {
+   "from": "pkg",
+   "to": "enable",
+   "protocol": "post_install message",
+   "label": "user runs enable once"
+  },
+  {
+   "from": "enable",
+   "to": "glasses",
+   "protocol": "Hyprland plugin + bar glasses",
+   "label": "on XREAL plug/unplug"
+  },
+  {
+   "from": "enable",
+   "to": "omnibar",
+   "protocol": "plugin copy + enable",
+   "label": "menu on canvas workspaces"
+  },
+  {
+   "from": "omnibar",
+   "to": "jev",
+   "protocol": "HTTPS GET, no token",
+   "label": "only when toggled on"
+  },
+  {
+   "from": "pkg",
+   "to": "passkey",
+   "protocol": "launcher entry",
+   "label": "Connect phone for passkeys"
+  },
+  {
+   "from": "setup",
+   "to": "aur",
+   "protocol": "omarchy pkg aur add",
+   "label": "your machines"
+  },
+  {
+   "from": "aur",
+   "to": "macremote",
+   "protocol": "yay",
+   "label": "separate install"
+  }
+ ]
+}

@@ -1,0 +1,75 @@
+{
+ "mode": "flow",
+ "title": "Install to first use",
+ "states": [
+  {
+   "id": "Add",
+   "label": "omarchy pkg aur add omarchy-canvas",
+   "group": "yellow"
+  },
+  {
+   "id": "Build",
+   "label": "yay builds .so for this Hyprland (+ cable-uhid-bridge, hypruse)",
+   "group": "orange",
+   "metrics": [
+    "~2-4 min"
+   ]
+  },
+  {
+   "id": "Enable",
+   "label": "user: omarchy-canvas enable",
+   "group": "blue"
+  },
+  {
+   "id": "Use",
+   "label": "SUPER+L canvas, SUPER+E Map, omnibar on canvas",
+   "group": "teal",
+   "final": true
+  },
+  {
+   "id": "HyprUpdate",
+   "label": "omarchy update moves Hyprland",
+   "group": "pink"
+  },
+  {
+   "id": "Rebuild",
+   "label": "rebuild omarchy-canvas (how users learn to)",
+   "group": "pink"
+  }
+ ],
+ "transitions": [
+  {
+   "from": "[*]",
+   "to": "Add"
+  },
+  {
+   "from": "Add",
+   "to": "Build"
+  },
+  {
+   "from": "Build",
+   "to": "Enable"
+  },
+  {
+   "from": "Enable",
+   "to": "Use"
+  },
+  {
+   "from": "Use",
+   "to": "HyprUpdate"
+  },
+  {
+   "from": "HyprUpdate",
+   "to": "Rebuild",
+   "guard": "plugin no longer loads"
+  },
+  {
+   "from": "Rebuild",
+   "to": "Use"
+  },
+  {
+   "from": "Use",
+   "to": "[*]"
+  }
+ ]
+}

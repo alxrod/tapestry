@@ -1,0 +1,61 @@
+{
+ "mode": "flow",
+ "title": "passkey-push: install does nothing, pairing turns it on",
+ "states": [
+  {
+   "id": "Installed",
+   "label": "Package installed: files only",
+   "group": "yellow"
+  },
+  {
+   "id": "Pair",
+   "label": "Launcher: Connect phone for passkeys (passkey-push pair)",
+   "group": "blue"
+  },
+  {
+   "id": "Setup",
+   "label": "Create topic, enable bridge + passkey-push user services, Chromium extension flag",
+   "group": "orange"
+  },
+  {
+   "id": "Ready",
+   "label": "Sign-in pushes to the phone",
+   "group": "teal"
+  },
+  {
+   "id": "Unpair",
+   "label": "passkey-push unpair: undo all",
+   "group": "pink"
+  }
+ ],
+ "transitions": [
+  {
+   "from": "[*]",
+   "to": "Installed"
+  },
+  {
+   "from": "Installed",
+   "to": "Pair"
+  },
+  {
+   "from": "Pair",
+   "to": "Setup"
+  },
+  {
+   "from": "Setup",
+   "to": "Ready"
+  },
+  {
+   "from": "Ready",
+   "to": "Unpair"
+  },
+  {
+   "from": "Unpair",
+   "to": "Installed"
+  },
+  {
+   "from": "Ready",
+   "to": "[*]"
+  }
+ ]
+}

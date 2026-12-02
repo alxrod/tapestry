@@ -1,4 +1,4 @@
-// Copyright 2026 HoloDesk. All rights reserved.
+// SPDX-License-Identifier: MIT
 #include <iostream>
 #include <cfenv>
 #include <limits>

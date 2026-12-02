@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT
 // Keeps windows tagged `aspect:<width>x<height>` at that shape (aspect_lock.hpp).
 //
 // Hyprland's pseudo-tiling already does the fitting: a pseudo-tiled window is drawn at its pseudo

@@ -4,6 +4,7 @@
   "name": "Omnibar",
   "version": "0.1.0",
   "author": "alex",
+  "license": "MIT",
   "description": "The Omarchy menu as a placeable, restylable bar with scriptable results",
   "kinds": [
     "menu",

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT
 // The bar as an island on XREAL glasses: the parts of the bar strip the dotted ground covers.
 // Pure: the reports parsed here come from the omarchy-canvas.island bar widgets (shell/island),
 // and glasses_island.cpp draws the result.

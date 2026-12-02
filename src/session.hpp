@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT
 // Per-workspace MapSession on `canvas` layout workspaces, working-set hide/show,
 // RENDER_PRE/POST loop, and polite close (R8'').
 #pragma once

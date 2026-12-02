@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT
 // Which of the plugin's Hyprland function hooks installed, and so which features are on.
 //
 // Hyprland can only install a function hook on x86_64: on any other CPU (aarch64 included)

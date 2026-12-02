@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT
 // Pure math for the scrolling black dotted Map ground (R3, R12'').
 // Mirrors HoloDesk's canvas_ground.cc pitch/scale/phase/radii contract.
 #pragma once

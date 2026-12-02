@@ -4,7 +4,7 @@
   "name": "Glasses time (omarchy-canvas)",
   "version": "1.0.0",
   "author": "omarchy-canvas",
-  "license": "BSD-3-Clause",
+  "license": "MIT",
   "description": "Today's time in the XREAL glasses, from omarchy-canvas's glasses-time log",
   "kinds": ["bar-widget"],
   "entryPoints": { "barWidget": "GlassesTime.qml" },

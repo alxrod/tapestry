@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT
 // XREAL glasses as the only display. See xreal_policy.hpp for what happens and why.
 //
 // Everything the plugin changes goes through Omarchy's own commands, so Omarchy's menu and its

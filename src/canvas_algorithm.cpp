@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: MIT
 // The canvas layout's row mode: Working mode on XREAL glasses as a scrolling row of columns (working_row.hpp has the geometry, glasses_row.cpp decides when).
 #include "canvas_algorithm.hpp"
 #include "aspect_lock.hpp"

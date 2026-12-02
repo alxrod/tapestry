@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: BSD-3-Clause
-// Plugin entrypoints & 4 Map-only render hooks (R7'), one layout-safety hook, and one that keeps
-// tagged windows at their shape in fullscreen (aspect_lock.cpp).
-// 0 configure hooks, 0 input hooks, 0 draw hooks; working mode is Hyprland's own dwindle.
+// Plugin entrypoints & 4 Map-only render hooks (R7'), one layout-safety hook, one that keeps
+// tagged windows at their shape in fullscreen (aspect_lock.cpp), and one that draws the glasses'
+// bar island (glasses_island.cpp).
+// 0 configure hooks, 0 input hooks; working mode is Hyprland's own dwindle.
+//
+// Every hook is optional: Hyprland installs function hooks only on x86_64, and a hook that doesn't
+// install switches off just the features that need it (hook_status.hpp); the `canvas` layout and
+// everything else still load. Each hook function below runs only once its hook installed, so the
+// g_*Hook it calls through is set whenever it runs.
 
 #include "runtime.hpp"
 #include "build_identity.hpp"
@@ -15,6 +21,7 @@
 #include "glasses_island.hpp"
 #include "glasses_row.hpp"
 #include "glasses_time.hpp"
+#include "hook_status.hpp"
 #include "load_log.hpp"
 #include "xreal.hpp"
 
@@ -153,19 +160,28 @@ void hookRecheckSolitary(Monitor::CMonitor* mon) noexcept {
 
 }  // namespace
 
-CFunctionHook* PluginRuntime::hook(const std::string& name, void* fn, const std::string& args) {
+CFunctionHook* PluginRuntime::hook(hooks::Hook id, void* fn) {
+  const auto& spec = hooks::kHooks[static_cast<std::size_t>(id)];
+  const std::string name(spec.symbol);
   auto matches = HyprlandAPI::findFunctionsByName(handle, name.substr(name.rfind(':') + 1));
   std::erase_if(matches, [&](const auto& m) {
-    return !m.demangled.starts_with(name + "(" + args);
+    return !m.demangled.starts_with(name + "(" + std::string(spec.args));
   });
+  // A function that isn't there (or is overloaded past recognition) means this plugin was built
+  // against another Hyprland: that stays fatal, whatever the CPU.
   if (matches.size() != 1) {
     throw std::runtime_error("omarchy-canvas: missing or ambiguous Hyprland hook: " + name);
   }
+  if (simulateNoHooks) return nullptr;
   auto* h = HyprlandAPI::createFunctionHook(handle, matches[0].address, fn);
-  if (!h || !h->hook()) {
-    throw std::runtime_error("omarchy-canvas: failed to install Hyprland hook: " + name);
+  if (!h) return nullptr;
+  if (!h->hook()) {
+    // Never active, so removing it restores nothing; it only frees Hyprland's record of it.
+    HyprlandAPI::removeFunctionHook(handle, h);
+    return nullptr;
   }
-  hooks.push_back(h);
+  installedHooks.push_back(h);
+  hookStatus.markInstalled(id);
   return h;
 }
 
@@ -182,23 +198,25 @@ void PluginRuntime::install(HANDLE h) {
     throw std::runtime_error("omarchy-canvas: failed to register the canvas layout");
   }
 
-  g_renderWindowHook =
-      hook("Render::IHyprRenderer::renderWindow", reinterpret_cast<void*>(hookRenderWindow));
-  g_damageSurfaceHook =
-      hook("Render::IHyprRenderer::damageSurface", reinterpret_cast<void*>(hookDamageSurface));
-  g_damageWindowHook =
-      hook("Render::IHyprRenderer::damageWindow", reinterpret_cast<void*>(hookDamageWindow));
-  g_solitaryHook =
-      hook("Monitor::CMonitor::recheckSolitary", reinterpret_cast<void*>(hookRecheckSolitary));
-  g_invalidateGeometriesHook =
-      hook("Layout::CLayoutManager::invalidateMonitorGeometries",
-           reinterpret_cast<void*>(hookInvalidateMonitorGeometries));
-  g_setWindowPositionHook = hook("Layout::CWindowTarget::setPositionGlobal",
-                                 reinterpret_cast<void*>(hookSetWindowPosition),
-                                 "Layout::STargetBox const&");
-  g_renderLayerHook =
-      hook("Render::IHyprRenderer::renderLayer", reinterpret_cast<void*>(hookRenderLayer));
-
+  hookStatus.reset();
+  simulateNoHooks = hooks::simulateNoHooksFromEnvironment();
+  g_renderWindowHook = hook(hooks::Hook::kRenderWindow, reinterpret_cast<void*>(hookRenderWindow));
+  g_damageSurfaceHook = hook(hooks::Hook::kDamageSurface, reinterpret_cast<void*>(hookDamageSurface));
+  g_damageWindowHook = hook(hooks::Hook::kDamageWindow, reinterpret_cast<void*>(hookDamageWindow));
+  g_solitaryHook = hook(hooks::Hook::kRecheckSolitary, reinterpret_cast<void*>(hookRecheckSolitary));
+  g_invalidateGeometriesHook = hook(hooks::Hook::kInvalidateMonitorGeometries,
+                                    reinterpret_cast<void*>(hookInvalidateMonitorGeometries));
+  g_setWindowPositionHook =
+      hook(hooks::Hook::kSetPositionGlobal, reinterpret_cast<void*>(hookSetWindowPosition));
+  g_renderLayerHook = hook(hooks::Hook::kRenderLayer, reinterpret_cast<void*>(hookRenderLayer));
+  if (!hookStatus.allInstalled()) {
+#if defined(__x86_64__)
+    constexpr bool x86_64 = true;
+#else
+    constexpr bool x86_64 = false;
+#endif
+    hookStatus.setReason(hooks::failureReason(x86_64, simulateNoHooks));
+  }
 
   g_session.install(handle);
   installDispatch(handle);
@@ -209,6 +227,12 @@ void PluginRuntime::install(HANDLE h) {
   installCanvasRounding(handle);
   installAspectLock(handle);
   installGlassesTime();
+
+  // Once, after everything else loaded: which features are off, and why.
+  if (!hookStatus.allInstalled()) {
+    HyprlandAPI::addNotification(handle, hooks::loadNotification(hookStatus),
+                                 CHyprColor{1.0, 0.6, 0.2, 1.0}, 15000);
+  }
 }
 
 void PluginRuntime::uninstall() {
@@ -229,10 +253,14 @@ void PluginRuntime::uninstall() {
   }
 
   listeners.clear();
-  for (auto it = hooks.rbegin(); it != hooks.rend(); ++it) {
+  // Only hooks that installed are in `installedHooks`; one that didn't was freed in hook().
+  for (auto it = installedHooks.rbegin(); it != installedHooks.rend(); ++it) {
     HyprlandAPI::removeFunctionHook(handle, *it);
   }
-  hooks.clear();
+  installedHooks.clear();
+  g_renderWindowHook = g_damageSurfaceHook = g_damageWindowHook = g_solitaryHook = nullptr;
+  g_invalidateGeometriesHook = g_setWindowPositionHook = g_renderLayerHook = nullptr;
+  hookStatus.reset();
 
   // Swaps canvas workspaces back to dwindle; Hyprland unhides every window on the way.
   if (canvasLayoutRegistered) {
@@ -274,6 +302,8 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     throw;
   }
   omarchy::canvas::logPluginEvent("load");
+  omarchy::canvas::writeDisabledFeatures(
+      omarchy::canvas::hooks::stateFileContents(omarchy::canvas::g_runtime.hookStatus));
 
   return {"omarchy-canvas", "Infinite scrolling canvas Map mode backed by native Hyprland dwindle",
           "Omarchy", "0.1.0"};
@@ -282,5 +312,6 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
 APICALL EXPORT void PLUGIN_EXIT() {
   omarchy::canvas::logPluginEvent("unload-start");
   omarchy::canvas::g_runtime.uninstall();
+  omarchy::canvas::writeDisabledFeatures("");
   omarchy::canvas::logPluginEvent("unload-done");
 }

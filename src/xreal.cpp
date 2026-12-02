@@ -11,15 +11,15 @@
 // - during the mode-change re-plug: Omarchy's watcher lock, $XDG_RUNTIME_DIR/
 //   omarchy-monitor-clamshell.lock, which its watcher only ever tries (flock -n), so it skips
 //   relighting the panel while the glasses are away. The one-shot asks for it first with
-//   `hyprctl canvas-xreal-hold` and waits for "held". A logind lid-switch inhibitor covers the
+//   `hyprctl tapestry-xreal-hold` and waits for "held". A logind lid-switch inhibitor covers the
 //   same gap, when no external display is lit and a closed lid would otherwise suspend;
 // - a panel lit anyway while Omarchy's toggle still says off is turned off directly, with the
 //   same hl.monitor rule the toggle file holds;
 // - workspaces: the glasses are put on the panel's block of ten workspace numbers in Omarchy's
 //   own state file (~/.local/state/omarchy/monitors/workspaces), which it reads on a reload. So
-//   the panel's workspace 2 is the glasses' workspace 2, layout and all. canvas.lua keeps
+//   the panel's workspace 2 is the glasses' workspace 2, layout and all. tapestry.lua keeps
 //   Omarchy from renumbering them onto Hyprland's FALLBACK output while the glasses blink out
-//   (hl.plugin.omarchy_canvas.xreal_transition()), and the workspace showing on the screen that
+//   (hl.plugin.tapestry.xreal_transition()), and the workspace showing on the screen that
 //   went is shown again on the one that takes over.
 
 #include "xreal.hpp"
@@ -79,11 +79,11 @@ using xreal::barCommandFor;
 using xreal::barStateFor;
 using xreal::Kind;
 
-constexpr const char* kUltrawideSwitch = "/usr/lib/omarchy-canvas/xreal-ultrawide";
-constexpr const char* kWearWatch = "/usr/lib/omarchy-canvas/xreal-wear";
+constexpr const char* kUltrawideSwitch = "/usr/lib/omarchy-tapestry/xreal-ultrawide";
+constexpr const char* kWearWatch = "/usr/lib/omarchy-tapestry/xreal-wear";
 // Omarchy loads every file in its toggles directory on each reload; this one turns the glasses'
 // output off while they are off the head.
-constexpr const char* kGlassesOffToggle = "omarchy-canvas-glasses-off.lua";
+constexpr const char* kGlassesOffToggle = "tapestry-glasses-off.lua";
 constexpr auto kHoldTick = std::chrono::milliseconds(100);
 constexpr auto kStartupSettle = std::chrono::milliseconds(1500);
 // After the screen change, once Omarchy has placed the workspaces.
@@ -276,13 +276,13 @@ xreal::Arrival observe(const PHLMONITOR& mon, Kind kind) {
   return a;
 }
 
-// Detached, with output in the journal under omarchy-canvas-xreal.
+// Detached, with output in the journal under tapestry-xreal.
 void spawn(std::vector<std::string> argv) {
-  std::vector<std::string> args = {"-t", "omarchy-canvas-xreal"};
+  std::vector<std::string> args = {"-t", "tapestry-xreal"};
   args.insert(args.end(), argv.begin(), argv.end());
   Hyprutils::OS::CProcess proc("systemd-cat", args);
   if (!proc.runAsync()) {
-    LOG(Hyprutils::CLI::LOG_WARN, "omarchy-canvas: xreal: could not start {}", argv.front());
+    LOG(Hyprutils::CLI::LOG_WARN, "tapestry: xreal: could not start {}", argv.front());
   }
 }
 
@@ -327,7 +327,7 @@ bool shareWorkspaces(const PHLMONITOR& glasses) {
   const auto next = xreal::shareBlock(readFile(path), panel->m_name, describedAs(panel),
                                       glasses->m_name, describedAs(glasses));
   if (!next) return false;
-  const fs::path tmp = path.string() + ".omarchy-canvas";
+  const fs::path tmp = path.string() + ".tapestry";
   {
     std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
     if (!out) return false;
@@ -364,7 +364,7 @@ void restoreMergedWorkspaces(const std::string& panel_identity) {
     return true;
   });
   std::ofstream(path, std::ios::binary | std::ios::trunc) << xreal::formatMerged(entries);
-  if (changed) LOG(Hyprutils::CLI::LOG_DEBUG, "omarchy-canvas: xreal: workspaces back to the panel's numbers");
+  if (changed) LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: xreal: workspaces back to the panel's numbers");
 }
 
 bool xrealTransition() {
@@ -372,7 +372,7 @@ bool xrealTransition() {
   return g_xreal.connectionEndedMs && nowMs() - *g_xreal.connectionEndedMs < kTransitionMs;
 }
 
-// hl.plugin.omarchy_canvas.xreal_transition() -> true while the glasses blink out or just went.
+// hl.plugin.tapestry.xreal_transition() -> true while the glasses blink out or just went.
 int luaXrealTransition(lua_State* L) {
   lua_pushboolean(L, xrealTransition() ? 1 : 0);
   return 1;
@@ -420,7 +420,7 @@ void showWantedWorkspace() {
 // gets its own bar back; the shell redraws every bar at a switch, which neither screen shows: the
 // glasses are off by then, and the panel is still black under its veil (and the reverse coming
 // back, where the glasses' veil waits for the island, which only a gathered bar has).
-// `omarchy-canvas bar` keeps both directions a no-op when already done, so a stale layout from a
+// `tapestry bar` keeps both directions a no-op when already done, so a stale layout from a
 // session that ended with the glasses in is put back at the first check.
 void updateBar() {
   if (!g_xreal.monitorsSeen) return;
@@ -448,7 +448,7 @@ void onHoldTick() {
 
 void beginHold() {
   takeWatcherLock();
-  spawn({"systemd-inhibit", "--what=handle-lid-switch", "--mode=block", "--who=omarchy-canvas",
+  spawn({"systemd-inhibit", "--what=handle-lid-switch", "--mode=block", "--who=tapestry",
          "--why=XREAL glasses changing mode", "sleep",
          std::to_string(xreal::kReplugHoldMs / 1000 + 1)});
   if (!g_xreal.holdTimer && g_pEventLoopManager) {
@@ -458,7 +458,7 @@ void beginHold() {
   } else if (g_xreal.holdTimer) {
     g_xreal.holdTimer->updateTimeout(kHoldTick);
   }
-  LOG(Hyprutils::CLI::LOG_DEBUG, "omarchy-canvas: xreal: glasses changing mode; holding the panel off");
+  LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: xreal: glasses changing mode; holding the panel off");
 }
 
 void endHold() {
@@ -773,7 +773,7 @@ bool wearWatcherRunning() {
 // nothing would bring the glasses back. Looked at every kWearCheck, and right after a reload that
 // turned wear detection off.
 void onWearCheck() {
-  // Wear detection turned off (`omarchy-canvas wear off`) while the glasses were off the head:
+  // Wear detection turned off (`tapestry wear off`) while the glasses were off the head:
   // they come back as if put on, and stay on from then.
   if (g_xreal.connection.parked() && !settings().wear_switch) {
     xrealTrace("wear detection off: unparking", false, true);
@@ -784,7 +784,7 @@ void onWearCheck() {
   });
   const bool wanted = g_xreal.connection.parked() || (g_xreal.connection.connected() && ultrawide);
   if (wanted && !wearWatcherRunning()) {
-    LOG(Hyprutils::CLI::LOG_DEBUG, "omarchy-canvas: xreal: wear watcher not running; starting it");
+    LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: xreal: wear watcher not running; starting it");
     spawn({"python3", "-I", kWearWatch});
   }
   if (g_xreal.wearTimer) g_xreal.wearTimer->updateTimeout(kWearCheck);
@@ -852,7 +852,7 @@ void apply(const xreal::Actions& act, const PHLMONITOR& mon) {
       hideCursors();
     }
     damageAll();
-    LOG(Hyprutils::CLI::LOG_DEBUG, "omarchy-canvas: xreal: glasses {}", act.unveil ? "shown" : "kept black");
+    LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: xreal: glasses {}", act.unveil ? "shown" : "kept black");
   }
   if (act.begin_hold) beginHold();
   if (act.end_hold) endHold();
@@ -1009,7 +1009,7 @@ void xrealTrace(const std::string& line, bool fresh, bool always) {
   static int64_t start = 0;
   if (fresh) start = nowMs();
   std::error_code ec;
-  const fs::path dir = stateHome() / "omarchy-canvas";
+  const fs::path dir = stateHome() / "tapestry";
   fs::create_directories(dir, ec);
   std::ofstream out(dir / "xreal-plug.log", fresh ? std::ios::trunc : std::ios::app);
   out << std::format("{:6} {}\n", nowMs() - start, line);
@@ -1045,38 +1045,38 @@ bool xrealGlassesInUse() {
 }
 
 void installXreal(HANDLE handle) {
-  // hl.config({ plugin = { omarchy_canvas = { xreal_panel_off = false } } }) and so on.
+  // hl.config({ plugin = { tapestry = { xreal_panel_off = false } } }) and so on.
   g_xreal.cfg.panelOff = makeShared<Config::Values::CBoolValue>(
-      "plugin:omarchy_canvas:xreal_panel_off",
+      "plugin:tapestry:xreal_panel_off",
       "Turn the laptop panel off while XREAL glasses are plugged in", true);
   g_xreal.cfg.ultrawide = makeShared<Config::Values::CBoolValue>(
-      "plugin:omarchy_canvas:xreal_ultrawide",
+      "plugin:tapestry:xreal_ultrawide",
       "Switch XREAL One-family glasses to their 32:9 ultrawide mode when plugged in", true);
   g_xreal.cfg.ultrawideScale = makeShared<Config::Values::CFloatValue>(
-      "plugin:omarchy_canvas:xreal_ultrawide_scale",
+      "plugin:tapestry:xreal_ultrawide_scale",
       "Scale for XREAL glasses in ultrawide mode, unless Omarchy's monitor panel saved one (0 leaves it alone)",
       xreal::kUltrawideScale, Config::Values::SFloatValueOptions{.min = 0.0, .max = 4.0});
   HyprlandAPI::addConfigValueV2(handle, g_xreal.cfg.panelOff);
   HyprlandAPI::addConfigValueV2(handle, g_xreal.cfg.ultrawide);
   g_xreal.cfg.shareWorkspaces = makeShared<Config::Values::CBoolValue>(
-      "plugin:omarchy_canvas:xreal_share_workspaces",
+      "plugin:tapestry:xreal_share_workspaces",
       "Give XREAL glasses the laptop panel's workspaces, as if they were the same screen", true);
   HyprlandAPI::addConfigValueV2(handle, g_xreal.cfg.ultrawideScale);
   HyprlandAPI::addConfigValueV2(handle, g_xreal.cfg.shareWorkspaces);
   g_xreal.cfg.veil = makeShared<Config::Values::CBoolValue>(
-      "plugin:omarchy_canvas:xreal_veil",
+      "plugin:tapestry:xreal_veil",
       "Keep XREAL glasses black from the plug until they show ultrawide", true);
   HyprlandAPI::addConfigValueV2(handle, g_xreal.cfg.veil);
   g_xreal.cfg.wearSwitch = makeShared<Config::Values::CBoolValue>(
-      "plugin:omarchy_canvas:xreal_wear_switch",
+      "plugin:tapestry:xreal_wear_switch",
       "Show the laptop panel instead of XREAL glasses while they are off the head", true);
   HyprlandAPI::addConfigValueV2(handle, g_xreal.cfg.wearSwitch);
-  HyprlandAPI::addLuaFunction(handle, "omarchy_canvas", "xreal_transition", luaXrealTransition);
+  HyprlandAPI::addLuaFunction(handle, "tapestry", "xreal_transition", luaXrealTransition);
 
   // The one-shot's request before it changes the glasses' mode. "held" once the watcher lock is.
   g_xreal.holdCommand = HyprlandAPI::registerHyprCtlCommand(
       handle, IPC::Socket1::SCommand{
-                  "canvas-xreal-hold",
+                  "tapestry-xreal-hold",
                   IPC::Socket1::COMMAND_MATCH_EXACT,
                   [](const IPC::Socket1::SRequest&) -> IPC::Socket1::SResponse {
                     apply(g_xreal.connection.arm(nowMs()), nullptr);
@@ -1088,7 +1088,7 @@ void installXreal(HANDLE handle) {
   // The one-shot ended without a mode change: show the glasses now.
   g_xreal.unveilCommand = HyprlandAPI::registerHyprCtlCommand(
       handle, IPC::Socket1::SCommand{
-                  "canvas-xreal-unveil",
+                  "tapestry-xreal-unveil",
                   IPC::Socket1::COMMAND_MATCH_EXACT,
                   [](const IPC::Socket1::SRequest&) -> IPC::Socket1::SResponse {
                     xrealTrace("the one-shot says no mode change is coming");
@@ -1100,11 +1100,11 @@ void installXreal(HANDLE handle) {
   // xreal-wear: the glasses went on or came off the head, or were unplugged.
   g_xreal.wornCommand = HyprlandAPI::registerHyprCtlCommand(
       handle, IPC::Socket1::SCommand{
-                  "canvas-xreal-worn",
+                  "tapestry-xreal-worn",
                   IPC::Socket1::COMMAND_MATCH_PREFIX,
                   [](const IPC::Socket1::SRequest& req) -> IPC::Socket1::SResponse {
                     std::string_view arg = req.command;
-                    arg.remove_prefix(std::min(arg.size(), std::string_view("canvas-xreal-worn").size()));
+                    arg.remove_prefix(std::min(arg.size(), std::string_view("tapestry-xreal-worn").size()));
                     while (!arg.empty() && arg.front() == ' ') arg.remove_prefix(1);
                     if (arg == "status") {
                       // What a watcher starting up should assume: the panel showing means off.
@@ -1115,7 +1115,7 @@ void installXreal(HANDLE handle) {
                       g_xreal.worn.reset();
                       apply(g_xreal.connection.gone(), nullptr);
                     } else {
-                      return std::string("usage: canvas-xreal-worn <on|off|gone|status>");
+                      return std::string("usage: tapestry-xreal-worn <on|off|gone|status>");
                     }
                     return std::string(g_xreal.connection.parked() ? "parked" : "shown");
                   },

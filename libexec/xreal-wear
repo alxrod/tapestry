@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Tell the omarchy-canvas plugin whether XREAL One-family glasses are on the head.
+"""Tell the tapestry plugin whether XREAL One-family glasses are on the head.
 
 The plugin starts `xreal-wear` when the glasses arrive; one runs per session (a
 lock in the session's runtime directory). It reads the glasses' motion sensor,
 which they stream over their USB network link (TCP 52998 on 169.254.2.1, about
 1000 gyroscope and accelerometer records a second, also while their display is
-off), and tells the plugin `hyprctl canvas-xreal-worn on|off` when it decides
+off), and tells the plugin `hyprctl tapestry-xreal-worn on|off` when it decides
 the glasses went on or came off. When the stream ends (the glasses unplugged)
 it says `gone` and exits.
 
@@ -29,9 +29,9 @@ The decision (WearClassifier):
   Glasses whose sensor never speaks (older software) go by motion both ways.
 
 It starts from what the plugin shows: the panel standing in for the glasses
-means off, anything else on (`hyprctl canvas-xreal-worn status`). The plugin
+means off, anything else on (`hyprctl tapestry-xreal-worn status`). The plugin
 starts it again if it stops while it should run. Every second's numbers and the
-state go to ~/.local/state/omarchy-canvas/xreal-wear.log (the last two hours
+state go to ~/.local/state/tapestry/xreal-wear.log (the last two hours
 or so), so a wrong decision can be looked at afterwards. It only reads from the
 glasses; it never sends them anything.
 """
@@ -130,7 +130,7 @@ class WearClassifier:
 
 
 class Trace:
-    """~/.local/state/omarchy-canvas/xreal-wear.log, started over when it grows too long."""
+    """~/.local/state/tapestry/xreal-wear.log, started over when it grows too long."""
 
     def __init__(self, path):
         self.path = path
@@ -151,7 +151,7 @@ def plugin_status():
     if not os.environ.get('HYPRLAND_INSTANCE_SIGNATURE'):
         return None
     try:
-        answer = subprocess.run(['hyprctl', 'canvas-xreal-worn', 'status'], capture_output=True, text=True,
+        answer = subprocess.run(['hyprctl', 'tapestry-xreal-worn', 'status'], capture_output=True, text=True,
                                 timeout=3).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return None
@@ -166,7 +166,7 @@ def tell_plugin(state):
     if not os.environ.get('HYPRLAND_INSTANCE_SIGNATURE'):
         return
     try:
-        subprocess.run(['hyprctl', 'canvas-xreal-worn', state], capture_output=True, timeout=3)
+        subprocess.run(['hyprctl', 'tapestry-xreal-worn', state], capture_output=True, timeout=3)
     except (OSError, subprocess.SubprocessError):
         pass
 
@@ -298,7 +298,7 @@ def main():
     except BlockingIOError:
         return 0  # already watching
     state_home = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state')
-    trace = Trace(state_home / 'omarchy-canvas/xreal-wear.log')
+    trace = Trace(state_home / 'tapestry/xreal-wear.log')
     try:
         watch(trace)
     except (OSError, ConnectionError) as error:

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The `canvas` tiled layout. Registered with HyprlandAPI::addTiledAlgo, so stock Omarchy's
-// o.workspace_mode({ mode = "canvas" }) selects it through an ordinary workspace rule.
+// o.workspace_mode({ mode = "tapestry" }) selects it through an ordinary workspace rule.
 //
 // Working mode is Hyprland's own dwindle, restricted to the windows selected in Map. Every
 // other window on the workspace stays on the workspace but is hidden (CWindow::setHidden),
@@ -31,7 +31,7 @@
 
 namespace omarchy::canvas {
 
-inline constexpr const char* kCanvasLayoutName = "canvas";
+inline constexpr const char* kCanvasLayoutName = "tapestry";
 
 // A Map arrangement resolved to layout targets (see WorkingArrangement in working_set.hpp).
 struct TargetArrangement {
@@ -156,7 +156,7 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
   // On lifting the fingers: settle on the nearest stop (row centered, a window centered, or an
   // end of the scroll), if the settings say so.
   void settleRow();
-  // For `hyprctl canvas-status`: windows per column and the scroll offset.
+  // For `hyprctl tapestry-status`: windows per column and the scroll offset.
   std::string rowStatusJson() const;
 
   // Every target this layout owns, tiled or hidden, in arrival order.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The bar as an island on XREAL glasses: the parts of the bar strip the dotted ground covers.
-// Pure: the reports parsed here come from the omarchy-canvas.island bar widgets (shell/island),
+// Pure: the reports parsed here come from the tapestry.island bar widgets (shell/island),
 // and glasses_island.cpp draws the result.
 #pragma once
 
@@ -17,7 +17,7 @@ namespace omarchy::canvas::island {
 
 enum class Edge { kStart, kEnd };
 
-// `hyprctl canvas-island <monitor> <start|end> <x|none>`: where one end of the island is, in
+// `hyprctl tapestry-island <monitor> <start|end> <x|none>`: where one end of the island is, in
 // logical pixels from the bar's left edge, or that it is gone (the widget left the bar).
 struct Report {
   std::string monitor;

@@ -1,10 +1,10 @@
-// Omarchy's own dock, unchanged, except that it never shows on a canvas workspace: not even at the
+// Omarchy's own dock, unchanged, except that it never shows on a tapestry: not even at the
 // screen edge, where the pointer often goes while panning. Other workspaces keep the dock as the
-// user set it, screen by screen. Installed by `omarchy-canvas enable`.
+// user set it, screen by screen. Installed by `tapestry enable`.
 //
 // The dock already reads each workspace's mode (omarchy-hyprland-workspace-layout-current, which
-// reports "canvas") and is told to read them again by the layout commands. Each screen's window
-// is mapped while it is `present`; on a canvas workspace it is not mapped at all.
+// reports "tapestry") and is told to read them again by the layout commands. Each screen's window
+// is mapped while it is `present`; on a tapestry it is not mapped at all.
 import QtQuick
 import Quickshell
 import Quickshell.Hyprland
@@ -14,7 +14,7 @@ Omarchy.Dock {
   id: canvasDock
 
   function isCanvas(workspaceId) {
-    return canvasDock.modes[workspaceId] === "canvas"
+    return canvasDock.modes[workspaceId] === "tapestry"
   }
 
   // Each screen's dock window: the instances of the dock's Variants whose delegates carry
@@ -35,7 +35,7 @@ Omarchy.Dock {
   }
 
   // The dock reads the modes of the workspaces there are; one made since (an empty one switched
-  // to) is read as it appears, so a new canvas workspace hides the dock without a refresh.
+  // to) is read as it appears, so a new tapestry hides the dock without a refresh.
   function readNewModes() {
     var workspaces = Hyprland.workspaces.values
     for (var i = 0; i < workspaces.length; i++) canvasDock.readMode(workspaces[i].id)

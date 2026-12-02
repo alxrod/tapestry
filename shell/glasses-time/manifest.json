@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "id": "omarchy-canvas.glasses-time",
-  "name": "Glasses time (omarchy-canvas)",
+  "id": "tapestry.glasses-time",
+  "name": "Glasses time (Tapestry)",
   "version": "1.0.0",
-  "author": "omarchy-canvas",
+  "author": "Tapestry",
   "license": "MIT",
-  "description": "Today's time in the XREAL glasses, from omarchy-canvas's glasses-time log",
+  "description": "Today's time in the XREAL glasses, from Tapestry's glasses-time log",
   "kinds": ["bar-widget"],
   "entryPoints": { "barWidget": "GlassesTime.qml" },
   "barWidget": {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Keeps $XDG_STATE_HOME/omarchy-canvas/glasses-time.tsv: how long the XREAL glasses were
+// Keeps $XDG_STATE_HOME/tapestry/glasses-time.tsv: how long the XREAL glasses were
 // connected and in use each day (format in glasses_time_log.hpp).
 #pragma once
 

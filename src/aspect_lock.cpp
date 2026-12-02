@@ -14,7 +14,7 @@
 // stays fullscreen (keys, the bar and focus behave as for any fullscreen window); it just doesn't
 // cover the strips beside or above and below it.
 //
-// Before the plugin unloads, `omarchy-canvas disable` runs `hyprctl canvas-aspect release`: every
+// Before the plugin unloads, `tapestry disable` runs `hyprctl tapestry-aspect release`: every
 // window goes back to an ordinary tile while the plugin is still fully running, and nothing is
 // re-applied until it loads again. Unloading itself then leaves windows alone (a window still
 // pseudo-tiled when the plugin goes, as on a Hyprland exit, keeps its shape).
@@ -49,7 +49,7 @@ std::vector<Locked> g_locked;
 std::vector<CHyprSignalListener> g_listeners;
 SP<IPC::Socket1::SCommand> g_releaseCommand;
 uint64_t g_applySeq = 0;
-// After `canvas-aspect release`: windows tile as usual until the plugin loads again.
+// After `tapestry-aspect release`: windows tile as usual until the plugin loads again.
 bool g_released = false;
 
 Vector2D wantedPseudoSize(double ratio) {
@@ -218,7 +218,7 @@ void installAspectLock(HANDLE handle) {
   g_released = false;
   g_releaseCommand = HyprlandAPI::registerHyprCtlCommand(
       handle, IPC::Socket1::SCommand{
-                  "canvas-aspect",
+                  "tapestry-aspect",
                   IPC::Socket1::COMMAND_MATCH_PREFIX,
                   [](const IPC::Socket1::SRequest& req) -> IPC::Socket1::SResponse {
                     if (req.command.ends_with("release")) {
@@ -251,7 +251,7 @@ void removeAspectLock(HANDLE handle) {
   g_applySeq = 0;
   if (g_releaseCommand) HyprlandAPI::unregisterHyprCtlCommand(handle, g_releaseCommand);
   g_releaseCommand.reset();
-  // No window is touched here: `canvas-aspect release` already put them back (aspect_lock.cpp).
+  // No window is touched here: `tapestry-aspect release` already put them back (aspect_lock.cpp).
   g_locked.clear();
 }
 

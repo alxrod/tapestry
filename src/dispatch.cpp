@@ -50,7 +50,7 @@ std::string trim(std::string_view sv) {
   return std::string(sv);
 }
 
-// hl.plugin.omarchy_canvas.map("toggle" | "open" | "close")
+// hl.plugin.tapestry.map("toggle" | "open" | "close")
 int luaMap(lua_State* L) {
   const std::string cmd = lua_isstring(L, 1) ? lua_tostring(L, 1) : "toggle";
   bool ok = false;
@@ -64,7 +64,7 @@ int luaMap(lua_State* L) {
   return 1;
 }
 
-// hl.plugin.omarchy_canvas.state() -> "map" | "working" | nil (focused workspace isn't a canvas)
+// hl.plugin.tapestry.state() -> "map" | "working" | nil (focused workspace isn't a canvas)
 int luaState(lua_State* L) {
   const std::string st = g_session.focusedWorkspaceMode();
   if (st.empty())
@@ -74,18 +74,18 @@ int luaState(lua_State* L) {
   return 1;
 }
 
-// hl.plugin.omarchy_canvas.full_width() -> true when it toggled the focused window's full width
+// hl.plugin.tapestry.full_width() -> true when it toggled the focused window's full width
 // in a canvas row; false leaves SUPER+F to Omarchy's full screen.
 int luaFullWidth(lua_State* L) {
   lua_pushboolean(L, toggleFocusedFullWidth() ? 1 : 0);
   return 1;
 }
 
-// hl.plugin.omarchy_canvas.action("undo" | "redo" | "next-stack" | "close")
+// hl.plugin.tapestry.action("undo" | "redo" | "next-stack" | "close")
 int luaAction(lua_State* L) {
   if (!lua_isstring(L, 1)) {
     return Config::Lua::Bindings::Internal::configError(
-        L, "omarchy_canvas.action: expected action string");
+        L, "tapestry.action: expected action string");
   }
   const bool ok = g_session.performAction(lua_tostring(L, 1));
   lua_pushboolean(L, ok ? 1 : 0);
@@ -103,15 +103,15 @@ void syncThemeFromConfig() noexcept {
 }
 
 void installDispatch(HANDLE handle) {
-  // Underscore namespace matches CConfigManager::luaConfigValueName() -> hl.config({ plugin = { omarchy_canvas = ... } }).
+  // Underscore namespace matches CConfigManager::luaConfigValueName() -> hl.config({ plugin = { tapestry = ... } }).
   g_cfg.mapBg = makeShared<Config::Values::CColorValue>(
-      "plugin:omarchy_canvas:map_bg", "Canvas Map desk background color", 0xFF121110u);
+      "plugin:tapestry:map_bg", "Map desk background color", 0xFF121110u);
   g_cfg.mapDot = makeShared<Config::Values::CColorValue>(
-      "plugin:omarchy_canvas:map_dot", "Canvas Map dot-grid color", 0xFF2F2B28u);
+      "plugin:tapestry:map_dot", "Map dot-grid color", 0xFF2F2B28u);
   g_cfg.titlebarBg = makeShared<Config::Values::CColorValue>(
-      "plugin:omarchy_canvas:titlebar_bg", "Canvas Map card titlebar background color", 0xFF24283Bu);
+      "plugin:tapestry:titlebar_bg", "Map card titlebar background color", 0xFF24283Bu);
   g_cfg.titlebarFg = makeShared<Config::Values::CColorValue>(
-      "plugin:omarchy_canvas:titlebar_fg", "Canvas Map card titlebar foreground color", 0xFFC0CAF5u);
+      "plugin:tapestry:titlebar_fg", "Map card titlebar foreground color", 0xFFC0CAF5u);
 
   HyprlandAPI::addConfigValueV2(handle, g_cfg.mapBg);
   HyprlandAPI::addConfigValueV2(handle, g_cfg.mapDot);
@@ -122,14 +122,14 @@ void installDispatch(HANDLE handle) {
   g_reload_listener =
       Event::bus()->m_events.config.reloaded.listen([]() { syncThemeFromConfig(); });
 
-  HyprlandAPI::addLuaFunction(handle, "omarchy_canvas", "map", luaMap);
-  HyprlandAPI::addLuaFunction(handle, "omarchy_canvas", "action", luaAction);
-  HyprlandAPI::addLuaFunction(handle, "omarchy_canvas", "state", luaState);
-  HyprlandAPI::addLuaFunction(handle, "omarchy_canvas", "full_width", luaFullWidth);
+  HyprlandAPI::addLuaFunction(handle, "tapestry", "map", luaMap);
+  HyprlandAPI::addLuaFunction(handle, "tapestry", "action", luaAction);
+  HyprlandAPI::addLuaFunction(handle, "tapestry", "state", luaState);
+  HyprlandAPI::addLuaFunction(handle, "tapestry", "full_width", luaFullWidth);
 
   g_s1_cmds.push_back(HyprlandAPI::registerHyprCtlCommand(
       handle, IPC::Socket1::SCommand{
-                  "canvas-status",
+                  "tapestry-status",
                   IPC::Socket1::COMMAND_MATCH_EXACT,
                   [](const IPC::Socket1::SRequest&) -> IPC::Socket1::SResponse {
                     return g_session.statusJson();
@@ -138,7 +138,7 @@ void installDispatch(HANDLE handle) {
 
   g_s1_cmds.push_back(HyprlandAPI::registerHyprCtlCommand(
       handle, IPC::Socket1::SCommand{
-                  "canvas-debug",
+                  "tapestry-debug",
                   IPC::Socket1::COMMAND_MATCH_EXACT,
                   [](const IPC::Socket1::SRequest&) -> IPC::Socket1::SResponse {
                     return g_session.debugJson();
@@ -147,11 +147,11 @@ void installDispatch(HANDLE handle) {
 
   g_s1_cmds.push_back(HyprlandAPI::registerHyprCtlCommand(
       handle, IPC::Socket1::SCommand{
-                  "canvas-map",
+                  "tapestry-map",
                   IPC::Socket1::COMMAND_MATCH_PREFIX,
                   [](const IPC::Socket1::SRequest& req) -> IPC::Socket1::SResponse {
                     std::string_view arg = req.command;
-                    if (arg.starts_with("canvas-map")) arg.remove_prefix(10);
+                    if (arg.starts_with("tapestry-map")) arg.remove_prefix(12);
                     const std::string cmd = trim(arg);
                     bool ok = false;
                     if (cmd.empty() || cmd == "toggle")
@@ -166,11 +166,11 @@ void installDispatch(HANDLE handle) {
 
   g_s1_cmds.push_back(HyprlandAPI::registerHyprCtlCommand(
       handle, IPC::Socket1::SCommand{
-                  "canvas-action",
+                  "tapestry-action",
                   IPC::Socket1::COMMAND_MATCH_PREFIX,
                   [](const IPC::Socket1::SRequest& req) -> IPC::Socket1::SResponse {
                     std::string_view arg = req.command;
-                    if (arg.starts_with("canvas-action")) arg.remove_prefix(13);
+                    if (arg.starts_with("tapestry-action")) arg.remove_prefix(15);
                     const std::string cmd = trim(arg);
                     return g_session.performAction(cmd) ? "ok" : "ignored";
                   },

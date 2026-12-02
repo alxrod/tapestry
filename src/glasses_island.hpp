@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // The bar as an island on XREAL glasses: the bar shows only around its widgets, which
-// `omarchy-canvas bar glasses` gathers at the center, and the dotted ground carries on either side.
-// Two omarchy-canvas.island bar widgets mark the island's ends and report them here
-// (`hyprctl canvas-island`); right after Hyprland draws the bar, the ground is drawn over the rest.
+// `tapestry bar glasses` gathers at the center, and the dotted ground carries on either side.
+// Two tapestry.island bar widgets mark the island's ends and report them here
+// (`hyprctl tapestry-island`); right after Hyprland draws the bar, the ground is drawn over the rest.
 // The glasses also keep the dark ground whatever the theme: black is see-through on them.
 #pragma once
 
@@ -16,7 +16,7 @@ namespace omarchy::canvas {
 void installGlassesIsland(HANDLE handle);
 void removeGlassesIsland(HANDLE handle);
 
-// The ground on this monitor is the dark default, not the theme's (plugin:omarchy_canvas:
+// The ground on this monitor is the dark default, not the theme's (plugin:tapestry:
 // glasses_dark_ground, on XREAL glasses only).
 bool glassesDarkGround(const PHLMONITOR& mon) noexcept;
 

@@ -81,7 +81,7 @@ if(OMARCHY_CANVAS_BUILD_PLUGIN)
   )
   set_target_properties(omarchy-canvas PROPERTIES
     PREFIX ""
-    OUTPUT_NAME "omarchy-canvas"
+    OUTPUT_NAME "omarchy-tapestry"
     CXX_STANDARD 26
     CXX_STANDARD_REQUIRED ON
   )
@@ -96,7 +96,7 @@ if(OMARCHY_CANVAS_BUILD_PLUGIN)
     OMARCHY_CANVAS_HYPRLAND_BUILD_ID="${OMARCHY_CANVAS_HYPRLAND_BUILD_ID}"
   )
   if(CMAKE_CXX_COMPILER_ID MATCHES "GNU")
-    # Required so dlclose() unloads omarchy-canvas.so cleanly on plugin disable/uninstall.
+    # Required so dlclose() unloads omarchy-tapestry.so cleanly on plugin disable/uninstall.
     target_compile_options(omarchy-canvas PRIVATE -fno-gnu-unique)
   endif()
   if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
@@ -105,31 +105,31 @@ if(OMARCHY_CANVAS_BUILD_PLUGIN)
   endif()
 
   include(GNUInstallDirs)
-  # Paths are fixed because canvas.lua and the scripts refer to them:
-  #   /usr/lib/omarchy-canvas/omarchy-canvas.so, /usr/lib/omarchy-canvas/xreal-ultrawide,
-  #   /usr/share/omarchy-canvas/canvas.lua, /usr/bin/*
+  # Paths are fixed because tapestry.lua and the scripts refer to them:
+  #   /usr/lib/omarchy-tapestry/omarchy-tapestry.so, /usr/lib/omarchy-tapestry/xreal-ultrawide,
+  #   /usr/share/omarchy-tapestry/tapestry.lua, /usr/bin/*
   install(TARGETS omarchy-canvas
-    LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}/omarchy-canvas"
+    LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}/omarchy-tapestry"
   )
-  install(FILES lua/canvas.lua config/canvas-glasses.lua DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-canvas")
+  install(FILES lua/tapestry.lua config/tapestry-glasses.lua DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-tapestry")
   install(FILES shell/notifications/manifest.json shell/notifications/Service.qml
-          DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-canvas/notifications")
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-tapestry/notifications")
   install(FILES shell/dock/manifest.json shell/dock/Dock.qml
-          DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-canvas/dock")
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-tapestry/dock")
   install(FILES shell/island/manifest.json shell/island/Island.qml
-          DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-canvas/island")
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-tapestry/island")
   install(FILES shell/glasses-time/manifest.json shell/glasses-time/GlassesTime.qml
-          DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-canvas/glasses-time")
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-tapestry/glasses-time")
   install(FILES shell/glasses-time/i18n/en.json
-          DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-canvas/glasses-time/i18n")
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-tapestry/glasses-time/i18n")
   install(FILES shell/omnibar/manifest.json shell/omnibar/MenuSwitch.qml shell/omnibar/Omnibar.qml
           shell/omnibar/BarWidget.qml shell/omnibar/glow-bridge.py
-          DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-canvas/omnibar")
-  install(FILES shell/omnibar/i18n/en.json DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-canvas/omnibar/i18n")
-  install(PROGRAMS bin/omarchy-canvas bin/omarchy-canvas-layout-toggle
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-tapestry/omnibar")
+  install(FILES shell/omnibar/i18n/en.json DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-tapestry/omnibar/i18n")
+  install(PROGRAMS bin/tapestry bin/tapestry-layout-toggle
     DESTINATION "${CMAKE_INSTALL_BINDIR}")
   # Started by the plugin when XREAL One-family glasses arrive in their regular mode.
-  install(PROGRAMS libexec/xreal-ultrawide DESTINATION "${CMAKE_INSTALL_LIBDIR}/omarchy-canvas")
+  install(PROGRAMS libexec/xreal-ultrawide DESTINATION "${CMAKE_INSTALL_LIBDIR}/omarchy-tapestry")
   # Started by the plugin when XREAL One-family glasses arrive; tells it when they come off the head.
-  install(PROGRAMS libexec/xreal-wear DESTINATION "${CMAKE_INSTALL_LIBDIR}/omarchy-canvas")
+  install(PROGRAMS libexec/xreal-wear DESTINATION "${CMAKE_INSTALL_LIBDIR}/omarchy-tapestry")
 endif()

@@ -1,7 +1,7 @@
 // Omarchy's own notification service, unchanged, except where the deck sits: top-center under
-// the clock while the bar is gathered around it for XREAL glasses (`omarchy-canvas bar glasses`
+// the clock while the bar is gathered around it for XREAL glasses (`tapestry bar glasses`
 // marks those bar entries "canvasGlasses"). The surface stays anchored right and only gets a
-// wider right margin, so nothing is remapped. Installed by `omarchy-canvas enable`.
+// wider right margin, so nothing is remapped. Installed by `tapestry enable`.
 //
 // The marks are read from shell.json itself: the bar config the shell hands plugins lags one
 // change behind (it is published from onShellConfigChanged, before shell.barConfig follows).

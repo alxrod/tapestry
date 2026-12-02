@@ -337,6 +337,96 @@ void TestMarqueeKeepsMapArrangement() {
   CHECK(arr.ratio > 0.3 && arr.ratio < 0.7);
 }
 
+// Shift-click picks windows one by one, even ones with other cards between them, and letting go of
+// Shift leaves the Map with exactly those, side by side the way their cards sit.
+void TestShiftPickTilesApartCards() {
+  WorkspaceCanvasManager mgr;
+  auto* ws = &mgr.ensureState(1, {0, 32, 1920, 1048});
+  for (WindowId w : {3001, 3002, 3003}) CHECK(ws->admitWindow(w, /*tiled=*/true, 10));
+  CHECK(!ws->togglePick(3001));  // only while the Map is open
+  ws->setMapOpen(true);
+  const auto view = ws->engine().Project(100);
+  std::vector<PresentedCard> cards(view.cards.begin(), view.cards.end());
+  CHECK(cards.size() == 3);
+  if (cards.size() != 3) return;
+  std::sort(cards.begin(), cards.end(),
+            [](const auto& a, const auto& b) { return a.bounds.x < b.bounds.x; });
+  const WindowId left = cards[0].window, middle = cards[1].window, right = cards[2].window;
+
+  CHECK(ws->togglePick(left));
+  CHECK(ws->togglePick(middle));
+  CHECK(!ws->togglePick(middle));  // a second click takes it back out
+  CHECK(!ws->togglePick(9999));    // not a window here
+  CHECK(ws->togglePick(right));
+  CHECK(ws->pickedWindows() == std::vector<WindowId>({left, right}));
+  CHECK(ws->isPicked(left) && !ws->isPicked(middle));
+
+  CHECK(ws->commitPick(110));
+  CHECK(!ws->picking());
+  const auto diff = ws->consumeMapSelectionIfReady(120);
+  CHECK(diff.selection_committed);
+  CHECK(!ws->mapOpen());
+  CHECK(std::set<WindowId>(diff.selected.begin(), diff.selected.end()) ==
+        std::set<WindowId>({left, right}));
+  CHECK(diff.to_hide == std::vector<WindowId>({middle}));
+  CHECK(ws->activeWindows() == std::set<WindowId>({left, right}));
+  CHECK(diff.arrangement.has_value());
+  if (diff.arrangement) {
+    CHECK(!diff.arrangement->leaf() && diff.arrangement->across);
+    if (diff.arrangement->children.size() == 2) {
+      CHECK(diff.arrangement->children[0].window == left);
+      CHECK(diff.arrangement->children[1].window == right);
+    }
+  }
+
+  // One window picked: it goes to Working mode on its own.
+  ws->setMapOpen(true);
+  CHECK(ws->togglePick(middle));
+  CHECK(ws->commitPick(200));
+  const auto one = ws->consumeMapSelectionIfReady(210);
+  CHECK(one.selection_committed);
+  CHECK(one.selected == std::vector<WindowId>{middle});
+  CHECK(ws->activeWindows() == std::set<WindowId>({middle}));
+
+  // Closing the Map, or a picked window, forgets it; nothing left picked commits nothing.
+  ws->setMapOpen(true);
+  CHECK(ws->togglePick(left));
+  ws->setMapOpen(false);
+  CHECK(!ws->picking());
+  ws->setMapOpen(true);
+  CHECK(ws->togglePick(left));
+  CHECK(ws->removeWindow(left, 300).removed);
+  CHECK(!ws->picking());
+  CHECK(!ws->commitPick(310));
+  CHECK(ws->mapOpen());
+}
+
+// A marquee drawn with Shift held adds what it touches to the pick and stays in the Map.
+void TestShiftMarqueeAddsToPick() {
+  WorkspaceCanvasManager mgr;
+  auto* ws = &mgr.ensureState(1, {0, 32, 1920, 1048});
+  for (WindowId w : {4001, 4002, 4003}) CHECK(ws->admitWindow(w, /*tiled=*/true, 10));
+  ws->setMapOpen(true);
+  const auto view = ws->engine().Project(100);
+  std::vector<PresentedCard> cards(view.cards.begin(), view.cards.end());
+  CHECK(cards.size() == 3);
+  if (cards.size() != 3) return;
+  std::sort(cards.begin(), cards.end(),
+            [](const auto& a, const auto& b) { return a.bounds.x < b.bounds.x; });
+  CHECK(ws->togglePick(cards[2].window));
+  // Marquee around the first card only.
+  const auto& a = cards[0];
+  const Point from{a.bounds.x - 6, a.bounds.y - 6};
+  const Point to{a.bounds.x + a.bounds.width / 2, a.bounds.bottom() + 6};
+  CHECK(ws->engine().PointerDown(from, 1, 1, 110));
+  ws->engine().PointerMove(to, 120);
+  CHECK(ws->pickMarquee(130));
+  CHECK(ws->engine().gesture().kind == GestureKind::kIdle);
+  CHECK(ws->pickedWindows() == std::vector<WindowId>({cards[2].window, a.window}));
+  CHECK(!ws->consumeMapSelectionIfReady(140).selection_committed);
+  CHECK(ws->mapOpen());
+}
+
 void TestArrangementFromTile() {
   Layout l;
   l.cards = {{1, {0, 0, 100, 100}, {11}}, {2, {0, 0, 100, 100}, {12}},
@@ -1725,6 +1815,8 @@ int main() {
   TestMapTitleStaysOneLine();
   TestLeavingEmptyMapPicksNearestCard();
   TestMarqueeKeepsMapArrangement();
+  TestShiftPickTilesApartCards();
+  TestShiftMarqueeAddsToPick();
   TestArrangementFromTile();
   TestDotGroundWorldLockAndUvSign();
   TestChromeLayoutAndControlHits();

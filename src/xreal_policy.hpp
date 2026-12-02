@@ -7,7 +7,7 @@
 // where they were measured on a One Pro.
 //
 // - The glasses come up in their regular 1920x1080 mode on every plug. The one-shot
-//   /usr/lib/omarchy-canvas/xreal-ultrawide asks them for ultrawide once per plug.
+//   /usr/lib/omarchy-tapestry/xreal-ultrawide asks them for ultrawide once per plug.
 // - Changing mode re-plugs the glasses' DisplayPort side for about 1.6 s while their USB side
 //   stays. Omarchy's monitor watcher would light the panel in that gap, so the plugin holds the
 //   watcher's lock until the glasses come back, their USB device goes, or 4 s pass. The one-shot
@@ -20,7 +20,7 @@
 //   125% scale, the bar, the bar's island. It lifts once those are in place, when the one-shot says
 //   no mode change is coming, or after its deadline whatever happens. The cursor is hidden with it. The glasses need video to start, so black is the most that can be
 //   hidden: without a signal they show their own "no signal" screen instead.
-// - Off the head, the laptop panel takes over: /usr/lib/omarchy-canvas/xreal-wear watches the
+// - Off the head, the laptop panel takes over: /usr/lib/omarchy-tapestry/xreal-wear watches the
 //   glasses' motion sensor and says when they come off and go back on. Off, the plugin turns their
 //   output off and the panel on (park), which Hyprland and Omarchy handle as the glasses going: their
 //   workspace shows on the panel, the bar goes back to the laptop's. Back on, the reverse (unpark),
@@ -508,7 +508,7 @@ inline std::string formatMerged(const std::vector<MergedWorkspace>& entries) {
 // What the bar and theme should be, from whether glasses are in and parked. Worn: the bar gathered
 // at the clock and the glasses' light theme. Parked (off the head, still plugged in): the laptop's
 // bar back, but the theme stays, so taking the glasses off doesn't restart apps for a theme change.
-// Unplugged: the laptop's bar and the user's own theme. `omarchy-canvas bar` does each, and does
+// Unplugged: the laptop's bar and the user's own theme. `tapestry bar` does each, and does
 // nothing when it's already done.
 enum class BarState { Laptop, Glasses, Parked };
 
@@ -519,11 +519,11 @@ inline BarState barStateFor(bool connected, bool parked) {
 
 inline std::vector<std::string> barCommandFor(BarState state) {
   switch (state) {
-    case BarState::Glasses: return {"omarchy-canvas", "bar", "glasses"};
-    case BarState::Parked: return {"omarchy-canvas", "bar", "laptop", "parked"};
+    case BarState::Glasses: return {"tapestry", "bar", "glasses"};
+    case BarState::Parked: return {"tapestry", "bar", "laptop", "parked"};
     case BarState::Laptop: break;
   }
-  return {"omarchy-canvas", "bar", "laptop"};
+  return {"tapestry", "bar", "laptop"};
 }
 
 }  // namespace omarchy::canvas::xreal

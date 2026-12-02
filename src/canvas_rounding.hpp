@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Slightly rounded windows on canvas workspaces, in Working mode and in the Map
-// (plugin:omarchy_canvas:rounding, logical pixels; 0 turns it off).
+// (plugin:tapestry:rounding, logical pixels; 0 turns it off).
 //
 // Working mode: right before Hyprland draws a window, the window gets the rounding at the layout's
 // priority, the lowest there is, so a window rule's own rounding still wins; off a canvas

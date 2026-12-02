@@ -1,11 +1,11 @@
--- omarchy-canvas: how things look while XREAL glasses are plugged in.
+-- tapestry: how things look while XREAL glasses are plugged in.
 --
 -- Working mode tiles the windows you picked in the Map as the row described here, on the glasses
 -- and on the laptop alike (`laptop`). Normal workspaces (dwindle, scrolling, floating) and the
 -- Map itself are never changed by this file. The bar's widgets gather beside the clock (the last
 -- setting).
 --
--- `omarchy-canvas enable` copies this file to ~/.config/hypr/canvas-glasses.lua when you don't
+-- `tapestry enable` copies this file to ~/.config/hypr/tapestry-glasses.lua when you don't
 -- have one yet. Edit that copy; Hyprland reloads it when you save. A setting you leave out, or
 -- delete the copy, and the defaults below apply.
 --
@@ -34,7 +34,7 @@
 -- enough to bring its leftmost or rightmost window to the center.
 
 return {
-  -- Lay canvas Working mode out as the row. Off: dwindle, on the glasses and the laptop.
+  -- Lay Working mode out as the row. Off: dwindle, on the glasses and the laptop.
   enabled = true,
 
   -- The row on the laptop too, at the glasses' window widths. Off: dwindle on the laptop.
@@ -79,14 +79,14 @@ return {
   -- on every screen, with a 24 px spacer either side of it, notifications show under the clock,
   -- and the desktop switches to Omarchy's light Lupine theme. Taking the glasses off keeps the
   -- theme; unplugging them gives back the bar and the theme you had. A change you make to the bar
-  -- meanwhile is kept. `omarchy-canvas bar glasses` / `bar laptop` does the same by hand.
+  -- meanwhile is kept. `tapestry bar glasses` / `bar laptop` does the same by hand.
 
   -- With the widgets gathered, the bar shows only around them, as an island with
   -- round ends, and the dotted ground carries on up either side of it. Off: the bar
   -- stays a full-width strip.
   island = true,
 
-  -- The ground (behind canvas workspaces, the Map, and either side of the island) is pure black
+  -- The ground (behind tapestries, the Map, and either side of the island) is pure black
   -- on the glasses, with bigger, brighter dots further apart that fade out toward the screen's
   -- edges (at the top over a short distance, through the bar's height, beside its island),
   -- whatever the theme: black pixels stay unlit and

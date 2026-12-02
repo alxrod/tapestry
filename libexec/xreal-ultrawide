@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Switch plugged-in XREAL One-family glasses to their 32:9 ultrawide signal.
 
-The omarchy-canvas plugin runs `xreal-ultrawide switch` once Hyprland shows
+The tapestry plugin runs `xreal-ultrawide switch` once Hyprland shows
 X1-chip glasses (One, One Pro, 1S) whose EDID offers no 3840x1080 mode. The
 glasses come up in their regular mode on every plug, and the One Pro's menu
 has no setting to start ultrawide. This one-shot then:
@@ -31,10 +31,10 @@ has no setting to start ultrawide. This one-shot then:
 
 The glasses then re-plug their DisplayPort side for about 1.6 s with the
 ultrawide EDID. Before the mode change, this asks the plugin to keep the
-laptop panel off through that gap (`hyprctl canvas-xreal-hold`) and waits
+laptop panel off through that gap (`hyprctl tapestry-xreal-hold`) and waits
 until it does. The plugin keeps the glasses black from the plug until they
 come back in ultrawide; a run that ends without a mode change tells it so
-(`hyprctl canvas-xreal-unveil`).
+(`hyprctl tapestry-xreal-unveil`).
 
 Ported from HoloDesk (holodesk-os services/xreal-glasses/ultrawide.py), where
 it was proven on a One Pro (software 1.4.0) in November 2026. The wire format
@@ -124,7 +124,7 @@ def log(message):
 
 
 def arm_hold():
-    """Ask the omarchy-canvas plugin to keep the laptop panel off through the
+    """Ask the tapestry plugin to keep the laptop panel off through the
     glasses' re-plug, and wait until it holds. Outside Hyprland, or without the
     plugin, there is no hold to ask for, and the switch goes on regardless: a
     panel lit in the gap goes back off when the glasses return."""
@@ -133,7 +133,7 @@ def arm_hold():
     deadline = time.monotonic() + HOLD_WAIT
     while True:
         try:
-            answer = subprocess.run(['hyprctl', 'canvas-xreal-hold'], capture_output=True, text=True,
+            answer = subprocess.run(['hyprctl', 'tapestry-xreal-hold'], capture_output=True, text=True,
                                     timeout=2).stdout.strip()
         except (OSError, subprocess.SubprocessError):
             return 'unavailable'
@@ -468,7 +468,7 @@ def unveil():
     if not os.environ.get('HYPRLAND_INSTANCE_SIGNATURE'):
         return
     try:
-        subprocess.run(['hyprctl', 'canvas-xreal-unveil'], capture_output=True, timeout=2)
+        subprocess.run(['hyprctl', 'tapestry-xreal-unveil'], capture_output=True, timeout=2)
     except (OSError, subprocess.SubprocessError):
         pass
 

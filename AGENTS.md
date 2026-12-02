@@ -1,9 +1,9 @@
-# Agents: tapestry is mid-transition (since 2026-12-02)
+# Agents: tapestry (formerly omarchy-canvas)
 
 This repo is the new home of **omarchy-canvas**. It was created from omarchy-canvas's history,
 rewritten to drop one copyrighted wallpaper image (file contents are otherwise identical; commit
-ids differ). The product is being renamed **tapestry** and packaged for the AUR as
-`omarchy-tapestry`. Until that lands, the code still says "canvas" everywhere.
+ids differ). The product is now **Tapestry**, packaged for the AUR as `omarchy-tapestry`; the
+code says "canvas" only in internal names (see "The rename" below).
 
 ## Where to work
 
@@ -26,24 +26,30 @@ and keeps curl on loopback. Never run `passkey-push pair` or `unpair` against a 
 ## Files the packaging work is changing: coordinate before editing
 
 - `packaging/`, `ci/`, `shell/omnibar/`, `passkey-push/`
-- theme handling in `bin/omarchy-canvas` (the theme moves from `enable` to `bar glasses|laptop`)
-- the Map colours in `lua/canvas.lua`
+- theme handling in `bin/tapestry` (the theme moves from `enable` to `bar glasses|laptop`)
+- the Map colours in `lua/tapestry.lua`
 - `updateBar()` in `src/xreal.cpp` (glasses / parked / laptop state for the glasses theme)
 - `themes/canvas-lupine` is being deleted (glasses will use Omarchy's own `lupine`)
 - line 1 of most source files (SPDX headers move to MIT)
 
-## The rename lands last
+## The rename
 
-Everything users see goes from canvas to tapestry (layout name, CLI `tapestry`, package
-`omarchy-tapestry`, plugin ids `tapestry.*`, config keys, docs) as one rerunnable script, just
-before the first AUR release. Internal C++/Lua names stay. A branch still open then rebases and
-reruns the script. Don't hand-rename things before that.
+Everything users see says tapestry: the layout name, the CLI `tapestry` (and
+`tapestry-layout-toggle`), the package `omarchy-tapestry`, the shell plugin ids `tapestry.*`, the
+config namespace `plugin:tapestry:*` (`hl.plugin.tapestry`), the hyprctl commands `tapestry-*`,
+`/usr/{lib,share}/omarchy-tapestry`, `~/.local/state/tapestry`, `tapestry-glasses.lua`, the menu
+rows and the docs. These keep "canvas" on purpose: internal C++/Lua identifiers, `canvas-core`,
+the CMake targets, the `OMARCHY_CANVAS_*` dev/test variables, the `canvasGlasses` marker in
+shell.json (`bar laptop` restores by it), the `canvas_*` theme keys, `~/.config/alex.omnibar`,
+the CI image name, the runtime lock dir `$XDG_RUNTIME_DIR/omarchy-canvas` and `plan/`.
+`tapestry enable` moves an omarchy-canvas user over (`migrate_from_canvas` in `bin/tapestry`).
+A hyprctl command renamed again needs its `remove_prefix(N)` length changed with it.
 
 ## Builds and installs
 
 - Big builds (makepkg, `ci/check.sh`'s container run, Rust builds) run on **cataca**, the
   owner's build Mac, not on the Omarchy laptop **folino**.
-- Install on folino only to test live, one branch at a time: each install replaces the canvas
+- Install on folino only to test live, one branch at a time: each install replaces the
   plugin the desktop is running.
 - The owner's machines still get canvas from omarchy-setup, which builds pinned commits of the
   old repo; changes here reach them only after setup is pointed at tapestry.

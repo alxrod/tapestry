@@ -1,17 +1,17 @@
--- omarchy-canvas: the infinite canvas as a fourth Omarchy workspace layout.
+-- tapestry: an infinite canvas as a fourth Omarchy workspace layout.
 --
--- Installed to /usr/share/omarchy-canvas/canvas.lua. `omarchy-canvas enable` writes a one-line
+-- Installed to /usr/share/omarchy-tapestry/tapestry.lua. `tapestry enable` writes a one-line
 -- stub into ~/.local/state/omarchy/toggles/hypr/, which Omarchy's default/hypr/toggles.lua
 -- loads on every config pass, after Omarchy's defaults and the user's own bindings, and before
 -- the saved workspace layouts.
 --
--- Nothing here edits Omarchy. A workspace becomes a canvas through Omarchy's own saved layout
--- files (o.workspace_mode({ mode = "canvas" })), which turn into an ordinary Hyprland workspace
--- rule. The plugin registers a real tiled layout named "canvas"; until it has loaded, Hyprland
+-- Nothing here edits Omarchy. A workspace becomes a tapestry through Omarchy's own saved layout
+-- files (o.workspace_mode({ mode = "tapestry" })), which turn into an ordinary Hyprland workspace
+-- rule. The plugin registers a real tiled layout named "tapestry"; until it has loaded, Hyprland
 -- treats the unknown name as dwindle, so nothing breaks before load or after uninstall.
 
-local PLUGIN = os.getenv("OMARCHY_CANVAS_PLUGIN") or "/usr/lib/omarchy-canvas/omarchy-canvas.so"
-local TOGGLE = "omarchy-canvas-layout-toggle"
+local PLUGIN = os.getenv("OMARCHY_CANVAS_PLUGIN") or "/usr/lib/omarchy-tapestry/omarchy-tapestry.so"
+local TOGGLE = "tapestry-layout-toggle"
 
 local function installed()
   local file = io.open(PLUGIN, "r")
@@ -31,7 +31,7 @@ end
 hl.plugin.load(PLUGIN)
 
 -- The first pass only queues the plugin. Its options and functions exist from the next pass.
-if not (hl.plugin and hl.plugin.omarchy_canvas) then
+if not (hl.plugin and hl.plugin.tapestry) then
   return
 end
 
@@ -83,7 +83,7 @@ end
 local colors = theme_colors()
 hl.config({
   plugin = {
-    omarchy_canvas = {
+    tapestry = {
       map_bg = colors.map_bg,
       map_dot = colors.map_dot,
       titlebar_bg = colors.titlebar,
@@ -92,8 +92,8 @@ hl.config({
   },
 })
 
--- Canvas Working mode on XREAL glasses tiles as a scrolling row; its settings are in
--- ~/.config/hypr/canvas-glasses.lua (defaults: /usr/share/omarchy-canvas/canvas-glasses.lua). It is
+-- Working mode on XREAL glasses tiles as a scrolling row; its settings are in
+-- ~/.config/hypr/tapestry-glasses.lua (defaults: /usr/share/omarchy-tapestry/tapestry-glasses.lua). It is
 -- loaded with require, so Hyprland reloads the config when the file is saved. Without the file,
 -- or for a setting it leaves out, the plugin's defaults apply.
 local GLASSES_SETTINGS = {
@@ -112,11 +112,11 @@ local GLASSES_SETTINGS = {
 }
 
 local function glasses_settings()
-  local ok, settings = pcall(require, "hypr.canvas-glasses")
+  local ok, settings = pcall(require, "hypr.tapestry-glasses")
   if not ok then
     -- A missing file is fine; a broken one is worth saying so.
-    if not tostring(settings):find("module 'hypr.canvas-glasses' not found", 1, true) then
-      print("omarchy-canvas: ~/.config/hypr/canvas-glasses.lua: " .. tostring(settings))
+    if not tostring(settings):find("module 'hypr.tapestry-glasses' not found", 1, true) then
+      print("tapestry: ~/.config/hypr/tapestry-glasses.lua: " .. tostring(settings))
     end
     return nil
   end
@@ -138,17 +138,17 @@ end
 
 local glasses = glasses_settings()
 if glasses then
-  hl.config({ plugin = { omarchy_canvas = glasses } })
+  hl.config({ plugin = { tapestry = glasses } })
 end
 
--- XREAL wear detection, switched off by `omarchy-canvas wear off` (Trigger > Toggle in the
+-- XREAL wear detection, switched off by `tapestry wear off` (Trigger > Toggle in the
 -- Omarchy menu). Left alone when on, so xreal_wear_switch set by hand still counts.
 local function wear_detection_off()
   local state = os.getenv("XDG_STATE_HOME")
   if not state or state == "" then
     state = (os.getenv("HOME") or "") .. "/.local/state"
   end
-  local file = io.open(state .. "/omarchy-canvas/wear-switch-off", "r")
+  local file = io.open(state .. "/tapestry/wear-switch-off", "r")
   if not file then
     return false
   end
@@ -157,24 +157,24 @@ local function wear_detection_off()
 end
 
 if wear_detection_off() then
-  hl.config({ plugin = { omarchy_canvas = { xreal_wear_switch = false } } })
+  hl.config({ plugin = { tapestry = { xreal_wear_switch = false } } })
 end
 
 -- Bindings. Users who turned Omarchy's default bindings off keep full control of theirs.
 if _G.omarchy_default_bindings ~= false and o and o.bind then
-  o.bind("SUPER + E", "Toggle canvas Map", "hyprctl canvas-map toggle")
+  o.bind("SUPER + E", "Toggle the Map", "hyprctl tapestry-map toggle")
 
   -- The stock cycle only knows dwindle, scrolling, and floating. The package's cycle adds
-  -- canvas and otherwise writes the same saved layout files.
+  -- tapestry and otherwise writes the same saved layout files.
   if o.rebind then
     o.rebind("SUPER + L", "Cycle workspace layout", TOGGLE)
     o.rebind("SUPER + ALT + L", "Cycle workspace layout back", TOGGLE .. " back")
 
-    -- In a canvas workspace's row, SUPER+F toggles the focused window between full width (the
+    -- In a tapestry's row, SUPER+F toggles the focused window between full width (the
     -- laptop's whole view, half the glasses') and the width it had. Anywhere else, the Map
     -- included, it stays Omarchy's full screen.
-    o.rebind("SUPER + F", "Full screen (full width in a canvas row)", function()
-      local canvas = hl.plugin and hl.plugin.omarchy_canvas
+    o.rebind("SUPER + F", "Full screen (full width in a tapestry row)", function()
+      local canvas = hl.plugin and hl.plugin.tapestry
       if canvas and canvas.full_width and canvas.full_width() then
         return
       end
@@ -183,7 +183,7 @@ if _G.omarchy_default_bindings ~= false and o and o.bind then
   end
 end
 
--- Touchpad: on a canvas workspace, three fingers up opens the Map, and down and side swipes do
+-- Touchpad: on a tapestry, three fingers up opens the Map, and down and side swipes do
 -- nothing, so a pan never pops the Omarchy menu or jumps workspace. Inside the Map, three fingers
 -- pan it, and a swipe straight down leaves it; the plugin takes those swipes before any gesture
 -- here sees them. Anywhere else they keep Omarchy's meaning (up: the AI console, down: the
@@ -192,7 +192,7 @@ end
 -- Users who turned Omarchy's default gestures off keep their own.
 if _G.omarchy_default_gestures ~= false and hl.gesture then
   local function canvas_state()
-    local canvas = hl.plugin and hl.plugin.omarchy_canvas
+    local canvas = hl.plugin and hl.plugin.tapestry
     return canvas and canvas.state and canvas.state() or nil
   end
 
@@ -203,7 +203,7 @@ if _G.omarchy_default_gestures ~= false and hl.gesture then
     action = function()
       local state = canvas_state()
       if state == "working" then
-        hl.plugin.omarchy_canvas.map("open")
+        hl.plugin.tapestry.map("open")
       elseif state == nil then
         hl.dispatch(hl.dsp.workspace.toggle_special("qconsole"))
       end
@@ -221,8 +221,8 @@ if _G.omarchy_default_gestures ~= false and hl.gesture then
     end,
   })
 
-  -- Side swipes switch workspaces in Omarchy. On a canvas workspace they do nothing, so a
-  -- sideways trackpad motion can't jump away from the canvas mid-pan.
+  -- Side swipes switch workspaces in Omarchy. On a tapestry they do nothing, so a
+  -- sideways trackpad motion can't jump away from the tapestry mid-pan.
   for _, side in ipairs({ { direction = "left", workspace = "r-1" }, { direction = "right", workspace = "r+1" } }) do
     hl.gesture({ fingers = 3, direction = side.direction, action = "unset" })
     hl.gesture({
@@ -247,7 +247,7 @@ if o and o.workspaces and o.workspaces.reconcile and not o.workspaces.canvas_rec
   local reconcile = o.workspaces.reconcile
   o.workspaces.canvas_reconcile = reconcile
   o.workspaces.reconcile = function(added, gone)
-    local canvas = hl.plugin and hl.plugin.omarchy_canvas
+    local canvas = hl.plugin and hl.plugin.tapestry
     if canvas and canvas.xreal_transition and canvas.xreal_transition() and hl.get_monitors then
       local real = false
       for _, monitor in ipairs(hl.get_monitors()) do

@@ -180,7 +180,7 @@ class UltrawideTest(unittest.TestCase):
                 patch.object(arm.__globals__['subprocess'], 'run', run), \
                 patch.object(arm.__globals__['time'], 'sleep', lambda _: None):
             self.assertEqual(arm(), 'held')
-        self.assertEqual(calls, [['hyprctl', 'canvas-xreal-hold']] * 3)
+        self.assertEqual(calls, [['hyprctl', 'tapestry-xreal-hold']] * 3)
         # No plugin: hyprctl answers something else, and the switch goes on.
         with patch.dict(os.environ, HYPRLAND_INSTANCE_SIGNATURE='test'), \
                 patch.object(arm.__globals__['subprocess'], 'run',

@@ -24,13 +24,13 @@ namespace {
 // Kept to a few hundred kB: past this the old lines move to loads.log.old.
 constexpr std::uintmax_t kMaxBytes = 256 * 1024;
 
-// ~/.local/state/omarchy-canvas (or under $XDG_STATE_HOME).
+// ~/.local/state/tapestry (or under $XDG_STATE_HOME).
 std::filesystem::path stateDir() {
   if (const char* state = std::getenv("XDG_STATE_HOME"); state && *state) {
-    return std::filesystem::path(state) / "omarchy-canvas";
+    return std::filesystem::path(state) / "tapestry";
   }
   const char* home = std::getenv("HOME");
-  return std::filesystem::path(home && *home ? home : "/tmp") / ".local/state/omarchy-canvas";
+  return std::filesystem::path(home && *home ? home : "/tmp") / ".local/state/tapestry";
 }
 
 std::filesystem::path logPath() { return stateDir() / "loads.log"; }

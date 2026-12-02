@@ -1329,7 +1329,7 @@ void TestIslandReportsAndCut() {
 }
 
 // Hyprland hooks are optional (off x86_64 none install): what each missing one switches off, the
-// state file `omarchy-canvas status` reads, and the simulation switch.
+// state file `tapestry status` reads, and the simulation switch.
 void TestHookStatus() {
   using namespace omarchy::canvas::hooks;
   using V = std::vector<std::string_view>;
@@ -1353,7 +1353,7 @@ void TestHookStatus() {
                                       "rounded corners", "monitor hotplug crash guard"}));
   CHECK(none.missingHooks().size() == kHookCount);
   CHECK(stateFileContents(none) ==
-        "# Written by the omarchy-canvas plugin at load: features off because Hyprland function "
+        "# Written by the tapestry plugin at load: features off because Hyprland function "
         "hooks didn't install.\n"
         "reason=no hooks on this CPU\n"
         "features=Map, glasses island, aspect lock in fullscreen, rounded corners, monitor hotplug "
@@ -1687,8 +1687,8 @@ void TestBarStateFollowsTheGlasses() {
     spawned.push_back(joined);
   }
   CHECK((spawned == std::vector<std::string>{
-      "omarchy-canvas bar laptop", "omarchy-canvas bar glasses", "omarchy-canvas bar laptop parked",
-      "omarchy-canvas bar glasses", "omarchy-canvas bar laptop parked", "omarchy-canvas bar laptop"}));
+      "tapestry bar laptop", "tapestry bar glasses", "tapestry bar laptop parked",
+      "tapestry bar glasses", "tapestry bar laptop parked", "tapestry bar laptop"}));
   CHECK(barStateFor(false, true) == BarState::Laptop);  // parked means nothing once unplugged
 }
 

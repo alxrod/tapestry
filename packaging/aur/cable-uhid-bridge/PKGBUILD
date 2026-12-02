@@ -1,6 +1,6 @@
 # Maintainer: Alex Rodriguez
 # Upstream: https://github.com/baseman70/cable-uhid-bridge (MIT OR Apache-2.0). Built from source
-# for x86_64 and aarch64; passkey-push (part of omarchy-canvas) depends on it.
+# for x86_64 and aarch64; passkey-push (part of omarchy-tapestry) depends on it.
 pkgname=cable-uhid-bridge
 pkgver=0.1.1
 pkgrel=1

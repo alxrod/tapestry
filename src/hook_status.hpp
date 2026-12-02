@@ -85,7 +85,7 @@ struct FeatureSpec {
   uint32_t needs;
 };
 
-// In the order `omarchy-canvas status` lists them.
+// In the order `tapestry status` lists them.
 inline constexpr std::array<FeatureSpec, 5> kFeatures{{
     {Feature::kMap, "Map",
      bit(Hook::kRenderWindow) | bit(Hook::kDamageSurface) | bit(Hook::kDamageWindow) |
@@ -109,7 +109,7 @@ enum class Reason : uint8_t {
   kRefused,
 };
 
-// What `omarchy-canvas status` prints in its parentheses.
+// What `tapestry status` prints in its parentheses.
 constexpr std::string_view reasonShort(Reason r) {
   switch (r) {
     case Reason::kUnsupportedCpu: return "no hooks on this CPU";
@@ -206,12 +206,12 @@ inline std::string join(const std::vector<std::string_view>& parts, std::string_
   return out;
 }
 
-// ~/.local/state/omarchy-canvas/disabled-features, which `omarchy-canvas status` reads. Empty
+// ~/.local/state/tapestry/disabled-features, which `tapestry status` reads. Empty
 // when every hook installed: the file is then removed rather than written.
 inline std::string stateFileContents(const HookStatus& s) {
   if (s.allInstalled()) return "";
   std::string out =
-      "# Written by the omarchy-canvas plugin at load: features off because Hyprland function "
+      "# Written by the tapestry plugin at load: features off because Hyprland function "
       "hooks didn't install.\n";
   out += "reason=" + std::string(reasonShort(s.reason())) + "\n";
   out += "features=" + join(s.disabledFeatures(), ", ") + "\n";
@@ -222,9 +222,9 @@ inline std::string stateFileContents(const HookStatus& s) {
 // The one notification at load. Empty when every hook installed.
 inline std::string loadNotification(const HookStatus& s) {
   if (s.allInstalled()) return "";
-  return "omarchy-canvas: " + std::string(reasonLong(s.reason())) +
+  return "tapestry: " + std::string(reasonLong(s.reason())) +
          ", so these are off: " + join(s.disabledFeatures(), ", ") +
-         ". The canvas layout works as usual.";
+         ". The tapestry layout works as usual.";
 }
 
 }  // namespace omarchy::canvas::hooks

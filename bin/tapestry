@@ -1,19 +1,19 @@
 #!/bin/bash
 
-# omarchy-canvas: turn the canvas layout on or off for the current user.
+# tapestry: turn the tapestry layout on or off for the current user.
 #
-#   omarchy-canvas enable          Load the canvas plugin, bind SUPER+E / SUPER+L, add the menu row
-#                                  and the shell plugins (dock, notifications, menu, island)
-#   omarchy-canvas disable         Undo enable: canvas workspaces tile, Omarchy's plugins come back
-#   omarchy-canvas status          Show what is installed, enabled, and loaded
-#   omarchy-canvas default MODE    Default layout for workspaces without their own (adds "canvas")
-#   omarchy-canvas xreal           Read plugged-in XREAL glasses' mode; changes nothing
-#   omarchy-canvas bar glasses     As with XREAL glasses in: widgets by the clock, light Lupine theme
-#   omarchy-canvas bar laptop [parked]  Widgets back; the theme back too, unless parked
-#   omarchy-canvas refresh         Bring the copied shell plugins up to date with the package
-#   omarchy-canvas rebuild         Rebuild the package when Hyprland changed (run after updates)
-#   omarchy-canvas wear [on|off]   XREAL wear detection: the laptop takes over while the glasses are
-#                                  off the head; prints the setting when given none
+#   tapestry enable          Load the tapestry plugin, bind SUPER+E / SUPER+L, add the menu row
+#                            and the shell plugins (dock, notifications, menu, island)
+#   tapestry disable         Undo enable: tapestries tile, Omarchy's plugins come back
+#   tapestry status          Show what is installed, enabled, and loaded
+#   tapestry default MODE    Default layout for workspaces without their own (adds "tapestry")
+#   tapestry xreal           Read plugged-in XREAL glasses' mode; changes nothing
+#   tapestry bar glasses     As with XREAL glasses in: widgets by the clock, light Lupine theme
+#   tapestry bar laptop [parked]  Widgets back; the theme back too, unless parked
+#   tapestry refresh         Bring the copied shell plugins up to date with the package
+#   tapestry rebuild         Rebuild the package when Hyprland changed (run after updates)
+#   tapestry wear [on|off]   XREAL wear detection: the laptop takes over while the glasses are
+#                            off the head; prints the setting when given none
 #
 # Nothing under /usr/share/omarchy is touched. enable writes one stub file that Omarchy already
 # loads (~/.local/state/omarchy/toggles/hypr/) and one row in the user's own menu extension file.
@@ -21,68 +21,68 @@
 
 set -euo pipefail
 
-PLUGIN=${OMARCHY_CANVAS_PLUGIN:-/usr/lib/omarchy-canvas/omarchy-canvas.so}
-CANVAS_LUA=${OMARCHY_CANVAS_LUA:-/usr/share/omarchy-canvas/canvas.lua}
-# Settings for canvas Working mode on XREAL glasses: shipped defaults, and the user's copy, which
-# canvas.lua loads with require("hypr.canvas-glasses").
-GLASSES_DEFAULTS=${OMARCHY_CANVAS_GLASSES:-/usr/share/omarchy-canvas/canvas-glasses.lua}
-GLASSES_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/canvas-glasses.lua"
+PLUGIN=${OMARCHY_CANVAS_PLUGIN:-/usr/lib/omarchy-tapestry/omarchy-tapestry.so}
+CANVAS_LUA=${OMARCHY_CANVAS_LUA:-/usr/share/omarchy-tapestry/tapestry.lua}
+# Settings for Working mode on XREAL glasses: shipped defaults, and the user's copy, which
+# tapestry.lua loads with require("hypr.tapestry-glasses").
+GLASSES_DEFAULTS=${OMARCHY_CANVAS_GLASSES:-/usr/share/omarchy-tapestry/tapestry-glasses.lua}
+GLASSES_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/tapestry-glasses.lua"
 # Omarchy's notifications, top-center while the bar is gathered for XREAL glasses: a shell plugin
 # that subclasses the built-in one and replaces it (clonedFrom). Copied, not linked, so it keeps
 # working (it imports only Omarchy's own files) if the package goes without `disable`.
-NOTIFICATIONS_SRC=${OMARCHY_CANVAS_NOTIFICATIONS:-/usr/share/omarchy-canvas/notifications}
-NOTIFICATIONS_ID=omarchy-canvas.notifications
-# Omarchy's dock, never shown on a canvas workspace: a clone of the built-in one, like the
+NOTIFICATIONS_SRC=${OMARCHY_CANVAS_NOTIFICATIONS:-/usr/share/omarchy-tapestry/notifications}
+NOTIFICATIONS_ID=tapestry.notifications
+# Omarchy's dock, never shown on a tapestry: a clone of the built-in one, like the
 # notifications.
-DOCK_SRC=${OMARCHY_CANVAS_DOCK:-/usr/share/omarchy-canvas/dock}
-DOCK_ID=omarchy-canvas.dock
+DOCK_SRC=${OMARCHY_CANVAS_DOCK:-/usr/share/omarchy-tapestry/dock}
+DOCK_ID=tapestry.dock
 # The two ends of the bar's island on XREAL glasses: a bar widget `bar glasses` puts at each outer
 # end of the widgets it gathers, which tells the plugin where the island is. Copied like the
 # notifications; a bar widget needs no enabling.
-# The omnibar: Omarchy's menu on canvas workspaces, Omarchy's own everywhere else (MenuSwitch.qml
+# The omnibar: Omarchy's menu on tapestries, Omarchy's own everywhere else (MenuSwitch.qml
 # holds both). A clone of the built-in menu, copied like the dock.
-OMNIBAR_SRC=${OMARCHY_CANVAS_OMNIBAR:-/usr/share/omarchy-canvas/omnibar}
-OMNIBAR_ID=omarchy-canvas.omnibar
+OMNIBAR_SRC=${OMARCHY_CANVAS_OMNIBAR:-/usr/share/omarchy-tapestry/omnibar}
+OMNIBAR_ID=tapestry.omnibar
 OMNIBAR_FILES=(MenuSwitch.qml Omnibar.qml BarWidget.qml glow-bridge.py i18n/en.json)
-ISLAND_SRC=${OMARCHY_CANVAS_ISLAND:-/usr/share/omarchy-canvas/island}
-ISLAND_DIR="$HOME/.config/omarchy/plugins/omarchy-canvas.island"
+ISLAND_SRC=${OMARCHY_CANVAS_ISLAND:-/usr/share/omarchy-tapestry/island}
+ISLAND_DIR="$HOME/.config/omarchy/plugins/tapestry.island"
 # Today's time in the glasses, from glasses-time.tsv, as a bar widget. Installed, not placed:
-# `omarchy bar put omarchy-canvas.glasses-time` puts it on the bar, and "show": false on its entry
+# `omarchy bar put tapestry.glasses-time` puts it on the bar, and "show": false on its entry
 # in shell.json hides it again.
-GLASSES_TIME_SRC=${OMARCHY_CANVAS_GLASSES_TIME:-/usr/share/omarchy-canvas/glasses-time}
+GLASSES_TIME_SRC=${OMARCHY_CANVAS_GLASSES_TIME:-/usr/share/omarchy-tapestry/glasses-time}
 # passkey-push's pairing panel, copied in by `passkey-push pair`; refresh keeps that copy current.
 PASSKEY_PLUGIN_SRC=${OMARCHY_CANVAS_PASSKEY_PLUGIN:-/usr/share/passkey-push/plugin}
-GLASSES_TIME_DIR="$HOME/.config/omarchy/plugins/omarchy-canvas.glasses-time"
+GLASSES_TIME_DIR="$HOME/.config/omarchy/plugins/tapestry.glasses-time"
 STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
-STUB="$STATE_HOME/omarchy/toggles/hypr/omarchy-canvas.lua"
+STUB="$STATE_HOME/omarchy/toggles/hypr/tapestry.lua"
 # Run by `omarchy update` after system packages (before AUR updates): refreshes the copied shell
 # plugins and rebuilds the plugin when Hyprland changed under it.
-UPDATE_HOOK="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/hooks/post-update.d/60-omarchy-canvas"
+UPDATE_HOOK="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/hooks/post-update.d/60-tapestry"
 HYPRLAND_BIN=${OMARCHY_CANVAS_HYPRLAND:-/usr/bin/Hyprland}
 YAY=${OMARCHY_CANVAS_YAY:-yay}
-# XREAL wear detection is on unless this flag is there; canvas.lua reads it on every config pass.
+# XREAL wear detection is on unless this flag is there; tapestry.lua reads it on every config pass.
 # The menu rows look for it at ~/.local/state, like Omarchy's own toggles.
-WEAR_OFF="$STATE_HOME/omarchy-canvas/wear-switch-off"
+WEAR_OFF="$STATE_HOME/tapestry/wear-switch-off"
 # Written by the plugin at each load when some Hyprland function hooks didn't install (always, off
 # x86_64): why, and which features are off. Removed when every hook installed, and at unload.
-DISABLED_FEATURES="$STATE_HOME/omarchy-canvas/disabled-features"
+DISABLED_FEATURES="$STATE_HOME/tapestry/disabled-features"
 MENU_FILE="$HOME/.config/omarchy/extensions/omarchy-menu.jsonc"
 # Rows are found again by their ids, so a row from an older version is replaced, not repeated.
-MENU_IDS=('"appearance.workspace-layout.canvas"' '"trigger.toggle.xreal-wear-on"' '"trigger.toggle.xreal-wear-off"')
+MENU_IDS=('"appearance.workspace-layout.tapestry"' '"trigger.toggle.xreal-wear-on"' '"trigger.toggle.xreal-wear-off"')
 # Literal text written into the menu file; nothing here should expand.
 # shellcheck disable=SC2016
-MENU_MARK='  // omarchy-canvas: added by `omarchy-canvas enable`, removed by `omarchy-canvas disable`'
+MENU_MARK='  // tapestry: added by `tapestry enable`, removed by `tapestry disable`'
 # shellcheck disable=SC2016
-MENU_ROWS='  "appearance.workspace-layout.canvas": {"icon":"󰹑","label":"Canvas","when":"[[ -f /usr/lib/omarchy-canvas/omarchy-canvas.so ]]","checked":"[[ $(omarchy-hyprland-workspace-layout-default) == \"canvas\" ]]","action":"omarchy-canvas default canvas"},
-  "trigger.toggle.xreal-wear-on": {"icon":"󰊪","label":"Wear Detection On","description":"XREAL glasses: the laptop takes over while they are off the head","when":"[[ -x /usr/bin/omarchy-canvas && -f ~/.local/state/omarchy-canvas/wear-switch-off ]]","action":"omarchy-canvas wear on"},
-  "trigger.toggle.xreal-wear-off": {"icon":"󰊪","label":"Wear Detection Off","description":"XREAL glasses: stay on whether worn or not","when":"[[ -x /usr/bin/omarchy-canvas && ! -f ~/.local/state/omarchy-canvas/wear-switch-off ]]","action":"omarchy-canvas wear off"},'
+MENU_ROWS='  "appearance.workspace-layout.tapestry": {"icon":"󰹑","label":"Tapestry","when":"[[ -f /usr/lib/omarchy-tapestry/omarchy-tapestry.so ]]","checked":"[[ $(omarchy-hyprland-workspace-layout-default) == \"tapestry\" ]]","action":"tapestry default tapestry"},
+  "trigger.toggle.xreal-wear-on": {"icon":"󰊪","label":"Wear Detection On","description":"XREAL glasses: the laptop takes over while they are off the head","when":"[[ -x /usr/bin/tapestry && -f ~/.local/state/tapestry/wear-switch-off ]]","action":"tapestry wear on"},
+  "trigger.toggle.xreal-wear-off": {"icon":"󰊪","label":"Wear Detection Off","description":"XREAL glasses: stay on whether worn or not","when":"[[ -x /usr/bin/tapestry && ! -f ~/.local/state/tapestry/wear-switch-off ]]","action":"tapestry wear off"},'
 MODES_DIR="$STATE_HOME/omarchy/workspace-layouts"
 # The glasses' theme: Omarchy's own light Lupine. THEME_BEFORE holds the theme `bar glasses`
 # switched away from; while it exists the glasses' theme is in force, and a theme picked since is
 # kept (it is given back only while Lupine is still showing).
 THEME_NAME=lupine
 THEME_CURRENT="$STATE_HOME/omarchy/current/theme.name"
-THEME_BEFORE="$STATE_HOME/omarchy-canvas/theme-before"
+THEME_BEFORE="$STATE_HOME/tapestry/theme-before"
 
 usage() {
   sed -n '3,16p' "$0" | sed 's/^# \{0,1\}//'
@@ -106,7 +106,7 @@ menu_remove() {
   [[ -f $MENU_FILE ]] || return 0
   local tmp
   tmp=$(mktemp "$MENU_FILE.XXXXXX")
-  local patterns=(-e 'omarchy-canvas: added by') id
+  local patterns=(-e 'tapestry: added by') id
   for id in "${MENU_IDS[@]}"; do patterns+=(-e "$id"); done
   grep -vF "${patterns[@]}" "$MENU_FILE" >"$tmp" || true
   cat "$tmp" >"$MENU_FILE"
@@ -129,7 +129,7 @@ menu_add() {
     !done && /^[[:space:]]*\{/ { print; print ENVIRON["MARK"]; print ENVIRON["ROW"]; done = 1; next }
     { print }
     END { if (!done) exit 1 }
-  ' "$MENU_FILE" >"$tmp" || { rm -f "$tmp"; echo "omarchy-canvas: $MENU_FILE has no opening '{'; menu row not added" >&2; return 0; }
+  ' "$MENU_FILE" >"$tmp" || { rm -f "$tmp"; echo "tapestry: $MENU_FILE has no opening '{'; menu row not added" >&2; return 0; }
   cat "$tmp" >"$MENU_FILE"
   rm -f "$tmp"
 }
@@ -158,7 +158,7 @@ clone_add() {
     omarchy plugin enable "$id" >/dev/null 2>&1 && return 0
     sleep 0.3
   done
-  echo "omarchy-canvas: the $id plugin is in place but not enabled; run 'omarchy-canvas enable' again once the Omarchy shell is running" >&2
+  echo "tapestry: the $id plugin is in place but not enabled; run 'tapestry enable' again once the Omarchy shell is running" >&2
   CLONES_FAILED=1
 }
 
@@ -170,7 +170,7 @@ clone_remove() {
   if omarchy plugin disable "$id" >/dev/null 2>&1; then
     rm -rf "$dir"
   else
-    echo "omarchy-canvas: could not disable $id, so it was left in place; run 'omarchy-canvas disable' again once the Omarchy shell is running" >&2
+    echo "tapestry: could not disable $id, so it was left in place; run 'tapestry disable' again once the Omarchy shell is running" >&2
   fi
 }
 
@@ -189,7 +189,7 @@ theme_add() {
   elif omarchy theme set "$THEME_NAME"; then
     printf '%s\n' "$before" >"$THEME_BEFORE"
   else
-    echo "omarchy-canvas: could not apply the $THEME_NAME theme" >&2
+    echo "tapestry: could not apply the $THEME_NAME theme" >&2
   fi
 }
 
@@ -200,7 +200,7 @@ theme_remove() {
   before=$(<"$THEME_BEFORE")
   if [[ $(current_theme) == "$THEME_NAME" && -n $before && $before != "$THEME_NAME" ]]; then
     omarchy theme set "$before" ||
-      echo "omarchy-canvas: could not switch back to the $before theme" >&2
+      echo "tapestry: could not switch back to the $before theme" >&2
   fi
   rm -f "$THEME_BEFORE"
 }
@@ -225,7 +225,7 @@ bar_gathered() {
 
 require_installed() {
   if [[ ! -f $PLUGIN || ! -f $CANVAS_LUA ]]; then
-    echo "omarchy-canvas: the package is not fully installed ($PLUGIN, $CANVAS_LUA)" >&2
+    echo "tapestry: the package is not fully installed ($PLUGIN, $CANVAS_LUA)" >&2
     exit 1
   fi
 }
@@ -235,8 +235,8 @@ require_installed() {
 refresh_copies() {
   local spec src id file dir
   for spec in "$NOTIFICATIONS_SRC|$NOTIFICATIONS_ID|Service.qml" "$DOCK_SRC|$DOCK_ID|Dock.qml" \
-    "$OMNIBAR_SRC|$OMNIBAR_ID|${OMNIBAR_FILES[*]}" "$ISLAND_SRC|omarchy-canvas.island|Island.qml" \
-    "$GLASSES_TIME_SRC|omarchy-canvas.glasses-time|GlassesTime.qml i18n/en.json" \
+    "$OMNIBAR_SRC|$OMNIBAR_ID|${OMNIBAR_FILES[*]}" "$ISLAND_SRC|tapestry.island|Island.qml" \
+    "$GLASSES_TIME_SRC|tapestry.glasses-time|GlassesTime.qml i18n/en.json" \
     "$PASSKEY_PLUGIN_SRC|alex.passkey-push|Card.qml Pairing.qml Panel.qml"; do
     IFS='|' read -r src id file <<<"$spec"
     dir="$HOME/.config/omarchy/plugins/$id"
@@ -258,31 +258,99 @@ cmd_rebuild() {
   id=$(readelf -n "$HYPRLAND_BIN" 2>/dev/null | sed -n 's/.*Build ID: //p' | head -n1)
   [[ -n $id ]] || return 0
   if grep -aqF "$id" "$PLUGIN"; then
-    [[ ${1:-} == --if-needed ]] || echo "omarchy-canvas: built for this Hyprland ($id)"
+    [[ ${1:-} == --if-needed ]] || echo "tapestry: built for this Hyprland ($id)"
     return 0
   fi
   if ! command -v "$YAY" >/dev/null; then
-    echo "omarchy-canvas: Hyprland changed; rebuild the package (yay -S --rebuild omarchy-canvas)" >&2
+    echo "tapestry: Hyprland changed; rebuild the package (yay -S --rebuild omarchy-tapestry)" >&2
     return 1
   fi
-  echo "omarchy-canvas: Hyprland changed; rebuilding omarchy-canvas"
-  "$YAY" -S --rebuild --noconfirm --answerdiff None --answerclean None omarchy-canvas
+  echo "tapestry: Hyprland changed; rebuilding omarchy-tapestry"
+  "$YAY" -S --rebuild --noconfirm --answerdiff None --answerclean None omarchy-tapestry
 }
 
 hook_add() {
   mkdir -p "$(dirname "$UPDATE_HOOK")"
   cat >"$UPDATE_HOOK" <<'HOOK'
-# omarchy-canvas: added by `omarchy-canvas enable`, removed by `omarchy-canvas disable`.
-command -v omarchy-canvas >/dev/null || exit 0
-omarchy-canvas refresh
-omarchy-canvas rebuild --if-needed
+# tapestry: added by `tapestry enable`, removed by `tapestry disable`.
+command -v tapestry >/dev/null || exit 0
+tapestry refresh
+tapestry rebuild --if-needed
 HOOK
+}
+
+# The package was called omarchy-canvas, its layout "canvas". enable moves a user of it over and
+# leaves nothing of the old name behind; once that is done it changes nothing, so it can run again.
+OLD_NAME=omarchy-canvas
+migrate_from_canvas() {
+  local config="${XDG_CONFIG_HOME:-$HOME/.config}" file entry id
+  # A stub whose dofile target went with the old package stops the rest of Omarchy's toggles.
+  rm -f "$STATE_HOME/omarchy/toggles/hypr/$OLD_NAME.lua" "$STATE_HOME/omarchy/toggles/hypr/$OLD_NAME-glasses-off.lua"
+  rm -f "$config/omarchy/hooks/post-update.d/60-$OLD_NAME"
+  # Saved layouts: Hyprland would tile an unknown "canvas" like dwindle.
+  for file in "$MODES_DIR"/*.lua; do
+    if [[ -f $file ]] && grep -qE '(mode|default) = "canvas"' "$file"; then
+      sed -i -E 's/(mode|default) = "canvas"/\1 = "tapestry"/g' "$file"
+    fi
+  done
+  # The wear-switch-off flag, theme-before and the logs. Anything already in the new place stays.
+  local old_state="$STATE_HOME/$OLD_NAME" new_state="$STATE_HOME/tapestry"
+  if [[ -d $old_state && ! -e $new_state ]]; then
+    mv "$old_state" "$new_state"
+  elif [[ -d $old_state && -d $new_state ]]; then
+    while IFS= read -r -d '' entry; do
+      [[ -e $new_state/${entry##*/} ]] || mv "$entry" "$new_state/"
+    done < <(find "$old_state" -mindepth 1 -maxdepth 1 -print0)
+    rmdir "$old_state" 2>/dev/null || true
+  fi
+  # The user's own glasses settings, unless they already have new ones.
+  if [[ -f ${GLASSES_FILE%/*}/canvas-glasses.lua && ! -e $GLASSES_FILE ]]; then
+    mv "${GLASSES_FILE%/*}/canvas-glasses.lua" "$GLASSES_FILE"
+  fi
+  # The old shell plugins. Disabling gives Omarchy's own back, so a folder goes only once that worked.
+  for id in dock notifications island glasses-time omnibar; do
+    [[ -d $HOME/.config/omarchy/plugins/$OLD_NAME.$id ]] || continue
+    if omarchy plugin disable "$OLD_NAME.$id" >/dev/null 2>&1; then
+      rm -rf "$HOME/.config/omarchy/plugins/$OLD_NAME.$id"
+    else
+      echo "tapestry: could not disable $OLD_NAME.$id, so it was left in place; run 'tapestry enable' again once the Omarchy shell is running" >&2
+      CLONES_FAILED=1
+    fi
+  done
+  # Bar entries (island ends, glasses time, omnibar) take the new ids; their canvasGlasses marks stay.
+  if [[ -f $SHELL_JSON ]] && grep -qF "\"$OLD_NAME." "$SHELL_JSON"; then
+    local next
+    # shellcheck disable=SC2016
+    if next=$(jq --indent 2 --arg old "$OLD_NAME." '
+        def renamed: if startswith($old) then "tapestry." + .[($old | length):] else . end;
+        if (.bar.layout | type) == "object" then
+          .bar.layout |= map_values(if type == "array" then map(
+            if type == "string" then renamed
+            elif type == "object" and (.id | type) == "string" then .id |= renamed
+            else . end) else . end)
+        else . end' "$SHELL_JSON"); then
+      printf '%s\n' "$next" >"$SHELL_JSON.tapestry"
+      mv "$SHELL_JSON.tapestry" "$SHELL_JSON"
+    else
+      echo "tapestry: could not read $SHELL_JSON, so its $OLD_NAME bar entries were left as they are" >&2
+    fi
+  fi
+  # The old menu mark and layout row; menu_add replaces the wear rows, whose ids didn't change.
+  local old_rows=(-e "$OLD_NAME: added by" -e '"appearance.workspace-layout.canvas"')
+  if [[ -f $MENU_FILE ]] && grep -qF "${old_rows[@]}" "$MENU_FILE"; then
+    local tmp
+    tmp=$(mktemp "$MENU_FILE.XXXXXX")
+    grep -vF "${old_rows[@]}" "$MENU_FILE" >"$tmp" || true
+    cat "$tmp" >"$MENU_FILE"
+    rm -f "$tmp"
+  fi
 }
 
 cmd_enable() {
   require_installed
+  migrate_from_canvas
   mkdir -p "$(dirname "$STUB")"
-  # Guarded: if the package goes without `disable`, a missing canvas.lua must not stop the rest of
+  # Guarded: if the package goes without `disable`, a missing tapestry.lua must not stop the rest of
   # Omarchy's toggles from loading.
   printf 'local f = io.open("%s")\nif f then f:close(); dofile("%s") end\n' "$CANVAS_LUA" "$CANVAS_LUA" >"$STUB"
   # The user's own copy to edit; one already there is theirs and stays as it is.
@@ -300,7 +368,7 @@ cmd_enable() {
   hook_add
   reload
   refresh_shell
-  echo "Canvas enabled. Press SUPER+L until the workspace shows canvas, then SUPER+E for the Map."
+  echo "Tapestry enabled. Press SUPER+L until the workspace shows tapestry, then SUPER+E for the Map."
   # Exit 1 so an installer (omarchy-setup) knows to run enable again.
   [[ -z ${CLONES_FAILED:-} ]] || exit 1
 }
@@ -308,7 +376,7 @@ cmd_enable() {
 cmd_disable() {
   # Windows kept at a fixed shape (an aspect tag) go back to ordinary tiles while the plugin is
   # still fully running, so unloading it touches no window. A moment lets that settle first.
-  if hyprctl canvas-aspect release >/dev/null 2>&1; then sleep 0.3; fi
+  if hyprctl tapestry-aspect release >/dev/null 2>&1; then sleep 0.3; fi
   rm -f "$STUB" "$UPDATE_HOOK"
   # The bar as it was before the glasses, without the island's ends, whose widget goes next.
   (cmd_bar laptop) || true
@@ -318,20 +386,20 @@ cmd_disable() {
   clone_remove "$OMNIBAR_ID"
   menu_remove
   theme_remove
-  # A canvas default would otherwise stay saved for a layout that no longer loads.
-  if [[ -f $MODES_DIR/default.lua ]] && grep -q 'default = "canvas"' "$MODES_DIR/default.lua"; then
+  # A tapestry default would otherwise stay saved for a layout that no longer loads.
+  if [[ -f $MODES_DIR/default.lua ]] && grep -q 'default = "tapestry"' "$MODES_DIR/default.lua"; then
     rm -f "$MODES_DIR/default.lua"
   fi
   reload
   refresh_shell
-  echo "Canvas disabled. Workspaces saved as canvas tile like dwindle until you enable it again."
+  echo "Tapestry disabled. Workspaces saved as tapestry tile like dwindle until you enable it again."
 }
 
 cmd_status() {
   local installed=no enabled=no loaded=no
   [[ -f $PLUGIN && -f $CANVAS_LUA ]] && installed=yes
   [[ -f $STUB ]] && enabled=yes
-  if hyprctl plugin list -j 2>/dev/null | jq -e 'any(.[]?; .name == "omarchy-canvas")' >/dev/null 2>&1; then
+  if hyprctl plugin list -j 2>/dev/null | jq -e 'any(.[]?; .name == "tapestry")' >/dev/null 2>&1; then
     loaded=yes
   fi
   echo "installed: $installed"
@@ -350,13 +418,13 @@ cmd_status() {
   local saved=()
   if [[ -d $MODES_DIR ]]; then
     for f in "$MODES_DIR"/[0-9]*.lua; do
-      [[ -f $f ]] && grep -q 'mode = "canvas"' "$f" && saved+=("$(basename "$f" .lua)")
+      [[ -f $f ]] && grep -q 'mode = "tapestry"' "$f" && saved+=("$(basename "$f" .lua)")
     done
   fi
-  echo "canvas workspaces: ${saved[*]:-none}"
+  echo "tapestries: ${saved[*]:-none}"
   echo "wear detection: $(wear_state)"
   if [[ $loaded == yes ]]; then
-    echo "plugin: $(hyprctl canvas-status 2>/dev/null)"
+    echo "plugin: $(hyprctl tapestry-status 2>/dev/null)"
     disabled_features
   fi
 }
@@ -372,13 +440,13 @@ disabled_features() {
 }
 
 # Omarchy's own omarchy-hyprland-workspace-layout-default only accepts dwindle, scrolling, and
-# floating. Those still go to it; "canvas" is handled here the same way it handles the others.
+# floating. Those still go to it; "tapestry" is handled here the same way it handles the others.
 cmd_default() {
   local mode=${1:-}
   case $mode in
     "") exec omarchy-hyprland-workspace-layout-default ;;
     dwindle | scrolling | floating) exec omarchy-hyprland-workspace-layout-default "$mode" ;;
-    canvas) require_installed ;;
+    tapestry) require_installed ;;
     *) usage 1 ;;
   esac
 
@@ -405,7 +473,7 @@ cmd_default() {
       end
     '
   ) || {
-    echo "omarchy-canvas: could not read the workspaces or the minimized windows, so nothing was changed" >&2
+    echo "tapestry: could not read the workspaces or the minimized windows, so nothing was changed" >&2
     exit 1
   }
 
@@ -428,14 +496,14 @@ cmd_default() {
 
   reload
   refresh_shell
-  omarchy-notification-send -g 󱂬 "Default layout set to canvas" >/dev/null 2>&1 || true
+  omarchy-notification-send -g 󱂬 "Default layout set to tapestry" >/dev/null 2>&1 || true
 }
 
-XREAL_ULTRAWIDE=${OMARCHY_CANVAS_XREAL_ULTRAWIDE:-/usr/lib/omarchy-canvas/xreal-ultrawide}
+XREAL_ULTRAWIDE=${OMARCHY_CANVAS_XREAL_ULTRAWIDE:-/usr/lib/omarchy-tapestry/xreal-ultrawide}
 
 # The plugin does the rest itself; this only reads, for when the glasses don't switch.
 cmd_xreal() {
-  echo "Plugged-in XREAL glasses (see journalctl --user -t omarchy-canvas-xreal):"
+  echo "Plugged-in XREAL glasses (see journalctl --user -t tapestry-xreal):"
   exec python3 -I "$XREAL_ULTRAWIDE" status
 }
 
@@ -467,7 +535,7 @@ cmd_bar() {
         def tag($m): if type == "object" then . + {canvasGlasses: $m}
           else {id: ., canvasGlasses: $m, canvasGlassesString: true} end;
         def spacer: {id: "omarchy.spacer", size: 24, canvasGlasses: "spacer"};
-        def island($edge): {id: "omarchy-canvas.island", edge: $edge, canvasGlasses: "island"};
+        def island($edge): {id: "tapestry.island", edge: $edge, canvasGlasses: "island"};
         .bar = (.bar // {})
         | .bar.layout = (.bar.layout // $defaults.bar.layout // {})
         | if (marks | length) > 0 then .
@@ -509,7 +577,7 @@ cmd_bar() {
   local island=false
   [[ -f $ISLAND_DIR/manifest.json ]] && island=true
   next=$(jq --indent 2 --argjson defaults "$defaults" --argjson island "$island" "$program" <<<"$current") || {
-    echo "omarchy-canvas: could not read $SHELL_JSON, so the bar was left as it is" >&2
+    echo "tapestry: could not read $SHELL_JSON, so the bar was left as it is" >&2
     exit 1
   }
   # Unchanged: leave the file alone, so the shell has nothing to reload.
@@ -517,7 +585,7 @@ cmd_bar() {
     return 0
   fi
   mkdir -p "$(dirname "$SHELL_JSON")"
-  local tmp="$SHELL_JSON.omarchy-canvas"
+  local tmp="$SHELL_JSON.tapestry"
   printf '%s\n' "$next" >"$tmp"
   mv "$tmp" "$SHELL_JSON"
 }
@@ -526,7 +594,7 @@ wear_state() {
   [[ -f $WEAR_OFF ]] && echo off || echo on
 }
 
-# The setting is a flag canvas.lua turns into plugin:omarchy_canvas:xreal_wear_switch, so it
+# The setting is a flag tapestry.lua turns into plugin:tapestry:xreal_wear_switch, so it
 # applies at the reload and is kept across them. Off while the glasses are parked off the head
 # brings them back.
 cmd_wear() {

@@ -170,7 +170,7 @@ CFunctionHook* PluginRuntime::hook(hooks::Hook id, void* fn) {
   // A function that isn't there (or is overloaded past recognition) means this plugin was built
   // against another Hyprland: that stays fatal, whatever the CPU.
   if (matches.size() != 1) {
-    throw std::runtime_error("omarchy-canvas: missing or ambiguous Hyprland hook: " + name);
+    throw std::runtime_error("tapestry: missing or ambiguous Hyprland hook: " + name);
   }
   if (simulateNoHooks) return nullptr;
   auto* h = HyprlandAPI::createFunctionHook(handle, matches[0].address, fn);
@@ -188,14 +188,14 @@ CFunctionHook* PluginRuntime::hook(hooks::Hook id, void* fn) {
 void PluginRuntime::install(HANDLE h) {
   handle = h;
 
-  // The `canvas` layout. Stock Omarchy's o.workspace_mode({ mode = "canvas" }) selects it with
-  // an ordinary workspace rule, and general.layout = "canvas" makes it the default. Registering
+  // The `tapestry` layout. Stock Omarchy's o.workspace_mode({ mode = "tapestry" }) selects it with
+  // an ordinary workspace rule, and general.layout = "tapestry" makes it the default. Registering
   // it also re-evaluates every workspace, so saved canvas workspaces switch over immediately.
   canvasLayoutRegistered = HyprlandAPI::addTiledAlgo(
       handle, kCanvasLayoutName, &typeid(CCanvasAlgorithm),
       []() -> UP<Layout::ITiledAlgorithm> { return makeUnique<CCanvasAlgorithm>(); });
   if (!canvasLayoutRegistered) {
-    throw std::runtime_error("omarchy-canvas: failed to register the canvas layout");
+    throw std::runtime_error("tapestry: failed to register the tapestry layout");
   }
 
   hookStatus.reset();
@@ -288,11 +288,11 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
 #endif
   if (std::string(__hyprland_api_get_hash()) != __hyprland_api_get_client_hash()) {
     throw std::runtime_error(
-        "omarchy-canvas: rebuild required; Hyprland ABI hash differs from build headers; run: omarchy-canvas rebuild");
+        "tapestry: rebuild required; Hyprland ABI hash differs from build headers; run: tapestry rebuild");
   }
   if (HyprlandAPI::getHyprlandVersion(handle).hash != GIT_COMMIT_HASH) {
     throw std::runtime_error(
-        "omarchy-canvas: rebuild required; Hyprland commit differs from build headers; run: omarchy-canvas rebuild");
+        "tapestry: rebuild required; Hyprland commit differs from build headers; run: tapestry rebuild");
   }
 
   try {
@@ -305,7 +305,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
   omarchy::canvas::writeDisabledFeatures(
       omarchy::canvas::hooks::stateFileContents(omarchy::canvas::g_runtime.hookStatus));
 
-  return {"omarchy-canvas", "Infinite scrolling canvas Map mode backed by native Hyprland dwindle",
+  return {"tapestry", "Tapestry: an infinite scrolling Map backed by native Hyprland dwindle",
           "Omarchy", "0.1.0"};
 }
 

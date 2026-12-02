@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Every check for omarchy-canvas. CI runs exactly this.
+# Every check for tapestry. CI runs exactly this.
 #   ci/check.sh            host checks, then Linux checks in a linux/amd64 Arch container
 #   ci/check.sh --host     host checks only (no Docker)
 # Set OMARCHY_SRC to an Omarchy checkout to run the CLI test against Omarchy's real

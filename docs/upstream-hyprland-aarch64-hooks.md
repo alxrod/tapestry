@@ -34,7 +34,7 @@ trampoline.
 
 Omarchy's aarch64 Hyprland 0.57.2 on Apple Silicon (Asahi). It was reported from a disassembly of
 that build that `CFunctionHook::hook()` returns false straight away, which matches the source
-above. The plugin that hit it (omarchy-canvas) failed to load on its first hook,
+above. The plugin that hit it (Tapestry) failed to load on its first hook,
 `Render::IHyprRenderer::renderWindow`. The source above was read from upstream through the GitHub
 API; the disassembly of Omarchy's binary wasn't repeated for this draft.
 

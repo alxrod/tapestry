@@ -4,14 +4,25 @@
 # phone's passkey sheet, so you never point the camera at the screen.
 #
 #   passkey-push         watch the bridge and push links (run by passkey-push.service)
-#   passkey-push pair    choose ntfy or Bark, walk through setting up the phone, and confirm
-#                        it works: in the Omarchy shell's "Connect your phone" panel when
-#                        it's there, otherwise (or with --terminal) in the terminal
-#   passkey-push pair --menu     the same from a launcher with no terminal (the Omarchy menu):
-#                        the panel, or else the terminal flow in a new terminal window
+#   passkey-push pair    set passkey-push up for you (below), then choose ntfy or Bark, walk
+#                        through setting up the phone, and confirm it works: in the Omarchy
+#                        shell's "Connect your phone" panel when it's there, otherwise (or with
+#                        --terminal) in the terminal
+#   passkey-push pair --menu     the same from a launcher with no terminal (the Omarchy menu, the
+#                        app launcher): the panel, or else the terminal flow in a new terminal
 #   passkey-push pair --events   the panel's side of pairing (JSON states out, commands in)
+#   passkey-push unpair [--keep-settings]   undo pair's setup; --keep-settings keeps the env
+#                        file (the ntfy topic and Bark keys) for pairing again later
 #   passkey-push test    send a test notification through every app that is set up
 #   passkey-push check-extension   is Chromium running with the route-to-USB-key extension?
+#
+# Installing the package sets nothing up. pair does it all, for the user who runs it, and may
+# be run again at any time: ~/.config/passkey-push/env with an ntfy topic, the
+# cable-uhid-bridge and passkey-push user services, the extension in
+# ~/.config/chromium-flags.conf, and with Omarchy the panel (copied to
+# ~/.config/omarchy/plugins, which takes no symlinks) and a Passkeys row in the Omarchy menu.
+# To share one phone subscription between laptops, pair the others with
+# NTFY_TOPIC=<the first laptop's topic> passkey-push pair.
 #
 # Config (normally from ~/.config/passkey-push/env via the service). At least one app:
 #   NTFY_TOPIC           secret topic name your phone subscribes to in ntfy
@@ -25,34 +36,52 @@ set -uo pipefail
 
 CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/passkey-push/env"
 from_config=""
-if [[ -z ${NTFY_TOPIC:-}${BARK_KEY:-} && -r $CONFIG ]]; then
+# load_config: read $CONFIG, whose settings the panel also reads.
+load_config() {
   # shellcheck source=/dev/null
   . "$CONFIG"
   from_config=1
+  NTFY_SERVER="${NTFY_SERVER:-https://ntfy.sh}"
+  BARK_SERVER="${BARK_SERVER:-$BARK_DEFAULT_SERVER}"
+  BARK_SERVER=${BARK_SERVER%/}
+}
+BARK_DEFAULT_SERVER=https://api.day.app
+# Settings given in the environment (as tests and another laptop's topic come) win over the file.
+env_settings=${NTFY_TOPIC:-}${BARK_KEY:-}
+if [[ -z $env_settings && -r $CONFIG ]]; then
+  load_config
 fi
 NTFY_SERVER="${NTFY_SERVER:-https://ntfy.sh}"
-BARK_DEFAULT_SERVER=https://api.day.app
 BARK_SERVER="${BARK_SERVER:-$BARK_DEFAULT_SERVER}"
 BARK_SERVER=${BARK_SERVER%/}
 # Bark's server makes 22-character keys; a self-hosted one may be set to others.
 BARK_KEY_RE='^[A-Za-z0-9]{16,64}$'
 BRIDGE_UNIT=cable-uhid-bridge.service
-EXT_DIR="$HOME/.local/share/passkey-push/chromium-extension"
+SERVICE=passkey-push.service
+# What the package installs; tests point it elsewhere.
+SHARE=${PASSKEY_PUSH_SHARE:-/usr/share/passkey-push}
+EXT_DIR="$SHARE/chromium-extension"
 EXT_ID=oippgidnbfmbdbcffmcifmmjladncolm   # fixed by the "key" in manifest.json
 PANEL_ID=alex.passkey-push                  # the Omarchy shell plugin with the "Connect your phone" panel
+PANEL_SRC="$SHARE/plugin"
+PANEL_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/$PANEL_ID"
+FLAGS_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/chromium-flags.conf"
+# The Omarchy menu reads this exact path ($HOME/.config, not XDG_CONFIG_HOME).
+MENU_FILE="$HOME/.config/omarchy/extensions/omarchy-menu.jsonc"
+# Literal text written into the menu file; nothing here should expand.
+# shellcheck disable=SC2016
+MENU_MARK='  // passkey-push: added by `passkey-push pair`, removed by `passkey-push unpair`'
+MENU_ROW='  "passkeys": {"icon":"\uf084","label":"Passkeys","description":"Connect your phone for passkey sign-ins","searchTerms":["passkey-push","phone"],"when":"[[ -x /usr/bin/passkey-push ]]","action":"passkey-push pair --menu"},'
+# Our lines, whatever version wrote them (omarchy-setup's install.sh made a Passkeys submenu).
+MENU_OURS='^[[:space:]]*(// passkey-push: added by |"passkeys(\.[A-Za-z0-9_-]+)?"[[:space:]]*:.*passkey-push)'
 PAIR_TIMEOUT=${PASSKEY_PUSH_PAIR_TIMEOUT:-120}   # seconds to wait for the tap; tests shorten it
+
+warn() { printf 'passkey-push: %s\n' "$*" >&2; }
 
 # need_app: stop unless ntfy or Bark is set up.
 need_app() {
   [[ -n ${NTFY_TOPIC:-}${BARK_KEY:-} ]] && return 0
-  echo "passkey-push: no phone app is set up: neither NTFY_TOPIC nor BARK_KEY is set (expected in $CONFIG; run install.sh, then passkey-push pair)" >&2
-  exit 1
-}
-
-# need_setup: pairing can add Bark to a config without an app yet, but not to no config.
-need_setup() {
-  [[ -n ${NTFY_TOPIC:-}${BARK_KEY:-} || -r $CONFIG ]] && return 0
-  echo "passkey-push: not set up: $CONFIG is missing (run install.sh)" >&2
+  echo "passkey-push: no phone app is set up: neither NTFY_TOPIC nor BARK_KEY is set (expected in $CONFIG; run passkey-push pair)" >&2
   exit 1
 }
 
@@ -195,7 +224,7 @@ read_qr_window() {
 }
 
 check_extension() {
-  local flags_file="${XDG_CONFIG_HOME:-$HOME/.config}/chromium-flags.conf" pid running="" loaded=""
+  local flags_file=$FLAGS_FILE pid running="" loaded=""
   local manual="Load it by hand once: open chrome://extensions, turn on Developer mode,
   click \"Load unpacked\" and choose $EXT_DIR"
   # Chromium rewrites its /proc cmdline into one space-separated string, so match
@@ -212,14 +241,14 @@ check_extension() {
     if grep -qF -- "$EXT_DIR" "$flags_file" 2>/dev/null; then
       echo "Chromium is running without the extension. Quit it completely (all windows) and reopen it."
     else
-      echo "Chromium is running without the extension, and $flags_file doesn't load it. $manual"
+      echo "Chromium is running without the extension, and $flags_file doesn't load it. Run passkey-push pair, or: $manual"
     fi
     echo "(If you loaded it by hand, chrome://extensions lists it as \"passkey-push: use the USB key\", ID $EXT_ID.)"
     return 1
   elif grep -qF -- "$EXT_DIR" "$flags_file" 2>/dev/null; then
     echo "Chromium isn't running. It will load the extension the next time it starts."
   else
-    echo "Chromium isn't set up to load the extension. $manual"
+    echo "Chromium isn't set up to load the extension. Run passkey-push pair, or: $manual"
     return 1
   fi
 }
@@ -352,7 +381,7 @@ save_bark_settings() {
     [[ $pair_bark_server == "$BARK_DEFAULT_SERVER" ]] || printf 'BARK_SERVER=%s\n' "$pair_bark_server"
     printf 'BARK_ENCRYPTION_KEY=%s\n' "$pair_encryption_key"
   ) >"$tmp" && mv -f "$tmp" "$CONFIG"; then
-    systemctl --user restart passkey-push.service >/dev/null 2>&1 && restarted=1
+    systemctl --user restart "$SERVICE" >/dev/null 2>&1 && restarted=1
     return 0
   fi
   rm -f "$tmp"
@@ -385,7 +414,7 @@ EOF
 pair_terminal_ntfy() {
   local server_note=""
   if [[ -z ${NTFY_TOPIC:-} ]]; then
-    echo "  No ntfy topic is set up. Re-run install.sh to make one, or choose Bark." >&2
+    echo "  No ntfy topic is set up. Run passkey-push pair without NTFY_TOPIC or BARK_KEY set to use the one in $CONFIG, or choose Bark." >&2
     return 1
   fi
   [[ $NTFY_SERVER == https://ntfy.sh ]] ||
@@ -531,11 +560,11 @@ pair_events() {
   trap stop_listening EXIT
   trap 'exit 143' TERM HUP INT
   if [[ -z ${NTFY_TOPIC:-}${BARK_KEY:-} && ! -r $CONFIG ]]; then
-    say_state error message "passkey-push isn't set up: $CONFIG is missing. Run passkey-push/install.sh."
+    say_state error message "passkey-push isn't set up: $CONFIG is missing. Run passkey-push pair."
     return 1
   fi
   if [[ -n ${NTFY_TOPIC:-} && ! $NTFY_TOPIC =~ ^[A-Za-z0-9_-]+$ ]]; then
-    say_state error message "The topic in $CONFIG has characters ntfy doesn't allow. Re-run install.sh."
+    say_state error message "The topic in $CONFIG has characters ntfy doesn't allow. Remove its NTFY_TOPIC line and run passkey-push pair for a new one."
     return 1
   fi
   say_state ready topic "${NTFY_TOPIC:-}" server "$NTFY_SERVER" bark "$([[ -z ${BARK_KEY:-} ]] || echo set-up)"
@@ -557,7 +586,7 @@ pair_events() {
 
 pair_events_ntfy() {
   if [[ -z ${NTFY_TOPIC:-} ]]; then
-    say_state error message "No ntfy topic is set up. Re-run install.sh to make one, or use Bark."
+    say_state error message "No ntfy topic is set up. Run passkey-push pair to make one, or use Bark."
     return
   fi
   say_state sending
@@ -690,25 +719,229 @@ send_test() {
   [[ -z $failed ]]
 }
 
+# Per-user setup -----------------------------------------------------------------------------
+# Everything install.sh used to do for its user, now done by pair, which may run any number of
+# times; unpair undoes it. Steps that fail warn and leave the rest to go on, except the env file.
+
+# rewrite FILE SED-ARGS...: edit FILE in place through a copy, keeping its inode (and a symlink).
+rewrite() {
+  local file=$1 tmp
+  shift
+  tmp=$(mktemp "$file.XXXXXX") || return 1
+  if sed "$@" "$file" >"$tmp" && { cmp -s "$tmp" "$file" || cat "$tmp" >"$file"; }; then
+    rm -f "$tmp"
+  else
+    rm -f "$tmp"
+    return 1
+  fi
+}
+
+# write_env: ~/.config/passkey-push/env with an ntfy topic first and every other line as it
+# was (NTFY_SERVER, the Bark settings pairing saves, the user's own), mode 600. The topic is
+# NTFY_TOPIC from the environment (another laptop's, to share one phone subscription), else
+# the one already there, else a new random one.
+write_env() {
+  local dir topic="" existing="" tmp
+  dir=$(dirname "$CONFIG")
+  if ! mkdir -p "$dir" || ! chmod 700 "$dir"; then
+    warn "couldn't create $dir"
+    return 1
+  fi
+  [[ ! -r $CONFIG ]] || existing=$(sed -n 's/^NTFY_TOPIC=//p' "$CONFIG" | tail -n 1)
+  if [[ -n ${NTFY_TOPIC:-} && -n $env_settings ]]; then
+    topic=$NTFY_TOPIC
+  elif [[ -n $existing ]]; then
+    topic=$existing
+  else
+    topic="pk-$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"
+    new_topic=1
+  fi
+  if [[ ! $topic =~ ^[A-Za-z0-9_-]{16,64}$ ]]; then
+    warn "the ntfy topic must be 16-64 letters, digits, - or _ (it is your only secret)"
+    return 1
+  fi
+  tmp=$(mktemp "$CONFIG.XXXXXX") || { warn "couldn't write $CONFIG"; return 1; }
+  if {
+    echo "NTFY_TOPIC=$topic"
+    if [[ -e $CONFIG ]]; then
+      grep -v '^NTFY_TOPIC=' "$CONFIG" || (($? == 1))
+    fi
+  } >"$tmp" && { cmp -s "$tmp" "$CONFIG" || mv -f "$tmp" "$CONFIG"; }; then
+    rm -f "$tmp"
+    chmod 600 "$CONFIG"
+  else
+    rm -f "$tmp"
+    warn "couldn't write $CONFIG"
+    return 1
+  fi
+}
+
+# enable_services: the bridge now and at every login; passkey-push starts along with it, and
+# restarts here so it reads the env file as it is now.
+enable_services() {
+  systemctl --user daemon-reload >/dev/null 2>&1
+  systemctl --user enable --now "$BRIDGE_UNIT" >/dev/null 2>&1 ||
+    warn "couldn't enable $BRIDGE_UNIT; see: systemctl --user status $BRIDGE_UNIT"
+  { systemctl --user enable "$SERVICE" && systemctl --user restart "$SERVICE"; } >/dev/null 2>&1 ||
+    warn "couldn't start $SERVICE; see: systemctl --user status $SERVICE"
+}
+
+# add_extension_flag: Chromium loads the extension from the package, through the flags file
+# Omarchy's Chromium reads at startup. Chromium honours one --load-extension list, so an
+# existing one is extended.
+add_extension_flag() {
+  local newline=""
+  grep -qF -- "$EXT_DIR" "$FLAGS_FILE" 2>/dev/null && return 0
+  if grep -q -- '^--load-extension=' "$FLAGS_FILE" 2>/dev/null; then
+    rewrite "$FLAGS_FILE" "s|^--load-extension=.*|&,$EXT_DIR|"
+  else
+    [[ ! -s $FLAGS_FILE || -z $(tail -c 1 "$FLAGS_FILE") ]] || newline=$'\n'
+    mkdir -p "$(dirname "$FLAGS_FILE")" && printf '%s--load-extension=%s\n' "$newline" "$EXT_DIR" >>"$FLAGS_FILE"
+  fi || { warn "couldn't add the extension to $FLAGS_FILE"; return 0; }
+  echo "Added the passkey-push extension to $FLAGS_FILE: quit Chromium completely and reopen it to load it."
+}
+
+remove_extension_flag() {
+  [[ -f $FLAGS_FILE ]] && grep -qF -- "$EXT_DIR" "$FLAGS_FILE" || return 0
+  rewrite "$FLAGS_FILE" -e "\\|^--load-extension=$EXT_DIR\$|d" -e "s|,$EXT_DIR||" -e "s|=$EXT_DIR,|=|" ||
+    { warn "couldn't edit $FLAGS_FILE; remove $EXT_DIR from it yourself"; return 0; }
+  [[ -n $(tr -d '[:space:]' <"$FLAGS_FILE") ]] || rm -f "$FLAGS_FILE"
+}
+
+# add_panel: Omarchy loads shell plugins only from ~/.config/omarchy/plugins, and not through
+# a symlink, so the panel is copied there from the package: each pair brings it up to date.
+# An unchanged file isn't rewritten, which would make the shell reload every plugin.
+add_panel() {
+  local f changed="" attempt
+  command -v omarchy >/dev/null || return 0
+  [[ -f $PANEL_SRC/manifest.json ]] || { warn "$PANEL_SRC is missing; pairing runs in the terminal"; return 0; }
+  mkdir -p "$PANEL_DIR" || return 0
+  for f in "$PANEL_SRC"/*; do
+    cmp -s "$f" "$PANEL_DIR/${f##*/}" && continue
+    cp -f "$f" "$PANEL_DIR/" && changed=1
+  done
+  [[ -z $changed ]] || omarchy-shell -q shell rescanPlugins >/dev/null 2>&1 || true
+  # The shell needs a moment to notice a new folder before it can enable it.
+  for ((attempt = 0; attempt < 10; attempt++)); do
+    omarchy plugin enable "$PANEL_ID" >/dev/null 2>&1 && return 0
+    sleep 0.3
+  done
+  warn "the panel ($PANEL_ID) is in place but not enabled; run 'omarchy plugin enable $PANEL_ID' once the Omarchy shell is running (until then, pairing runs in the terminal)"
+}
+
+remove_panel() {
+  [[ -d $PANEL_DIR ]] || return 0
+  omarchy plugin disable "$PANEL_ID" >/dev/null 2>&1 ||
+    warn "couldn't disable $PANEL_ID (is the Omarchy shell running?); run 'omarchy plugin disable $PANEL_ID' later"
+  rm -rf "$PANEL_DIR"
+  omarchy-shell -q shell rescanPlugins >/dev/null 2>&1 || true
+}
+
+# add_menu_row: a Passkeys row in the Omarchy menu that pairs, right after the opening brace
+# (the menu's parser drops trailing commas and whole-line // comments). Replaces our rows
+# from any version, including omarchy-setup's Passkeys submenu, and leaves the user's own
+# "passkeys" entry alone. The rows reach awk through the environment: awk -v would turn their
+# escapes into other characters.
+add_menu_row() {
+  local tmp
+  command -v omarchy >/dev/null || return 0
+  mkdir -p "$(dirname "$MENU_FILE")" || return 0
+  if [[ ! -s $MENU_FILE ]]; then
+    printf '{\n%s\n%s\n}\n' "$MENU_MARK" "$MENU_ROW" >"$MENU_FILE"
+    return
+  fi
+  if awk '/^[[:space:]]*"passkeys"[[:space:]]*:/ && !/passkey-push/ { found = 1 } END { exit !found }' "$MENU_FILE"; then
+    echo "$MENU_FILE already has its own \"passkeys\" entry; leaving it alone"
+    return 0
+  fi
+  tmp=$(mktemp "$MENU_FILE.XXXXXX") || return 0
+  if MARK="$MENU_MARK" ROW="$MENU_ROW" OURS="$MENU_OURS" awk '
+    $0 ~ ENVIRON["OURS"] { next }
+    !done && /^[[:space:]]*\{/ {
+      i = index($0, "{")
+      print substr($0, 1, i); print ENVIRON["MARK"]; print ENVIRON["ROW"]
+      rest = substr($0, i + 1)
+      if (rest ~ /[^[:space:]]/) print rest
+      done = 1; next
+    }
+    { print }
+    END { if (!done) exit 1 }
+  ' "$MENU_FILE" >"$tmp"; then
+    cmp -s "$tmp" "$MENU_FILE" || cat "$tmp" >"$MENU_FILE"
+  else
+    warn "$MENU_FILE has no opening '{'; the Passkeys row wasn't added"
+  fi
+  rm -f "$tmp"
+}
+
+# remove_menu_row: only our rows, whatever version wrote them; a file left with nothing but
+# braces was ours alone.
+remove_menu_row() {
+  [[ -f $MENU_FILE ]] && grep -qE -- "$MENU_OURS" "$MENU_FILE" || return 0
+  if ! rewrite "$MENU_FILE" -E "\\#$MENU_OURS#d"; then
+    warn "couldn't edit $MENU_FILE; remove its passkey-push lines yourself"
+    return 0
+  fi
+  if [[ -z $(tr -d '[:space:]{}' <"$MENU_FILE") ]]; then
+    rm -f "$MENU_FILE"
+    rmdir "$(dirname "$MENU_FILE")" 2>/dev/null || true
+  fi
+}
+
+new_topic=""
+setup_user() {
+  write_env || return 1
+  [[ -n $env_settings ]] || load_config
+  enable_services
+  add_extension_flag
+  add_panel
+  add_menu_row
+  [[ -z $new_topic ]] ||
+    echo "Made a new ntfy topic. To share another laptop's phone subscription instead: NTFY_TOPIC=<its topic> passkey-push pair"
+}
+
+unpair() {
+  local keep=""
+  case ${1:-} in
+    "") ;;
+    --keep-settings) keep=1 ;;
+    *) echo "usage: passkey-push unpair [--keep-settings]" >&2; exit 2 ;;
+  esac
+  systemctl --user disable --now "$SERVICE" >/dev/null 2>&1
+  systemctl --user disable --now "$BRIDGE_UNIT" >/dev/null 2>&1
+  remove_panel
+  remove_menu_row
+  remove_extension_flag
+  if [[ -n $keep ]]; then
+    echo "Kept $CONFIG: pair again to use it."
+  else
+    rm -rf "$(dirname "$CONFIG")"
+    echo "On the phone, unsubscribe from the topic in ntfy, or delete Bark, whichever you used."
+  fi
+  echo "passkey-push is off for you. Restart Chromium to unload its extension."
+}
+
 case ${1:-watch} in
   watch) watch_bridge ;;
   pair)
     case ${2:-} in
       "")
-        need_setup
+        setup_user || exit 1
         if open_panel; then
           echo "Opened \"Connect your phone\" on your screen."
         else
           pair_terminal
         fi
         ;;
-      --terminal) need_setup; pair_terminal ;;
-      --menu) pair_from_menu ;;
+      --terminal) setup_user || exit 1; pair_terminal ;;
+      # A failed setup is shown by the terminal flow this opens, which sets up again.
+      --menu) setup_user >/dev/null 2>&1; pair_from_menu ;;
       --events) pair_events ;;
       *) echo "usage: passkey-push pair [--terminal|--menu|--events]" >&2; exit 2 ;;
     esac
     ;;
+  unpair) unpair "${2:-}" ;;
   test) send_test ;;
   check-extension) check_extension ;;
-  *) echo "usage: passkey-push [watch|pair|test|check-extension]" >&2; exit 2 ;;
+  *) echo "usage: passkey-push [watch|pair|unpair|test|check-extension]" >&2; exit 2 ;;
 esac

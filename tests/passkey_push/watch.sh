@@ -4,32 +4,8 @@
 # journalctl logs one sign-in and a fake bridge process holds its QR window's arguments.
 # Every curl, openssl, od and tr the script runs is recorded, to check that no topic or key
 # is ever in a command line. Nothing reaches ntfy.sh, api.day.app or the running services.
-set -uo pipefail
-
-here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-script=$(cd "$here/.." && pwd)/passkey-push
-work=$(mktemp -d)
-pids=()
-cleanup() {
-  ((${#pids[@]} == 0)) || kill "${pids[@]}" 2>/dev/null
-  rm -rf "$work"
-}
-trap cleanup EXIT
-
-passed=0
-failed=0
-check() { # description, command...
-  local what=$1
-  shift
-  if "$@"; then passed=$((passed + 1)); else failed=$((failed + 1)); echo "FAIL: $what"; fi
-}
-eq() { [[ $1 == "$2" ]]; }
-has() { grep -qF -- "$1" "$2" 2>/dev/null; } # has TEXT FILE
-lacks() { ! grep -qF -- "$1" "$2" 2>/dev/null; }
-lines() { if [[ -e $1 ]]; then wc -l <"$1"; else echo 0; fi; }
-free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
-# last FILE EXPR: EXPR (Python, over the last JSON line as r) of FILE.
-last() { python3 -c 'import json,sys; r=json.loads(open(sys.argv[1]).read().splitlines()[-1]); print(eval(sys.argv[2]))' "$1" "$2"; }
+# shellcheck source-path=SCRIPTDIR source=lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 # Fake servers ------------------------------------------------------------------------------
 ntfy_port=$(free_port)
@@ -55,24 +31,10 @@ pids+=("$bridge")
 for _ in {1..50}; do window=$(pgrep -P "$bridge") && break; sleep 0.1; done
 pids+=("$window")
 
-# Fakes and recorders ---------------------------------------------------------------------
-mkdir -p "$work/bin" "$work/home"
-cat >"$work/bin/systemctl" <<EOF
-#!/usr/bin/env bash
-if [[ \$* == "--user show -p MainPID --value cable-uhid-bridge.service" ]]; then echo $bridge; exit 0; fi
-echo "systemctl \$*" >>"$work/systemctl"
-EOF
-cat >"$work/bin/journalctl" <<'EOF'
-#!/usr/bin/env bash
-echo "caBLE QR code received for example.com"
-EOF
-for tool in curl openssl od tr; do
-  real=$(command -v "$tool")
-  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "%s $*" >>"%s"\nexec %q "$@"\n' "$tool" "$work/argv" "$real" >"$work/bin/$tool"
-done
-chmod +x "$work/bin"/*
-export PATH=$work/bin:$PATH HOME=$work/home XDG_CONFIG_HOME=$work/home/.config
-unset NTFY_TOPIC NTFY_SERVER BARK_KEY BARK_SERVER BARK_ENCRYPTION_KEY
+# Fakes: systemctl names the fake bridge as the bridge's main process; journalctl logs one
+# sign-in. (lib.sh records every curl, openssl, od and tr.)
+fake systemctl "[[ \$* == '--user show -p MainPID --value cable-uhid-bridge.service' ]] && echo $bridge"
+fake journalctl 'echo "caBLE QR code received for example.com"'
 
 ntfy_env=("NTFY_TOPIC=$topic" "NTFY_SERVER=http://127.0.0.1:$ntfy_port")
 bark_env=("BARK_KEY=$device_key" "BARK_SERVER=http://127.0.0.1:$bark_port")
@@ -202,5 +164,4 @@ for secret in "$topic" "$device_key" "$encryption_key" fakekey234567890 WrongDev
   check "no output has ${secret:0:6}…" lacks "$secret" "$work/all-output"
 done
 
-echo "watch: $passed passed, $failed failed"
-((failed == 0))
+finish watch

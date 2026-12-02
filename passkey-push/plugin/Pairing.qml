@@ -10,7 +10,7 @@ import Quickshell.Io
 QtObject {
   id: pairing
 
-  property var command: [Quickshell.env("HOME") + "/.local/bin/passkey-push", "pair", "--events"]
+  property var command: ["/usr/bin/passkey-push", "pair", "--events"]
 
   // "starting" until the script says "ready", then "choose" (ntfy or Bark). After that:
   //   ntfy: idle, sending, waiting, connected, no-tap, error

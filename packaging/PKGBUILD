@@ -6,8 +6,11 @@ arch=('x86_64' 'aarch64')
 url='https://github.com/alxrod/omarchy-canvas'
 # Placeholder until a license is chosen; canvas-core comes from HoloDesk, which ships no license file.
 license=('LicenseRef-unchosen')
-# A Hyprland plugin only loads into the exact Hyprland build it was compiled against.
-# rebuild_on in .omarchy/package.json rebuilds it alongside every Hyprland update.
+# A Hyprland plugin only loads into the exact Hyprland build it was compiled against; the plugin
+# checks that build ID itself when it loads. The package depends on hyprland without a version:
+# an exact `hyprland=<version>` makes pacman refuse every Hyprland upgrade, which stops
+# `omarchy update` before anything gets the chance to rebuild the plugin. Rebuild after each
+# Hyprland update instead (rebuild_on in .omarchy/package.json; omarchy-setup does it for you).
 # python and systemd: the XREAL ultrawide one-shot, journalled with systemd-cat.
 depends=('bash' 'glibc' 'libgcc' 'libstdc++' 'cairo' 'pixman' 'hyprutils' 'jq' 'python' 'systemd')
 optdepends=('omarchy-themes-backgrounds: the Lupine wallpapers the Canvas Lupine theme shows')
@@ -41,10 +44,7 @@ check() {
 }
 
 package() {
-  local hypr_ver
-  hypr_ver=$(pacman -Q hyprland | awk '{print $2}') || return 1
-  [[ -n $hypr_ver ]] || return 1
-  depends+=("hyprland=$hypr_ver")
+  depends+=('hyprland')
 
   DESTDIR="$pkgdir" cmake --install "$srcdir/build"
 }

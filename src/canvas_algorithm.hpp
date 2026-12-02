@@ -278,12 +278,22 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
 
   struct RowColumn {
     std::vector<WP<Layout::ITarget>> windows;  // top to bottom
-    std::optional<double> width;               // a fraction of the view, once sized by hand
+    row::ColumnSize size = row::ColumnSize::kAuto;  // how its width is worked out (row::columnWidths)
+    double scale = 1.0;                        // kCustom: times the screen's default width
     double split = 0.5;                        // the top window's share of two
-    bool full = false;                         // SUPER+F: full width (row::fullWidth)
-    std::optional<double> width_before_full{}; // `width` to go back to from full width
+    row::ColumnSize size_before_full = row::ColumnSize::kAuto;  // to go back to from SUPER+F
+    double scale_before_full = 1.0;
     double offset_before_full = 0;             // and the row's scroll then
   };
+  // SUPER+F or a width set by hand, kept with each window so it comes back with it (picked again
+  // in the Map, say). Windows sized automatically keep nothing.
+  struct KeptSize {
+    WP<Layout::ITarget> target;
+    row::ColumnSize size = row::ColumnSize::kAuto;
+    double scale = 1.0;
+  };
+  void keepSize(const RowColumn& col);
+  void restoreSize(RowColumn& col) const;
 
   bool rowContains(const SP<Layout::ITarget>& target) const;
   // `opened`: a window just opened, rather than one moved here or picked back from the Map.
@@ -353,6 +363,7 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
     };
     std::erase_if(m_all, same_or_dead);
     std::erase_if(m_hidden, same_or_dead);
+    std::erase_if(m_keptSizes, [&](const KeptSize& k) { return same_or_dead(k.target); });
   }
 
   void prune() {
@@ -370,6 +381,7 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
   bool m_syncing = false;
   bool m_warp = false;  // place without animation, as the row follows the fingers
   std::vector<RowColumn> m_columns;
+  std::vector<KeptSize> m_keptSizes;
   double m_offset = 0;
   WP<Layout::ITarget> m_lastFocused;
   // Where the current swipe started.

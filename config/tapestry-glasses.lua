@@ -14,20 +14,26 @@
 -- window out of a shared column into one of its own, or into the neighbor's when it has room.
 -- hl.dsp.layout("center") centers the focused window, "reset-width" undoes a resize by hand.
 --
--- Widths are fractions of the glasses' usable width, inside Omarchy's outer gaps: 1.0 is the
--- whole view. The laptop uses the same pixel widths, so plugging the glasses in or out leaves every
--- window as wide as it was (as tall as the screen allows); a column wider than the laptop's view is
--- held to it. Windows sit side by side in columns. Leaving the Map, the row opens where the
--- windows you picked sat across it: pick a card on the right of the Map and its window opens on
--- the right of the glasses. A window alone gets `single_window_width`. From two on, every column gets `window_width`, so each
--- new window widens the row by that much, past the edges of the view if need be.
+-- Windows sit side by side in columns. Widths are fractions of each screen's usable width,
+-- inside Omarchy's outer gaps: 1.0 is the whole view. Each screen has a default width and a full
+-- width. A window alone gets full width; from two on, every window gets the default width, so
+-- each new one widens the row by that much, past the edges of the view if need be. SUPER+F gives
+-- a window full width beside others too. A width you set by hand is kept as a multiple of the
+-- default, so it grows or shrinks with the screen. A window keeps SUPER+F or its hand-set width
+-- when you pick it in the Map again.
+--
+-- A window doesn't keep its pixel width between the glasses and the laptop: it keeps how it is
+-- sized, so two windows at 40% each on the glasses are a 50/50 split on the laptop, and a full
+-- width window is half the glasses or all of the laptop.
 --
 -- With the defaults:
---   1 window   40%
---   2 windows  30% each, the row 60%
---   3 windows  30% each, the row 90%
---   4 windows  the row 120%, past the edges
---   5+         30% more each
+--                glasses              laptop
+--   1 window     50% (full width)     100% (full width)
+--   2 windows    40% each, row 80%    50% each
+--   3 windows    40% each, row 120%   50% each, row 150%
+--
+-- Leaving the Map, the row opens where the windows you picked sat across it: pick a card on the
+-- right of the Map and its window opens on the right of the glasses.
 --
 -- A sideways swipe with `scroll_fingers` fingers scrolls the row, however many windows it has.
 -- A row narrower than the view goes from one edge of it to the other; a wider one goes far
@@ -37,23 +43,26 @@ return {
   -- Lay Working mode out as the row. Off: dwindle, on the glasses and the laptop.
   enabled = true,
 
-  -- The row on the laptop too, at the glasses' window widths. Off: dwindle on the laptop.
+  -- The row on the laptop too, at the laptop's widths below. Off: dwindle on the laptop.
   laptop = true,
 
-  -- How wide a window is when it is the only one on the workspace.
-  single_window_width = 0.40,
+  -- On the glasses: how wide each window is once there are two or more...
+  width = 0.40,
+  -- ...and full width: a window alone, or one made full width with SUPER+F.
+  full_width = 0.50,
 
-  -- How wide each window is once there are two or more. A window you resize by hand keeps the
-  -- width you gave it instead.
-  window_width = 0.30,
+  -- The same on the laptop: two windows split it in half, and a window alone fills it.
+  laptop_width = 0.50,
+  laptop_full_width = 1.0,
 
   -- At most this many windows on top of each other in one column.
   max_stack = 2,
 
   -- Where a new window goes:
   --   "aspect"  like dwindle: under the focused window when that one is taller than wide and
-  --             its column has room, otherwise in a new column beside it. A 30% window on the
-  --             glasses is wider than tall, so with the defaults every new window is a new column
+  --             its column has room, otherwise in a new column beside it. A 40% window on the
+  --             ultrawide glasses is wider than tall, so there every new window is a new column.
+  --             On the laptop a window you open always gets a column of its own
   --   "column"  always a new column beside the focused window; stack two by moving one onto the
   --             other
   new_window = "aspect",

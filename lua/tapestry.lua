@@ -98,8 +98,10 @@ hl.config({
 -- or for a setting it leaves out, the plugin's defaults apply.
 local GLASSES_SETTINGS = {
   enabled = "boolean",
-  single_window_width = "number",
-  window_width = "number",
+  width = "number",
+  full_width = "number",
+  laptop_width = "number",
+  laptop_full_width = "number",
   max_stack = "integer",
   new_window = "string",
   scroll_fingers = "integer",

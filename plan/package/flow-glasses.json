@@ -21,6 +21,11 @@
    ]
   },
   {
+   "id": "Parked",
+   "label": "Glasses parked (off the head, still connected): theme stays light",
+   "group": "yellow"
+  },
+  {
    "id": "Unplug",
    "label": "Unplugged",
    "group": "orange"
@@ -52,6 +57,20 @@
   {
    "from": "Laptop",
    "to": "[*]"
+  },
+  {
+   "from": "Glasses",
+   "to": "Parked",
+   "guard": "taken off"
+  },
+  {
+   "from": "Parked",
+   "to": "Glasses",
+   "guard": "put back on"
+  },
+  {
+   "from": "Parked",
+   "to": "Unplug"
   }
  ]
 }

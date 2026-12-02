@@ -1,6 +1,6 @@
 {
  "title": "Canvas as a distributable AUR package",
- "subtitle": "Round 3: aarch64 bridge cross-built; passkey retirement bug fixed in plan; wallpaper needs a call.",
+ "subtitle": "Round 4: two-step retirement for omnibar too, explicit AUR install on existing machines, park-aware theme.",
  "architecture_components": [
   "repo",
   "aur",
@@ -163,8 +163,7 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     },
-     "change": "changed"
+     }
     },
     {
      "id": "R9",
@@ -199,7 +198,7 @@
      "id": "R11",
      "story": "The AUR recipe builds a tagged release",
      "short": "tagged source",
-     "text": "PKGBUILD source=() becomes a GitHub tag tarball with sha256; pkgver from the tag; .SRCINFO generated; tag v0.2.0. Gated on R8 (license) before publishing. It is the last step: the v0.2.0 tag and its sha256 must contain everything else. Drop the redundant omarchy-themes-backgrounds optdepend (depends on omarchy).",
+     "text": "PKGBUILD source=() becomes a GitHub tag tarball with sha256; pkgver from the tag; .SRCINFO generated; tag v0.2.0. Gated on R8 (license) before publishing. It is the last step: the v0.2.0 tag and its sha256 must contain everything else. Drop the redundant omarchy-themes-backgrounds optdepend (depends on omarchy). python-gobject (only the Superwhisper glow uses it) moves to optdepends.",
      "backing": "packaging/PKGBUILD builds from its own checkout today; spike recipe /tmp/claude-1000/pkg-q1a/canvas-aur/PKGBUILD (question round 1a (/tmp/claude-1000/pkg-q1a))",
      "states": "aur, repo",
      "category": "ops",
@@ -269,15 +268,14 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     },
-     "change": "changed"
+     }
     },
     {
      "id": "R13",
      "story": "The bridge installs from the AUR, built from source",
      "short": "cable-uhid-bridge AUR",
-     "text": "New AUR package cable-uhid-bridge built from upstream source v0.1.1 (MIT/Apache-2.0) for arch=(x86_64 aarch64), adding openssl, bluez, clang deps upstream's contrib/arch misses; udev rule (uaccess), uhid modules-load, user service, no 'enable the daemon' message (pairing does it). passkey-push becomes arch=any.",
-     "backing": "github baseman70/cable-uhid-bridge: LICENSE-MIT, LICENSE-APACHE, contrib/arch, not on AUR; built in a clean Arch container in 638 s, 61/61 tests, namcap warnings only; host build needs clang; upstream recipe misses openssl + bluez deps; option: ask upstream to publish their own AUR recipe (question round 1a (/tmp/claude-1000/pkg-q1a)); USER 2026-12-02 R36 option (a); aarch64: no x86-only code in source or vendor/; Arch Linux ARM has rust 1.100.1, clang 23.1.5; cross-build against ALARM sysroot rc=0 (433 crates, 147 s); binary under qemu-aarch64 created a virtual FIDO token, kernel sent UHID_START. Pending on cataca: native aarch64 makepkg time, 61 tests, check() double-compile cost (question round 3 (/tmp/claude-1000/pkg-q3))",
+     "text": "New AUR package cable-uhid-bridge built from upstream source v0.1.1 (MIT/Apache-2.0) for arch=(x86_64 aarch64), adding openssl, bluez, clang deps upstream's contrib/arch misses; udev rule (uaccess), uhid modules-load, user service, no 'enable the daemon' message (pairing does it). passkey-push becomes arch=any. sha256 of the GitHub v0.1.1 archive is b7df60f5592da02864049b413ea99ea7c881cf65185830e1a160581b835832dc (round 1's b83a48d3 was a local archive); containers on Docker Desktop need DisableSandbox in pacman.conf.",
+     "backing": "github baseman70/cable-uhid-bridge: LICENSE-MIT, LICENSE-APACHE, contrib/arch, not on AUR; built in a clean Arch container in 638 s, 61/61 tests, namcap warnings only; host build needs clang; upstream recipe misses openssl + bluez deps; option: ask upstream to publish their own AUR recipe (question round 1a (/tmp/claude-1000/pkg-q1a)); USER 2026-12-02 R36 option (a); aarch64: no x86-only code in source or vendor/; Arch Linux ARM has rust 1.100.1, clang 23.1.5; cross-build against ALARM sysroot rc=0 (433 crates, 147 s); binary under qemu-aarch64 created a virtual FIDO token, kernel sent UHID_START. Pending on cataca: native aarch64 makepkg time, 61 tests, check() double-compile cost (question round 3 (/tmp/claude-1000/pkg-q3)); checksum confirmed on folino and 4x on cataca 2026-12-02",
      "states": "bridge, aur",
      "category": "ops",
      "status": "unconfirmed",
@@ -313,8 +311,7 @@
      "states": "aur",
      "category": "ops",
      "status": "needs-you",
-     "kind": "assumption",
-     "change": "changed"
+     "kind": "assumption"
     }
    ]
   },
@@ -327,7 +324,7 @@
      "id": "R16",
      "story": "The package carries passkey-push",
      "short": "passkey files",
-     "text": "Copy (not subtree) passkey-push into omarchy-canvas from the passkey-push-bark branch tip (9eee402, already includes main); rewrite 4 hard-coded ~/.local paths (2 in passkey-push.service, 1 in plugin/Pairing.qml, 1 in passkey-push); install /usr/bin/passkey-push, extension under /usr/share, user service under /usr/lib/systemd/user, plugin under /usr/share/omarchy-canvas, launcher entry. Files under /usr/share/passkey-push; passkey-push pre_remove says to run unpair first. Split costs: installing passkey-push alone still compiles the plugin; shared pkgver; pacman -Rs omarchy-canvas removes a dependency-installed passkey-push.",
+     "text": "Copy (not subtree) passkey-push into omarchy-canvas from the passkey-push-bark branch tip (9eee402, already includes main); rewrite 4 hard-coded ~/.local paths (2 in passkey-push.service, 1 in plugin/Pairing.qml, 1 in passkey-push); install /usr/bin/passkey-push, extension under /usr/share, user service under /usr/lib/systemd/user, plugin under /usr/share/omarchy-canvas, launcher entry. Files under /usr/share/passkey-push; passkey-push pre_remove says to run unpair first. Split costs: installing passkey-push alone still compiles the plugin; shared pkgver; pacman -Rs omarchy-canvas removes a dependency-installed passkey-push. Don't copy bark's plan/ (it names the host).",
      "backing": "omarchy-setup components/passkey-push (install.sh, passkey-push, plugin/, chromium-extension/); unmerged passkey-push-bark (+1760/-197) and uncommitted passkey-push-external-extension would fork if it moves first (question round 1a (/tmp/claude-1000/pkg-q1a))",
      "states": "pkg, passkey",
      "category": "arch",
@@ -384,8 +381,7 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     },
-     "change": "changed"
+     }
     },
     {
      "id": "R18",
@@ -447,32 +443,33 @@
      "id": "R20",
      "story": "Plugging in the glasses switches to the light theme",
      "short": "theme on plug",
-     "text": "Move theme_add/theme_remove from enable/disable into `omarchy-canvas bar glasses|laptop`, which the plugin already spawns on plug/unplug (src/xreal.cpp:415-430). Theme switch first, then the bar edit, so the Hyprland reload lands under the veil (the unveil waits for the island to sit still 600 ms). One-time migration: delete ~/.local/state/omarchy-canvas/theme-before (holds 'lupine') or the first bar laptop switches the laptop to lupine. No C++ change. Canvas's post_install stops promising the Canvas Lupine theme.",
-     "backing": "omarchy theme set sealed: 108-145 ms warm (86-114 with OMARCHY_THEME_SKIP_BACKGROUND=1), up to 1,556 ms under load; its Hyprland reload keeps the plugin's glasses state (real trace: 603 config reloaded ... 2853 settled); visible: the unplug restore (840 ms cross-fade on the laptop) (question round 1b (/tmp/claude-1000/pkg-q1b))",
+     "text": "Move theme_add/theme_remove from enable/disable into `omarchy-canvas bar glasses|laptop`, which the plugin already spawns on plug/unplug (src/xreal.cpp:415-430). Theme switch first, then the bar edit, so the Hyprland reload lands under the veil (the unveil waits for the island to sit still 600 ms). One-time migration: delete ~/.local/state/omarchy-canvas/theme-before (holds 'lupine') or the first bar laptop switches the laptop to lupine. No C++ change. Canvas's post_install stops promising the Canvas Lupine theme. Since origin/main bd1dc4c, `bar laptop|glasses` also runs on every glasses park/unpark (xreal.cpp:424, :718); the plugin passes the parked state (~2 lines C++) and the theme is not restored while parked (glasses still connected).",
+     "backing": "omarchy theme set sealed: 108-145 ms warm (86-114 with OMARCHY_THEME_SKIP_BACKGROUND=1), up to 1,556 ms under load; its Hyprland reload keeps the plugin's glasses state (real trace: 603 config reloaded ... 2853 settled); visible: the unplug restore (840 ms cross-fade on the laptop) (question round 1b (/tmp/claude-1000/pkg-q1b)); (question round 4 (/tmp/claude-1000/pkg-q4))",
      "states": "glasses",
      "category": "arch",
      "status": "unconfirmed",
      "kind": "implementation",
      "scope": {
-      "first_pass_min": 20,
+      "first_pass_min": 24,
       "depends_on": [],
       "breakdown": {
        "edit": {
-        "min": 6,
-        "why": "move two calls + ordering + migration"
+        "min": 8,
+        "why": "move calls + ordering + migration + parked flag (C++ ~2 lines)"
        },
        "build_test": {
-        "min": 8,
-        "why": "cli_test + sealed theme stub"
+        "min": 10,
+        "why": "cli_test + plugin rebuild (on cataca)"
        },
        "verify": {
         "min": 6,
-        "why": "real glasses plug/unplug"
+        "why": "real glasses plug/park/unplug"
        }
       },
       "basis": "ASSUMED rates",
       "risk": "Medium: restore on unplug is visible"
-     }
+     },
+     "change": "changed"
     },
     {
      "id": "R21",
@@ -537,7 +534,6 @@
      "category": "legal",
      "status": "needs-you",
      "kind": "implementation",
-     "change": "changed",
      "scope": {
       "first_pass_min": 3,
       "depends_on": [],
@@ -558,6 +554,18 @@
       "basis": "ASSUMED rates",
       "risk": "Low"
      }
+    },
+    {
+     "id": "R41",
+     "story": "Taking the glasses off doesn't flip the theme back",
+     "short": "theme while parked: keep light (recommended)",
+     "text": "When the glasses are parked (taken off but still connected), keep the light theme (recommended: no app-restarting theme change on every park) or switch back to the user's theme on every park.",
+     "backing": "origin/main bd1dc4c runs bar laptop|glasses on park/unpark; R4 says 'when connected to glasses' (question round 4 (/tmp/claude-1000/pkg-q4))",
+     "states": "glasses",
+     "category": "intent",
+     "status": "needs-you",
+     "kind": "assumption",
+     "change": "added"
     }
    ]
   },
@@ -690,7 +698,7 @@
      "id": "R28",
      "story": "Pairing a phone turns everything on",
      "short": "pair does setup",
-     "text": "`passkey-push pair` does: create topic, enable cable-uhid-bridge + passkey-push user services, Chromium --load-extension flag, install the panel on demand; new `unpair` (~40 lines) undoes it. Existing test/pair.sh and test/menu.sh hard-code ~/.local/bin. (Panel decision: R38.)",
+     "text": "`passkey-push pair` does: create topic, enable cable-uhid-bridge + passkey-push user services, Chromium --load-extension flag, install the panel on demand; new `unpair` (~40 lines) undoes it. Existing test/pair.sh and test/menu.sh hard-code ~/.local/bin. (Panel decision: R38.) pair creates ~/.config/passkey-push itself and accepts an existing topic (one phone subscription across several laptops).",
      "backing": "passkey-push install.sh does these at install today",
      "states": "passkey",
      "category": "arch",
@@ -717,7 +725,8 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Medium"
-     }
+     },
+     "change": "changed"
     },
     {
      "id": "R29",
@@ -772,8 +781,7 @@
      "states": "passkey",
      "category": "simplify",
      "status": "user-specified",
-     "kind": "assumption",
-     "change": "changed"
+     "kind": "assumption"
     }
    ]
   },
@@ -802,8 +810,7 @@
      "states": "bridge, pkg",
      "category": "security",
      "status": "user-specified",
-     "kind": "assumption",
-     "change": "changed"
+     "kind": "assumption"
     }
    ]
   },
@@ -872,14 +879,14 @@
      "id": "R34",
      "story": "Your machines get canvas from the AUR too",
      "short": "setup uses AUR",
-     "text": "canvas component installs the AUR package (the components accept an \"aur\": [...] list) and drops ~45 of 100 lines in components/canvas/install.sh (the R12 hook rebuilds); passkey-push component goes (R16); omnibar component and its secrets go (R24); mac-remote component stays until its package ships. Retire setup's passkey-push component in two steps: its old uninstall.sh (run after installs, lib/apply.sh:139) disables passkey-push.service (same unit the package ships) and rm -rf ~/.config/passkey-push (ntfy topic, Bark keys). Step 1 ships a version that removes only the old ~/.local files and keeps the pairing; step 2 deletes the component. ARM machines need the from-source bridge (no -bin).",
-     "backing": "components/canvas/install.sh pin build; (question round 3 (/tmp/claude-1000/pkg-q3))",
+     "text": "In omarchy-setup: canvas component runs `yay -S --needed omarchy-canvas` explicitly (omarchy-pkg-aur-add skips installed packages, and the setup applies from post-update before the AUR update) and re-runs `omarchy-canvas enable` whenever the installed version changes (so the R12 hook reaches existing machines). Retire BOTH passkey-push and omnibar components in two steps: phase 1 makes each uninstall.sh a no-op (passkey-push's disables passkey-push.service and rm -rf ~/.config/passkey-push; omnibar's enables omarchy.menu, which displaces the canvas omnibar), adds \"aur\": [\"passkey-push\"], and adopts the existing pairing (disable+delete the ~/.config unit, re-copy the panel from /usr/share, rewrite the chromium-flags extension path, keep the env file); phase 2 deletes the components after every machine applied phase 1. Reuse from branch canvas-omnibar (35ab045): no-op omnibar uninstall, bar.json -> omarchy.menu, enable on version change, tests/lib.sh OMARCHY_PATH seal.",
+     "backing": "sealed apply test (retire.test.sh, passed=9): one-step deletion wiped ~/.config/passkey-push and re-enabled omarchy.menu; two-step kept both; lib/apply.sh:139-153; omarchy-pkg-aur-add:6-7; omarchy-update:134 vs 142; canvas/install.sh:67 (question round 4 (/tmp/claude-1000/pkg-q4))",
      "states": "setup",
      "category": "ops",
      "status": "unconfirmed",
      "kind": "implementation",
      "scope": {
-      "first_pass_min": 24,
+      "first_pass_min": 29,
       "depends_on": [
        "R11",
        "R13",
@@ -889,16 +896,16 @@
       ],
       "breakdown": {
        "edit": {
-        "min": 10,
-        "why": "aur list + two-step passkey retirement + delete omnibar component"
+        "min": 13,
+        "why": "explicit yay, version-change enable, two-step retirement of 2 components, reuse 35ab045 pieces"
        },
        "build_test": {
-        "min": 7,
-        "why": "sealed check.sh"
+        "min": 8,
+        "why": "sealed apply tests"
        },
        "verify": {
-        "min": 7,
-        "why": "apply here; pairing survives"
+        "min": 8,
+        "why": "apply here; pairing + omnibar survive"
        }
       },
       "basis": "ASSUMED rates",
@@ -910,7 +917,7 @@
      "id": "R35",
      "story": "Pending branches land or are dropped",
      "short": "pending branches",
-     "text": "Land canvas `omnibar`; close setup `canvas-omnibar` (superseded by R34) and passkey-push-external-extension (R29); copy passkey-push from bark's tip (R16) instead of landing it in omarchy-setup. desktop-no-workspace-2 is separate from this plan.",
+     "text": "Land canvas `omnibar` (75 ahead, 2 behind origin/main, clean merge); fold setup `canvas-omnibar` (35ab045) pieces into R34 rather than closing it blind; close passkey-push-external-extension (R29). Note: ~/git/omarchy-setup main has an uncommitted tests/lib.sh change, which makes setup refuse every apply until it's committed or reverted.",
      "backing": "git worktree list 2026-12-02",
      "states": "setup, repo",
      "category": "ops",

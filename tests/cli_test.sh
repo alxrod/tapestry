@@ -345,4 +345,115 @@ OMARCHY_PLUGIN_FAILS=1 "$cli" enable >/dev/null 2>&1 && enable_rc=0 || enable_rc
 check "enable fails when the shell can't enable its plugins" '[[ $enable_rc == 1 ]]'
 "$cli" disable >/dev/null
 
+# Moving over from omarchy-canvas: a HOME as the old package left it, then enable.
+old_home="$tmp/old-home"
+old_state="$old_home/.local/state"
+old_plugins="$old_home/.config/omarchy/plugins"
+make_old_install() {
+  rm -rf "$old_home"
+  mkdir -p "$old_state/omarchy/toggles/hypr" "$old_state/omarchy/workspace-layouts" "$old_state/omarchy-canvas" \
+    "$old_state/omarchy/current" "$old_home/.config/hypr" "$old_home/.config/omarchy/extensions" \
+    "$old_home/.config/omarchy/hooks/post-update.d"
+  printf 'local f = io.open("/usr/share/omarchy-canvas/canvas.lua")\nif f then f:close(); dofile("/usr/share/omarchy-canvas/canvas.lua") end\n' \
+    >"$old_state/omarchy/toggles/hypr/omarchy-canvas.lua"
+  echo 'hl.config({})' >"$old_state/omarchy/toggles/hypr/omarchy-canvas-glasses-off.lua"
+  echo 'o.workspace_mode({ workspace = "1", mode = "canvas" })' >"$old_state/omarchy/workspace-layouts/1.lua"
+  echo 'o.workspace_mode({ workspace = "2", mode = "scrolling" })' >"$old_state/omarchy/workspace-layouts/2.lua"
+  echo 'o.workspace_mode({ default = "canvas" })' >"$old_state/omarchy/workspace-layouts/default.lua"
+  : >"$old_state/omarchy-canvas/wear-switch-off"
+  echo tokyo-night >"$old_state/omarchy-canvas/theme-before"
+  printf '2026-12-01\t1:00:00\t0:45:00\n' >"$old_state/omarchy-canvas/glasses-time.tsv"
+  echo lupine >"$old_state/omarchy/current/theme.name"
+  echo 'return { window_width = 0.20 }' >"$old_home/.config/hypr/canvas-glasses.lua"
+  local id
+  for id in dock notifications island glasses-time omnibar; do
+    mkdir -p "$old_plugins/omarchy-canvas.$id"
+    echo "{\"id\":\"omarchy-canvas.$id\"}" >"$old_plugins/omarchy-canvas.$id/manifest.json"
+  done
+  # The bar gathered for the glasses, as the old `bar glasses` left it; the omnibar as a bare id.
+  cat >"$old_home/.config/omarchy/shell.json" <<'EOF'
+{"version":1,"bar":{"position":"top","layout":{
+  "left":[],
+  "centerBegin":[{"id":"omarchy-canvas.island","edge":"start","canvasGlasses":"island"},{"id":"omarchy.menu","canvasGlasses":"left"},{"id":"omarchy.spacer","size":24,"canvasGlasses":"spacer"}],
+  "center":[{"id":"omarchy.clock"}],
+  "centerEnd":[{"id":"omarchy.spacer","size":24,"canvasGlasses":"spacer"},{"id":"omarchy-canvas.glasses-time"},{"id":"omarchy.network","canvasGlasses":"right"},{"id":"omarchy-canvas.island","edge":"end","canvasGlasses":"island"}],
+  "right":["omarchy-canvas.omnibar"]}}}
+EOF
+  # The menu rows the old enable wrote, above the user's own.
+  cat >"$old_home/.config/omarchy/extensions/omarchy-menu.jsonc" <<'EOF'
+{
+  // omarchy-canvas: added by `omarchy-canvas enable`, removed by `omarchy-canvas disable`
+  "appearance.workspace-layout.canvas": {"icon":"x","label":"Canvas","when":"[[ -f /usr/lib/omarchy-canvas/omarchy-canvas.so ]]","action":"omarchy-canvas default canvas"},
+  "trigger.toggle.xreal-wear-on": {"icon":"x","label":"Wear Detection On","when":"[[ -x /usr/bin/omarchy-canvas ]]","action":"omarchy-canvas wear on"},
+  "trigger.toggle.xreal-wear-off": {"icon":"x","label":"Wear Detection Off","when":"[[ -x /usr/bin/omarchy-canvas ]]","action":"omarchy-canvas wear off"},
+  "personal": {"icon":"x","label":"Personal"}
+}
+EOF
+  printf 'omarchy-canvas refresh\nomarchy-canvas rebuild --if-needed\n' >"$old_home/.config/omarchy/hooks/post-update.d/60-omarchy-canvas"
+}
+snapshot() { (cd "$old_home" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 md5sum); }
+make_old_install
+old_marks=$(grep -o '"canvasGlasses"' "$old_home/.config/omarchy/shell.json" | wc -l)
+: >"$log"
+HOME=$old_home "$cli" enable >/dev/null && migrate_rc=0 || migrate_rc=$?
+check "migration: enable succeeds" '[[ $migrate_rc == 0 ]]'
+check "migration: the old toggles stub is gone" '[[ ! -e $old_state/omarchy/toggles/hypr/omarchy-canvas.lua ]]'
+check "migration: the new stub is written" '[[ -f $old_state/omarchy/toggles/hypr/tapestry.lua ]]'
+check "migration: the old glasses-off toggle is gone" '[[ ! -e $old_state/omarchy/toggles/hypr/omarchy-canvas-glasses-off.lua ]]'
+check "migration: a saved canvas workspace is a tapestry" 'grep -qx "o.workspace_mode({ workspace = \"1\", mode = \"tapestry\" })" "$old_state/omarchy/workspace-layouts/1.lua"'
+check "migration: other saved layouts stay" 'grep -qx "o.workspace_mode({ workspace = \"2\", mode = \"scrolling\" })" "$old_state/omarchy/workspace-layouts/2.lua"'
+check "migration: a canvas default is a tapestry default" 'grep -qx "o.workspace_mode({ default = \"tapestry\" })" "$old_state/omarchy/workspace-layouts/default.lua"'
+check "migration: the state dir moves" '[[ ! -e $old_state/omarchy-canvas && -f $old_state/tapestry/glasses-time.tsv ]]'
+check "migration: wear detection stays off" '[[ -f $old_state/tapestry/wear-switch-off && $(HOME=$old_home "$cli" wear) == off ]]'
+check "migration: theme-before moves with it" '[[ $(<"$old_state/tapestry/theme-before") == tokyo-night ]]'
+check "migration: the glasses theme stays in force" '[[ $(<"$old_state/omarchy/current/theme.name") == lupine ]] && ! grep -q "omarchy theme set" "$log"'
+check "migration: the user's glasses settings move" '[[ ! -e $old_home/.config/hypr/canvas-glasses.lua ]] && grep -q "0.20" "$old_home/.config/hypr/tapestry-glasses.lua"'
+for id in dock notifications island glasses-time omnibar; do
+  check "migration: omarchy-canvas.$id is disabled, then deleted" \
+    'grep -qx "omarchy plugin disable omarchy-canvas.$id" "$log" && [[ ! -e $old_plugins/omarchy-canvas.$id ]]'
+done
+check "migration: the old omnibar goes before the new one is enabled" \
+  '(( $(grep -n "omarchy plugin disable omarchy-canvas.omnibar" "$log" | head -1 | cut -d: -f1) < $(grep -n "omarchy plugin enable tapestry.omnibar" "$log" | head -1 | cut -d: -f1) ))'
+check "migration: the new plugins are installed" '[[ -f $old_plugins/tapestry.dock/manifest.json && -f $old_plugins/tapestry.island/manifest.json && -f $old_plugins/tapestry.omnibar/manifest.json ]]'
+old_shell="$old_home/.config/omarchy/shell.json"
+check "migration: no old bar ids are left" '! grep -q "omarchy-canvas\." "$old_shell"'
+check "migration: the island ends keep their place" \
+  '[[ $(jq -c "[.bar.layout.centerBegin[0].id, .bar.layout.centerEnd[-1].id, .bar.layout.centerEnd[-1].edge]" "$old_shell") == "[\"tapestry.island\",\"tapestry.island\",\"end\"]" ]]'
+check "migration: glasses time and a bare omnibar id are renamed" \
+  '[[ $(jq -c "[.bar.layout.centerEnd[1].id, .bar.layout.right[0]]" "$old_shell") == "[\"tapestry.glasses-time\",\"tapestry.omnibar\"]" ]]'
+check "migration: the canvasGlasses marks stay" '[[ $(grep -o "\"canvasGlasses\"" "$old_shell" | wc -l) == "$old_marks" ]]'
+HOME=$old_home "$cli" bar laptop parked
+check "migration: bar laptop still finds the gathered widgets" \
+  '[[ $(jq -c "[.bar.layout.left[].id, .bar.layout.right[] | if type == \"object\" then .id else . end]" "$old_shell") == "[\"omarchy.menu\",\"tapestry.omnibar\",\"omarchy.network\"]" ]] && ! grep -q canvasGlasses "$old_shell"'
+HOME=$old_home "$cli" bar glasses
+old_menu="$old_home/.config/omarchy/extensions/omarchy-menu.jsonc"
+check "migration: the old menu mark and row are gone" '! grep -q "omarchy-canvas" "$old_menu"'
+check "migration: the menu has the new rows once, and the user's" \
+  '[[ $(parse_menu "$old_menu") == "appearance.workspace-layout.tapestry personal trigger.toggle.xreal-wear-off trigger.toggle.xreal-wear-on" && $(grep -c "xreal-wear-on" "$old_menu") == 1 ]]'
+check "migration: the old post-update hook is gone" '[[ ! -e $old_home/.config/omarchy/hooks/post-update.d/60-omarchy-canvas && -f $old_home/.config/omarchy/hooks/post-update.d/60-tapestry ]]'
+HOME=$old_home "$cli" status >"$tmp/old-status"
+check "migration: status lists the tapestry" 'grep -qx "tapestries: 1" "$tmp/old-status"'
+snapshot >"$tmp/migrated"
+HOME=$old_home "$cli" enable >/dev/null && rerun_rc=0 || rerun_rc=$?
+check "migration: running enable again succeeds and changes nothing" '[[ $rerun_rc == 0 ]] && snapshot | cmp -s - "$tmp/migrated"'
+
+# Both state dirs (tapestry enable ran before): what is already in the new one stays, the rest moves.
+make_old_install
+mkdir -p "$old_state/tapestry"
+printf '2026-12-02\t0:10:00\t0:05:00\n' >"$old_state/tapestry/glasses-time.tsv"
+echo 'return { window_width = 0.40 }' >"$old_home/.config/hypr/tapestry-glasses.lua"
+HOME=$old_home "$cli" enable >/dev/null
+check "migration: the new state dir keeps its own files" 'grep -q "^2026-12-02" "$old_state/tapestry/glasses-time.tsv"'
+check "migration: the missing ones move over" '[[ -f $old_state/tapestry/wear-switch-off && $(<"$old_state/tapestry/theme-before") == tokyo-night ]]'
+check "migration: only what couldn't move stays behind" '[[ $(ls "$old_state/omarchy-canvas") == glasses-time.tsv ]]'
+check "migration: new glasses settings win over the old ones" 'grep -q "0.40" "$old_home/.config/hypr/tapestry-glasses.lua"'
+
+# A shell that can't disable the old plugins keeps them, and enable fails so it is run again.
+make_old_install
+OMARCHY_PLUGIN_FAILS=1 HOME=$old_home "$cli" enable >/dev/null 2>&1 && failed_rc=0 || failed_rc=$?
+check "migration: an old plugin that can't be disabled stays" '[[ -f $old_plugins/omarchy-canvas.dock/manifest.json && -f $old_plugins/omarchy-canvas.island/manifest.json ]]'
+check "migration: and enable fails, to be run again" '[[ $failed_rc == 1 ]]'
+HOME=$old_home "$cli" enable >/dev/null
+check "migration: the next enable finishes it" '[[ -z $(find "$old_plugins" -maxdepth 1 -name "omarchy-canvas.*") ]]'
+
 exit $fail

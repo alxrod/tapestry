@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "passkey-push: use the USB key",
+  "version": "1.0",
+  "description": "Sends website passkey requests to cable-uhid-bridge (a virtual USB security key) instead of Chromium's built-in phone QR code, so passkey-push can forward them to your phone.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA4n9Zd+3qTwr8opRrFMZWVj1/Dw0F/86N55B6GrjhcjaueMIingTtDfsdL8Qm0GFa2QgFPPnmIxsVb6pGN6fvX3JtR5drkcAfV05K9iuNEBQVOYI0venfh9umlS2Xq38NDpREO+b8nA70K4CZo5E7XuGlnf3jM/anxcvjn2SCE++Bf76o8B0EsrtBKCwmZvWqVtmTbAYuqc/fCQYaWp8xDcbETaVuCbtfSiVTzZ4FfGm8IpILUVNNA/uEJxb983ySwjscQ5ZimUAEq0jZKWUF/AzHcoJd6rVjCtuQLc6pXnJJ0BQQx+LtFclcV/VhPQ7UvorspNJ+9P7R0GWFPDGxDwIDAQAB",
+  "content_scripts": [
+    {
+      "matches": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"],
+      "js": ["route-to-usb-key.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "world": "MAIN"
+    }
+  ]
+}

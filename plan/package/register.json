@@ -1,6 +1,6 @@
 {
  "title": "Canvas as a distributable AUR package",
- "subtitle": "Round 5: three-way glasses state (park), stock Lupine, history rewrite before public.",
+ "subtitle": "Round 6 (guardrail, not converged): R42 needs a call (GitHub keeps PR refs); R20 glasses state, R34 setup migration still moving.",
  "architecture_components": [
   "repo",
   "aur",
@@ -20,9 +20,10 @@
   "reference": "omarchy-omnibar/canvas work 2026-11-30..12-02 (no merged PR history)",
   "confidence": "LOW_DATA_CONFIDENCE ±50%",
   "human_gates": [
-   "R8 license + HoloDesk ownership",
+   "R42 history rewrite option + git-filter-repo install",
    "R10 make repos public",
    "R14 AUR account + SSH key",
+   "R27 TypeSafe (or invite-only access)",
    "Cloudflare token for the Worker redeploy",
    "sudo for installs"
   ],
@@ -195,36 +196,34 @@
     {
      "id": "R42",
      "story": "The public history carries no SpaceX image",
-     "short": "rewrite history before public",
-     "text": "Before R10: `git filter-repo` removes themes/canvas-lupine/backgrounds/01-starship-launch-mono.webp from every commit (added in b8616d8; on origin/main, origin/hyprland-unpinned, origin/optional-hooks), then force-push those branches while the repo is private (0 forks). Rebase the omnibar branch and other local work onto the rewritten main; tell other sessions working in the repo (13 uncommitted files on local main).",
-     "backing": "USER 2026-12-02 (Rewrite history before public); question round 5 (/tmp/claude-1000/pkg-q5)",
+     "short": "history rewrite: (b) new public repo recommended",
+     "text": "Rewrite with git filter-repo (sudo pacman -S git-filter-repo) in a fresh mirror clone that also fetches the local omnibar branch (never in ~/git/omarchy-canvas: 177 refs/t3 checkpoints; never rebase omnibar: it has merge commits): `git clone --mirror https://github.com/alxrod/omarchy-canvas.git /tmp/canvas-rewrite.git; cd /tmp/canvas-rewrite.git; git fetch ~/git/omarchy-canvas refs/heads/omnibar:refs/heads/omnibar; git repack -adq; git filter-repo --sensitive-data-removal --invert-paths --path themes/canvas-lupine/backgrounds/01-starship-launch-mono.webp`. All 8 branches get new ids (signed squash 409fe19 is on every branch). GitHub's read-only refs/pull/12/head and 13/head keep b8616d8 after a force-push; only Support can remove them. Options: (a) force-push + Support ticket, wait before R10; (b, recommended) rename the old repo omarchy-canvas-private, create a new alxrod/omarchy-canvas, push the rewritten branches (no protection/rulesets/secrets/.github to move; the 13 PR pages stay private); (c) accept the leftover (the original 1-starbase.webp ships publicly in omarchy-themes-backgrounds). Same sitting: update omarchy-setup's canvas pin from filter-repo's commit-map (79ff9a6 disappears); afterwards `git reset --keep origin/main` in ~/git/omarchy-canvas (keeps its 3 uncommitted files) and `git reset --keep origin/omnibar` in the omnibar worktree. Open no new canvas PRs before the rewrite.",
+     "backing": "filter-branch imitation on a mirror clone: 8/8 branches and 9/13 PR refs changed, trees identical minus the image, blob gone after cleanup (question round 6 (/tmp/claude-1000/pkg-q6))",
      "states": "repo",
      "category": "legal",
-     "status": "user-specified",
+     "status": "needs-you",
      "kind": "implementation",
-     "change": "added",
      "scope": {
-      "first_pass_min": 14,
-      "depends_on": [
-       "R40"
-      ],
+      "first_pass_min": 17,
+      "depends_on": [],
       "breakdown": {
        "edit": {
-        "min": 4,
-        "why": "filter-repo path removal on a fresh mirror clone"
+        "min": 5,
+        "why": "mirror clone + omnibar fetch + filter-repo"
        },
        "build_test": {
         "min": 4,
-        "why": "verify no blob remains (git rev-list --objects --all | grep starship)"
+        "why": "verify blob gone, commit-map"
        },
        "verify": {
-        "min": 6,
-        "why": "force-push 3 branches, rebase local branches/worktrees"
+        "min": 8,
+        "why": "new repo or force-push, setup pin, reset local checkouts"
        }
       },
       "basis": "ASSUMED rates",
       "risk": "Medium: other sessions' local work must be rebased; force-push"
-     }
+     },
+     "change": "changed"
     }
    ]
   },
@@ -276,8 +275,7 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     },
-     "change": "changed"
+     }
     },
     {
      "id": "R12",
@@ -339,8 +337,7 @@
       },
       "basis": "MEASURED on cataca",
       "risk": "Low"
-     },
-     "change": "changed"
+     }
     },
     {
      "id": "R14",
@@ -376,7 +373,7 @@
       "breakdown": {
        "edit": {
         "min": 8,
-        "why": "subtree + CMake/PKGBUILD install lines"
+        "why": "copy + CMake/PKGBUILD install lines"
        },
        "build_test": {
         "min": 8,
@@ -389,7 +386,8 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Medium: passkey-push assumes ~/.local paths"
-     }
+     },
+     "change": "changed"
     },
     {
      "id": "R17",
@@ -407,7 +405,7 @@
       "breakdown": {
        "edit": {
         "min": 1,
-        "why": "optdepends line"
+        "why": "depends line"
        },
        "build_test": {
         "min": 1,
@@ -420,7 +418,8 @@
       },
       "basis": "ASSUMED rates",
       "risk": "Low"
-     }
+     },
+     "change": "changed"
     },
     {
      "id": "R18",
@@ -444,7 +443,7 @@
      "id": "R39",
      "story": "Removing or upgrading canvas never breaks a user's desktop",
      "short": "safe remove/upgrade",
-     "text": "Removal: guard the per-user toggles stub (dofile of a removed canvas.lua stops Omarchy's toggles chain), guard the wear menu rows with [[ -x /usr/bin/omarchy-canvas ]], fix pre_remove text. Upgrade: the plugin already runs `omarchy-canvas bar laptop|glasses` after every load (src/xreal.cpp:428/430); that run re-copies any shell-plugin file that differs from /usr/share/omarchy-canvas, so upgrades refresh the copied omnibar/dock/notifications. No symlinks (a dangling link loses the built-in menu, dock and notifications).",
+     "text": "Removal: guard the per-user toggles stub (dofile of a removed canvas.lua stops Omarchy's toggles chain), guard the wear menu rows with [[ -x /usr/bin/omarchy-canvas ]], fix pre_remove text. Upgrade: the plugin already runs `omarchy-canvas bar laptop|glasses` after every load (src/xreal.cpp:428/430); that run re-copies any shell-plugin file that differs from /usr/share/omarchy-canvas, so upgrades refresh the copied omnibar/dock/notifications. No symlinks (a dangling link loses the built-in menu, dock and notifications). The post_upgrade message says the next plugin load refreshes the copies (no manual enable needed).",
      "backing": "Omarchy require_all.lua run with lua5.4: today's stub fails 'cannot open .../canvas.lua' and stops later toggles; guarded stub passes (question round 2 (/tmp/claude-1000/pkg-q2) uninstall/)",
      "states": "enable, pkg",
      "category": "ops",
@@ -483,8 +482,8 @@
      "id": "R20",
      "story": "Plugging in the glasses switches to the light theme",
      "short": "theme on plug",
-     "text": "Theme switches in `omarchy-canvas bar glasses|laptop` (moved from enable/disable): theme first, then the bar edit, so the reload lands under the veil. updateBar() (src/xreal.cpp:422-432) becomes three-way (glasses / parked / laptop, ~8 lines C++): park spawns `bar laptop parked`, which skips the theme restore; unplug from parked spawns `bar laptop`, which restores the user's theme. Glasses apply Omarchy's stock lupine (R37). The one-time theme-before cleanup runs in omarchy-setup's canvas component (R34), not in enable (re-enable would wipe a valid record while plugged/parked).",
-     "backing": "omarchy theme set sealed: 108-145 ms warm (86-114 with OMARCHY_THEME_SKIP_BACKGROUND=1), up to 1,556 ms under load; its Hyprland reload keeps the plugin's glasses state (real trace: 603 config reloaded ... 2853 settled); visible: the unplug restore (840 ms cross-fade on the laptop) (question round 1b (/tmp/claude-1000/pkg-q1b)); (question round 4 (/tmp/claude-1000/pkg-q4)); round 5: with the 2-line flag, park sets barApplied=laptop and a later unplug spawns nothing, leaving the laptop LIGHT (park-sim/sim.py); three-way fix ends on the user's theme (question round 5 (/tmp/claude-1000/pkg-q5))",
+     "text": "Theme switches in `omarchy-canvas bar glasses|laptop` (moved from enable/disable): theme first, then the bar edit, so the reload lands under the veil. updateBar() (src/xreal.cpp:422-432) becomes three-way (glasses / parked / laptop, ~8 lines C++): park spawns `bar laptop parked`, which skips the theme restore; unplug from parked spawns `bar laptop`, which restores the user's theme. Glasses apply Omarchy's stock lupine (R37). The one-time theme-before cleanup runs in omarchy-setup's canvas component (R34), not in enable (re-enable would wipe a valid record while plugged/parked). The state is connected/parked only: delete the glasses_center_bar setting (with it false and glasses on, `bar laptop` ran and glasses showed the user's theme); switch the theme before bar's early exit when there's no shell.json. Turn round 5's park simulation into a test so its transition table is the spec.",
+     "backing": "omarchy theme set sealed: 108-145 ms warm (86-114 with OMARCHY_THEME_SKIP_BACKGROUND=1), up to 1,556 ms under load; its Hyprland reload keeps the plugin's glasses state (real trace: 603 config reloaded ... 2853 settled); visible: the unplug restore (840 ms cross-fade on the laptop) (question round 1b (/tmp/claude-1000/pkg-q1b)); (question round 4 (/tmp/claude-1000/pkg-q4)); round 5: with the 2-line flag, park sets barApplied=laptop and a later unplug spawns nothing, leaving the laptop LIGHT (park-sim/sim.py); three-way fix ends on the user's theme (question round 5 (/tmp/claude-1000/pkg-q5)); round 6 truth table (question round 6 (/tmp/claude-1000/pkg-q6))",
      "states": "glasses",
      "category": "arch",
      "status": "unconfirmed",
@@ -551,8 +550,7 @@
      "states": "glasses",
      "category": "arch",
      "status": "validated",
-     "kind": "assumption",
-     "change": "changed"
+     "kind": "assumption"
     },
     {
      "id": "R37",
@@ -563,26 +561,25 @@
      "states": "glasses",
      "category": "simplify",
      "status": "user-specified",
-     "kind": "assumption",
-     "change": "changed"
+     "kind": "assumption"
     },
     {
      "id": "R40",
      "story": "The bundled wallpaper may be redistributed",
      "short": "remove Canvas Lupine (theme dir, CMake, CI, CLI links)",
-     "text": "Delete themes/canvas-lupine, its CMakeLists install (and comment at 129-131), 8 lines of ci/linux-check-container.sh expected contents (incl. :81 the wallpaper), ~12 lines of theme-link handling in bin/omarchy-canvas, README Canvas Lupine section; theme_add applies `lupine`.",
+     "text": "Delete themes/canvas-lupine, its CMakeLists install (and comment at 129-131), 8 lines of ci/linux-check-container.sh expected contents (incl. :81 the wallpaper), ~12 lines of theme-link handling in bin/omarchy-canvas, README Canvas Lupine section; theme_add applies `lupine`. Also: tests/cli_test.sh (~15 theme lines, rewritten under R20), packaging/omarchy-canvas.install messages, remaining lines in bin/omarchy-canvas and README (full list in the round-6 dossier).",
      "backing": "USER 2026-12-02 (Drop the wallpaper, then use stock Lupine); question round 5 (/tmp/claude-1000/pkg-q5)",
      "states": "glasses",
      "category": "legal",
      "status": "user-specified",
      "kind": "implementation",
      "scope": {
-      "first_pass_min": 6,
+      "first_pass_min": 8,
       "depends_on": [],
       "breakdown": {
        "edit": {
-        "min": 3,
-        "why": "delete dir + CMake + CI lines + CLI links + README"
+        "min": 5,
+        "why": "full removal list incl. tests + install messages"
        },
        "build_test": {
         "min": 2,
@@ -602,7 +599,7 @@
      "id": "R41",
      "story": "Taking the glasses off doesn't flip the theme back",
      "short": "theme stays light while parked",
-     "text": "When the glasses are parked (taken off but still connected), keep the light theme (recommended: no app-restarting theme change on every park) or switch back to the user's theme on every park.",
+     "text": "When the glasses are parked (taken off but still connected), the theme stays light; it switches back only on unplug.",
      "backing": "USER 2026-12-02 (Stay light); origin/main bd1dc4c runs bar laptop|glasses on park/unpark; R4 says 'when connected to glasses' (question round 4 (/tmp/claude-1000/pkg-q4)); implemented by R20's three-way state",
      "states": "glasses",
      "category": "intent",
@@ -823,8 +820,7 @@
      "states": "passkey",
      "category": "simplify",
      "status": "user-specified",
-     "kind": "assumption",
-     "change": "changed"
+     "kind": "assumption"
     }
    ]
   },
@@ -853,8 +849,7 @@
      "states": "bridge, pkg",
      "category": "security",
      "status": "user-specified",
-     "kind": "assumption",
-     "change": "changed"
+     "kind": "assumption"
     }
    ]
   },
@@ -923,7 +918,7 @@
      "id": "R34",
      "story": "Your machines get canvas from the AUR too",
      "short": "setup uses AUR",
-     "text": "In omarchy-setup: canvas component runs `yay -S --needed omarchy-canvas` explicitly (omarchy-pkg-aur-add skips installed packages, and the setup applies from post-update before the AUR update) and re-runs `omarchy-canvas enable` whenever the installed version changes (so the R12 hook reaches existing machines). Retire BOTH passkey-push and omnibar components in two steps: phase 1 makes each uninstall.sh a no-op (passkey-push's disables passkey-push.service and rm -rf ~/.config/passkey-push; omnibar's enables omarchy.menu, which displaces the canvas omnibar), adds \"aur\": [\"passkey-push\"], and adopts the existing pairing (disable+delete the ~/.config unit, re-copy the panel from /usr/share, rewrite the chromium-flags extension path, keep the env file); phase 2 deletes the components after every machine applied phase 1. Reuse from branch canvas-omnibar (35ab045): no-op omnibar uninstall, bar.json -> omarchy.menu, enable on version change, tests/lib.sh OMARCHY_PATH seal. After the explicit yay, check `pacman -Q omarchy-canvas` (as omarchy-pkg-aur-add does). Machines on cable-uhid-bridge-bin keep it (it provides cable-uhid-bridge; a forced swap fails on the unattended conflict prompt). One-time: delete ~/.local/state/omarchy-canvas/theme-before and switch canvas-lupine users to lupine before yay installs the theme-less package.",
+     "text": "In omarchy-setup: canvas component runs `yay -S --needed omarchy-canvas` explicitly (omarchy-pkg-aur-add skips installed packages, and the setup applies from post-update before the AUR update) and re-runs `omarchy-canvas enable` whenever the installed version changes (so the R12 hook reaches existing machines). Retire BOTH passkey-push and omnibar components in two steps: phase 1 makes each uninstall.sh a no-op (passkey-push's disables passkey-push.service and rm -rf ~/.config/passkey-push; omnibar's enables omarchy.menu, which displaces the canvas omnibar), adds \"aur\": [\"passkey-push\"], and adopts the existing pairing (disable+delete the ~/.config unit, re-copy the panel from /usr/share, rewrite the chromium-flags extension path, keep the env file); phase 2 deletes the components after every machine applied phase 1. Reuse from branch canvas-omnibar (35ab045): no-op omnibar uninstall, bar.json -> omarchy.menu, enable on version change, tests/lib.sh OMARCHY_PATH seal. After the explicit yay, check `pacman -Q omarchy-canvas` (as omarchy-pkg-aur-add does). Machines on cable-uhid-bridge-bin keep it (it provides cable-uhid-bridge; a forced swap fails on the unattended conflict prompt). One-time: delete ~/.local/state/omarchy-canvas/theme-before and switch canvas-lupine users to lupine before yay installs the theme-less package. The cleanup also deletes the ~/.config/omarchy/themes/canvas-lupine link (Omarchy lists symlinked themes, so a broken one stays in the picker), and runs only while the installed version is below 0.2.0.",
      "backing": "sealed apply test (retire.test.sh, passed=9): one-step deletion wiped ~/.config/passkey-push and re-enabled omarchy.menu; two-step kept both; lib/apply.sh:139-153; omarchy-pkg-aur-add:6-7; omarchy-update:134 vs 142; canvas/install.sh:67 (question round 4 (/tmp/claude-1000/pkg-q4))",
      "states": "setup",
      "category": "ops",
@@ -961,7 +956,7 @@
      "id": "R35",
      "story": "Pending branches land or are dropped",
      "short": "pending branches",
-     "text": "Land canvas `omnibar` (77 ahead, 2 behind origin/main, clean merge); fold setup `canvas-omnibar` (35ab045) pieces into R34 rather than closing it blind; close passkey-push-external-extension (R29). Note: ~/git/omarchy-setup main has an uncommitted tests/lib.sh change, which makes setup refuse every apply until it's committed or reverted.",
+     "text": "Land canvas `omnibar` (77 ahead, 2 behind origin/main, clean merge); fold setup `canvas-omnibar` (35ab045) pieces into R34 rather than closing it blind; close passkey-push-external-extension (R29). Note: ~/git/omarchy-setup main has an uncommitted tests/lib.sh change, which makes setup refuse every apply until it's committed or reverted. Lands after R42 (no new canvas PRs before the rewrite).",
      "backing": "git worktree list 2026-12-02",
      "states": "setup, repo",
      "category": "ops",
@@ -969,7 +964,9 @@
      "kind": "implementation",
      "scope": {
       "first_pass_min": 10,
-      "depends_on": [],
+      "depends_on": [
+       "R42"
+      ],
       "breakdown": {
        "edit": {
         "min": 4,

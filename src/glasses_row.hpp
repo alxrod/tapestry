@@ -26,10 +26,6 @@ bool rowOnGlasses(const PHLWORKSPACE& ws);
 // is not a row in Working mode, so the key keeps Omarchy's full screen there.
 bool toggleFocusedFullWidth();
 
-// The bar's side widgets beside the clock while glasses are plugged in (`omarchy-canvas bar
-// glasses`); the notifications follow it.
-bool glassesCenterBar();
-
 // True on glasses and, with glasses_laptop, elsewhere too; nullopt to keep what the workspace
 // does now: on Hyprland's FALLBACK output while the glasses blink out to change mode, or have just
 // been unplugged.

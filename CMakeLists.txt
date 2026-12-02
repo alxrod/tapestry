@@ -126,10 +126,6 @@ if(OMARCHY_CANVAS_BUILD_PLUGIN)
           shell/omnibar/BarWidget.qml shell/omnibar/glow-bridge.py
           DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-canvas/omnibar")
   install(FILES shell/omnibar/i18n/en.json DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-canvas/omnibar/i18n")
-  # The light theme `enable` applies. Its greyscale Starship wallpaper is its own; the other
-  # backgrounds and preview.png stay symlinks into Omarchy's own Lupine (install(DIRECTORY)
-  # copies links as links).
-  install(DIRECTORY themes/canvas-lupine DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-canvas/themes")
   install(PROGRAMS bin/omarchy-canvas bin/omarchy-canvas-layout-toggle
     DESTINATION "${CMAKE_INSTALL_BINDIR}")
   # Started by the plugin when XREAL One-family glasses arrive in their regular mode.

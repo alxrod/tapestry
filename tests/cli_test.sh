@@ -297,5 +297,9 @@ check "a failed plugin disable keeps the notifications plugin" '[[ -f $notif/man
 check "a failed plugin disable keeps the dock plugin" '[[ -f $dock/manifest.json ]]'
 check "a failed plugin disable keeps the omnibar plugin" '[[ -f $omnibar/manifest.json ]]'
 "$cli" disable >/dev/null
+# A shell that won't enable the plugins (not running yet) fails enable, so an installer retries.
+OMARCHY_PLUGIN_FAILS=1 "$cli" enable >/dev/null 2>&1 && enable_rc=0 || enable_rc=$?
+check "enable fails when the shell can't enable its plugins" '[[ $enable_rc == 1 ]]'
+"$cli" disable >/dev/null
 
 exit $fail

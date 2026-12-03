@@ -195,6 +195,30 @@ Omarchy menu. It then connects a phone, in that panel or in the terminal
 `NTFY_TOPIC=<the first laptop's topic> passkey-push pair`. Remove the package only after
 `passkey-push unpair` for each user.
 
+**On the glasses.** A QR code is no use on XREAL glasses, so while they show (tapestry writes
+`glasses` to `~/.local/state/tapestry/screen`) the bridge's QR window stays hidden and a
+notification takes its place: "Pushing a notification to your phone", naming the site, then
+"Check your phone" once the push is out, or why it failed. Its **Cancel sign-in** button cancels
+exactly as the window's own Cancel does; dismissing the notification cancels nothing. It closes
+when the sign-in ends. If the laptop screen takes over meanwhile (the glasses unplugged, or off
+the head), the QR window comes back in front. On the laptop, nothing changes: the QR window
+shows, with no notification, and the push goes out either way.
+
+The notification gets through Do Not Disturb and fullscreen windows: tapestry's notifications
+plugin lets app `passkey-push` through quiet, since the user started that sign-in a moment ago,
+and keeps Omarchy's rule for everything else. A notification server that silences it anyway
+(Omarchy's built-in one, say) closes it at once; a notification gone within a second of showing,
+not by its button, or one that can't show at all, brings the QR window back in front instead, so
+its own Cancel and status are on screen. Dismissed later, it still cancels nothing and shows nothing.
+
+How: `tapestry.lua` has a window rule, on only while the glasses show and passkey-push is set up,
+that opens the window (app id `cable-uhid-bridge`) on the hidden special workspace
+`special:passkey-push`, without focus, so it never flashes up. It is only hidden: the bridge
+counts the window closing as a cancel, so Cancel sign-in closes it, and the rule's
+`render_unfocused` keeps it drawing so it acts on that close. `tapestry bar` switches the rule as
+the screen changes. Without the rule (tapestry's config not loaded yet), passkey-push moves the
+window there itself, after it has shown for a moment.
+
 Other commands: `passkey-push test` sends a test notification; `passkey-push check-extension`
 tells you whether Chromium loaded the extension. Logs:
 `journalctl --user -fu passkey-push -u cable-uhid-bridge`.
@@ -369,7 +393,11 @@ workspaces (dwindle, scrolling, floating) and the Map are unchanged.
   keeps any other change made to the bar meanwhile. `tapestry bar glasses` and `bar laptop`
   do the same by hand, to try it without the glasses. The notifications are Omarchy's own: `enable`
   installs `tapestry.notifications`, a shell plugin that subclasses the built-in one and only
-  moves the deck while the bar is gathered; `disable` gives Omarchy's back.
+  moves the deck while the bar is gathered, and lets passkey-push's sign-in notification through
+  Do Not Disturb; `disable` gives Omarchy's back. `tests/notifications_quiet_test.sh` (run by
+  hand: quickshell, a headless sway) checks the plugin against the installed Omarchy one, loaded
+  as the desktop loads it (Omarchy's shell directory as the config root, with its
+  `OmarchyLoadPatch` pragma, which loads Omarchy's files as `qs://`) and with plain `file://` URLs.
 - **The bar as an island**: with the widgets gathered, the bar shows only around them, a pill with
   round ends, and the dotted ground carries on up either side of it. `bar glasses` puts
   a `tapestry.island` widget at each outer end of the group (a little padding), which
@@ -456,7 +484,7 @@ tapestry dev off                                             # back to the packa
 
 A checkout must have `bin/tapestry`, `lua/tapestry.lua` and `passkey-push/passkey-push`, and its
 `bin/tapestry` must have the `dev` command (so a branch from before it needs a rebase onto `main`),
-and Tapestry must be enabled. Three things are redirected, each a user-level override:
+and Tapestry must be enabled. Four things are redirected, each a user-level override:
 
 - **tapestry.lua.** The stub `enable` writes, `~/.local/state/omarchy/toggles/hypr/tapestry.lua`,
   loads the checkout's `lua/tapestry.lua` instead of `/usr/share/omarchy-tapestry/tapestry.lua`.
@@ -474,6 +502,14 @@ and Tapestry must be enabled. Three things are redirected, each a user-level ove
   with `<checkout>/passkey-push/passkey-push watch`; the rest of the packaged unit, its
   `EnvironmentFile` included, stays. The watcher restarts if it was running. Without the
   `passkey-push` package this part is skipped.
+- **The shell plugins.** The copies in `~/.config/omarchy/plugins/` (`tapestry.notifications`,
+  `tapestry.dock`, `tapestry.omnibar`, `tapestry.island`, `tapestry.glasses-time`, and
+  passkey-push's panel `alex.passkey-push` once paired) are copied from the checkout's `shell/`
+  (and `passkey-push/plugin/`) instead of `/usr/share`: by `dev` itself, and by everything that
+  copies them while dev mode is on (`enable`, `refresh`, and `bar`, which the plugin runs after
+  every load). Only plugins already installed are copied, and the shell reloads a plugin whose
+  files change. A checkout without one of them, or one deleted, leaves the packaged copy.
+  `tapestry dev off` copies the packaged ones back.
 
 The checkout is recorded in `~/.local/state/tapestry/dev`; `tapestry status` shows a
 `dev mode:` line while it is on, and says so if the checkout has been deleted. Turning it on,
@@ -486,8 +522,8 @@ upgrades leave it alone. `tapestry disable` turns dev mode off first: after it n
 checkout, and a later `enable` writes the packaged stub.
 
 **Not covered:** the compiled Hyprland plugin (`omarchy-tapestry.so`, which needs a package
-build), cable-uhid-bridge, and the shell plugins, XREAL helpers and passkey-push's panel and
-Chromium extension under `/usr/share` and `/usr/lib`. Those stay packaged.
+build), cable-uhid-bridge, and the XREAL helpers and passkey-push's Chromium extension under
+`/usr/share` and `/usr/lib`. Those stay packaged.
 
 **The first time.** A `/usr/bin/tapestry` from a release without dev mode has no `dev` command, so
 run the checkout's own: `<checkout>/bin/tapestry dev <checkout>`. In a terminal opened before that,

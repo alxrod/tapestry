@@ -154,14 +154,17 @@ if glasses then
   hl.config({ plugin = { tapestry = glasses } })
 end
 
--- XREAL wear detection, switched off by `tapestry wear off` (Trigger > Toggle in the
--- Omarchy menu). Left alone when on, so xreal_wear_switch set by hand still counts.
-local function wear_detection_off()
-  local state = os.getenv("XDG_STATE_HOME")
-  if not state or state == "" then
-    state = (os.getenv("HOME") or "") .. "/.local/state"
+-- An XDG base directory: the variable, or its default under HOME.
+local function xdg_dir(variable, default)
+  local dir = os.getenv(variable)
+  if not dir or dir == "" then
+    dir = (os.getenv("HOME") or "") .. "/" .. default
   end
-  local file = io.open(state .. "/tapestry/wear-switch-off", "r")
+  return dir
+end
+
+local function exists(path)
+  local file = io.open(path, "r")
   if not file then
     return false
   end
@@ -169,9 +172,40 @@ local function wear_detection_off()
   return true
 end
 
-if wear_detection_off() then
+-- XREAL wear detection, switched off by `tapestry wear off` (Trigger > Toggle in the
+-- Omarchy menu). Left alone when on, so xreal_wear_switch set by hand still counts.
+if exists(xdg_dir("XDG_STATE_HOME", ".local/state") .. "/tapestry/wear-switch-off") then
   hl.config({ plugin = { tapestry = { xreal_wear_switch = false } } })
 end
+
+-- passkey-push on the glasses. cable-uhid-bridge shows a QR code window (app id cable-uhid-bridge)
+-- for a passkey sign-in, and passkey-push sends the same link to the phone. On the glasses the QR
+-- code is no use, so while they show (`tapestry bar glasses` wrote "glasses" to the screen file)
+-- and passkey-push is set up (`passkey-push pair` wrote its env file), the window opens on a
+-- hidden special workspace, without focus, and passkey-push shows a notification instead. It is
+-- only hidden: closing it would cancel the sign-in. render_unfocused keeps it drawing there, so it
+-- still acts on the close that passkey-push's "Cancel sign-in" sends. `tapestry bar` calls
+-- tapestry_screen_changed() as the screen changes, and passkey-push when it starts.
+local PASSKEY_RULE = "tapestry-passkey-push"
+
+function tapestry_screen_changed()
+  local screen = ""
+  local file = io.open(xdg_dir("XDG_STATE_HOME", ".local/state") .. "/tapestry/screen", "r")
+  if file then
+    screen = file:read("*l") or ""
+    file:close()
+  end
+  hl.window_rule({
+    name = PASSKEY_RULE,
+    enabled = screen == "glasses" and exists(xdg_dir("XDG_CONFIG_HOME", ".config") .. "/passkey-push/env"),
+    match = { class = "^cable-uhid-bridge$" },
+    workspace = "special:passkey-push silent",
+    no_initial_focus = true,
+    render_unfocused = true,
+  })
+end
+
+tapestry_screen_changed()
 
 -- Bindings. Users who turned Omarchy's default bindings off keep full control of theirs.
 if _G.omarchy_default_bindings ~= false and o and o.bind then

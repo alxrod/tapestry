@@ -304,7 +304,9 @@ ids() { jq -r --arg s "$1" '[.bar.layout[$s][] | if type == "object" then .id el
 : >"$log"
 "$cli" bar glasses
 check "bar glasses switches to Lupine" '[[ $(<"$theme_name") == lupine && $(grep -c "omarchy theme set lupine" "$log") == 1 ]]'
-check "the theme switches before the bar" '[[ $(grep -n "omarchy theme set" "$log" | head -1 | cut -d: -f1) -le 1 ]]'
+check "the theme switches before the bar" '[[ $(grep -v "^hyprctl eval" "$log" | grep -n "omarchy theme set" | head -1 | cut -d: -f1) -le 1 ]]'
+check "bar glasses tells tapestry.lua (passkey-push's QR window hides)" '[[ $(grep -c "^hyprctl eval if tapestry_screen_changed then tapestry_screen_changed() end$" "$log") == 1 ]]'
+check "and before the theme" '[[ $(grep -n -e "^hyprctl eval" -e "omarchy theme set" "$log" | head -1) == *"hyprctl eval"* ]]'
 check "status names the laptop theme" '"$cli" status >"$tmp/status" && grep -qx "theme:     lupine (laptop theme: tokyo-night)" "$tmp/status"'
 check "bar glasses empties the sides" '[[ -z $(ids left) && -z $(ids right) ]]'
 check "left widgets sit before the clock" '[[ $(ids centerBegin) == "tapestry.island omarchy.menu omarchy.workspaces omarchy.indicators omarchy.spacer" ]]'
@@ -317,6 +319,7 @@ check "bar glasses twice leaves the file alone" '[[ $(stat -c %i "$shell_json") 
 check "bar glasses twice sets the theme once" '[[ $(grep -c "omarchy theme set lupine" "$log") == 1 ]]'
 "$cli" bar laptop parked
 check "parked: the laptop gets its bar back" '[[ $(ids left) == "omarchy.menu omarchy.workspaces" ]]'
+check "parked: tapestry.lua is told too" '[[ $(grep -c "^hyprctl eval if tapestry_screen_changed" "$log") == 3 ]]'
 check "parked: the laptop gets its theme back" '[[ $(<"$theme_name") == tokyo-night ]]'
 "$cli" bar glasses
 check "back on: Lupine again" '[[ $(<"$theme_name") == lupine && $(grep -c "omarchy theme set lupine" "$log") == 2 ]]'
@@ -525,7 +528,35 @@ dropin="$HOME/.config/systemd/user/passkey-push.service.d/tapestry-dev.conf"
 ck_a=$root
 ck_b="$tmp/check out%b"
 mkdir -p "$ck_b"
-cp -r "$root/bin" "$root/lua" "$root/passkey-push" "$ck_b/"
+cp -r "$root/bin" "$root/lua" "$root/passkey-push" "$root/shell" "$ck_b/"
+echo '// checkout b' >>"$ck_b/shell/notifications/Service.qml"
+# The shell plugins, installed from the stand-in packaged folders (passkey-push's panel as
+# `passkey-push pair` leaves it), come from the dev checkout while dev mode is on.
+notifications="$HOME/.config/omarchy/plugins/tapestry.notifications"
+panel="$HOME/.config/omarchy/plugins/alex.passkey-push"
+export OMARCHY_CANVAS_PASSKEY_PLUGIN="$tmp/passkey-plugin"
+# plugins_from CHECKOUT: every installed shell plugin's files are CHECKOUT's.
+plugins_from() {
+  local ck=$1 spec dir src file
+  for spec in "tapestry.notifications|shell/notifications|Service.qml" "tapestry.dock|shell/dock|Dock.qml" \
+    "tapestry.omnibar|shell/omnibar|MenuSwitch.qml Omnibar.qml BarWidget.qml glow-bridge.py i18n/en.json" \
+    "tapestry.island|shell/island|Island.qml" "tapestry.glasses-time|shell/glasses-time|GlassesTime.qml i18n/en.json" \
+    "alex.passkey-push|passkey-push/plugin|Card.qml Pairing.qml Panel.qml"; do
+    IFS='|' read -r dir src file <<<"$spec"
+    for file in $file manifest.json; do
+      cmp -s "$ck/$src/$file" "$HOME/.config/omarchy/plugins/$dir/$file" || return 1
+    done
+  done
+}
+# plugins_packaged: they are the stand-in packaged ones again.
+plugins_packaged() {
+  cmp -s "$notifications/Service.qml" "$OMARCHY_CANVAS_NOTIFICATIONS/Service.qml" &&
+    cmp -s "$dock/Dock.qml" "$OMARCHY_CANVAS_DOCK/Dock.qml" &&
+    cmp -s "$omnibar/Omnibar.qml" "$OMARCHY_CANVAS_OMNIBAR/Omnibar.qml" &&
+    cmp -s "$island/Island.qml" "$OMARCHY_CANVAS_ISLAND/Island.qml" &&
+    cmp -s "$glasses_time/GlassesTime.qml" "$OMARCHY_CANVAS_GLASSES_TIME/GlassesTime.qml" &&
+    cmp -s "$panel/Panel.qml" "$OMARCHY_CANVAS_PASSKEY_PLUGIN/Panel.qml"
+}
 # Runs a stub as Hyprland would, printing what it asks of hl.env and dofile.
 run_stub() {
   PATH=${1:-/usr/bin} lua -e 'hl = { env = function(k, v) print("env " .. k .. "=" .. v) end }
@@ -544,6 +575,8 @@ HOME="$tmp/never-enabled" "$cli" dev "$ck_a" >/dev/null 2>"$tmp/dev-err" && dev_
 check "dev refuses while tapestry isn't enabled" '[[ $dev_rc == 1 ]] && grep -q "tapestry enable" "$tmp/dev-err" && [[ ! -e $tmp/never-enabled/.local/state/tapestry/dev ]]'
 
 "$cli" enable >/dev/null
+mkdir -p "$panel"
+cp "$OMARCHY_CANVAS_PASSKEY_PLUGIN"/* "$panel/"
 cp "$stub" "$tmp/stub.enabled"
 : >"$log"
 "$cli" dev "$tmp/no-such-checkout" >/dev/null 2>"$tmp/dev-err" && dev_rc=0 || dev_rc=$?
@@ -581,6 +614,8 @@ check "dev on: daemon-reload, then the running watcher restarts" \
 check "dev on reloads Hyprland" 'grep -q "omarchy-restart-hyprctl" "$log"'
 check "dev on says what runs from where" \
   'grep -q "^Dev mode on, from $ck_a:" "$tmp/dev-out" && grep -q "passkey-push .*$ck_a/passkey-push/passkey-push watch (restarted)" "$tmp/dev-out" && grep -q "still packaged .*plugin (.so)" "$tmp/dev-out"'
+check "dev on copies the checkout's shell plugins over the installed ones" 'plugins_from "$ck_a"'
+check "  and says so" 'grep -q "shell plugins .*$ck_a/shell/" "$tmp/dev-out"'
 check "dev with no argument names the checkout" '[[ $("$cli" dev) == "Dev mode is on, from $ck_a." ]]'
 # grep without -q: one that stops at an early line would fail the pipe under pipefail.
 check "status shows dev mode" '"$cli" status | grep -x "dev mode:  $ck_a" >/dev/null'
@@ -589,14 +624,19 @@ check "status shows dev mode" '"$cli" status | grep -x "dev mode:  $ck_a" >/dev/
 # update, the post-update and theme-set hooks, bar) puts the packaged path back while dev mode is on.
 cp "$stub" "$tmp/stub.dev"
 stub_kept() { cmp -s "$stub" "$tmp/stub.dev"; }
+echo stale >"$notifications/Service.qml"
 "$cli" enable >/dev/null
 check "dev mode survives enable" 'stub_kept'
+check "  and enable copies the checkout's shell plugins" 'plugins_from "$ck_a"'
 mkdir -p "$HOME/.local/state/omarchy/toggles/hypr"
 echo 'dofile("/usr/share/omarchy-canvas/canvas.lua")' >"$HOME/.local/state/omarchy/toggles/hypr/omarchy-canvas.lua"
 "$cli" enable >/dev/null
 check "dev mode survives the migration from omarchy-canvas" 'stub_kept && [[ ! -e $HOME/.local/state/omarchy/toggles/hypr/omarchy-canvas.lua ]]'
+echo stale >"$notifications/Service.qml"
+echo stale >"$panel/Panel.qml"
 "$cli" refresh
 check "dev mode survives refresh" 'stub_kept'
+check "  and refresh copies the checkout's shell plugins, not the packaged ones" 'plugins_from "$ck_a"'
 "$cli" update --if-needed >/dev/null 2>&1 || true
 "$cli" rebuild >/dev/null 2>&1 || true
 check "dev mode survives update and rebuild" 'stub_kept'
@@ -606,7 +646,9 @@ PATH="$dev_bin:$PATH" bash "$hook" >/dev/null 2>&1 || true
 check "dev mode survives the post-update hook" 'stub_kept'
 PATH="$dev_bin:$PATH" bash "$theme_hook" catppuccin; sleep 0.3
 check "dev mode survives the theme-set hook" 'stub_kept'
+echo stale >"$notifications/Service.qml"
 "$cli" bar glasses
+check "  bar copies the checkout's shell plugins too" 'plugins_from "$ck_a"'
 "$cli" bar laptop
 check "dev mode survives bar (run after every plugin load)" 'stub_kept'
 check "dev mode is still on" '[[ $(<"$dev_state") == "$ck_a" && -L $dev_bin/tapestry && -f $dropin ]]'
@@ -619,6 +661,7 @@ check "  the stub loads the new one" '[[ $(run_stub | grep ^dofile) == "dofile $
 check "  the drop-in quotes a path with a space and escapes %" 'grep -qxF "ExecStart=\"$tmp/check out%%b/passkey-push/passkey-push\" watch" "$dropin" && [[ $(grep -c "^ExecStart" "$dropin") == 2 ]]'
 check "  the watcher restarts again" 'grep -q "systemctl --user try-restart passkey-push.service" "$log"'
 check "  and it says so" 'grep -q "^Dev mode switched from $ck_a to $ck_b:" "$tmp/dev-out"'
+check "  the shell plugins follow it" 'plugins_from "$ck_b" && grep -q "checkout b" "$notifications/Service.qml"'
 
 # A refused foreign file in the links folder.
 : >"$log"
@@ -635,6 +678,8 @@ mv "$ck_b" "$tmp/ck_b.away"
 check "status says the checkout is gone" '"$cli" status | grep -x "dev mode:  $ck_b (gone: .*tapestry dev off.*)" >/dev/null'
 check "dev says it is gone" '[[ $("$cli" dev) == *"which is gone"* ]]'
 check "the stub falls back to the packaged tapestry.lua" '[[ $(run_stub | grep ^dofile) == "dofile $OMARCHY_CANVAS_LUA" ]]'
+"$cli" refresh
+check "refresh falls back to the packaged shell plugins" 'plugins_packaged'
 # Off, run from another checkout (the links point nowhere now).
 : >"$log"
 "$ck_a/bin/tapestry" dev off >"$tmp/dev-out"
@@ -655,8 +700,10 @@ PASSKEY_LOADSTATE=not-found "$cli" dev "$ck_a" >"$tmp/dev-out"
 check "dev without passkey-push installed skips the watcher" \
   '[[ ! -e $dropin ]] && ! grep -q "daemon-reload\|try-restart" "$log" && grep -q "passkey-push .*isn.t installed" "$tmp/dev-out"'
 check "  and redirects the rest" '[[ $(<"$dev_state") == "$ck_a" && -L $dev_bin/tapestry ]] && grep -qF -- "-- tapestry dev:" "$stub"'
-"$cli" dev off >/dev/null
+check "  the shell plugins included" 'plugins_from "$ck_a"'
+"$cli" dev off >"$tmp/dev-out"
 check "  off again" 'cmp -s "$stub" "$tmp/stub.enabled" && [[ ! -e $dev_state ]]'
+check "dev off copies the packaged shell plugins back" 'plugins_packaged && grep -q "the shell plugins" "$tmp/dev-out"'
 
 # A stopped watcher isn't started (try-restart), and the summary says when it takes effect.
 PASSKEY_ACTIVE=no "$cli" dev "$ck_a" >"$tmp/dev-out"

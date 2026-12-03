@@ -23,7 +23,8 @@ Needs Omarchy on the rc or edge channel (Hyprland 0.57+). Site: https://tapestry
 - **XREAL support**: One, One Pro and 1S switch to 32:9 ultrawide when plugged in. Take them off
   and the laptop screen takes over.
 - **Omnibar**: `SUPER+SPACE` on a tapestry opens one search line instead of Omarchy's menu.
-- **passkey-push**: sign in with your phone's passkeys by tapping a notification.
+- **passkey-push**: sign in with your phone's passkeys by tapping a notification. On the glasses
+  the QR window stays hidden and a notification (with Cancel sign-in) takes its place.
 - **Post-update hook**: `omarchy update` also installs a newer Tapestry release, or the plugin
   built for a new Hyprland.
 
@@ -138,14 +139,14 @@ Build, checks and source layout: [docs/reference.md](docs/reference.md). Working
 
 ### Testing a branch
 
-Dev mode runs tapestry.lua, the `tapestry` commands and passkey-push's watcher from a checkout,
-with no package and no sudo:
+Dev mode runs tapestry.lua, the `tapestry` commands, the shell plugins and passkey-push's watcher
+from a checkout, with no package and no sudo:
 
 ```sh
 ~/git/tapestry-topic/bin/tapestry dev ~/git/tapestry-topic   # the checkout's own the first time
 tapestry dev off                                             # back to the package
 ```
 
-The compiled plugin, cable-uhid-bridge, and the shell plugins and helpers under `/usr` stay
-packaged; changes to those need a package build. Details:
+The compiled plugin, cable-uhid-bridge, and the helpers under `/usr` stay packaged; changes to
+those need a package build. Details:
 [docs/reference.md](docs/reference.md#testing-a-branch-dev-mode).

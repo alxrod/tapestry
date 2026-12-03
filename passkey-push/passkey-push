@@ -3,7 +3,14 @@
 # your phone as a notification, through ntfy, Bark, or both. Tapping it opens the
 # phone's passkey sheet, so you never point the camera at the screen.
 #
-#   passkey-push         watch the bridge and push links (run by passkey-push.service)
+#   passkey-push         watch the bridge and push links (run by passkey-push.service). While
+#                        XREAL glasses show (tapestry's ~/.local/state/tapestry/screen says
+#                        "glasses"), the QR window stays hidden and a notification takes its
+#                        place: it says the link is on its way, then whether it got there, and
+#                        has a "Cancel sign-in" button. Dismissing it doesn't cancel. If the
+#                        notification server silences it (Do Not Disturb, say), or the laptop
+#                        screen takes over meanwhile, the QR window comes back. On the laptop
+#                        the QR window shows as always, with no notification.
 #   passkey-push pair    set passkey-push up for you (below), then choose ntfy or Bark, walk
 #                        through setting up the phone, and confirm it works: in the Omarchy
 #                        shell's "Connect your phone" panel when it's there, otherwise (or with
@@ -197,7 +204,7 @@ push_all() {
 
 # The bridge logs "caBLE QR code received" and then starts its QR window as a
 # direct child: cable-uhid-bridge --ui --rp <site> --url FIDO:/<digits> --mode <m>.
-# Find that child and print "<site>\t<url>".
+# Find that child and print "<pid>\t<site>\t<url>".
 read_qr_window() {
   local main pid i
   local -a args
@@ -214,7 +221,7 @@ read_qr_window() {
         esac
       done
       if [[ $url =~ ^FIDO:/[0-9]+$ ]]; then
-        printf '%s\t%s\n' "${rp//[^A-Za-z0-9.:-]/}" "$url"
+        printf '%s\t%s\t%s\n' "$pid" "${rp//[^A-Za-z0-9.:-]/}" "$url"
         return 0
       fi
     done
@@ -679,6 +686,208 @@ report_pushes() {
   fi
 }
 
+# On XREAL glasses ---------------------------------------------------------------------------
+# tapestry (omarchy-tapestry) writes the screen that shows to SCREEN_FILE: "glasses" while XREAL
+# glasses show, "laptop" while the laptop does (the glasses unplugged, or off the head). Anything
+# but "glasses", a missing file included, is the laptop: the QR window shows as it always has.
+# On the glasses a QR code is no use, so tapestry.lua's window rule opens the window on the hidden
+# special workspace HIDDEN_WORKSPACE, without focus, and a notification takes its place. The
+# window is only hidden, never closed: the bridge counts its closing (exit code 2) as a cancel.
+SCREEN_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/tapestry/screen"
+HIDDEN_WORKSPACE=special:passkey-push   # tapestry.lua's rule names the same one
+CLOSE_GRACE=2                           # seconds a closed hidden window gets to exit before it's shown
+SILENCED_WITHIN_MS=1000                 # a notification gone this soon was silenced, not dismissed
+
+glasses_showing() { [[ $(cat "$SCREEN_FILE" 2>/dev/null) == glasses ]]; }
+
+# alive PID: the process runs (gone, or a zombie its parent hasn't collected, is not).
+alive() {
+  local stat
+  stat=$(cat "/proc/$1/stat" 2>/dev/null) || return 1
+  stat=${stat##*) }
+  [[ ${stat:0:1} != Z ]]
+}
+
+hypr_dispatch() { hyprctl dispatch "$1" >/dev/null 2>&1; }
+
+# window_place PID: "<address>\t<workspace name>" of PID's window, once Hyprland has mapped it.
+window_place() {
+  hyprctl clients -j 2>/dev/null | jq -r --argjson pid "$1" \
+    'first(.[]? | select(.pid == $pid) | "\(.address)\t\(.workspace.name)") // empty' 2>/dev/null
+}
+
+# show_window ADDRESS: the window onto the workspace in front, focused.
+show_window() {
+  local workspace
+  workspace=$(hyprctl activeworkspace -j 2>/dev/null |
+    jq -r 'if (.id // 0) > 0 then "\(.id)" else "name:\(.name)" end' 2>/dev/null)
+  [[ -n $workspace ]] || return 1
+  hypr_dispatch "hl.dsp.window.move({ workspace = $(json_string "$workspace"), follow = false, window = \"address:$1\" })"
+  hypr_dispatch "hl.dsp.focus({ window = \"address:$1\" })"
+}
+
+# markup TEXT: TEXT safe in a notification body, which may be read as markup.
+markup() {
+  local s=$1
+  s=${s//&/&amp;}
+  s=${s//</&lt;}
+  printf '%s' "${s//>/&gt;}"
+}
+
+# The sign-in's notification. Every notify-send that shows or updates it waits for its "Cancel
+# sign-in" button, printing the notification's id and then "cancel" to a file of its own in
+# $banner_dir. Dismissing the notification ends them all with nothing printed, and the sign-in
+# goes on. Set up by sign_in_on_glasses, in its own subshell.
+#
+# A server can also refuse it: the Omarchy shell closes a card at once while Do Not Disturb is
+# on or a fullscreen window shows (tapestry's notifications plugin lets passkey-push through; the
+# built-in one doesn't), closing it as if dismissed. So a notification gone within
+# SILENCED_WITHIN_MS of showing, not by its button, or one that couldn't show at all, counts as
+# silenced: banner_silenced is set, and the QR window is shown instead, with its own Cancel.
+banner_dir=""
+banner_id=""
+banner_count=0
+banner_waiting=()
+banner_gone=""
+banner_shown_at=""   # when the notification first showed, in microseconds
+banner_silenced=""
+
+now_us() { local t=${EPOCHREALTIME//[.,]/}; printf '%s' "$((10#$t))"; }
+
+# banner SUMMARY BODY: show the notification, or update it in place, while it's there.
+banner() {
+  local out
+  [[ -z $banner_gone ]] || return 0
+  banner_count=$((banner_count + 1))
+  out=$banner_dir/banner.$banner_count
+  notify-send -a passkey-push -u critical -e -p ${banner_id:+-r "$banner_id"} \
+    -A "cancel=Cancel sign-in" -- "$1" "$2" >"$out" 2>/dev/null &
+  banner_waiting+=($!)
+  [[ -z $banner_id ]] || return 0
+  # The id it got, which updates replace.
+  for _ in {1..30}; do
+    banner_id=$(head -n 1 "$out" 2>/dev/null)
+    if [[ $banner_id =~ ^[0-9]+$ ]]; then
+      banner_shown_at=$(now_us)
+      return 0
+    fi
+    kill -0 "${banner_waiting[-1]}" 2>/dev/null || break
+    sleep 0.1
+  done
+  banner_id="" banner_gone=1 banner_silenced=1
+  warn "couldn't show a notification"
+}
+
+# banner_check: is the notification still there? The last notify-send to show it ends when it
+# goes, whether by its button, dismissed, or closed by the server. Gone this soon after it
+# showed, and not by its button, the server silenced it.
+banner_check() {
+  [[ -z $banner_gone ]] && ((${#banner_waiting[@]})) || return 0
+  kill -0 "${banner_waiting[-1]}" 2>/dev/null && return 0
+  banner_gone=1
+  if [[ -n $banner_shown_at ]] && ! banner_cancelled &&
+    (($(now_us) - banner_shown_at < SILENCED_WITHIN_MS * 1000)); then
+    banner_silenced=1
+  fi
+}
+
+banner_cancelled() { grep -qsx cancel "$banner_dir"/banner.*; }
+
+# banner_close TEXT: the notification is done with. It says TEXT briefly, then closes: a waiting
+# notify-send closes its notification on SIGINT. (The Omarchy shell keeps a card on screen after
+# its sender closes it, until the card's own time runs out, so the short-lived TEXT goes first.)
+banner_close() {
+  if [[ -z $banner_gone && -n $banner_id ]]; then
+    notify-send -a passkey-push -u low -t 3000 -e -r "$banner_id" -- "$title" "$1" >/dev/null 2>&1
+    sleep 1   # the update lands before the close
+  fi
+  ((${#banner_waiting[@]} == 0)) || kill -INT "${banner_waiting[@]}" 2>/dev/null
+  banner_gone=1
+}
+
+# glasses_pushed: push_all's result (in $banner_dir/pushes), in the log and on the notification.
+glasses_pushed() {
+  local app why=""
+  read_results "$(cat "$banner_dir/pushes")"
+  report_pushes "${site:-unknown site}"
+  for app in ntfy bark; do
+    if [[ ${result[$app]:-} == ok ]]; then
+      banner "$title" "Check your phone."
+      return
+    fi
+  done
+  for app in ntfy bark; do
+    [[ -z ${result[$app]:-} ]] || why+="${why:+ }$(app_name "$app"): ${result[$app]}"
+  done
+  banner "$title" "$(markup "Couldn't push to your phone. $why")"
+}
+
+# sign_in_on_glasses PID SITE URL: one sign-in while the glasses show, in the background. PID is
+# the QR window. Pushes the link, and shows the notification until the window ends (the sign-in
+# done or cancelled). Its "Cancel sign-in" closes the hidden window, as the window's own Cancel
+# would. If the laptop screen takes over meanwhile, the window comes back and the notification goes.
+# If the notification is silenced, the window comes back in its place (its own Cancel and status).
+sign_in_on_glasses() {
+  local pid=$1 site=${2:-} url=$3 title place address="" pusher pushed="" cancel="" closed_at="" shown="" ended=1
+  local instead=""
+  title="Passkey: ${site:-sign-in}"
+  banner_dir=$(mktemp -d) || return 1
+  trap 'rm -rf "$banner_dir"' EXIT
+  push_all "$url" "$title" "Tap to continue with Face ID" >"$banner_dir/pushes" &
+  pusher=$!
+  banner "$title" "Pushing a notification to your phone…"
+  while alive "$pid"; do
+    if [[ -z $address ]] && place=$(window_place "$pid") && [[ $place =~ ^(0x[0-9a-fA-F]+)$'\t'(.*)$ ]]; then
+      address=${BASH_REMATCH[1]}
+      # Hidden as it opened by tapestry.lua's rule; without it (tapestry's config not loaded
+      # yet, say), hidden now, after showing for a moment.
+      if [[ ${BASH_REMATCH[2]} != "$HIDDEN_WORKSPACE" ]] && glasses_showing; then
+        hypr_dispatch "hl.dsp.window.move({ workspace = \"$HIDDEN_WORKSPACE\", follow = false, window = \"address:$address\" })"
+      fi
+    fi
+    banner_check   # first, so a dismissed notification isn't brought back by the push's result
+    if [[ -z $pushed ]] && ! kill -0 "$pusher" 2>/dev/null; then
+      pushed=1
+      glasses_pushed
+    fi
+    if [[ -z $cancel ]] && banner_cancelled; then
+      cancel=1 banner_gone=1
+      echo "passkey-push: cancelling the sign-in for ${site:-unknown site}"
+    fi
+    if [[ -n $cancel && -z $closed_at && -n $address ]]; then
+      hypr_dispatch "hl.dsp.window.close({ window = \"address:$address\" })"
+      closed_at=$SECONDS
+    fi
+    # A hidden window acts on the close only once it draws again. tapestry.lua's rule keeps it
+    # drawing; without that, it is shown, and closes as soon as it draws.
+    if [[ -n $closed_at && -z $shown ]] && ((SECONDS - closed_at >= CLOSE_GRACE)); then
+      show_window "$address"
+      shown=1
+    fi
+    if [[ -n $banner_silenced && -z $instead && -n $address ]]; then
+      echo "passkey-push: the notification for ${site:-unknown site} was silenced (Do Not Disturb or a fullscreen window?); showing the QR window"
+      show_window "$address"
+      instead=1
+    fi
+    if [[ -z $cancel && -z $instead && -n $address ]] && ! glasses_showing; then
+      echo "passkey-push: the laptop screen took over; showing the QR window"
+      show_window "$address"
+      banner_close "The QR code is on the laptop screen."
+      ended=""
+      break
+    fi
+    sleep 0.25
+  done
+  if [[ -n $ended ]]; then
+    if [[ -n $cancel ]]; then banner_close "Sign-in cancelled."; else banner_close "Sign-in ended."; fi
+  fi
+  if [[ -z $pushed ]]; then
+    wait "$pusher"
+    read_results "$(cat "$banner_dir/pushes")"
+    report_pushes "${site:-unknown site}"
+  fi
+}
+
 watch_bridge() {
   local apps=""
   need_app
@@ -688,17 +897,29 @@ watch_bridge() {
     [[ -n ${BARK_ENCRYPTION_KEY:-} ]] && apps+=" (encrypted)" || apps+=" (not encrypted)"
   fi
   echo "passkey-push: watching $BRIDGE_UNIT, pushing to $apps"
-  journalctl --user -u "$BRIDGE_UNIT" -f -n 0 -o cat | while IFS= read -r line; do
-    [[ $line == *"caBLE QR code received"* ]] || continue
-    if ! found=$(read_qr_window); then
-      echo "passkey-push: QR code logged but no QR window found; nothing sent" >&2
-      continue
-    fi
-    rp=${found%%$'\t'*}
-    url=${found#*$'\t'}
-    read_results "$(push_all "$url" "Passkey: ${rp:-sign-in}" "Tap to continue with Face ID")"
-    report_pushes "${rp:-unknown site}"
-  done
+  # tapestry.lua hides the QR window on the glasses only for a user who has set passkey-push up.
+  # A watcher pairing just started tells it so now, not at Hyprland's next config reload.
+  hyprctl eval 'if tapestry_screen_changed then tapestry_screen_changed() end' >/dev/null 2>&1
+  journalctl --user -u "$BRIDGE_UNIT" -f -n 0 -o cat | {
+    while IFS= read -r line; do
+      [[ $line == *"caBLE QR code received"* ]] || continue
+      if ! found=$(read_qr_window); then
+        echo "passkey-push: QR code logged but no QR window found; nothing sent" >&2
+        continue
+      fi
+      pid=${found%%$'\t'*}
+      found=${found#*$'\t'}
+      rp=${found%%$'\t'*}
+      url=${found#*$'\t'}
+      if glasses_showing; then
+        sign_in_on_glasses "$pid" "$rp" "$url" &
+        continue
+      fi
+      read_results "$(push_all "$url" "Passkey: ${rp:-sign-in}" "Tap to continue with Face ID")"
+      report_pushes "${rp:-unknown site}"
+    done
+    wait   # sign-ins still under way on the glasses
+  }
   echo "passkey-push: journal stream ended" >&2
   exit 1
 }

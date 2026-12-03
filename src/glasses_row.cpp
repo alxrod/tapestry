@@ -13,7 +13,6 @@
 
 #include "canvas_algorithm.hpp"
 #include "session.hpp"
-#include "tour_events.hpp"
 #include "xreal.hpp"
 
 #include <hyprland/src/config/values/types/BoolValue.hpp>
@@ -23,7 +22,6 @@
 #include <hyprland/src/desktop/state/FocusState.hpp>
 #include <hyprland/src/devices/IPointer.hpp>
 #include <hyprland/src/event/EventBus.hpp>
-#include <hyprland/src/ipc/s2/S2.hpp>
 #include <hyprland/src/layout/algorithm/Algorithm.hpp>
 #include <hyprland/src/layout/space/Space.hpp>
 #include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
@@ -148,8 +146,7 @@ void onSwipeEnd(IPointer::SSwipeEndEvent /*e*/, Event::SCallbackInfo& /*info*/) 
       algo->settleRow();
       // The onboarding tour's "scroll the row" step.
       if (const auto ws = algo->rowWorkspace()) {
-        if (const auto id = ws->numberedID(); id && IPC::Socket2::sock())
-          IPC::Socket2::sock()->postEvent({"tapestry", tour::eventData("row-scroll", static_cast<std::int64_t>(*id))});
+        if (const auto id = ws->numberedID()) g_session.postTourEvent("row-scroll", *id);
       }
     }
   }

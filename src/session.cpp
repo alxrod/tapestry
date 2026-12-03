@@ -1181,7 +1181,7 @@ void MapSession::leaveMapWithOnly(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCa
   if (diff.arrangement) st.markArranged(*diff.arrangement);
   applyWorkingSetDiff(ws_id, mon, diff);
   restoreFullscreen(ws_id, diff.selected);
-  postMapLeft(ws_id, st, how);
+  if (!st.mapOpen()) postMapLeft(ws_id, st, how);
 }
 
 void MapSession::onWindowClose(PHLWINDOW w) {

@@ -453,19 +453,27 @@ copy_changed() { # copy_changed SOURCE DEST
   COPIED=1
 }
 
-# A plugin that replaces a built-in one (clonedFrom): [--quiet] <source> <id> <file>...
+# A plugin that replaces a built-in one (clonedFrom): [--quiet] [--rescan] <source> <id> <file>...
 # Copied over what is there, never removed first: a plugin rescan in between would drop the
 # running service. The shell needs a moment to notice the folder before enabling, so enabling is
 # tried for a few seconds. --quiet says nothing when it fails (CLONES_FAILED still says so).
+# --rescan asks the shell to rescan once the files are in, rather than waiting for its watcher.
 clone_add() {
-  local tries=10 quiet=""
-  if [[ $1 == --quiet ]]; then quiet=1; shift; fi
+  local tries=10 quiet="" rescan=""
+  while [[ $1 == --* ]]; do
+    case $1 in
+      --quiet) quiet=1 ;;
+      --rescan) rescan=1 ;;
+    esac
+    shift
+  done
   local src=$1 id=$2 dir="$HOME/.config/omarchy/plugins/$2" file
   shift 2
   [[ -f $src/manifest.json ]] || return 0
   for file in "$@" manifest.json; do
     copy_changed "$src/$file" "$dir/$file"
   done
+  if [[ -n $rescan ]]; then omarchy-shell -q shell rescanPlugins >/dev/null 2>&1 || true; fi
   # Only one plugin may stand in for a built-in: turn off any other (an older alex.omnibar, say).
   local base other
   base=$(jq -r '.omarchy.clonedFrom // empty' "$src/manifest.json" 2>/dev/null || true)
@@ -647,7 +655,7 @@ welcome_upgrade() {
     # doesn't answer, copy nothing: the next refresh tries again.
     [[ $(omarchy-shell shell ping 2>/dev/null) == ok ]] || return 0
     CLONES_FAILED=""
-    clone_add --quiet "$(plugin_src "$WELCOME_SRC" shell/welcome)" "$WELCOME_ID" "${WELCOME_FILES[@]}"
+    clone_add --quiet --rescan "$(plugin_src "$WELCOME_SRC" shell/welcome)" "$WELCOME_ID" "${WELCOME_FILES[@]}"
     # A copy the shell still didn't enable goes again, so the next refresh retries rather than
     # finding the folder there.
     if [[ -n $CLONES_FAILED ]]; then

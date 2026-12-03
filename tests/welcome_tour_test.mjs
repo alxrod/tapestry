@@ -103,6 +103,23 @@ check("the Map closing during pan", id(h) === "pan" && /The Map closed/.test(h.h
 h = T.advance(inStep("move"), ev("map-close,3,pick,a"))
 check("the Map closing during move", id(h) === "move" && /The Map closed/.test(h.hint))
 
+// Hints only where they fit.
+h = T.advance(T.next(T.start(practice, true)), ev("map-close,3,dismiss"))
+check("a dismiss in scroll says nothing", id(h) === "scroll" && h.hint === "")
+h = T.advance(inStep("done"), ev("map-close,3,launch"))
+check("a launch in done says nothing", id(h) === "done" && h.hint === "")
+h = T.advance(inStep("pan"), ev("map-close,3,dismiss"))
+h = T.advance(h, ev("map-open,3"))
+check("opening the Map clears a stale hint", id(h) === "pan" && h.hint === "")
+
+// Row scrolls before every practice window is known are just them opening.
+let e = T.next(T.start({}, true, 3))
+e = T.advance(e, ev("row-scroll,3"))
+check("no practice windows yet: ignored", id(e) === "scroll")
+e.practice = { 1: "a", 2: "b", 3: "c" }
+e = T.advance(e, ev("row-scroll,3"))
+check("all three known: counts", id(e) === "open")
+
 // Naming what a pick took.
 h = T.advance(inStep("pick"), ev("map-close,3,pick,b"))
 check("one practice window: window 2", /took window 2\./.test(h.hint))

@@ -414,7 +414,9 @@ SP<Layout::ITarget> CCanvasAlgorithm::rowNextCandidate(const SP<Layout::ITarget>
 }
 
 // `scroll <px>`, `center` (the focused column), `reset-width` (the focused column back to
-// the default width) and `full-width` (SUPER+F's toggle). Dwindle's own messages have nothing to act on in the row.
+// the default width), `full-width` (SUPER+F's toggle) and `togglesplit` (SUPER+J: stack the focused
+// window with its neighbor, or put stacked ones side by side). Dwindle's other messages have nothing
+// to act on in the row.
 Config::ErrorResult CCanvasAlgorithm::rowLayoutMsg(std::string_view sv) {
   const auto area = rowArea();
   if (!area) return {};
@@ -434,6 +436,9 @@ Config::ErrorResult CCanvasAlgorithm::rowLayoutMsg(std::string_view sv) {
     keepSize(m_columns[at->column]);
   } else if (sv == "full-width") {
     toggleFullWidth();
+    return {};
+  } else if (sv == "togglesplit" && at) {
+    rowToggleSplit(at->column, at->index);
     return {};
   } else {
     return {};
@@ -546,6 +551,35 @@ void CCanvasAlgorithm::rowMoveInDirection(const SP<Layout::ITarget>& t, Math::eD
     }
   }
   m_lastFocused.reset();  // follow the window to where it went
+  rowRecalculate();
+}
+
+// SUPER+J in the row (row::toggleSplit): a window alone stacks with a neighbor, a stacked one goes
+// into a column of its own.
+void CCanvasAlgorithm::rowToggleSplit(size_t column, size_t index) {
+  std::vector<int> counts;
+  for (const auto& c : m_columns) counts.push_back(static_cast<int>(c.windows.size()));
+  const auto t = row::toggleSplit(counts, column, index, glassesRowSettings().max_stack);
+  using Kind = row::SplitToggle::Kind;
+  if (t.kind == Kind::kNone) return;
+  if (t.kind == Kind::kUnstack) {
+    auto& col = m_columns[column];
+    const WP<Layout::ITarget> w = col.windows[index];
+    col.windows.erase(col.windows.begin() + static_cast<long>(index));
+    RowColumn own{.windows = {w}};
+    restoreSize(own);
+    m_columns.insert(m_columns.begin() + static_cast<long>(t.at), std::move(own));
+  } else {
+    // The left column stays, with its width; the right one's windows go under its own.
+    const size_t left = std::min(column, t.at), right = std::max(column, t.at);
+    auto& into = m_columns[left];
+    for (auto& w : m_columns[right].windows) into.windows.push_back(std::move(w));
+    into.split = 0.5;
+    m_columns.erase(m_columns.begin() + static_cast<long>(right));
+  }
+  m_lastFocused.reset();  // follow the window to where it went
+  if (const auto area = rowArea())
+    m_offset = row::clampOffset(m_offset, rowWidths(area->w), area->w);
   rowRecalculate();
 }
 

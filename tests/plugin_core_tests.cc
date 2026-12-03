@@ -1286,6 +1286,28 @@ void TestWorkingRowOpensOnAStop() {
   CHECK(near(row::openingOffset(halves, three, 0.4, view, true), 250));
 }
 
+// SUPER+J in the row, as dwindle's togglesplit: two side by side stack, two stacked go side by side.
+void TestRowToggleSplit() {
+  using Kind = row::SplitToggle::Kind;
+  const auto is = [](row::SplitToggle t, Kind kind, size_t at) { return t.kind == kind && t.at == at; };
+  // Alone: with the column to its right.
+  CHECK(is(row::toggleSplit(std::vector<int>{1, 1, 1}, 1, 0, 2), Kind::kStack, 2));
+  // The last column: with the one to its left.
+  CHECK(is(row::toggleSplit(std::vector<int>{1, 1, 1}, 2, 0, 2), Kind::kStack, 1));
+  // The right one full: the left one.
+  CHECK(is(row::toggleSplit(std::vector<int>{1, 1, 2}, 1, 0, 2), Kind::kStack, 0));
+  // Full on both sides, or the only column: nothing.
+  CHECK(row::toggleSplit(std::vector<int>{2, 1, 2}, 1, 0, 2).kind == Kind::kNone);
+  CHECK(row::toggleSplit(std::vector<int>{1}, 0, 0, 2).kind == Kind::kNone);
+  // A taller max_stack lets a third window in.
+  CHECK(is(row::toggleSplit(std::vector<int>{1, 2}, 0, 0, 3), Kind::kStack, 1));
+  // Stacked: the top window goes left of the rest, the bottom one right of them.
+  CHECK(is(row::toggleSplit(std::vector<int>{1, 2}, 1, 0, 2), Kind::kUnstack, 1));
+  CHECK(is(row::toggleSplit(std::vector<int>{1, 2}, 1, 1, 2), Kind::kUnstack, 2));
+  // Out of range: nothing.
+  CHECK(row::toggleSplit(std::vector<int>{1, 1}, 5, 0, 2).kind == Kind::kNone);
+}
+
 void TestLoneWindowCenteredOffTheGlasses() {
   const row::Settings s;
   const auto w1 = rowWidths(1, s, 1000);
@@ -1932,6 +1954,7 @@ int main() {
   TestAspectTags();
   TestWorkingRowOpensWhereTheMapHadIt();
   TestWorkingRowOpensOnAStop();
+  TestRowToggleSplit();
   TestLoneWindowCenteredOffTheGlasses();
   TestRowSettlesOnWindowsAndBetween();
   TestWorkingRowPlacesNewWindows();

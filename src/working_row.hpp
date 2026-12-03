@@ -350,6 +350,31 @@ inline Placement placeNew(const Settings& s, double focused_w, double focused_h,
   return focused_h > focused_w ? Placement::kBelow : Placement::kNewColumnRight;
 }
 
+// SUPER+J (dwindle's `togglesplit`) on the window at `index` of `column`, whose column holds
+// `counts[column]` windows: as in dwindle, two side by side stack and two stacked go side by side.
+// - In a shared column it goes into a column of its own: left of the rest from the top, right of
+//   them otherwise.
+// - Alone, it stacks with the column to its right, the left column's windows on top. With no room
+//   there (no column, or that one already `max_stack` high), with the column to its left instead.
+//   With room on neither side nothing changes.
+struct SplitToggle {
+  enum class Kind { kNone, kStack, kUnstack } kind = Kind::kNone;
+  // kStack: the column it stacks with. kUnstack: where its own column goes (`column` puts it left
+  // of the rest, `column + 1` right of them).
+  size_t at = 0;
+};
+
+inline SplitToggle toggleSplit(std::span<const int> counts, size_t column, size_t index,
+                               int max_stack) {
+  using Kind = SplitToggle::Kind;
+  if (column >= counts.size()) return {};
+  if (counts[column] > 1) return {Kind::kUnstack, index == 0 ? column : column + 1};
+  const auto room = [&](size_t n) { return n < counts.size() && counts[n] < max_stack; };
+  if (room(column + 1)) return {Kind::kStack, column + 1};
+  if (column > 0 && room(column - 1)) return {Kind::kStack, column - 1};
+  return {};
+}
+
 // The heights in a column of `count` windows, top to bottom. `split` is the top window's share
 // when there are two.
 inline std::vector<double> stackHeights(int count, double split, double view_h) {

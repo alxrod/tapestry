@@ -57,7 +57,9 @@ check() {
 }
 
 package_omarchy-tapestry() {
-  depends+=('hyprland' 'passkey-push')
+  # uv, git, gcc, make and pkgconf: `tapestry agent` installs deskpilot per user with uv (from git)
+  # and builds deskpilot's Hyprland plugin for the running Hyprland.
+  depends+=('hyprland' 'passkey-push' 'uv' 'git' 'gcc' 'make' 'pkgconf')
   # The package's old name: both installed would load two plugins and bind SUPER+E twice.
   # `tapestry enable` moves an omarchy-canvas user's settings and state over.
   conflicts=('omarchy-canvas')

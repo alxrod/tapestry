@@ -311,6 +311,8 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
   void leaveRow();
   std::optional<CBox> rowArea() const;
   std::vector<double> rowWidths(double view_w) const;
+  // How each column is sized (row::columnWidths works out the widths).
+  std::vector<row::ColumnSizing> rowSizing() const;
   void rowPrune();
 
   void placeNext(const SP<Layout::ITarget>& t, std::optional<Vector2D> focal, const char* preselect) {

@@ -1114,12 +1114,20 @@ void TestWorkingRowWidths() {
   const auto laptop = row::screenWidths(s, false, 1256);
   CHECK(near(glasses.normal, 1219.2) && near(glasses.full, 1524) && near(glasses.view, 3048));
   CHECK(near(laptop.normal, 628) && near(laptop.full, 1256));
+  CHECK(near(glasses.min, 914.4) && near(laptop.min, 628));
   CHECK(row::screenWidths(s, true, 0).view == 0);
 
-  // A window alone is full width; from two on, every window is the default width, with no limit.
+  // A window alone is full width; two are the default width; from three on (40% each no longer
+  // fit) every window is the minimum, 30%, with no limit.
   CHECK(near(row::columnWidths(autoColumns(1), glasses)[0], 1524));
   CHECK(near(row::totalWidth(row::columnWidths(autoColumns(2), glasses)), 2438.4));
-  CHECK(near(row::totalWidth(row::columnWidths(autoColumns(3), glasses)), 3657.6));
+  const auto three = row::columnWidths(autoColumns(3), glasses);
+  CHECK(near(three[0], 914.4) && near(row::totalWidth(three), 2743.2));
+  CHECK(near(row::totalWidth(row::columnWidths(autoColumns(4), glasses)), 3657.6));
+  // A minimum above the default width is held to the default.
+  row::Settings wide_min;
+  wide_min.min_width = 0.6;
+  CHECK(near(row::screenWidths(wide_min, true, 3048).min, 1219.2));
   CHECK(near(row::columnWidths(autoColumns(1), laptop)[0], 1256));
   // Two windows are a 50/50 split of the laptop, three overflow it.
   const auto two = row::columnWidths(autoColumns(2), laptop);
@@ -1130,6 +1138,10 @@ void TestWorkingRowWidths() {
   std::vector<row::ColumnSizing> full{{.size = row::ColumnSize::kFull}, {}};
   CHECK(near(row::columnWidths(full, glasses)[0], 1524) && near(row::columnWidths(full, glasses)[1], 1219.2));
   CHECK(near(row::columnWidths(full, laptop)[0], 1256) && near(row::columnWidths(full, laptop)[1], 628));
+  // Beside a full-width column, two more default ones no longer fit what it leaves: 30% each.
+  std::vector<row::ColumnSizing> full_and_two{{.size = row::ColumnSize::kFull}, {}, {}};
+  const auto f2 = row::columnWidths(full_and_two, glasses);
+  CHECK(near(f2[0], 1524) && near(f2[1], 914.4) && near(f2[2], 914.4));
 
   // A width set by hand is a multiple of the default, so 60% of the glasses is 75% of the laptop.
   const double scale = row::customScale(0.6 * 3048, glasses);
@@ -1306,7 +1318,7 @@ void TestWorkingRowPlacesNewWindows() {
   const auto fixed = row::sanitized(wild);
   CHECK(near(fixed.width, 1.0) && fixed.max_stack == 1 && fixed.scroll_fingers == 3);
   CHECK(near(fixed.full_width, 0.50) && near(fixed.laptop_width, row::kMinWidth));
-  CHECK(near(fixed.laptop_full_width, 1.0));
+  CHECK(near(fixed.laptop_full_width, 1.0) && near(fixed.min_width, 0.30) && near(fixed.laptop_min_width, 0.50));
 
   const auto two = row::stackHeights(2, 0.25, 800);
   CHECK(two.size() == 2 && near(two[0], 200) && near(two[1], 600));

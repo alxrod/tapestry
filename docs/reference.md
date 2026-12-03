@@ -319,10 +319,11 @@ A tapestry's Working mode lays out the windows you picked in the Map as a row of
 on the glasses and on the laptop alike (`laptop = false` gives the laptop dwindle back). Normal
 workspaces (dwindle, scrolling, floating) and the Map are unchanged.
 
-- **Widths**: each screen has a default width and a full width, shares of its own usable width:
-  40% and 50% on the glasses, half and all of it on the laptop. A window alone is full width. From
-  two on, each window is the default width, so two make an 80% row on the glasses, three 120%, and
-  so on with no limit; on the laptop two are a 50/50 split and a third goes past the edge. A
+- **Widths**: each screen has a default width, a minimum and a full width, shares of its own
+  usable width: 40%, 30% and 50% on the glasses, half, half and all of it on the laptop. A window
+  alone is full width. From two on, each window is the default width while they all fit, and the
+  minimum once they don't: on the glasses two make an 80% row, three 30% each (90%), four 120%,
+  and so on with no limit; on the laptop two are a 50/50 split and a third goes past the edge. A
   window opened on the laptop gets a column of its own beside the focused one.
 - **Full width**: `SUPER+F` makes the focused window's column full width even beside others:
   half the glasses' view, or the laptop's whole view. `SUPER+F` again gives it back the width it
@@ -333,14 +334,14 @@ workspaces (dwindle, scrolling, floating) and the Map are unchanged.
 - **Glasses and laptop**: a window keeps how it is sized, not its width in pixels, when the
   glasses come or go: two windows at 40% each on the glasses become a 50/50 split of the laptop.
   A window keeps `SUPER+F` or a hand-set width when you pick it in the Map again; one sized
-  automatically gets whatever the row it lands in gives it. The four widths are settings in
-  `tapestry-glasses.lua` (`width`, `full_width`, `laptop_width`, `laptop_full_width`).
+  automatically gets whatever the row it lands in gives it. The widths are settings in
+  `tapestry-glasses.lua` (`width`, `min_width`, `full_width`, `laptop_width`, `laptop_min_width`,
+  `laptop_full_width`).
 - **Where it opens**: leaving the Map, the row opens where the windows you picked sat across it,
   their average center at the same share of the glasses' width. Pick a card on the right of the
   Map and its window opens on the right. A row narrower than the view opens wholly on it. An app
-  launched from the Map opens centered. On the laptop a window alone always sits centered: at 40%
-  of the glasses' view it is nearly as wide as the laptop's, so it neither opens off to one side
-  nor scrolls.
+  launched from the Map opens centered. On the laptop a window alone always sits centered: it is
+  as wide as the laptop's view, so it neither opens off to one side nor scrolls.
 - **Scrolling**: a three-finger sideways swipe scrolls the row, with any number of windows: a row
   narrower than the view from one edge of it to the other, a wider one far enough to center the
   leftmost or rightmost window. It settles on a stop (the row centered, a window centered, or

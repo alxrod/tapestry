@@ -721,24 +721,27 @@ check "enable after disable writes the packaged stub" 'cmp -s "$stub" "$tmp/stub
 # --- tapestry agent -----------------------------------------------------------------------------
 # A fake /proc (OMARCHY_CANVAS_PROC), fake hyprctl, ss and uv, and deskpilot as uv "installs" it.
 # Process tree, by pid:
-#   1 systemd, 50 systemd --user
-#   100 ghostty: three windows (focus 2 on 7, 1 on 5, never on 7) <- 101 zsh <- 102 claude <- 103
+#   1 systemd, 50 systemd --user, 40 Hyprland (detached, under uwsm: parent 50)
+#   100 ghostty: three windows (focus 2 on 3, 1 on 5, never on 7) <- 101 zsh <- 102 claude <- 103
 #   600 kitty: window 0xe1 on 3 <- 601 zsh <- 602 tmux client, and <- 603
 #   700 tmux server (detached: parent 50) <- 701 zsh <- 702 codex <- 703
 #   800 T3 launcher and 801 T3 server, connected both ways; 801 <- 802 codex <- 803
 #   900 a detached nothing <- 901
+#   450 quickshell (detached, connected to Hyprland) <- 451 <- 452; 40 Hyprland <- 461
 unset T3CODE_HOME TAPESTRY_AGENT_WORKSPACE MY_AGENT_HOST
 fix="$tmp/agent"
 proc="$fix/proc"
 abin="$fix/bin"
-mkdir -p "$proc" "$abin" "$fix/uv-tools"
-mkproc() {
+mkdir -p "$proc" "$abin" "$fix/uv-tools" "$fix/run/hypr/test"
+echo 40 >"$fix/run/hypr/test/hyprland.lock"
+mkproc() { # mkproc PID PPID COMM [START]: /proc/PID/stat with its start time (field 22)
   mkdir -p "$proc/$1"
-  printf '%s (%s) S %s %s 1 0 -1 4194560\n' "$1" "$3" "$2" "$2" >"$proc/$1/stat"
+  printf '%s (%s) S %s %s %s 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 %s 0 0\n' "$1" "$3" "$2" "$2" "$2" "${4:-$((1000 + $1))}" >"$proc/$1/stat"
   printf '%s\n' "$3" >"$proc/$1/comm"
 }
 mkproc 1 0 systemd
 mkproc 50 1 systemd
+mkproc 40 50 Hyprland
 mkproc 100 50 ghostty
 mkproc 101 100 zsh
 mkproc 102 101 claude
@@ -760,13 +763,17 @@ mkproc 802 801 codex
 mkproc 803 802 bash
 mkproc 900 50 lonely
 mkproc 901 900 bash
+mkproc 450 50 quickshell
+mkproc 451 450 codex
+mkproc 452 451 bash
+mkproc 461 40 bash
 client() { # client ADDRESS PID WORKSPACE FOCUS CLASS [XWAYLAND]
   printf '{"address":"%s","mapped":true,"hidden":false,"at":[100,50],"size":[800,600],"workspace":{"id":%s,"name":"%s"},"class":"%s","pid":%s,"xwayland":%s,"focusHistoryID":%s}' \
     "$1" "$3" "$3" "$5" "$2" "${6:-false}" "$4"
 }
-{
+clients() { # clients [GHOSTTY_ON_3_FOCUS]
   echo '['
-  client 0xa1 100 7 2 com.mitchellh.ghostty; echo ,
+  client 0xa1 100 3 "${1:-2}" com.mitchellh.ghostty; echo ,
   client 0xa2 100 5 1 com.mitchellh.ghostty; echo ,
   client 0xa3 100 7 -1 com.mitchellh.ghostty; echo ,
   client 0xb1 300 5 6 com.t3tools.T3Code; echo ,
@@ -776,8 +783,10 @@ client() { # client ADDRESS PID WORKSPACE FOCUS CLASS [XWAYLAND]
   client 0xe1 600 3 3 kitty; echo ,
   echo '{"address":"0xf1","mapped":false,"hidden":false,"at":[0,0],"size":[1,1],"workspace":{"id":3,"name":"3"},"class":"kitty","pid":603,"xwayland":false,"focusHistoryID":0}'
   echo ']'
-} >"$fix/clients.json"
-echo '[{"id":3,"tiledLayout":"tapestry"},{"id":5,"tiledLayout":"tapestry"},{"id":7,"tiledLayout":"dwindle"}]' >"$fix/workspaces.json"
+}
+clients >"$fix/clients.json"
+tapestries='[{"id":3,"tiledLayout":"tapestry"},{"id":5,"tiledLayout":"tapestry"},{"id":7,"tiledLayout":"dwindle"}]'
+echo "$tapestries" >"$fix/workspaces.json"
 echo '[{"id":0,"activeWorkspace":{"id":3},"specialWorkspace":{"id":0}}]' >"$fix/monitors.json"
 cat >"$fix/ss.txt" <<'SS'
 u_str ESTAB 0      0      /run/user/1000/tmux-1000/default 9001            * 9002  users:(("tmux: server",pid=700,fd=6))
@@ -785,15 +794,22 @@ u_str ESTAB 0      0      * 9002            * 9001  users:(("tmux: client",pid=6
 u_str ESTAB 0      0      /run/user/1000/t3/server.sock 9101            * 9102  users:(("t3code-server",pid=801,fd=9))
 u_str ESTAB 0      0      * 9102            * 9101  users:(("t3code-launcher",pid=800,fd=4))
 u_str ESTAB 0      0      * 9201            * 9202  users:(("ghostty",pid=100,fd=12))
+u_str ESTAB 0      0      * 9301            * 9302  users:(("quickshell",pid=450,fd=20))
+u_str ESTAB 0      0      /run/user/1000/hypr/test/.socket2.sock 9302            * 9301  users:(("Hyprland",pid=40,fd=31))
+u_str ESTAB 0      0      /run/user/1000/hypr/test/.socket2.sock 9401            * 9402  users:(("Hyprland",pid=40,fd=32))
+u_str ESTAB 0      0      * 9402            * 9401  users:(("kitty",pid=600,fd=7))
 SS
 
-# hyprctl: the fixtures above; HYPR_DOWN: can't connect. tapestry-agent answers $AGENT_REPLY (ok);
-# deskpilot is loaded once dp-loaded exists, and a path first answers with a ticket to wait on.
+# hyprctl: the fixtures above; HYPR_DOWN: can't connect. Logged as called, `--` included.
+# tapestry-agent answers $AGENT_REPLY (ok). deskpilot is loaded once dp-loaded exists (DP_STATUS:
+# its status answer); a path first answers with ticket 7 (DP_TWO_TICKETS: wait 7 answers ticket 8;
+# DP_PENDING_FOREVER: every wait answers ticket 7 again).
 cat >"$abin/hyprctl" <<'EOF2'
 #!/usr/bin/env bash
 echo "hyprctl $*" >>"$CALLS"
 printf '%s\n' "${HYPRLAND_INSTANCE_SIGNATURE-}" >"$AGENT_FIX/signature"
 if [[ -n ${HYPR_DOWN:-} ]]; then echo "Couldn't connect to the Hyprland socket"; exit 1; fi
+[[ ${1:-} != -- ]] || shift
 case "$1 ${2:-}" in
   "clients -j") cat "$AGENT_FIX/clients.json" ;;
   "workspaces -j") cat "$AGENT_FIX/workspaces.json" ;;
@@ -801,20 +817,29 @@ case "$1 ${2:-}" in
   tapestry-status*) printf '{"any_map_open":%s,"workspaces":[]}\n' "${MAP_OPEN:-false}" ;;
   tapestry-agent*) echo "${AGENT_REPLY:-ok}" ;;
   "deskpilot status")
-    if [[ -f $AGENT_FIX/dp-loaded ]]; then echo '{"ok":true,"version":"x","path":"/x.so","busy":false,"queued":0}'; else echo "unknown request"; fi ;;
+    if [[ -n ${DP_STATUS:-} ]]; then echo "$DP_STATUS"
+    elif [[ -f $AGENT_FIX/dp-loaded ]]; then echo '{"ok":true,"version":"x","path":"/x.so","busy":false,"queued":0}'
+    else echo "unknown request"; fi ;;
   "deskpilot path")
     if [[ -n ${DP_PATH_REPLY:-} ]]; then echo "$DP_PATH_REPLY"; else echo '{"ok":true,"pending":7}'; fi ;;
+  "deskpilot wait")
+    if [[ -n ${DP_PENDING_FOREVER:-} ]]; then echo '{"ok":true,"pending":7}'
+    elif [[ -n ${DP_TWO_TICKETS:-} && $3 == 7 ]]; then echo '{"ok":true,"pending":8}'
+    else echo '{"ok":true}'; fi ;;
   deskpilot*) echo '{"ok":true}' ;;
 esac
 EOF2
 printf '#!/usr/bin/env bash\necho "ss $*" >>"$CALLS"\ncat "$AGENT_FIX/ss.txt"\n' >"$abin/ss"
-# uv: installs a deskpilot whose receipt names the requested commit; UV_FAILS: the install fails.
+# uv: warns on stderr whatever it does, as an old cache makes it; UV_DIR_FAILS: `tool dir` fails.
+# Installs a deskpilot whose receipt names the requested commit; UV_FAILS: the install fails.
 cat >"$abin/uv" <<'EOF2'
 #!/usr/bin/env bash
 echo "uv $*" >>"$CALLS"
+echo "warning: the uv cache was written by a newer uv" >&2
 case "$*" in
-  "tool dir") echo "$AGENT_FIX/uv-tools" ;;
-  "tool dir --bin") echo "$AGENT_FIX/uv-bin" ;;
+  "tool dir" | "tool dir --bin")
+    if [[ -n ${UV_DIR_FAILS:-} ]]; then echo "error: no tool directory: permission denied" >&2; exit 2; fi
+    if [[ $* == "tool dir" ]]; then echo "$AGENT_FIX/uv-tools"; else echo "$AGENT_FIX/uv-bin"; fi ;;
   "tool install --force "*)
     if [[ -n ${UV_FAILS:-} ]]; then echo "error: Failed to clone the repository" >&2; exit 2; fi
     mkdir -p "$AGENT_FIX/uv-tools/deskpilot" "$AGENT_FIX/uv-bin"
@@ -829,28 +854,40 @@ DP
 esac
 EOF2
 chmod +x "$abin"/*
-agent() { PATH="$abin:$PATH" AGENT_FIX="$fix" OMARCHY_CANVAS_PROC="${PROC_ROOT:-$proc}" HYPRLAND_INSTANCE_SIGNATURE="${SIG-test}" "$cli" agent "$@"; }
+agent() {
+  PATH="$abin:$PATH" AGENT_FIX="$fix" OMARCHY_CANVAS_PROC="${PROC_ROOT:-$proc}" XDG_RUNTIME_DIR="${RUN:-$fix/run}" \
+    HYPRLAND_INSTANCE_SIGNATURE="${SIG-test}" "$cli" agent "$@"
+}
 # agent_rc ARGS...: runs it with its output in $out, its errors in $err, its exit code in $rc.
 agent_rc() { out=$(agent "$@" 2>"$tmp/agent-err") && rc=0 || rc=$?; err=$(<"$tmp/agent-err"); }
 pin=f2ce00729730e8ff5a56c54a912a1ff3f8c647ab
-before() { (( $(grep -nF -- "$1" "$log" | head -1 | cut -d: -f1) < $(grep -nF -- "$2" "$log" | tail -1 | cut -d: -f1) )); }
+before() { (($(grep -nF -- "$1" "$log" | head -1 | cut -d: -f1) < $(grep -nF -- "$2" "$log" | tail -1 | cut -d: -f1))); }
+home_cache="$fix/run/tapestry/agent-home"
 
 TAPESTRY_AGENT_WORKSPACE=5 agent_rc home
 check "agent home: TAPESTRY_AGENT_WORKSPACE wins" '[[ $rc == 0 && $out == 5 ]]'
 TAPESTRY_AGENT_WORKSPACE=7 agent_rc home
 check "agent home: a workspace that isn't a tapestry exits 4" '[[ $rc == 4 && $err == *"not started from a tapestry"* && -z $out ]]'
+TAPESTRY_AGENT_WORKSPACE=03 agent_rc home
+check "  a leading zero isn't a workspace id" '[[ $rc == 1 && $err == *"isn'"'"'t a workspace id"* ]]'
 OMARCHY_CANVAS_AGENT_PID=603 agent_rc home
 check "agent home: the nearest ancestor with a window" '[[ $rc == 0 && $out == 3 ]]'
 OMARCHY_CANVAS_AGENT_PID=103 agent_rc home
 check "agent home: of its windows, the most recently focused; never focused (-1) ranks last" '[[ $rc == 0 && $out == 5 ]]'
 : >"$log"
 OMARCHY_CANVAS_AGENT_PID=703 agent_rc home
-check "agent home: through a detached tmux server to its client's terminal" '[[ $rc == 0 && $out == 3 ]] && grep -q "^ss -xpH" "$log"'
+check "agent home: through a detached tmux server to its client's terminal" '[[ $rc == 0 && $out == 3 ]]'
+check "  ss read once" '[[ $(grep -c "^ss " "$log") == 1 ]]'
 cp "$fix/ss.txt" "$tmp/ss.saved"
 : >"$fix/ss.txt"
+rm -rf "$home_cache"
 OMARCHY_CANVAS_AGENT_PID=703 agent_rc home
 check "  no socket peers: not found (exit 4)" '[[ $rc == 4 && $err == *"not started from a tapestry"* ]]'
 cp "$tmp/ss.saved" "$fix/ss.txt"
+OMARCHY_CANVAS_AGENT_PID=452 agent_rc home
+check "agent home: a detached process connected to Hyprland doesn't reach Hyprland's clients" '[[ $rc == 4 && -z $out ]]'
+OMARCHY_CANVAS_AGENT_PID=461 agent_rc home
+check "  nor does one Hyprland started" '[[ $rc == 4 && -z $out ]]'
 T3CODE_HOME=$tmp/t3 OMARCHY_CANVAS_AGENT_PID=803 agent_rc home
 check "agent home: T3's server and launcher (a cycle) have no window; the built-in T3 row finds its most recent" '[[ $rc == 0 && $out == 5 ]]'
 mkdir -p "$HOME/.config/tapestry"
@@ -866,30 +903,61 @@ check "agent home: Hyprland unreachable is a sandbox: exit 5" '[[ $rc == 5 && $e
 mkdir -p "$tmp/private-proc/1"
 PROC_ROOT=$tmp/private-proc TAPESTRY_AGENT_WORKSPACE=3 agent_rc home
 check "agent home: no window's process in /proc (a private pid namespace) is a sandbox: exit 5" '[[ $rc == 5 && $err == *"outside your sandbox"* ]]'
+for verb in "home extra" "claim" "release" "click" "type 0xe1" "click 0xe1 x y"; do
+  # shellcheck disable=SC2086
+  HYPR_DOWN=1 agent_rc $verb
+  check "  sandboxed, 'agent $verb' exits 5 before reading its arguments" '[[ $rc == 5 ]]'
+done
 
-# No HYPRLAND_INSTANCE_SIGNATURE (a service-started agent): the newest live Hyprland's.
+# Ghostty runs every window from one process: the home stays the one first found for that tab's
+# shell, whichever window the user focuses later.
+rm -rf "$home_cache"
+OMARCHY_CANVAS_AGENT_PID=103 agent_rc home
+check "agent home is kept per terminal session (pid and start time of the tab's shell)" '[[ $out == 5 && $(<"$home_cache/101-1101") == 5 ]]'
+clients 0 >"$fix/clients.json"
+OMARCHY_CANVAS_AGENT_PID=103 agent_rc home
+check "  another of the terminal's windows focused since: the same home" '[[ $rc == 0 && $out == 5 ]]'
+mkproc 101 100 zsh 5555
+OMARCHY_CANVAS_AGENT_PID=103 agent_rc home
+check "  a new shell with that pid: found again" '[[ $rc == 0 && $out == 3 && -f $home_cache/101-5555 && ! -e $home_cache/101-1101 ]]'
+mkproc 101 100 zsh
+echo 5 >"$home_cache/101-1101"
+echo '[{"id":3,"tiledLayout":"tapestry"},{"id":5,"tiledLayout":"dwindle"}]' >"$fix/workspaces.json"
+OMARCHY_CANVAS_AGENT_PID=103 agent_rc home
+check "  its workspace no longer a tapestry: found again" '[[ $rc == 0 && $out == 3 && $(<"$home_cache/101-1101") == 3 ]]'
+echo "$tapestries" >"$fix/workspaces.json"
+clients >"$fix/clients.json"
+rm -rf "$home_cache"
+
+# No HYPRLAND_INSTANCE_SIGNATURE (a service-started agent): the newest live Hyprland's, by its
+# lock file, which it must have.
 run="$tmp/run"
-mkdir -p "$run/hypr/old" "$run/hypr/live" "$run/hypr/crashed" "$run/hypr/gone"
-for d in old live crashed; do python3 -I -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$run/hypr/$d/.socket.sock"; done
+mkdir -p "$run/hypr/old" "$run/hypr/live" "$run/hypr/crashed" "$run/hypr/nolock" "$run/hypr/gone"
+for d in old live crashed nolock; do python3 -I -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$run/hypr/$d/.socket.sock"; done
+echo 600 >"$run/hypr/old/hyprland.lock"
 echo 600 >"$run/hypr/live/hyprland.lock"
 echo 99999 >"$run/hypr/crashed/hyprland.lock"
-touch -t 202601010000 "$run/hypr/old"
-touch -t 202602010000 "$run/hypr/live"
-touch -t 202603010000 "$run/hypr/crashed" "$run/hypr/gone"
-SIG='' XDG_RUNTIME_DIR=$run TAPESTRY_AGENT_WORKSPACE=3 agent_rc home
-check "agent: an empty HYPRLAND_INSTANCE_SIGNATURE is taken from the newest live Hyprland" '[[ $rc == 0 && $(<"$fix/signature") == live ]]'
+touch -t 202601010000 "$run/hypr/old/hyprland.lock"
+touch -t 202602010000 "$run/hypr/live/hyprland.lock"
+touch -t 202603010000 "$run/hypr/crashed/hyprland.lock"
+# The directories' own times say the opposite.
+touch -t 202605010000 "$run/hypr/old"
+touch -t 202604010000 "$run/hypr/nolock" "$run/hypr/gone"
+touch -t 202501010000 "$run/hypr/live" "$run/hypr/crashed"
+SIG='' RUN=$run TAPESTRY_AGENT_WORKSPACE=3 agent_rc home
+check "agent: an empty HYPRLAND_INSTANCE_SIGNATURE is the newest live Hyprland's, by its lock file" '[[ $rc == 0 && $(<"$fix/signature") == live ]]'
 
 : >"$log"
 TAPESTRY_AGENT_WORKSPACE=3 agent_rc claim 0xe1
-check "agent claim asks the plugin" '[[ $rc == 0 ]] && grep -qx "hyprctl tapestry-agent claim 0xe1" "$log"'
-TAPESTRY_AGENT_WORKSPACE=3 agent_rc claim 0xe1 my agent
-check "  with the agent's name" '[[ $rc == 0 ]] && grep -qx "hyprctl tapestry-agent claim 0xe1 my agent" "$log"'
+check "agent claim asks the plugin" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim 0xe1" "$log"'
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc claim 0xe1 -codex
+check "  with the agent's name, even one like a flag (after hyprctl's --)" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim 0xe1 -codex" "$log"'
 TAPESTRY_AGENT_WORKSPACE=3 agent_rc claim --pid 4242
-check "agent claim --pid: the next window the process opens, on the agent's home" '[[ $rc == 0 ]] && grep -qx "hyprctl tapestry-agent claim-pid 4242 3" "$log"'
+check "agent claim --pid: the next window the process opens, on the agent's home" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim-pid 4242 3" "$log"'
 OMARCHY_CANVAS_AGENT_PID=103 agent_rc claim --pid 4242
-check "  the home as found, not only an override" '[[ $rc == 0 ]] && grep -qx "hyprctl tapestry-agent claim-pid 4242 5" "$log"'
+check "  the home as found, not only an override" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim-pid 4242 5" "$log"'
 TAPESTRY_AGENT_WORKSPACE=3 agent_rc release 0xe1
-check "agent release" '[[ $rc == 0 ]] && grep -qx "hyprctl tapestry-agent release 0xe1" "$log"'
+check "agent release" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent release 0xe1" "$log"'
 AGENT_REPLY="no such window" TAPESTRY_AGENT_WORKSPACE=3 agent_rc claim 0x99
 check "  a reply other than ok fails, with the reply" '[[ $rc == 1 && $err == *"no such window"* ]]'
 : >"$log"
@@ -903,21 +971,30 @@ check "  and sandboxed (exit 5)" '[[ $rc == 5 ]]'
 TAPESTRY_AGENT_WORKSPACE=3 agent_rc click 0xe1 10 20 --button right
 check "agent click: deskpilot missing: uv installs it at the pin" \
   'grep -qxF "uv tool install --force deskpilot @ git+https://github.com/agent-labs-dev/deskpilot@$pin" "$log" && grep -qF "$pin" "$fix/uv-tools/deskpilot/uv-receipt.toml"'
-check "  its plugin not loaded: deskpilot plugin load" 'grep -qx "deskpilot plugin load" "$log" && before "deskpilot plugin load" "hyprctl deskpilot path"'
+check "  uv's warnings on stderr aren't part of its paths" '[[ $rc == 0 ]] && [[ -f $fix/dp-loaded ]]'
+check "  its plugin not loaded: deskpilot plugin load" 'grep -qx "deskpilot plugin load" "$log" && before "deskpilot plugin load" "hyprctl -- deskpilot path"'
 check "  a hidden path at the global point (window at + local) with the button's code" \
-  '[[ $rc == 0 ]] && grep -qx "hyprctl deskpilot path 0xe1 hidden m110,70 d52 p273 r273" "$log"'
-check "  waits out the pending action" 'grep -qx "hyprctl deskpilot wait 7" "$log"'
+  '[[ $rc == 0 ]] && grep -qx "hyprctl -- deskpilot path 0xe1 hidden m110,70 d52 p273 r273" "$log"'
+check "  waits out the pending action" 'grep -qx "hyprctl -- deskpilot wait 7" "$log"'
 check "  marks before and after" \
-  'before "hyprctl tapestry-agent mark 0xe1 10 20" "hyprctl deskpilot path" && before "hyprctl deskpilot wait 7" "hyprctl tapestry-agent mark 0xe1 10 20"'
-check "  shown on a monitor, no Map: the agent cursor glides there first" 'before "hyprctl deskpilot cursor 110 70" "hyprctl deskpilot path"'
+  'before "hyprctl -- tapestry-agent mark 0xe1 10 20" "hyprctl -- deskpilot path" && before "hyprctl -- deskpilot wait 7" "hyprctl -- tapestry-agent mark 0xe1 10 20"'
+check "  shown on a monitor, no Map: the agent cursor glides there first" 'before "hyprctl -- deskpilot cursor 110 70" "hyprctl -- deskpilot path"'
 check "  never with an agent= name" '! grep -q "agent=" "$log"'
 : >"$log"
 MAP_OPEN=true TAPESTRY_AGENT_WORKSPACE=3 agent_rc click 0xE1 0 599
 check "agent click again: installed at the pin and loaded, so neither again" '[[ $rc == 0 ]] && ! grep -q "uv tool install\|plugin load" "$log"'
-check "  left by default" 'grep -qx "hyprctl deskpilot path 0xe1 hidden m100,649 d52 p272 r272" "$log"'
+check "  left by default" 'grep -qx "hyprctl -- deskpilot path 0xe1 hidden m100,649 d52 p272 r272" "$log"'
 check "  a Map open: no cursor" '! grep -q "deskpilot cursor" "$log"'
+: >"$log"
+DP_TWO_TICKETS=1 TAPESTRY_AGENT_WORKSPACE=3 agent_rc click 0xe1 5 5 --button middle
+check "agent click --button middle" '[[ $rc == 0 ]] && grep -qx "hyprctl -- deskpilot path 0xe1 hidden m105,55 d52 p274 r274" "$log"'
+check "  a ticket answered with another is waited on again" 'before "hyprctl -- deskpilot wait 7" "hyprctl -- deskpilot wait 8"'
+DP_PENDING_FOREVER=1 OMARCHY_CANVAS_DESKPILOT_WAIT=1 TAPESTRY_AGENT_WORKSPACE=3 agent_rc click 0xe1 5 5
+check "  an action that stays pending gives up with a clear error" '[[ $rc == 1 && $err == *"still hadn'"'"'t finished"* ]]'
 TAPESTRY_AGENT_WORKSPACE=3 agent_rc click 0xe1 800 10
 check "agent click outside the window is refused" '[[ $rc == 1 && $err == *outside* ]]'
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc click 0xe1 010 10
+check "  a leading zero isn't a coordinate" '[[ $rc == 1 && $err == *"whole window-local"* ]]'
 : >"$log"
 TAPESTRY_AGENT_WORKSPACE=3 agent_rc click 0xd1 5 5
 check "agent click on an XWayland window is refused" '[[ $rc == 1 && $err == *XWayland* ]] && ! grep -q "deskpilot path\|tapestry-agent" "$log"'
@@ -925,35 +1002,51 @@ DP_PATH_REPLY='{"ok":false,"error":"usage: deskpilot path [agent=NAME] <window> 
 check "  a usage: refusal: an incompatible deskpilot build" '[[ $rc == 1 && $err == *"incompatible deskpilot build loaded"* ]]'
 DP_PATH_REPLY='{"ok":false,"error":"another window covers the point","code":"covered"}' TAPESTRY_AGENT_WORKSPACE=3 agent_rc click 0xe1 1 1
 check "  another refusal, as deskpilot says it" '[[ $rc == 1 && $err == *"another window covers the point"* ]]'
+: >"$log"
+DP_STATUS='{"ok":false,"error":"the plugin is stopping","code":"busy"}' TAPESTRY_AGENT_WORKSPACE=3 agent_rc click 0xe1 1 1
+check "  deskpilot's status not ok: refused with its answer, nothing sent" '[[ $rc == 1 && $err == *"the plugin is stopping"* ]] && ! grep -q "deskpilot path\|plugin load" "$log"'
 
 : >"$log"
 TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 'hé 😀'
-check "agent type: each character its code point" '[[ $rc == 0 ]] && grep -qx "hyprctl deskpilot keys 0xe1 hidden 30 10 none t68 te9 t20 t1f600" "$log"'
+check "agent type: each character its code point" '[[ $rc == 0 ]] && grep -qx "hyprctl -- deskpilot keys 0xe1 hidden 30 10 none t68 te9 t20 t1f600" "$log"'
 check "  marked before and after, with no point" \
-  '[[ $(grep -cx "hyprctl tapestry-agent mark 0xe1" "$log") == 2 ]] && before "hyprctl tapestry-agent mark 0xe1" "hyprctl deskpilot keys"'
+  '[[ $(grep -cx "hyprctl -- tapestry-agent mark 0xe1" "$log") == 2 ]] && before "hyprctl -- tapestry-agent mark 0xe1" "hyprctl -- deskpilot keys"'
 : >"$log"
 TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 --key ctrl+shift+T
-check "agent type --key: a chord pressed in order, released in reverse" '[[ $rc == 0 ]] && grep -qx "hyprctl deskpilot keys 0xe1 hidden 30 10 none +29 +42 p74 r74 -42 -29" "$log"'
+check "agent type --key: a chord pressed in order, released in reverse" '[[ $rc == 0 ]] && grep -qx "hyprctl -- deskpilot keys 0xe1 hidden 30 10 none +29 +42 p74 r74 -42 -29" "$log"'
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 --key ctrl++
+check "  ctrl++ ends with the + key" '[[ $rc == 0 ]] && grep -qx "hyprctl -- deskpilot keys 0xe1 hidden 30 10 none +29 p2b r2b -29" "$log"'
 TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 --key Return
-check "  a named key" 'grep -qx "hyprctl deskpilot keys 0xe1 hidden 30 10 none +28 -28" "$log"'
+check "  a named key" 'grep -qx "hyprctl -- deskpilot keys 0xe1 hidden 30 10 none +28 -28" "$log"'
 TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 --key ctrl+nope
 check "  an unknown key is refused" '[[ $rc == 1 && $err == *"unknown key"* ]]'
 : >"$log"
 long=$(printf 'a%.0s' $(seq 9000))
 TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "$long"
 check "agent type: a long text is staged ahead, then queued whole by one keys request" \
-  '[[ $rc == 0 ]] && txn=$(sed -n "s/^hyprctl deskpilot stage \([0-9a-f]*\) .*/\1/p" "$log" | head -1) && [[ -n $txn ]] && grep -q "^hyprctl deskpilot keys 0xe1 hidden 30 10 $txn t61" "$log" && ! grep -q "hidden 30 10 none" "$log"'
+  '[[ $rc == 0 ]] && txn=$(sed -n "s/^hyprctl -- deskpilot stage \([0-9a-f]*\) .*/\1/p" "$log" | head -1) && [[ -n $txn ]] && grep -q "^hyprctl -- deskpilot keys 0xe1 hidden 30 10 $txn t61" "$log" && ! grep -q "hidden 30 10 none" "$log"'
+# A request is "/deskpilot ...": the logged line less "hyprctl -- ", plus the slash.
 check "  every character once, each request within 32 KiB" \
-  '[[ $(grep "^hyprctl deskpilot \(stage\|keys\)" "$log" | tr " " "\n" | grep -cx t61) == 9000 ]] && ! grep "^hyprctl deskpilot" "$log" | awk "length(\$0) - 7 > 32768" | grep -q .'
+  '[[ $(grep "^hyprctl -- deskpilot \(stage\|keys\)" "$log" | tr " " "\n" | grep -cx t61) == 9000 ]] && ! grep "^hyprctl -- deskpilot" "$log" | awk "length(\$0) - 10 > 32768" | grep -q .'
 
-# The receipt names another commit: reinstalled at the pin. An install that fails says why.
+# The receipt names another commit: reinstalled at the pin. uv failing says why.
 sed -i.bak 's/f2ce0072[0-9a-f]*/0000000000000000000000000000000000000000/' "$fix/uv-tools/deskpilot/uv-receipt.toml"
 : >"$log"
 TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 x
 check "agent: deskpilot at another commit is reinstalled at the pin" '[[ $rc == 0 ]] && grep -q "uv tool install --force deskpilot @ .*@$pin" "$log"'
+UV_DIR_FAILS=1 TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 x
+check "  uv tool dir failing: refused with uv's error" '[[ $rc == 1 && $err == *"permission denied"* ]]'
 rm -rf "$fix/uv-tools/deskpilot"
 : >"$log"
 UV_FAILS=1 TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 x
 check "  an install that fails is a refusal naming uv's error" '[[ $rc == 1 && $err == *"Failed to clone the repository"* ]] && ! grep -q "deskpilot keys" "$log"'
+# No uv at all (only where the system has none to find): the packages to install.
+if ! PATH=/usr/bin:/bin command -v uv >/dev/null 2>&1 && [[ -x /usr/bin/jq ]]; then
+  mkdir -p "$fix/no-uv"
+  ln -sf "$abin/hyprctl" "$abin/ss" "$fix/no-uv/"
+  out=$(PATH="$fix/no-uv:/usr/bin:/bin" AGENT_FIX="$fix" OMARCHY_CANVAS_PROC="$proc" XDG_RUNTIME_DIR="$fix/run" \
+    HYPRLAND_INSTANCE_SIGNATURE=test TAPESTRY_AGENT_WORKSPACE=3 "$cli" agent type 0xe1 x 2>&1) && rc=0 || rc=$?
+  check "  no uv: refused, naming the packages it takes" '[[ $rc == 1 && $out == *"uv, git, gcc, make and pkgconf"* ]]'
+fi
 
 exit $fail

@@ -654,20 +654,27 @@ reaches. While the window shows on a monitor and no Map is open, the agent's cur
 click first. A long text is sent in parts and queued as one action, so nothing lands in between.
 
 **The home.** Every verb first finds the workspace the agent was started from, and refuses unless
-it uses the tapestry layout (`hyprctl workspaces`, `tiledLayout`). First hit wins:
+it uses the tapestry layout (`hyprctl workspaces`, `tiledLayout`), before it reads its own
+arguments. First hit wins:
 
 1. `TAPESTRY_AGENT_WORKSPACE=<id>` in the agent's environment.
 2. The window of the nearest ancestor process that has one. A detached multiplexer server (a
-   windowless ancestor whose parent is pid 1 or `systemd --user`: tmux, herdr, zellij) leads on to
-   the processes connected to its Unix sockets (`ss -xp`), its attached clients, and their
-   terminals.
+   windowless ancestor whose parent is pid 1 or `systemd --user`: tmux, herdr, zellij) leads on,
+   one hop and no further, to the processes connected to its Unix sockets (`ss -xp`), its attached
+   clients, and their terminals. Hyprland itself (its pid from the instance's `hyprland.lock`) is
+   never walked through: it is connected to every app.
 3. The host table, for agents a background service starts: rows `ENV_VAR window_class`, the first
    whose variable is set in the agent's environment names the window. Rows in
    `~/.config/tapestry/agent-hosts` (`#` comments) come first, then the built-in
    `T3CODE_HOME com.t3tools.T3Code`.
 
-Several windows: the most recently focused. Without `HYPRLAND_INSTANCE_SIGNATURE` (a service's
-environment) the newest live Hyprland's is used.
+Several windows: the most recently focused. A home found through a window is kept for that
+terminal session, in `$XDG_RUNTIME_DIR/tapestry/agent-home/<pid>-<start time>`, keyed on the shell
+(or other process) just below the window's owner. A terminal that runs every window from one
+process (Ghostty) would otherwise answer with whichever of its windows was focused last. The kept
+home holds while that process lives and its workspace is still a tapestry. Without
+`HYPRLAND_INSTANCE_SIGNATURE` (a service's environment) the live Hyprland instance with the newest
+`hyprland.lock` is used.
 
 | Exit | Meaning |
 | --- | --- |
@@ -677,10 +684,11 @@ environment) the newest live Hyprland's is used.
 
 **deskpilot** is installed per user with `uv tool install`, pinned to one commit (`DESKPILOT_PIN`
 in `bin/tapestry`), the first time a verb needs it, and again whenever the installed one is at
-another commit; its plugin is built for the running Hyprland and loaded on first use, and stays
-loaded. `click` and `type` refuse with uv's error if the install fails. A deskpilot plugin of
-another build already loaded may answer `usage:`: `tapestry agent` says so, and
-`$(uv tool dir --bin)/deskpilot plugin load` replaces it.
+another commit. uv, git, gcc, make and pkgconf are the package's optional dependencies for this.
+Its plugin is built for the running Hyprland and loaded on first use, and stays loaded. `click`
+and `type` refuse with uv's error if the install fails, and give up on an action still pending
+after 60 seconds. A deskpilot plugin of another build already loaded may answer `usage:`:
+`tapestry agent` says so, and `$(uv tool dir --bin)/deskpilot plugin load` replaces it.
 
 ## Layout
 

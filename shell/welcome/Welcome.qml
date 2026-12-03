@@ -19,6 +19,11 @@ Item {
   property var service: null
   property bool opened: false
   property bool closingFromHost: false
+  // The window's close was passed to the shell once already (closed and visible both report it).
+  property bool hideSent: false
+  // False once this panel is being unloaded: deferred work checks it first.
+  property bool alive: true
+  Component.onDestruction: root.alive = false
 
   property var tour: null           // tour.js state while touring
   property var practice: ({})       // n -> address, from openwindow events
@@ -34,6 +39,7 @@ Item {
 
   function open(payloadJson) {
     root.closingFromHost = false
+    root.hideSent = false
     root.opened = true
     checklist.reload()
   }
@@ -63,6 +69,28 @@ Item {
     checklist.reload()
   }
 
+  // The user closed the window: hide the panel, once.
+  function windowGone() {
+    if (root.closingFromHost || root.hideSent) return
+    if (!root.shell || typeof root.shell.hide !== "function") return
+    root.hideSent = true
+    root.shell.hide(root.pluginId())
+  }
+
+  // A practice window's address, from its title.
+  function notePractice(address, title) {
+    var m = /^Tapestry practice (\d)$/.exec(title)
+    if (!m || !root.tour) return
+    var a = TourLogic.addr(address)
+    if (root.practice[m[1]] === a) return
+    var p = Object.assign({}, root.practice)
+    p[m[1]] = a
+    root.practice = p
+    var t = JSON.parse(JSON.stringify(root.tour))
+    t.practice = p
+    root.tour = t
+  }
+
   function feed(ev) {
     if (!root.tour) return
     root.tour = TourLogic.advance(root.tour, ev)
@@ -74,7 +102,8 @@ Item {
   // the closing window's own signal, since replacing its key destroys it.
   function practiceClosed(key) {
     Qt.callLater(function() {
-      if (!root.touring) return
+      // The panel may have been unloaded meanwhile (its object gone, or going).
+      if (typeof root === "undefined" || !root || !root.alive || !root.touring) return
       var i = root.practiceKeys.indexOf(key)
       if (i === -1) return
       var keys = root.practiceKeys.slice()
@@ -98,17 +127,14 @@ Item {
         root.feed(TourLogic.parseTapestry(data))
       } else if (name === "openwindow") {
         var f = data.split(",")
-        var m = /^Tapestry practice (\d)$/.exec(f.slice(3).join(","))
-        if (m) {
-          var p = Object.assign({}, root.practice)
-          p[m[1]] = TourLogic.addr(f[0])
-          root.practice = p
-          var t = JSON.parse(JSON.stringify(root.tour))
-          t.practice = p
-          root.tour = t
-        }
+        root.notePractice(f[0], f.slice(3).join(","))
         coach.locate()
         settle.restart()
+      } else if (name === "windowtitlev2") {
+        // In case a title arrives only after the window opened.
+        var w = data.split(",")
+        root.notePractice(w[0], w.slice(1).join(","))
+        coach.locate()
       } else if (name === "closewindow" || name === "movewindowv2" || name === "workspacev2") {
         coach.locate()
         settle.restart()
@@ -128,7 +154,7 @@ Item {
 
   Coach {
     id: coach
-    visible: root.touring
+    shown: root.touring
     step: root.tour ? TourLogic.current(root.tour) : null
     hint: root.tour ? root.tour.hint : ""
     practice: root.practice
@@ -151,10 +177,8 @@ Item {
     implicitWidth: 560
     implicitHeight: 640
 
-    onVisibleChanged: {
-      if (!visible && !root.closingFromHost && root.shell && typeof root.shell.hide === "function")
-        root.shell.hide(root.pluginId())
-    }
+    onVisibleChanged: if (!visible) root.windowGone()
+    onClosed: root.windowGone()
 
     Flickable {
       id: flick

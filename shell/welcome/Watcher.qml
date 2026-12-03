@@ -11,10 +11,12 @@ Item {
   property var shell: null
   property var manifest: null
 
-  // Our own windows, by address, learnt from openwindow events.
+  // Our own windows, by address, learnt from their titles (openwindow, windowtitlev2).
   property var own: ({})
-  property bool wasEmpty: false
-  property var lastWorkspace: null
+  // Per monitor, the workspace last seen focused there and whether it was an empty tapestry.
+  // Focus follows the pointer, so crossing to another monitor changes the focused workspace
+  // without anything emptying: each monitor is compared with itself only.
+  property var seen: ({})
   // When one of our own windows last closed (ms). A tapestry that empties within moments of it
   // emptied because of it. A time, not a flag, so a workspace refresh that lands between the
   // close and its effect can't use the skip up.
@@ -22,19 +24,27 @@ Item {
 
   function addr(a) { return String(a || "").toLowerCase().replace(/^0x/, "") }
 
+  function noteTitle(address, title) {
+    if (!/^(Welcome to Tapestry|Tapestry practice \d)$/.test(title)) return
+    var a = watcher.addr(address)
+    if (watcher.own[a]) return
+    var mine = Object.assign({}, watcher.own)
+    mine[a] = true
+    watcher.own = mine
+  }
+
   Connections {
     target: Hyprland
     function onRawEvent(event) {
       var name = event.name
       if (name === "openwindow") {
         var f = String(event.data).split(",")
-        var title = f.slice(3).join(",")
-        if (/^(Welcome to Tapestry|Tapestry practice \d)$/.test(title)) {
-          var mine = Object.assign({}, watcher.own)
-          mine[watcher.addr(f[0])] = true
-          watcher.own = mine
-        }
+        watcher.noteTitle(f[0], f.slice(3).join(","))
         look.restart()
+      } else if (name === "windowtitlev2") {
+        // In case a title arrives only after the window opened.
+        var t = String(event.data).split(",")
+        watcher.noteTitle(t[0], t.slice(1).join(","))
       } else if (name === "closewindow") {
         var a = watcher.addr(event.data)
         if (watcher.own[a]) {
@@ -63,10 +73,14 @@ Item {
     var o = ws ? ws.lastIpcObject : null
     if (!o || o.id === undefined) return
     var empty = String(o.tiledLayout || "") === "tapestry" && Number(o.windows) === 0
-    var became = empty && (!watcher.wasEmpty || o.id !== watcher.lastWorkspace)
+    var key = String(o.monitor || "")
+    // The first sighting of a monitor only records it, so a shell start or reload doesn't count.
+    var prev = watcher.seen[key]
+    var became = empty && !!prev && (!prev.empty || prev.id !== o.id)
     var skip = Date.now() - watcher.ownClosedAt < 1500
-    watcher.wasEmpty = empty
-    watcher.lastWorkspace = o.id
+    var next = Object.assign({}, watcher.seen)
+    next[key] = { id: o.id, empty: empty }
+    watcher.seen = next
     if (became && !skip && !opener.running) opener.running = true
   }
 

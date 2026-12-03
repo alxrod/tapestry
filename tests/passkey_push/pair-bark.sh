@@ -27,12 +27,14 @@ phone() { echo "$1" >"$work/bark/phone"; }
 mkdir -p "$work/home/.config/passkey-push"
 export PASSKEY_PUSH_PAIR_TIMEOUT=3
 env_file=$XDG_CONFIG_HOME/passkey-push/env
+connected=$XDG_CONFIG_HOME/passkey-push/connected
 
 # fresh_env: the env file pair writes, plus lines of the user's own.
 fresh_env() {
   printf '%s\n' "NTFY_TOPIC=$topic" "# my own note" "NTFY_SERVER=http://127.0.0.1:$ntfy_port" "OTHER_SETTING=1" >"$env_file"
   chmod 600 "$env_file"
   cp "$env_file" "$work/env.before"
+  rm -f "$connected"
   : >"$FAKE_CALLS"
 }
 # restarts: how often passkey-push.service was restarted since fresh_env. The terminal flow
@@ -95,6 +97,7 @@ check "events (no tap): its link is the tap check's reply topic" \
   has "http://127.0.0.1:$ntfy_port/pk-pair-" <(last "$work/bark/pushes" 'r["url"]')
 check "events (no tap): nothing saved" same "$env_file" "$work/env.before"
 check "events (no tap): nothing restarted" not_restarted
+check "events (no tap): not connected" missing "$connected"
 
 # A tap: saved, keeping every other line, and the watcher restarted.
 phone tap
@@ -110,6 +113,7 @@ check "events (tap): kept the other lines, in order" \
   eq "$(grep -v '^BARK_' "$env_file")" "$(cat "$work/env.before")"
 check "events (tap): still mode 600" eq "$(mode "$env_file")" 600
 check "events (tap): restarted passkey-push.service" restarted
+check "events (tap): marks Bark connected" eq "$(cat "$connected")" bark
 stop_events
 check "events: exits when stdin closes" eq "$(kill -0 "$events_pid" 2>/dev/null && echo running || echo gone)" gone
 
@@ -143,6 +147,7 @@ check "events (unknown key): says Bark doesn't know it" has "Bark doesn't know t
 check "events (unknown key): doesn't repeat it" lacks UnknownDeviceKey "$work/events.log"
 check "events (unknown key): nothing saved" same "$env_file" "$work/env.before"
 check "events (unknown key): nothing restarted" not_restarted
+check "events (unknown key): not connected" missing "$connected"
 stop_events
 
 # Bark pairing needs no ntfy topic: only the env file (here with the ntfy server for the
@@ -196,6 +201,7 @@ check "terminal: kept the server, once" eq "$(grep -c '^BARK_SERVER=' "$env_file
 check "terminal: kept the other lines" eq "$(grep -v '^BARK_' "$env_file")" "$(grep -v '^BARK_' "$work/env.before")"
 check "terminal: mode 600" eq "$(mode "$env_file")" 600
 check "terminal: restarted the watcher to use them, after setting up" eq "$(restarts)" 2
+check "terminal: marks Bark connected" eq "$(cat "$connected")" bark
 
 term_env
 phone none
@@ -205,6 +211,7 @@ check "terminal (no tap): gives the checklist" has "No tap arrived" "$work/term.
 check "terminal (no tap): names Bark's decryption failure" has 'If it says "Decryption Failed"' "$work/term.out"
 check "terminal (no tap): nothing saved" same "$env_file" "$work/env.before"
 check "terminal (no tap): only setup restarted the watcher" eq "$(restarts)" 1
+check "terminal (no tap): not connected" missing "$connected"
 
 term_env
 before=$(lines "$work/bark/pushes")

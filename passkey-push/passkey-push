@@ -19,7 +19,8 @@
 #                        app launcher): the panel, or else the terminal flow in a new terminal
 #   passkey-push pair --events   the panel's side of pairing (JSON states out, commands in)
 #   passkey-push unpair [--keep-settings]   undo pair's setup; --keep-settings keeps the env
-#                        file (the ntfy topic and Bark keys) for pairing again later
+#                        file (the ntfy topic and Bark keys) for pairing again later. Either way
+#                        the phone no longer counts as connected (the watcher is off): pair again
 #   passkey-push test    send a test notification through every app that is set up
 #   passkey-push check-extension   is Chromium running with the route-to-USB-key extension?
 #
@@ -28,6 +29,9 @@
 # cable-uhid-bridge and passkey-push user services, the extension in
 # ~/.config/chromium-flags.conf, and with Omarchy the panel (copied to
 # ~/.config/omarchy/plugins, which takes no symlinks) and a Passkeys row in the Omarchy menu.
+# ~/.config/passkey-push/connected lists the apps (ntfy, bark) whose test notification the phone
+# tapped while pairing, one per line; tapestry's welcome window reads it. A new ntfy topic takes
+# ntfy off the list, and unpair removes it.
 # To share one phone subscription between laptops, pair the others with
 # NTFY_TOPIC=<the first laptop's topic> passkey-push pair.
 #
@@ -42,6 +46,7 @@
 set -uo pipefail
 
 CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/passkey-push/env"
+CONNECTED="$(dirname "$CONFIG")/connected"
 from_config=""
 # load_config: read $CONFIG, whose settings the panel also reads.
 load_config() {
@@ -315,6 +320,20 @@ send_and_wait_for_tap() {
   [[ -n $got ]] || return 3
 }
 
+# mark_connected APP: the phone tapped APP's (ntfy's or bark's) test notification.
+mark_connected() {
+  grep -qxF -- "$1" "$CONNECTED" 2>/dev/null && return 0
+  { mkdir -p "$(dirname "$CONNECTED")" && printf '%s\n' "$1" >>"$CONNECTED"; } 2>/dev/null ||
+    warn "couldn't write $CONNECTED"
+}
+
+# forget_connected APP: APP's connection no longer holds (its ntfy topic changed).
+forget_connected() {
+  [[ -f $CONNECTED ]] && grep -qxF -- "$1" "$CONNECTED" || return 0
+  rewrite "$CONNECTED" -e "/^$1\$/d" || { warn "couldn't edit $CONNECTED"; return 0; }
+  [[ -s $CONNECTED ]] || rm -f "$CONNECTED"
+}
+
 # Bark pairing: the device key typed in, its server, and the encryption key shown.
 # Nothing is saved until the test notification's tap arrives.
 pair_bark_key=""
@@ -388,6 +407,7 @@ save_bark_settings() {
     [[ $pair_bark_server == "$BARK_DEFAULT_SERVER" ]] || printf 'BARK_SERVER=%s\n' "$pair_bark_server"
     printf 'BARK_ENCRYPTION_KEY=%s\n' "$pair_encryption_key"
   ) >"$tmp" && mv -f "$tmp" "$CONFIG"; then
+    mark_connected bark
     systemctl --user restart "$SERVICE" >/dev/null 2>&1 && restarted=1
     return 0
   fi
@@ -446,6 +466,7 @@ EOF
     send_and_wait_for_tap ntfy pair_terminal_sent
     case $? in
       0)
+        mark_connected ntfy
         echo "  Connected. Your phone received the notification and opened its link."
         echo "  (Close the page it opened.)"
         return 0
@@ -599,7 +620,7 @@ pair_events_ntfy() {
   say_state sending
   send_and_wait_for_tap ntfy pair_events_sent
   case $? in
-    0) say_state connected ;;
+    0) mark_connected ntfy; say_state connected ;;
     1) say_state error message "Couldn't reach $NTFY_SERVER. Check the network and try again." ;;
     2) say_state error message "Sending the notification failed. Check the network and try again." ;;
     *) say_state no-tap ;;
@@ -990,6 +1011,8 @@ write_env() {
   } >"$tmp" && { cmp -s "$tmp" "$CONFIG" || mv -f "$tmp" "$CONFIG"; }; then
     rm -f "$tmp"
     chmod 600 "$CONFIG"
+    # The phone subscribed to the old topic, if any: ntfy is connected again only by a tap.
+    [[ $topic == "$existing" ]] || forget_connected ntfy
   else
     rm -f "$tmp"
     warn "couldn't write $CONFIG"
@@ -1133,6 +1156,8 @@ unpair() {
   remove_panel
   remove_menu_row
   remove_extension_flag
+  # With the watcher off nothing reaches the phone, kept settings or not.
+  rm -f "$CONNECTED"
   if [[ -n $keep ]]; then
     echo "Kept $CONFIG: pair again to use it."
   else

@@ -903,8 +903,11 @@ export OMARCHY_CANVAS_PASSKEY_PUSH="$tmp/passkey-push"
 check "onboarding: passkey-push not paired, Connect phone" '[[ $(state_of passkey) == todo && $(fix_of passkey | jq -c ".[1:]") == "[\"pair\",\"--menu\"]" ]]'
 check "onboarding: Connect phone runs detached" '[[ $("$cli" onboarding --json | jq -r ".rows[] | select(.id == \"passkey\") | .fix | \"\\(.label) \\(.detached)\"") == "Connect phone true" ]]'
 mkdir -p "$HOME/.config/passkey-push"
+# pair writes the env file before any phone has connected (and unpair --keep-settings keeps it).
 echo "NTFY_TOPIC=pk-test" >"$HOME/.config/passkey-push/env"
-check "onboarding: paired" '[[ $(state_of passkey) == done ]]'
+check "onboarding: set up, but no phone connected yet" '[[ $(state_of passkey) == todo && $(fix_of passkey | jq -c ".[1:]") == "[\"pair\",\"--menu\"]" ]]'
+echo ntfy >"$HOME/.config/passkey-push/connected"
+check "onboarding: a phone connected" '[[ $(state_of passkey) == done ]]'
 rm -rf "$HOME/.config/passkey-push"
 unset OMARCHY_CANVAS_PASSKEY_PUSH
 check "onboarding: show_when_empty follows Don't show again" '[[ $("$cli" onboarding --json | jq -r .show_when_empty) == true ]] && "$cli" welcome off && [[ $("$cli" onboarding --json | jq -r .show_when_empty) == false ]] && "$cli" welcome on'

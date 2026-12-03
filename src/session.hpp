@@ -187,6 +187,18 @@ class MapSession {
   void beginDescent(PHLMONITOR mon, WorkspaceId ws_id, std::map<WindowId, holodesk::canvas::Bounds> tiles);
   // How far the descent on `mon` has got (0 to 1; a springy curve can pass 1), while it runs.
   std::optional<double> descentProgress(PHLMONITOR mon, WorkspaceId ws_id);
+  // Leaving the Map: the cards that don't go back to work fade out from the moment it closes,
+  // through the hold and under the windows rising into their tiles, over windowsMove's duration.
+  struct CloseFade {
+    WorkspaceId workspace = 0;
+    MonitorMapFrame frame;  // the Map as it closed: where those cards stay while they fade
+    PHLANIMVAR<float> progress;
+  };
+  std::map<Monitor::CMonitor*, CloseFade> close_fades_;
+  void beginCloseFade(PHLMONITOR mon, WorkspaceId ws_id, const MonitorMapFrame& frame);
+  // The opacity left on those cards (1 down to 0) while the fade on `mon` runs.
+  std::optional<double> closeFadeOpacity(PHLMONITOR mon, WorkspaceId ws_id);
+  void drawCloseFade(Render::CRenderContext& ctx, PHLMONITOR mon);
   uint64_t pending_focus_fix_seq_ = 0;
 
   // Resolved via HyprlandAPI::findFunctionsByName (0 hooks) for polite X11 WM_DELETE_WINDOW close.

@@ -400,8 +400,8 @@ void emitRect(Render::CRenderContext& ctx, const holodesk::canvas::Bounds& local
 
 void emitText(Render::CRenderContext& ctx, const std::string& text,
               const holodesk::canvas::Bounds& target_local, const CBox& clip_px, double scale,
-              uint32_t rgba, int logical_pt, bool center_x) {
-  if (text.empty() || target_local.width <= 4.0 || target_local.height <= 4.0) return;
+              uint32_t rgba, int logical_pt, bool center_x, float alpha = 1.0f) {
+  if (alpha <= 0.0f || text.empty() || target_local.width <= 4.0 || target_local.height <= 4.0) return;
   const int pt_px = std::max(6, static_cast<int>(std::llround(logical_pt * scale)));
   const int max_w_px = quantizeTextMaxWidthPx(target_local.width, scale);
   if (max_w_px <= 0) return;
@@ -416,7 +416,7 @@ void emitText(Render::CRenderContext& ctx, const std::string& text,
   CTexPassElement::SRenderData td;
   td.tex = tex;
   td.box = CBox{tx, ty, tex->m_size.x, tex->m_size.y};
-  td.a = 1.0f;
+  td.a = std::clamp(alpha, 0.0f, 1.0f);
   td.clipRegion = CRegion{clip_px};
   g_pHyprRenderer->addPassElement(ctx, makeUnique<CTexPassElement>(td));
 }
@@ -469,30 +469,36 @@ void renderCardChromeUnder(Render::CRenderContext& ctx, PHLMONITOR mon,
     return toMonitorPxBox(part, scale).intersection(clip_px);
   };
 
+  // The backdrop is drawn under the window. While the card fades, each layer is translucent, so it
+  // would show through the window and the card would fade as a pale slab instead of as one piece.
+  // It fades on a much steeper curve: gone until the card is nearly opaque, so the window fades
+  // straight onto the ground, and back in full just before the end so a translucent terminal
+  // never shows the dots through it.
+  const float behind = alpha >= 1.0f ? 1.0f : std::pow(alpha, 8.0f);
+
   // Card content backdrop (prevents transparent terminals bleeding dot grid before surface draws).
   const auto& content = card.hits.content;
   emitRect(ctx, {content.x, content.y - radius, content.width, content.height + radius},
-           clipTo(content), scale, rgbaToHyprColor(theme.map_bg, alpha), round_px);
+           clipTo(content), scale, rgbaToHyprColor(theme.map_bg, behind), round_px);
 
-  // Flat 30 px native Omarchy titlebar header (matches omarchy-hyprland-titlebars look). It runs
-  // `radius` down behind the window too, so the window's own rounded top corners show the header.
-  const holodesk::canvas::Bounds header_reach{header.bar.x, header.bar.y, header.bar.width,
-                                              header.bar.height + radius};
+  // Flat 30 px native Omarchy titlebar header (matches omarchy-hyprland-titlebars look). The window
+  // meets it square (render_native.cpp), so it stops where the window starts; the rounded rect runs
+  // on past that only so its own bottom corners are clipped off.
   emitRect(ctx, {header.bar.x, header.bar.y, header.bar.width, header.bar.height + 2.0 * radius},
-           clipTo(header_reach), scale, rgbaToHyprColor(theme.titlebar_bg, alpha), round_px);
+           clipTo(header.bar), scale, rgbaToHyprColor(theme.titlebar_bg, alpha), round_px);
 
   const std::string title = (w && !w->metadata().title().empty()) ? w->metadata().title() : "Window";
-  emitText(ctx, title, header.title_text, clip_px, scale, theme.titlebar_fg, 12, false);
+  emitText(ctx, title, header.title_text, clip_px, scale, theme.titlebar_fg, 12, false, alpha);
 
   if (header.stack_badge.width > 0.0) {
     emitRect(ctx, header.stack_badge, clip_px, scale,
              rgbaToHyprColor(theme.titlebar_fg, alpha * 0.14f),
              static_cast<int>(std::llround(3.0 * scale)));
     emitText(ctx, std::to_string(card.stack_size), header.stack_badge, clip_px, scale,
-             theme.titlebar_fg, 11, true);
+             theme.titlebar_fg, 11, true, alpha);
   }
   if (header.close_badge.width > 0.0) {
-    emitText(ctx, "×", header.close_badge, clip_px, scale, theme.titlebar_fg, 12, true);
+    emitText(ctx, "×", header.close_badge, clip_px, scale, theme.titlebar_fg, 12, true, alpha);
   }
 }
 

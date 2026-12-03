@@ -198,6 +198,7 @@ void MapSession::uninstall() {
   published_sizes_.clear();
   close_holds_.clear();
   descents_.clear();
+  close_fades_.clear();
   if (pending_focus_fix_seq_ != 0 && g_pEventLoopManager) {
     g_pEventLoopManager->removeDoLater(pending_focus_fix_seq_);
     pending_focus_fix_seq_ = 0;
@@ -512,6 +513,7 @@ void MapSession::beginCloseHold(PHLMONITOR mon, WorkspaceId ws_id) {
   hold.deadline_ms = nowMs() + 200.0;
   hold.frame = it->second;
   close_holds_[mon.get()] = std::move(hold);
+  beginCloseFade(mon, ws_id, it->second);
 }
 
 // True while the hold should keep drawing; ends it (and lets Hyprland draw) otherwise.
@@ -559,12 +561,17 @@ void MapSession::riseFromCards(PHLMONITOR mon, const CloseHold& hold) {
     // setValue keeps the goal (the tile) and restarts the move toward it from here.
     w->positionAnimation()->setValue(Vector2D{mon->m_position.x + from.x, mon->m_position.y + from.y});
     w->sizeAnimation()->setValue(Vector2D{from.width, from.height});
+    // setValue skips the update callbacks that re-fit the decorations to the window, so this
+    // frame would draw the border at the card's corner but still at the tile's size: a ghost
+    // outline that later frames never damage, so it lingers beside the growing window.
+    w->presentation().updateDecorations();
   }
 }
 
 void MapSession::beginDescent(PHLMONITOR mon, WorkspaceId ws_id,
                               std::map<WindowId, holodesk::canvas::Bounds> tiles) {
   descents_.erase(mon.get());
+  close_fades_.erase(mon.get());  // opened again before the last close finished fading
   const auto* st = manager_.findState(ws_id);
   if (!st || !Animation::mgr() || !Config::animationTree()) return;
   std::erase_if(tiles, [&](const auto& t) { return !st->activeWindows().contains(t.first); });
@@ -587,6 +594,68 @@ std::optional<double> MapSession::descentProgress(PHLMONITOR mon, WorkspaceId ws
     return std::nullopt;
   }
   return descent.progress->value();
+}
+
+namespace {
+
+// How far a fade riding `progress` has got (0 to 1), evenly in time. The move's own curve
+// (easeOutQuint in Omarchy) is nearly done in a few frames, which made a fade on it a snap.
+double evenFade(const PHLANIMVAR<float>& progress) {
+  const double t = std::clamp(static_cast<double>(progress->getPercent()), 0.0, 1.0);
+  return t * t * (3.0 - 2.0 * t);  // smoothstep: no hard edge at either end
+}
+
+}  // namespace
+
+void MapSession::beginCloseFade(PHLMONITOR mon, WorkspaceId ws_id, const MonitorMapFrame& frame) {
+  close_fades_.erase(mon.get());
+  if (!Animation::mgr() || !Config::animationTree()) return;
+  auto& fade = close_fades_[mon.get()];
+  fade.workspace = ws_id;
+  fade.frame = frame;
+  Animation::mgr()->createAnimation(0.F, fade.progress,
+                                    Config::animationTree()->getAnimationPropertyConfig("windowsMove"),
+                                    AVARDAMAGE_NONE);
+  *fade.progress = 1.F;
+}
+
+std::optional<double> MapSession::closeFadeOpacity(PHLMONITOR mon, WorkspaceId ws_id) {
+  if (!mon) return std::nullopt;
+  const auto it = close_fades_.find(mon.get());
+  if (it == close_fades_.end()) return std::nullopt;
+  const auto& fade = it->second;
+  if (fade.workspace != ws_id || !fade.progress || !fade.progress->isBeingAnimated()) {
+    close_fades_.erase(it);
+    damageMapViewport(mon);  // the frame after clears whatever faint trace of them is left
+    return std::nullopt;
+  }
+  return 1.0 - evenFade(fade.progress);
+}
+
+// After the hold, under Hyprland's windows: the cards that stayed in the Map, fading out where
+// it left them.
+void MapSession::drawCloseFade(Render::CRenderContext& ctx, PHLMONITOR mon) {
+  if (!close_fades_.contains(mon.get())) return;
+  const auto ws_id = activeNumberedWorkspaceId(mon);
+  if (!ws_id) {
+    close_fades_.erase(mon.get());
+    return;
+  }
+  const auto opacity = closeFadeOpacity(mon, *ws_id);
+  const auto* st = manager_.findState(*ws_id);
+  if (!opacity || !st) return;
+  const auto& frame = close_fades_.at(mon.get()).frame;
+  const auto theme = themeFor(mon);
+  for (auto card : frame.presentation.cards) {
+    if (st->activeWindows().contains(card.window)) continue;  // Hyprland draws these
+    auto w = findWindowById(card.window);
+    if (!w || !w->mapped() || !w->m_workspace || w->m_workspace->numberedID() != *ws_id) continue;
+    if (!isHiddenByCanvas(w)) continue;
+    card.opacity *= *opacity;
+    renderCardChromeUnder(ctx, mon, card, w, /*active_in_dwindle=*/false, frame.draw_box, theme);
+    renderNativeCardSurface(ctx, mon, w, card, frame.draw_box, /*send_frame_callbacks=*/false);
+    renderCardChromeOver(ctx, mon, card, card.selected, frame.draw_box, theme);
+  }
 }
 
 bool MapSession::mapDrawsWindow(PHLWINDOW w, PHLMONITOR mon) const noexcept {
@@ -625,6 +694,7 @@ void MapSession::drawWorkingGround(Render::CRenderContext& ctx, PHLMONITOR mon) 
     ground.camera_y = holodesk::canvas::Layout{}.camera_y;
   }
   renderDotGroundPass(ctx, mon, ground, themeFor(mon));
+  if (canvas) drawCloseFade(ctx, mon);
 }
 
 MonitorMapFrame MapSession::groundPhase(PHLMONITOR mon) {
@@ -1198,6 +1268,7 @@ void MapSession::onWindowFullscreen(PHLWINDOW w) {
 void MapSession::onMonitorRemoved(PHLMONITOR mon) {
   if (mon) frames_.erase(mon.get());
   if (mon) descents_.erase(mon.get());
+  if (mon) close_fades_.erase(mon.get());
   if (!g_pEventLoopManager) return;
   if (pending_monitor_reconcile_seq_ != 0) {
     g_pEventLoopManager->removeDoLater(pending_monitor_reconcile_seq_);
@@ -1237,6 +1308,8 @@ void MapSession::onRenderStage(Event::SRenderStageEvent event) {
         return;
       }
       frame.valid = false;
+      if (const auto ws_id = activeNumberedWorkspaceId(mon); ws_id && closeFadeOpacity(mon, *ws_id))
+        damageMapViewport(mon);
       return;
     }
     close_holds_.erase(mon.get());
@@ -1334,12 +1407,23 @@ void MapSession::onRenderStage(Event::SRenderStageEvent event) {
       const bool highlight = picking ? picked : (card.selected || is_active_in_dwindle);
       renderCardChromeOver(ctx, mon, card, highlight, it->second.draw_box, theme);
     };
+    // While the hold shows the Map as it closed, the cards staying behind are already fading.
+    const auto fade_out =
+        st->mapOpen() ? std::nullopt : closeFadeOpacity(mon, it->second.workspace_id);
+    // The other cards fade in evenly over the descent, not on its fast-settling move curve.
+    const double fade_in = descent ? evenFade(descents_.at(mon.get()).progress) : 1.0;
     std::vector<std::pair<holodesk::canvas::PresentedCard, PHLWINDOW>> landing;
     for (const auto& card : it->second.presentation.cards) {
       auto w = findWindowById(card.window);
       // A closed window's card can linger while it animates out: never draw an empty card.
       if (!w || !w->mapped()) continue;
       if (!descent) {
+        if (fade_out && !st->activeWindows().contains(card.window)) {
+          auto fading = card;
+          fading.opacity *= *fade_out;
+          draw(fading, w);
+          continue;
+        }
         draw(card, w);
         continue;
       }
@@ -1356,7 +1440,7 @@ void MapSession::onRenderStage(Event::SRenderStageEvent event) {
         continue;
       }
       auto faded = card;
-      faded.opacity *= std::clamp(*descent, 0.0, 1.0);
+      faded.opacity *= fade_in;
       draw(faded, w);
     }
     for (const auto& [card, w] : landing) draw(card, w);
@@ -1367,7 +1451,8 @@ void MapSession::onRenderStage(Event::SRenderStageEvent event) {
 
   if (event.stage == RENDER_POST) {
     const auto it = frames_.find(mon.get());
-    if (it != frames_.end() && it->second.valid && it->second.needs_next_frame) {
+    if ((it != frames_.end() && it->second.valid && it->second.needs_next_frame) ||
+        close_fades_.contains(mon.get())) {
       // Called unconditionally while m_renderingActive == true -> sets m_pendingFrame = true ->
       // Renderer.cpp:2506 schedules next VSync even on empty-damage ease-out tails!
       mon->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_ANIMATION);

@@ -71,39 +71,62 @@ void renderNativeCardSurface(Render::CRenderContext& ctx, PHLMONITOR mon, PHLWIN
   const double radius = std::min({canvasCornerRadius(), content.width / 2.0, content.height / 2.0});
   const int round_px = std::max(0, static_cast<int>(std::llround(radius * mon->m_scale)));
 
+  // The card's title bar sits on the window, so only its bottom corners are the card's: rounding
+  // the top two as well cut a notch into the window under the bar. Hyprland rounds all four corners
+  // or none, so the main surface goes in two strips that don't overlap (a translucent card would
+  // show the seam twice): the top square, and the bottom `round_px` rounded.
+  CBox square_clip = clip_px, round_clip{};
+  if (round_px > 0 && clip_px.h > round_px) {
+    square_clip.h = clip_px.h - round_px;
+    round_clip = {clip_px.x, clip_px.y + square_clip.h, clip_px.w, static_cast<double>(round_px)};
+  }
+
   const auto now = Time::steadyNow();
   root->breadthfirst(
       [&](SP<CWLSurfaceResource> surf, const Vector2D& offset, void*) {
         if (!surf || !surf->good() || !surf->m_current.texture) return;
         if (surf->m_current.size.x < 1 || surf->m_current.size.y < 1) return;
 
-        CSurfacePassElement::SRenderData data;
-        data.pMonitor = mon;
-        data.pWindow = nullptr;  // prevents calculateUVForSurface RATIO < 1 cropping (R13')
-        data.surface = surf;
-        data.texture = surf->m_current.texture;
-        data.pos = root_global + Vector2D{offset.x * scale_x, offset.y * scale_y} / unit_scale;
-        data.w = surf->m_current.size.x * scale_x / unit_scale;
-        data.h = surf->m_current.size.y * scale_y / unit_scale;
-        data.mainSurface = true;       // honors scaled w/h on subsurfaces too (SurfacePassElement.cpp:30)
-        data.squishOversized = false;  // keep our scale inside clipBox
-        data.alpha = static_cast<float>(std::clamp(card.opacity, 0.0, 1.0));
-        data.clipBox = clip_px;
-        data.dontRound = surf != root || round_px <= 0;
-        data.rounding = surf == root ? round_px : 0;
-        data.roundingPower = static_cast<float>(*PROUNDINGPOWER);
+        // `round` false draws it square but keeps `rounding` set: Hyprland still leaves the
+        // corners out of the surface's opaque region, so what's under the rounded strip's
+        // corners is drawn (the opaque region ignores the clip).
+        const auto emit = [&](const CBox& clip, int rounding, bool round) {
+          CSurfacePassElement::SRenderData data;
+          data.pMonitor = mon;
+          data.pWindow = nullptr;  // prevents calculateUVForSurface RATIO < 1 cropping (R13')
+          data.surface = surf;
+          data.texture = surf->m_current.texture;
+          data.pos = root_global + Vector2D{offset.x * scale_x, offset.y * scale_y} / unit_scale;
+          data.w = surf->m_current.size.x * scale_x / unit_scale;
+          data.h = surf->m_current.size.y * scale_y / unit_scale;
+          data.mainSurface = true;       // honors scaled w/h on subsurfaces too (SurfacePassElement.cpp:30)
+          data.squishOversized = false;  // keep our scale inside clipBox
+          data.alpha = static_cast<float>(std::clamp(card.opacity, 0.0, 1.0));
+          data.clipBox = clip;
+          data.dontRound = !round || rounding <= 0;
+          data.rounding = std::max(0, rounding);
+          data.roundingPower = static_cast<float>(*PROUNDINGPOWER);
 
-        auto elem = makeUnique<CSurfacePassElement>(data);
-        // 4-line RAII guard: pre-populate m_cachedTexBox with m_fillIgnoreSmall=true so
-        // fixed-size / small() apps never blow out of their scaled Map card (0 draw hooks!).
-        if (auto hl = Desktop::View::CWLSurface::fromResource(surf)) {
-          const bool prev_ignore = hl->m_fillIgnoreSmall;
-          hl->m_fillIgnoreSmall = true;
-          Hyprutils::Utils::CScopeGuard restore(
-              [&]() { hl->m_fillIgnoreSmall = prev_ignore; });
-          (void)elem->getTexBox();
+          auto elem = makeUnique<CSurfacePassElement>(data);
+          // 4-line RAII guard: pre-populate m_cachedTexBox with m_fillIgnoreSmall=true so
+          // fixed-size / small() apps never blow out of their scaled Map card (0 draw hooks!).
+          if (auto hl = Desktop::View::CWLSurface::fromResource(surf)) {
+            const bool prev_ignore = hl->m_fillIgnoreSmall;
+            hl->m_fillIgnoreSmall = true;
+            Hyprutils::Utils::CScopeGuard restore(
+                [&]() { hl->m_fillIgnoreSmall = prev_ignore; });
+            (void)elem->getTexBox();
+          }
+          g_pHyprRenderer->addPassElement(ctx, std::move(elem));
+        };
+        if (surf != root || round_px <= 0) {
+          emit(clip_px, 0, false);
+        } else if (round_clip.empty()) {  // a card no taller than its corners
+          emit(clip_px, round_px, true);
+        } else {
+          emit(square_clip, round_px, false);
+          emit(round_clip, round_px, true);
         }
-        g_pHyprRenderer->addPassElement(ctx, std::move(elem));
 
         if (send_frame_callbacks && !ctx.m_blockSurfaceFeedback && surf->good()) {
           surf->frame(now);

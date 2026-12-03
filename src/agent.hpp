@@ -15,6 +15,7 @@
 // Header-only and Hyprland-free so tests/plugin_core_tests.cc can drive it.
 #pragma once
 
+#include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <cmath>
@@ -72,12 +73,16 @@ struct Claim {
 class ClaimStore {
  public:
   // Claims `addr` for `agent` (or renames the agent holding it) and counts as an action: it
-  // restarts the claim's idle time. True when the window wasn't claimed before.
-  bool claim(Address addr, std::string_view agent, double now_ms) {
+  // restarts the claim's idle time. True when the window wasn't claimed before. `acted_ms` dates
+  // that action earlier (never later than an action the claim already has): a window claimed
+  // because it opened carries the agent action it came from, not a new one (OpenDecision).
+  bool claim(Address addr, std::string_view agent, double now_ms,
+             std::optional<double> acted_ms = std::nullopt) {
     auto [it, added] = claims_.try_emplace(addr);
     if (added) it->second.claimed_ms = now_ms;
     if (added || !agent.empty()) it->second.agent = std::string(agent);
-    it->second.last_action_ms = now_ms;
+    const double at = acted_ms ? std::min(*acted_ms, now_ms) : now_ms;
+    it->second.last_action_ms = added ? at : std::max(it->second.last_action_ms, at);
     return added;
   }
 
@@ -297,18 +302,23 @@ struct OpenDecision {
   std::optional<Address> follow;     // it opens where this claimed window is
   std::optional<int> workspace;      // or on this workspace (a pid mark's)
   std::string agent;                 // claimed for this agent: the followed window's (none for a mark)
+  // The agent action it came from (the followed window's last, or the mark's): its claim's last
+  // action, so claiming it doesn't restart the kOpenFollowsActionMs window for the next one.
+  double acted_ms = 0;
 };
 
 // A window opening from process `pid` (0 or less: unknown), with parent window `parent` (0: none;
 // across processes too, as xdg-foreign records a portal's file chooser), while the user's focused
-// window belongs to `focused_pid` (none: nothing focused). It is the agent's when the agent acted
-// within kOpenFollowsActionMs on its parent or on a claimed window of the same process (it then
-// opens where that window is: the parent first, else the one acted on last), or when its process
-// has a pid mark (taken here, whatever the outcome) - and the user isn't in that process's window.
-// It is then claimed like `claim`, for the agent holding the window it follows (none for a mark).
+// window is `focused` (0: none), of process `focused_pid` (none: nothing focused). It is the
+// agent's when the agent acted within kOpenFollowsActionMs on its parent or on a claimed window of
+// the same process (it then opens where that window is: the parent first, else the one acted on
+// last), or when its process has a pid mark (taken here, whatever the outcome) - and the user isn't
+// in that process's window, nor in the followed window or its process (a file chooser the user
+// opens from a claimed window is theirs). It is then claimed like `claim`, for the agent holding
+// the window it follows (none for a mark), dated by the action it came from.
 inline OpenDecision decideOpen(ClaimStore& store, int pid, Address parent,
-                               std::span<const ClaimedWindow> claimed, std::optional<int> focused_pid,
-                               double now_ms) {
+                               std::span<const ClaimedWindow> claimed, Address focused,
+                               std::optional<int> focused_pid, double now_ms) {
   const auto mark = pid > 0 ? store.takePidMark(pid, now_ms) : std::nullopt;
   if (pid > 0 && focused_pid == pid) return {};
   OpenDecision d;
@@ -326,13 +336,19 @@ inline OpenDecision decideOpen(ClaimStore& store, int pid, Address parent,
     }
   }
   if (d.follow) {
+    if (focused && focused == *d.follow) return {};
+    for (const auto& c : claimed) {
+      if (c.address == *d.follow && c.pid > 0 && focused_pid == c.pid) return {};
+    }
     d.agents = true;
+    d.acted_ms = *store.lastActionAt(*d.follow);
     if (const auto* c = store.find(*d.follow)) d.agent = c->agent;
     return d;
   }
   if (mark) {
     d.agents = true;
     d.workspace = mark->workspace;
+    d.acted_ms = mark->at_ms;
   }
   return d;
 }

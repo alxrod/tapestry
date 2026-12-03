@@ -23,14 +23,16 @@ std::string agentClaimsJson();
 const agent::ClaimStore& agentClaims();
 
 // A window opening now, from process `pid` with parent window `parent` (0: none), while the user's
-// focused window belongs to `focused_pid`: whether it is the agent's and where it goes
-// (agent::decideOpen, on the session clock). Takes that process's pid mark (`claim-pid`).
-agent::OpenDecision agentOpenDecision(int pid, agent::Address parent, std::optional<int> focused_pid);
+// focused window is `focused` (0: none) of process `focused_pid`: whether it is the agent's and
+// where it goes (agent::decideOpen, on the session clock). Takes that process's pid mark.
+agent::OpenDecision agentOpenDecision(int pid, agent::Address parent, agent::Address focused,
+                                      std::optional<int> focused_pid);
 
 // Claims a window an agent's app just opened (an agentOpenDecision match), as `claim` would, for
-// `agent`. Called on window.open: the window is mapped and has its rule applicator, and nothing
-// can activate it yet.
-void claimOpeningWindow(const PHLWINDOW& w, std::string_view agent);
+// `agent`, with its last action at `acted_ms` (the action it came from, so claiming it doesn't
+// count as a new one). Called on window.open: the window is mapped and has its rule applicator,
+// and nothing can activate it yet.
+void claimOpeningWindow(const PHLWINDOW& w, std::string_view agent, double acted_ms);
 
 void installAgentClaims();
 // Ends every claim, so a plugin reload never leaves agent-coloured borders.

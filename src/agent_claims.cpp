@@ -118,8 +118,10 @@ void unring(const PHLWINDOW& w) {
 }
 
 // `claim`: the claim, and the ring (again on a repeat claim too: puts back anything that cleared it).
-void claimWindow(const PHLWINDOW& w, std::string_view agent, double now) {
-  g_agent.store.claim(addressOf(w), agent, now);
+// `acted`: when the action behind it was, when that wasn't now (agent::ClaimStore::claim).
+void claimWindow(const PHLWINDOW& w, std::string_view agent, double now,
+                 std::optional<double> acted = std::nullopt) {
+  g_agent.store.claim(addressOf(w), agent, now, acted);
   ring(w);
 }
 
@@ -211,21 +213,22 @@ std::string agentClaimsJson() {
 
 const agent::ClaimStore& agentClaims() { return g_agent.store; }
 
-void claimOpeningWindow(const PHLWINDOW& w, std::string_view agent) {
+void claimOpeningWindow(const PHLWINDOW& w, std::string_view agent, double acted_ms) {
   if (!w || !w->mapped()) return;
   const double now = g_session.nowMs();
   expireClaims(now);
-  claimWindow(w, agent, now);
+  claimWindow(w, agent, now, acted_ms);
   scheduleExpiry();
 }
 
-agent::OpenDecision agentOpenDecision(int pid, agent::Address parent, std::optional<int> focused_pid) {
+agent::OpenDecision agentOpenDecision(int pid, agent::Address parent, agent::Address focused,
+                                      std::optional<int> focused_pid) {
   if (g_agent.store.claims().empty() && g_agent.store.pidMarks().empty()) return {};
   std::vector<agent::ClaimedWindow> claimed;
   for (const auto& [addr, c] : g_agent.store.claims()) {
     if (const auto w = findAnyWindow(addr)) claimed.push_back({addr, static_cast<int>(w->backend().pid())});
   }
-  return agent::decideOpen(g_agent.store, pid, parent, claimed, focused_pid, g_session.nowMs());
+  return agent::decideOpen(g_agent.store, pid, parent, claimed, focused, focused_pid, g_session.nowMs());
 }
 
 void installAgentClaims() {

@@ -31,6 +31,7 @@
 #include <hyprland/src/render/Renderer.hpp>
 #include <hyprland/src/state/MonitorState.hpp>
 #include <hyprland/src/state/WorkspaceState.hpp>
+#include <hyprland/src/state/workspace/Resolver.hpp>
 #include <hyprland/src/layout/algorithm/Algorithm.hpp>
 #include <hyprland/src/layout/space/Space.hpp>
 #include <hyprland/src/workspace/HLWorkspace.hpp>
@@ -1137,22 +1138,38 @@ void MapSession::damageNativeSurfaceInMap(PHLMONITOR mon, PHLWINDOW w,
 // onWindowOpen then keeps it from taking focus.
 void MapSession::onWindowOpenEarly(PHLWINDOW w) {
   if (!w) return;
+  PHLWINDOW focused;
   std::optional<int> focused_pid;
   if (Desktop::focusState()) {
-    if (const auto focused = Desktop::focusState()->window())
-      focused_pid = static_cast<int>(focused->backend().pid());
+    focused = Desktop::focusState()->window();
+    if (focused) focused_pid = static_cast<int>(focused->backend().pid());
   }
-  const auto decision = agentOpenDecision(static_cast<int>(w->backend().pid()),
-                                          agentAddressOf(w->backend().parent()), focused_pid);
+  const auto decision =
+      agentOpenDecision(static_cast<int>(w->backend().pid()), agentAddressOf(w->backend().parent()),
+                        agentAddressOf(focused), focused_pid);
   if (!decision.agents) return;
   std::erase_if(agent_opens_, [](const AgentOpen& o) { return !o.window.lock(); });
-  agent_opens_.push_back({w, decision.agent});
+  agent_opens_.push_back({w, decision.agent, decision.acted_ms, nullptr});
+  auto& pending = agent_opens_.back();
 
   PHLWORKSPACE ws;
   if (decision.follow) {
     if (const auto followed = windowAtAddress(*decision.follow)) ws = followed->m_workspace;
   } else if (decision.workspace) {
-    ws = findNumberedWorkspace(static_cast<WorkspaceId>(*decision.workspace));
+    const auto id = static_cast<WorkspaceId>(*decision.workspace);
+    ws = findNumberedWorkspace(id);
+    // Hyprland deletes an empty workspace, as the agent's home is before its first app opens.
+    // Made the way a window rule's workspace is (CWindow::mapWindow), on its bound monitor if a
+    // workspace rule gives one, else where the window was opening; ready() once the window is on it.
+    if (!ws && State::workspaceState() && State::Workspace::resolver()) {
+      const auto target = State::Workspace::resolver()->getWorkspaceTargetFromString(std::to_string(id));
+      auto on = w->m_monitor.lock();
+      if (!on) on = focusedMonitor();
+      if (target.valid() && on) {
+        ws = State::workspaceState()->create(target, on, false);
+        pending.created = ws;
+      }
+    }
   }
   const auto mon = ws ? ws->m_monitor.lock() : nullptr;
   if (!mon) return;  // nowhere to send it: it only opens without focus
@@ -1169,15 +1186,16 @@ void MapSession::onWindowOpen(PHLWINDOW w) {
   // An agent's window (onWindowOpenEarly) doesn't take focus: Hyprland reads this right after the
   // event, before deciding to focus a new window. And it is claimed, ring and all, so a later
   // activation by its app doesn't take focus either. Dialogs included, so before the canvas checks.
-  std::optional<std::string> agent;
+  std::optional<AgentOpen> agent;
   std::erase_if(agent_opens_, [&](const AgentOpen& o) {
     const auto opened = o.window.lock();
-    if (opened == w) agent = o.agent;
+    if (opened == w) agent = o;
     return !opened || opened == w;
   });
   if (agent) {
     w->m_state |= Desktop::View::WINDOW_STATE_NO_INITIAL_FOCUS;
-    claimOpeningWindow(w, *agent);
+    claimOpeningWindow(w, agent->agent, agent->acted_ms);
+    if (agent->created) agent->created->ready();
   }
   if (!w->m_workspace || !isCanvasEligibleWindow(w)) return;
   const auto ws_id = w->m_workspace->numberedID();
@@ -1189,12 +1207,15 @@ void MapSession::onWindowOpen(PHLWINDOW w) {
   attachWorkspaceIdListener(w->m_workspace);
   // Already hidden by the layout: it arrived Map-only (an agent's window, plan R44).
   const bool map_only = isHiddenByCanvas(w);
+  // A static `size` window rule shows the window again after the layout hid it (CWindow::mapWindow
+  // calls setHidden(false) for it); hide it the way the layout does.
+  if (map_only && !w->isHidden()) w->setHidden(true);
   st.admitWindow(wid, /*tiled=*/!map_only, now);
   if (st.mapOpen()) {
     // An app launched from the Map is where the user is going: show it, on its own, not
-    // joined to the windows that were picked before the Map opened. An agent's window only
-    // adds its card; the Map stays open.
-    if (auto mon = w->m_monitor.lock(); !map_only && mon && activeNumberedWorkspaceId(mon) == ws_id) {
+    // joined to the windows that were picked before the Map opened. An agent's window, hidden or
+    // not, only adds its card; the Map stays open.
+    if (auto mon = w->m_monitor.lock(); !agent && mon && activeNumberedWorkspaceId(mon) == ws_id) {
       if (auto* algo = canvasAlgorithmFor(mon->m_activeWorkspace)) algo->setFrozen(false);
       leaveMapWithOnly(mon, *ws_id, st, wid);
       refreshMonitor(mon);

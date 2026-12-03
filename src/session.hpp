@@ -157,7 +157,9 @@ class MapSession {
   // Windows opening that are an agent's (onWindowOpenEarly), until their open event (onWindowOpen).
   struct AgentOpen {
     PHLWINDOWREF window;
-    std::string agent;  // claimed for this agent (agent::OpenDecision::agent)
+    std::string agent;      // claimed for this agent (agent::OpenDecision::agent)
+    double acted_ms = 0;    // with this last action (agent::OpenDecision::acted_ms)
+    PHLWORKSPACE created;   // a workspace made for it, to ready() once the window is on it
   };
   std::vector<AgentOpen> agent_opens_;
   // Canvas layout rules for workspaces Omarchy renumbered onto a number without a layout.

@@ -481,8 +481,14 @@ never touched. Unloading the plugin ends every claim. `hyprctl tapestry-status` 
 under `agent_claims`, with each one's age and time since its last action.
 
 - **`claim-pid PID [WORKSPACE]`** marks a process the agent just started, for 30 s: the next
-  window it opens is the agent's, and claimed (below). With a workspace (the agent's home tapestry), that
-  window opens there; without one it opens where it would anyway.
+  window it opens is the agent's, and claimed (below). With a workspace (the agent's home
+  tapestry), that window opens there; without one it opens where it would anyway.
+- **Window rules and `set_prop` win.** A claim sets the lowest-priority override, so a window rule
+  or `set_prop` value for the border colour, focus on activate or render-unfocused on the same
+  window takes precedence: on such a window the ring may not show, and an activating app may
+  still take focus.
+- **After a release** the window can keep drawing at Hyprland's unfocused frame rate until some
+  other window in that list closes (Hyprland prunes the list only then). It is harmless.
 
 ### Where the agent's windows go
 
@@ -496,11 +502,15 @@ The agent's windows stay in the Map and off the user's focus:
   agent acted on (`claim` or `mark`) in the last 8 s, when its parent window is one (a portal's
   file chooser counts: Hyprland records the parent across processes), or when its process holds a
   `claim-pid` mark (the first window takes it) - unless the user's focused window belongs to that
-  same process. Such a window opens on the workspace of the window the agent acted on (its parent
-  first), or on the mark's workspace; on a tapestry it arrives Map-only, like a claimed window
+  same process, or is the window it would follow or belongs to that window's process (a file
+  chooser the user opens from a claimed window is theirs). Such a window opens on the workspace
+  of the window the agent acted on (its parent first), or on the mark's workspace (made if
+  Hyprland had deleted it while empty); on a tapestry it arrives Map-only, like a claimed window
   above. It never takes focus, dialogs included. It is claimed as it opens, like `claim`, for the
   agent holding the window it follows (unnamed for a `claim-pid` window): it gets the agent ring,
-  its app can't take focus by activating it, and the claim ends like any other.
+  its app can't take focus by activating it, and the claim ends like any other. That claim
+  carries the agent action the window came from rather than counting as a new one, so windows
+  opening one after another don't keep each other matching past those 8 s.
 
 Only `tapestry-agent` commands set any of this up, so an agent that never claims a window changes
 nothing. Known limits:
@@ -509,15 +519,15 @@ nothing. Known limits:
   working set, and not in the Map (the Map shows only tiled windows).
 - **One process for many windows** (a browser): within 8 s of an agent action in that process, a
   window the user opens from it while focused elsewhere goes Map-only and unfocused too.
+- **A claimed fullscreen window** brought in Map-only may go fullscreen again: Hyprland restores
+  fullscreen after the move.
+- **With `misc:new_window_takes_over_fullscreen = 2`**, an agent's window opening on a workspace
+  with a fullscreen window still ends that fullscreen, though the new window stays Map-only.
+- **Grouped claimed windows** (window groups) aren't handled: one brought in, or one joining the
+  group of the user's focused window as it opens, may tile with the group.
 - **When the workspace a window would have opened on has a fullscreen window**, Hyprland makes
   it transparent before tapestry sends it elsewhere, and it stays so until it is focused. While it
   is Map-only this doesn't show.
-- **Window rules and `set_prop` win.** A claim sets the lowest-priority override, so a window rule
-  or `set_prop` value for the border colour, focus on activate or render-unfocused on the same
-  window takes precedence: on such a window the ring may not show, and an activating app may
-  still take focus.
-- **After a release** the window can keep drawing at Hyprland's unfocused frame rate until some
-  other window in that list closes (Hyprland prunes the list only then). It is harmless.
 
 ## When Hyprland crashes
 

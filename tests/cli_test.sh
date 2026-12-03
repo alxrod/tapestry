@@ -84,7 +84,7 @@ cat >"$stubs/hyprctl" <<'EOF'
 echo "hyprctl $*" >>"$CALLS"
 case "$1" in
   activeworkspace) if [[ -n ${HYPR_ACTIVE:-} ]]; then echo "$HYPR_ACTIVE"; else echo '{"id":3,"tiledLayout":"dwindle"}'; fi ;;
-  workspaces) echo '[{"id":3,"windows":2,"tiledLayout":"dwindle"},{"id":5,"windows":0,"tiledLayout":"dwindle"}]' ;;
+  workspaces) if [[ -n ${HYPR_WORKSPACES:-} ]]; then echo "$HYPR_WORKSPACES"; else echo '[{"id":3,"windows":2,"tiledLayout":"dwindle"},{"id":5,"windows":0,"tiledLayout":"dwindle"}]'; fi ;;
   clients) echo '[]' ;;
   getoption) echo '{"str":"dwindle"}' ;;
   plugin) echo "${HYPR_PLUGINS:-[]}" ;;
@@ -117,10 +117,19 @@ EOF
 if [[ -n $omarchy_bin ]]; then
   cp "$omarchy_bin/omarchy-hyprland-workspace-layout-current" "$omarchy_bin/omarchy-hyprland-workspace-layout-default" "$stubs/"
 else
+  # As Omarchy's: the workspace's saved mode, then the saved default, then Hyprland's report.
   cat >"$stubs/omarchy-hyprland-workspace-layout-current" <<'EOF'
 #!/usr/bin/env bash
-f="$HOME/.local/state/omarchy/workspace-layouts/${1:-3}.lua"
-m=$(sed -n 's/.*mode = "\([a-z]*\)".*/\1/p' "$f" 2>/dev/null)
+dir="$HOME/.local/state/omarchy/workspace-layouts"
+if [[ -n $1 ]]; then
+  ws=$1
+  tiled=$(hyprctl workspaces -j | jq -r --arg id "$ws" 'first(.[] | select((.id | tostring) == $id) | .tiledLayout) // empty')
+else
+  read -r ws tiled < <(hyprctl activeworkspace -j | jq -r '"\(.id) \(.tiledLayout // "")"')
+fi
+m=$(sed -n 's/.*mode = "\([a-z]*\)".*/\1/p' "$dir/$ws.lua" 2>/dev/null)
+if [[ -z $m && -f $dir/default.lua ]]; then m=$(omarchy-hyprland-workspace-layout-default); fi
+m=${m:-$tiled}
 echo "${m:-dwindle}"
 EOF
   cat >"$stubs/omarchy-hyprland-workspace-layout-default" <<'EOF'
@@ -861,6 +870,12 @@ HYPR_ACTIVE='{"id":3,"windows":2,"tiledLayout":"dwindle"}' "$cli" welcome --auto
 check "auto: a saved tapestry counts while Hyprland still says dwindle" '[[ $(summons) == 1 ]]'
 HYPR_ACTIVE='{"id":3,"windows":0,"tiledLayout":"dwindle"}' "$cli" welcome --auto
 check "auto: and an empty one, from Hyprland's window count" '[[ $(summons) == 2 ]]'
+# Omarchy's floating keeps the tiled layout it replaced in Hyprland's report: the saved mode decides.
+rm -f "$welcome_seen"
+printf 'o.workspace_mode({ workspace = "3", mode = "floating" })\n' >"$modes/3.lua"
+: >"$log"
+HYPR_ACTIVE=$busy "$cli" welcome --auto
+check "auto: not on a floating workspace that Hyprland still reports as tapestry" '[[ $(summons) == 0 && ! -e $welcome_seen ]]'
 rm -f "$modes/3.lua"
 rm -f "$welcome_seen"
 printf 'o.workspace_mode({ workspace = "3", mode = "floating" })\n' >"$modes/3.lua"
@@ -879,7 +894,8 @@ check "auto: never while tapestry isn't enabled" '[[ $(summons) == 0 && ! -e $we
 "$cli" enable >/dev/null
 rm -f "$welcome_seen"
 : >"$log"
-HYPR_ACTIVE=$busy "$cli" default tapestry >/dev/null
+# The empty active workspace follows the new default; Hyprland still reports dwindle.
+HYPR_WORKSPACES='[{"id":3,"windows":0,"tiledLayout":"dwindle"}]' HYPR_ACTIVE=$tiled "$cli" default tapestry >/dev/null
 check "default tapestry opens it the first time on a tapestry" '[[ $(summons) == 1 ]]'
 rm -f "$modes/default.lua" "$modes/3.lua"
 
@@ -980,8 +996,11 @@ chmod +x "$stubs/sleep"
 # A welcome plugin the shell couldn't enable (not running during the update) is taken out again,
 # so the next refresh tries again.
 rm -rf "$welcome_dir"
-OMARCHY_PLUGIN_FAILS=1 "$cli" refresh 2>/dev/null && refresh_rc=0 || refresh_rc=$?
+: >"$log"
+OMARCHY_PLUGIN_FAILS=1 "$cli" refresh 2>"$tmp/refresh-err" && refresh_rc=0 || refresh_rc=$?
 check "refresh takes out a welcome plugin the shell couldn't enable" '[[ $refresh_rc == 0 && ! -e $welcome_dir ]]'
+check "  quietly, trying once without waiting" \
+  '! grep -q tapestry.welcome "$tmp/refresh-err" && [[ $(grep -c "omarchy plugin enable tapestry.welcome" "$log") == 1 ]] && ! grep -q "^sleep" "$log"'
 : >"$log"
 "$cli" refresh
 check "  and the next refresh installs it" '[[ -f $welcome_dir/Welcome.qml ]] && grep -qx "omarchy plugin enable tapestry.welcome" "$log"'

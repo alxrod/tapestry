@@ -16,6 +16,7 @@
 #include "island.hpp"
 #include "json_escape.hpp"
 #include "map_only_park.hpp"
+#include "tour_events.hpp"
 #include "working_row.hpp"
 #include "working_set.hpp"
 #include "xreal_edge_fade.hpp"
@@ -3637,6 +3638,23 @@ void TestAgentDialogOnTile() {
   CHECK(near(at.x, 0) && near(at.y, 38));
 }
 
+void TestTourEvents() {
+  using namespace omarchy::canvas::tour;
+  CHECK(eventData("map-open", 3) == "map-open,3");
+  CHECK(eventData("map-close", 2, {"shift-pick", "a1", "b2"}) == "map-close,2,shift-pick,a1,b2");
+  CHECK(address(0x55d0beefULL) == "55d0beef");
+  CHECK(leaveName(Leave::kPick) == "pick");
+  CHECK(leaveName(Leave::kShiftPick) == "shift-pick");
+  CHECK(leaveName(Leave::kMarquee) == "marquee");
+  CHECK(leaveName(Leave::kDismiss) == "dismiss");
+  CHECK(leaveName(Leave::kLaunch) == "launch");
+  CHECK(cardsJson("eDP-1", false, {}) == R"({"monitor":"eDP-1","map_open":false,"cards":[]})");
+  CHECK(cardsJson("eDP-1", true, {{"a1", 10.4, 20, 300, 200, true}, {"b2", 0, 0, 1, 1, false}}) ==
+        R"({"monitor":"eDP-1","map_open":true,"cards":[)"
+        R"({"address":"a1","x":10,"y":20,"w":300,"h":200,"selected":true},)"
+        R"({"address":"b2","x":0,"y":0,"w":1,"h":1,"selected":false}]})");
+}
+
 int main() {
   TestAgentCommandParsing();
   TestAgentClaims();
@@ -3706,6 +3724,7 @@ int main() {
   TestMapOnlyCardBounds();
   TestMapOnlyCardsLandBesideTheWorkingSet();
   TestWorkingSetLifecycle();
+  TestTourEvents();
   TestElfBuildIdParser();
   TestMapDragKeepsTheGap();
   TestMapMarqueeFromContentPicksAnyOverlap();

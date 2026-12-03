@@ -23,6 +23,7 @@
 //   went is shown again on the one that takes over.
 
 #include "xreal.hpp"
+#include "xreal_edge_fade.hpp"
 #include "xreal_policy.hpp"
 #include "glasses_island.hpp"
 #include "glasses_row.hpp"
@@ -39,14 +40,17 @@
 #include <hyprland/src/pointer/PointerManager.hpp>
 #include <hyprland/src/render/Renderer.hpp>
 #include <hyprland/src/render/pass/RectPassElement.hpp>
+#include <hyprland/src/render/pass/TexPassElement.hpp>
 #include <hyprland/src/state/MonitorState.hpp>
 #include <hyprland/src/state/WorkspaceState.hpp>
 #include <hyprland/src/workspace/HLWorkspace.hpp>
 #include <hyprutils/os/Process.hpp>
 
 #include <aquamarine/output/Output.hpp>
+#include <cairo/cairo.h>
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <cmath>
 #include <chrono>
@@ -110,10 +114,18 @@ struct XrealConfig {
   SP<Config::Values::CBoolValue> shareWorkspaces;
   SP<Config::Values::CBoolValue> veil;
   SP<Config::Values::CBoolValue> wearSwitch;
+  SP<Config::Values::CFloatValue> edgeFade;
+};
+
+// The edge fade's two strips (left, right), built at the width they are drawn at.
+struct EdgeFadeStrips {
+  int band = 0;
+  std::array<SP<Render::ITexture>, 2> tex;
 };
 
 struct XrealState {
   XrealConfig cfg;
+  EdgeFadeStrips edgeFade;
   xreal::Connection connection;
   // Connectors showing glasses, by name. Their EDID is gone from sysfs once they unplug.
   std::map<std::string, Kind> glasses;
@@ -647,6 +659,47 @@ void blackOutPanelThen(std::function<void()> then) {
   }
 }
 
+// --- The edge fade: the glasses' screen going to black at its left and right edges ----------
+
+// A strip of black `band` pixels wide, all of it at the screen's edge and none at its inner side:
+// one pixel tall, stretched down the edge. `left`: the edge is on its left.
+SP<Render::ITexture> edgeFadeStrip(int band, bool left) {
+  cairo_surface_t* surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, band, 1);
+  if (!surf || cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS) {
+    if (surf) cairo_surface_destroy(surf);
+    return nullptr;
+  }
+  cairo_surface_flush(surf);
+  auto* row = reinterpret_cast<uint32_t*>(cairo_image_surface_get_data(surf));
+  for (int i = 0; i < band; ++i) {
+    const double d = (left ? i : band - 1 - i) + 0.5;  // the pixel's center, in from the edge
+    const auto a = static_cast<uint32_t>(std::lround(xreal::edgeFadeBlack(d, band) * 255.0));
+    row[i] = a << 24;  // black, premultiplied
+  }
+  cairo_surface_mark_dirty(surf);
+  auto tex = g_pHyprRenderer->createTexture(surf);
+  cairo_surface_destroy(surf);
+  return tex;
+}
+
+// Over everything on the glasses, last in the frame: black strips down the left and right edges.
+void renderEdgeFade(Render::CRenderContext& ctx, const PHLMONITOR& mon) {
+  const double w = mon->m_pixelSize.x;
+  const double h = mon->m_pixelSize.y;
+  const int band = xreal::edgeFadePixels(g_xreal.cfg.edgeFade ? g_xreal.cfg.edgeFade->value() : 0.0, h);
+  if (band <= 0 || 2 * band > w) return;
+  auto& strips = g_xreal.edgeFade;
+  if (strips.band != band) strips = {.band = band, .tex = {edgeFadeStrip(band, true), edgeFadeStrip(band, false)}};
+  const std::array<CBox, 2> boxes = {CBox{0, 0, double(band), h}, CBox{w - band, 0, double(band), h}};
+  for (size_t i = 0; i < boxes.size(); ++i) {
+    if (!strips.tex[i]) continue;
+    CTexPassElement::SRenderData td;
+    td.tex = strips.tex[i];
+    td.box = boxes[i];
+    g_pHyprRenderer->addPassElement(ctx, makeUnique<CTexPassElement>(td));
+  }
+}
+
 void onRenderStage(const Event::SRenderStageEvent& event) {
   if (event.stage == RENDER_POST && g_xreal.panelBlackout && event.monitor &&
       xreal::builtInConnector(event.monitor->m_name)) {
@@ -671,9 +724,12 @@ void onRenderStage(const Event::SRenderStageEvent& event) {
     return;
   }
   if (event.stage != RENDER_LAST_MOMENT || !event.context || !event.monitor || !g_pHyprRenderer) return;
-  if (!veiledMonitor(event.monitor) && !blackedOut(event.monitor)) return;
   auto& ctx = event.context->get();
   if (ctx.m_mode != Render::RENDER_MODE_NORMAL) return;
+  if (!veiledMonitor(event.monitor) && !blackedOut(event.monitor)) {
+    if (g_xreal.glasses.contains(event.monitor->m_name)) renderEdgeFade(ctx, event.monitor);
+    return;
+  }
   CRectPassElement::SRectData rd;
   rd.box = CBox{0, 0, event.monitor->m_pixelSize.x, event.monitor->m_pixelSize.y};
   rd.color = CHyprColor(0.0, 0.0, 0.0, 1.0);
@@ -1100,6 +1156,11 @@ void installXreal(HANDLE handle) {
       "plugin:tapestry:xreal_wear_switch",
       "Show the laptop panel instead of XREAL glasses while they are off the head", true);
   HyprlandAPI::addConfigValueV2(handle, g_xreal.cfg.wearSwitch);
+  g_xreal.cfg.edgeFade = makeShared<Config::Values::CFloatValue>(
+      "plugin:tapestry:xreal_edge_fade",
+      "Fade XREAL glasses' screen to black at its left and right edges over this share of its height (0: off)",
+      xreal::kEdgeFade, Config::Values::SFloatValueOptions{.min = 0.0, .max = 0.25});
+  HyprlandAPI::addConfigValueV2(handle, g_xreal.cfg.edgeFade);
   HyprlandAPI::addLuaFunction(handle, "tapestry", "xreal_transition", luaXrealTransition);
   HyprlandAPI::addLuaFunction(handle, "tapestry", "xreal_monitor_rules", luaXrealMonitorRules);
 

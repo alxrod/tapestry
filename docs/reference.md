@@ -307,6 +307,7 @@ hl.config({ plugin = { tapestry = {
   xreal_share_workspaces = true,   -- the glasses use the laptop panel's workspaces
   xreal_veil = true,               -- keep the glasses black from the plug until ultrawide is ready
   xreal_wear_switch = true,        -- the laptop panel while the glasses are off the head
+  xreal_edge_fade = 0.15,          -- fade the glasses' left and right edges to black over this share of the height (0: off)
 } } })
 ```
 

@@ -31,7 +31,7 @@ echo "== host: CLI scripts"
 bash tests/cli_test.sh ${omarchy_bin:+"$omarchy_bin"} | tail -n 1
 
 echo "== host: welcome tour logic"
-node tests/welcome_tour_test.mjs | tail -n 1
+node tests/welcome_tour_test.mjs | grep -v '^ok '
 
 [[ ${1:-} == "--host" ]] && exit 0
 

@@ -327,7 +327,8 @@ check "menu: and reported" has "no opening" "$work/out"
 check "menu: and no temp file left" eq "$(find "$(dirname "$menu")" -name 'omarchy-menu.jsonc.*' | wc -l)" 0
 
 # The package ------------------------------------------------------------------------------------
-check "no packaged file points into ~/.local" eq "$(grep -rlF '.local' "$src" || true)" ""
+# Except XDG's state directory, where tapestry says which screen shows.
+check "no packaged file points into ~/.local" eq "$(grep -rnF '.local' "$src" | grep -vF '.local/state' || true)" ""
 check "the service runs the packaged binary" has_line "ExecStart=/usr/bin/passkey-push watch" "$src/passkey-push.service"
 check "the panel runs the packaged binary" has '["/usr/bin/passkey-push", "pair", "--events"]' "$src/plugin/Pairing.qml"
 desktop=$src/passkey-push-pair.desktop

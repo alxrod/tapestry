@@ -23,7 +23,8 @@ Needs Omarchy on the rc or edge channel (Hyprland 0.57+). Site: https://tapestry
 - **XREAL support**: One, One Pro and 1S switch to 32:9 ultrawide when plugged in. Take them off
   and the laptop screen takes over.
 - **Omnibar**: `SUPER+SPACE` on a tapestry opens one search line instead of Omarchy's menu.
-- **passkey-push**: sign in with your phone's passkeys by tapping a notification.
+- **passkey-push**: sign in with your phone's passkeys by tapping a notification. On the glasses
+  the QR window stays hidden and a notification (with Cancel sign-in) takes its place.
 - **Post-update hook**: `omarchy update` also installs a newer Tapestry release, or the plugin
   built for a new Hyprland.
 

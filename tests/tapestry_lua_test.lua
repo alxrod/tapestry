@@ -10,7 +10,7 @@ end
 
 local function run_pass(opts)
   local calls = { loads = {}, binds = {}, rebinds = {}, configs = {}, gestures = {}, dispatched = {}, maps = {},
-                  monitors = {} }
+                  monitors = {}, window_rules = {} }
   local canvas_state = opts.state
   _G.hl = {
     plugin = {
@@ -24,6 +24,7 @@ local function run_pass(opts)
       } or nil,
     },
     monitor = function(t) table.insert(calls.monitors, t) end,
+    window_rule = function(t) table.insert(calls.window_rules, t) end,
     config = function(t) table.insert(calls.configs, t) end,
     gesture = function(t) table.insert(calls.gestures, t) end,
     dispatch = function(d) table.insert(calls.dispatched, d) end,
@@ -232,6 +233,61 @@ do
   check("pass 1 leaves wear detection alone", wear_switch(run_pass({ loaded = false })) == nil)
   os.getenv = getenv
   os.execute("rm -rf '" .. state .. "'")
+end
+
+-- passkey-push's QR window: hidden only while the glasses show and passkey-push is set up.
+do
+  local root = os.tmpname()
+  os.remove(root)
+  local state, config = root .. "/state", root .. "/config"
+  assert(os.execute("mkdir -p '" .. state .. "/tapestry' '" .. config .. "/passkey-push'"))
+  local getenv = os.getenv
+  os.getenv = function(name)
+    if name == "XDG_STATE_HOME" then return state end
+    if name == "XDG_CONFIG_HOME" then return config end
+    return getenv(name)
+  end
+  local function write(path, text)
+    local f = assert(io.open(path, "w"))
+    f:write(text)
+    f:close()
+  end
+  local function last_rule(calls)
+    local rule = calls.window_rules[#calls.window_rules]
+    return rule and rule.name == "tapestry-passkey-push" and rule or nil
+  end
+  local function hidden(calls)
+    local rule = last_rule(calls)
+    return rule ~= nil and rule.enabled == true
+  end
+
+  write(config .. "/passkey-push/env", "NTFY_TOPIC=pk-x\n")
+  check("pass 1 sets no window rule", #run_pass({ loaded = false }).window_rules == 0)
+  local calls = run_pass({ loaded = true })
+  check("no screen file: the QR window shows", last_rule(calls) ~= nil and not hidden(calls))
+  write(state .. "/tapestry/screen", "laptop\n")
+  check("laptop: the QR window shows", not hidden(run_pass({ loaded = true })))
+  write(state .. "/tapestry/screen", "glasses\n")
+  calls = run_pass({ loaded = true })
+  local rule = last_rule(calls)
+  check("glasses: the QR window is hidden", hidden(calls))
+  check("glasses: matched by the bridge's app id", rule ~= nil and rule.match.class == "^cable-uhid-bridge$")
+  check("glasses: on a hidden special workspace, without focus, still drawing", rule ~= nil
+    and rule.workspace == "special:passkey-push silent" and rule.no_initial_focus == true and rule.render_unfocused == true)
+
+  -- tapestry bar runs tapestry_screen_changed() through hyprctl eval as the screen changes.
+  check("tapestry_screen_changed is there for hyprctl eval", type(_G.tapestry_screen_changed) == "function")
+  write(state .. "/tapestry/screen", "laptop\n")
+  _G.tapestry_screen_changed()
+  check("tapestry_screen_changed: laptop shows it again", not hidden(calls))
+  write(state .. "/tapestry/screen", "glasses\n")
+  _G.tapestry_screen_changed()
+  check("tapestry_screen_changed: glasses hide it again", hidden(calls))
+
+  os.remove(config .. "/passkey-push/env")
+  check("glasses without passkey-push set up: the QR window shows", not hidden(run_pass({ loaded = true })))
+  os.getenv = getenv
+  os.execute("rm -rf '" .. root .. "'")
 end
 
 -- Glasses in ultrawide: their scale is a monitor rule on every pass, so a reload keeps it.

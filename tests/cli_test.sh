@@ -304,7 +304,9 @@ ids() { jq -r --arg s "$1" '[.bar.layout[$s][] | if type == "object" then .id el
 : >"$log"
 "$cli" bar glasses
 check "bar glasses switches to Lupine" '[[ $(<"$theme_name") == lupine && $(grep -c "omarchy theme set lupine" "$log") == 1 ]]'
-check "the theme switches before the bar" '[[ $(grep -n "omarchy theme set" "$log" | head -1 | cut -d: -f1) -le 1 ]]'
+check "the theme switches before the bar" '[[ $(grep -v "^hyprctl eval" "$log" | grep -n "omarchy theme set" | head -1 | cut -d: -f1) -le 1 ]]'
+check "bar glasses tells tapestry.lua (passkey-push's QR window hides)" '[[ $(grep -c "^hyprctl eval if tapestry_screen_changed then tapestry_screen_changed() end$" "$log") == 1 ]]'
+check "and before the theme" '[[ $(grep -n -e "^hyprctl eval" -e "omarchy theme set" "$log" | head -1) == *"hyprctl eval"* ]]'
 check "status names the laptop theme" '"$cli" status >"$tmp/status" && grep -qx "theme:     lupine (laptop theme: tokyo-night)" "$tmp/status"'
 check "bar glasses empties the sides" '[[ -z $(ids left) && -z $(ids right) ]]'
 check "left widgets sit before the clock" '[[ $(ids centerBegin) == "tapestry.island omarchy.menu omarchy.workspaces omarchy.indicators omarchy.spacer" ]]'
@@ -317,6 +319,7 @@ check "bar glasses twice leaves the file alone" '[[ $(stat -c %i "$shell_json") 
 check "bar glasses twice sets the theme once" '[[ $(grep -c "omarchy theme set lupine" "$log") == 1 ]]'
 "$cli" bar laptop parked
 check "parked: the laptop gets its bar back" '[[ $(ids left) == "omarchy.menu omarchy.workspaces" ]]'
+check "parked: tapestry.lua is told too" '[[ $(grep -c "^hyprctl eval if tapestry_screen_changed" "$log") == 3 ]]'
 check "parked: the laptop gets its theme back" '[[ $(<"$theme_name") == tokyo-night ]]'
 "$cli" bar glasses
 check "back on: Lupine again" '[[ $(<"$theme_name") == lupine && $(grep -c "omarchy theme set lupine" "$log") == 2 ]]'

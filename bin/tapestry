@@ -694,7 +694,11 @@ cmd_bar() {
   # Hyprland reload keeps the glasses' scale (tapestry.lua says it on every pass).
   if [[ -z ${BAR_LAYOUT_ONLY:-} ]]; then
     case $mode in
-      glasses | laptop) mkdir -p "$(dirname "$SCREEN")" && printf '%s\n' "$mode" >"$SCREEN" ;;
+      glasses | laptop)
+        mkdir -p "$(dirname "$SCREEN")" && printf '%s\n' "$mode" >"$SCREEN"
+        # tapestry.lua hides passkey-push's QR window while the glasses show.
+        hyprctl eval 'if tapestry_screen_changed then tapestry_screen_changed() end' >/dev/null 2>&1 || true
+        ;;
     esac
     case $mode in
       glasses) theme_add ;;

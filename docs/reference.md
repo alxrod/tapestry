@@ -195,6 +195,23 @@ Omarchy menu. It then connects a phone, in that panel or in the terminal
 `NTFY_TOPIC=<the first laptop's topic> passkey-push pair`. Remove the package only after
 `passkey-push unpair` for each user.
 
+**On the glasses.** A QR code is no use on XREAL glasses, so while they show (tapestry writes
+`glasses` to `~/.local/state/tapestry/screen`) the bridge's QR window stays hidden and a
+notification takes its place: "Pushing a notification to your phone", naming the site, then
+"Check your phone" once the push is out, or why it failed. Its **Cancel sign-in** button cancels
+exactly as the window's own Cancel does; dismissing the notification cancels nothing. It closes
+when the sign-in ends. If the laptop screen takes over meanwhile (the glasses unplugged, or off
+the head), the QR window comes back in front. On the laptop, nothing changes: the QR window
+shows, with no notification, and the push goes out either way.
+
+How: `tapestry.lua` has a window rule, on only while the glasses show and passkey-push is set up,
+that opens the window (app id `cable-uhid-bridge`) on the hidden special workspace
+`special:passkey-push`, without focus, so it never flashes up. It is only hidden: the bridge
+counts the window closing as a cancel, so Cancel sign-in closes it, and the rule's
+`render_unfocused` keeps it drawing so it acts on that close. `tapestry bar` switches the rule as
+the screen changes. Without the rule (tapestry's config not loaded yet), passkey-push moves the
+window there itself, after it has shown for a moment.
+
 Other commands: `passkey-push test` sends a test notification; `passkey-push check-extension`
 tells you whether Chromium loaded the extension. Logs:
 `journalctl --user -fu passkey-push -u cable-uhid-bridge`.

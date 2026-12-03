@@ -73,8 +73,8 @@ Stock.Menu {
   // (act / search / ask) and which existing rows do what it says. Order: strong on-device
   // matches (an app or menu entry the text names); Jev's best row when the text is an action;
   // rows Jev picks with >= strongPick; then Search and Ask, unless the text is an action;
-  // then the other stock matches and picks; Search and Ask last for actions. Search or Ask
-  // goes first by Jev's call on how complex the text is (P(ask) vs P(search)).
+  // then the other stock matches and picks; Search and Ask last for actions. Ask always
+  // ranks above Search.
   // Enter runs the top row; with no answer for this text yet it waits up to enterWaitMs.
   // Risky rows (install, remove, update, power, DNS) run from the typed bar count down
   // first (see countdown below). A picker opened by the row that ran gets the option
@@ -87,7 +87,7 @@ Stock.Menu {
   property int enterWaitMs: 300
   property real pickMin: 0.15          // a row's Jev probability needed to be suggested (noise stays under ~0.08)
   property real strongPick: 0.5        // a Jev pick this sure ranks above Search and Ask
-  property var jevAnswer: ({ text: "", dest: "", web: "", picks: [] })   // picks: [{ id, p }], best first
+  property var jevAnswer: ({ text: "", dest: "", picks: [] })   // picks: [{ id, p }], best first
   property var jevCall: null           // { text, xhr } in flight
   property int callSerial: 0
   property bool enterPending: false
@@ -119,7 +119,7 @@ Stock.Menu {
     var ask = extraRow("omnibar.ask", "󰚩", strings.t("ask").arg(text), "omarchy-agent-prompt " + Util.shellQuote(text))
     var a = bar.jevAnswer.text === text ? bar.jevAnswer : null
     var picks = !a ? [] : a.picks.filter(function(k) { var e = bar.item(k.id); return e && bar.isVisible(e) && !bar.isDisabled(e) })
-    var web = a && a.web === "ask" ? [ask, search] : [search, ask]
+    var web = [ask, search]   // policy: Ask above Search, whatever Jev says
     var act = !a || !a.dest || a.dest === "act"   // no answer (or an error): keep Search and Ask last
     var out = [], used = {}
     function put(r) { if (!used[r.itemId]) { used[r.itemId] = true; out.push(r) } }
@@ -196,13 +196,11 @@ Stock.Menu {
     }
     bar.jevCall = null
     jevDeadline.stop()
-    var dest = "", web = "", picks = []
+    var dest = "", picks = []
     try {
       if (x.status !== 200) throw new Error("http " + x.status)
       var body = JSON.parse(x.responseText)
       dest = body.answers.destination.choice
-      var dp = body.answers.destination.probabilities || {}
-      web = dest === "act" ? ((dp.ask || 0) > (dp.search || 0) ? "ask" : "search") : dest   // simple vs complex
       Object.keys(body.answers).forEach(function(k) {   // each chunk's best real row, even when "none" wins
         if (k.indexOf("pick") !== 0) return
         var best = null, probs = body.answers[k].probabilities || {}
@@ -213,7 +211,7 @@ Stock.Menu {
       })
       picks.sort(function(m, n) { return n.p - m.p })
     } catch (err) { console.warn("omnibar: Jev unavailable: " + err.message) }
-    bar.jevAnswered(text, dest, web, picks)
+    bar.jevAnswered(text, dest, picks)
   }
   function dropJev() {
     var old = bar.jevCall
@@ -221,8 +219,8 @@ Stock.Menu {
     if (old) old.xhr.abort()
     jevDeadline.stop(); jevDebounce.stop()
   }
-  function jevAnswered(text, dest, web, picks) {
-    bar.jevAnswer = { text: text, dest: dest, web: web, picks: picks }
+  function jevAnswered(text, dest, picks) {
+    bar.jevAnswer = { text: text, dest: dest, picks: picks }
     if (!bar.opened || bar.mode !== "menu" || bar.filterText.trim() !== text) return
     var keep = bar.cursorActive && bar.selectedIndex > 0 ? bar.displayRows[bar.selectedIndex].itemId : ""
     bar.rebuildDisplay()

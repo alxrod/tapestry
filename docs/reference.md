@@ -304,8 +304,9 @@ where they were measured on a One Pro.
   keeps showing its last frame and shows it again as it next lights, and the screen taking over is
   black until it has settled. Once the panel's black lifts, and again when the glasses are
   unplugged while off the head (and after the reload that follows), the plugin checks that a frame
-  reaches the panel within a second; if none does, it turns the panel off and on once, which sets
-  its mode again as a resume does. Each check's outcome goes in
+  reaches the panel within a second. It only checks: it never turns the panel's DPMS off and on
+  (doing so froze the cursor and the screen). If the panel stays black, a suspend and resume sets
+  its mode again. Each check's outcome goes in
   `~/.local/state/tapestry/xreal-plug.log`. The plugin restarts the watcher if it stops, and the watcher checks
   every 10 s that the plugin shows what it decided. Each second it saw is in
   `~/.local/state/tapestry/xreal-wear.log`.

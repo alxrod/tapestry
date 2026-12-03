@@ -282,10 +282,19 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
     st->engine().PointerDown(local, btn, clicks, now);
   } else {
     // A card the user drags is theirs to place from then on, not where an agent put it.
-    const auto& g = st->engine().gesture();
-    const auto dragged = g.kind == holodesk::canvas::GestureKind::kMapMove && g.moved ? g.card : 0;
+    const auto ended = st->engine().gesture();
+    const auto dragged = ended.kind == holodesk::canvas::GestureKind::kMapMove && ended.moved ? ended.card : 0;
     st->engine().PointerUp(local, btn, now);
     if (dragged) st->userMovedCard(dragged);
+    if (ended.kind == holodesk::canvas::GestureKind::kMapPan && ended.moved) g_session.postMapPan(mon);
+    if (ended.kind == holodesk::canvas::GestureKind::kMapMove && ended.moved) {
+      WindowId moved = ended.window;
+      if (!moved) {
+        if (const auto* card = holodesk::canvas::FindCard(st->engine().layout(), ended.card))
+          moved = holodesk::canvas::Top(*card);
+      }
+      if (moved) g_session.postCardMoved(mon, moved);
+    }
   }
 
   g_session.onMapInputMutated(mon, *st, now);
@@ -318,6 +327,12 @@ void onMouseAxis(IPointer::SAxisEvent event, Event::SCallbackInfo& info) {
   st->engine().Wheel(dx, dy, now, holodesk::canvas::WheelSource::kNotched);
 
   g_session.onMapInputMutated(mon, *st, now);
+  // A wheel has no end: say the Map panned at most twice a second.
+  static double last_wheel_pan = -1e9;
+  if (now - last_wheel_pan > 500.0) {
+    last_wheel_pan = now;
+    g_session.postMapPan(mon);
+  }
   info.cancelled = true;
 }
 
@@ -413,6 +428,7 @@ void onSwipeEnd(IPointer::SSwipeEndEvent event, Event::SCallbackInfo& info) {
   const double now = g_session.nowMs();
   st->engine().ScrollLifted(now);
   g_session.onMapInputMutated(mon, *st, now);
+  if (g_swipe_kind == MapSwipe::kPan) g_session.postMapPan(mon);
 }
 
 void onKeyboardKey(IKeyboard::SKeyEvent event, Event::SCallbackInfo& info) {

@@ -141,6 +141,15 @@ void installDispatch(HANDLE handle) {
 
   g_s1_cmds.push_back(HyprlandAPI::registerHyprCtlCommand(
       handle, IPC::Socket1::SCommand{
+                  "tapestry-cards",
+                  IPC::Socket1::COMMAND_MATCH_EXACT,
+                  [](const IPC::Socket1::SRequest&) -> IPC::Socket1::SResponse {
+                    return g_session.cardsJson();
+                  },
+              }));
+
+  g_s1_cmds.push_back(HyprlandAPI::registerHyprCtlCommand(
+      handle, IPC::Socket1::SCommand{
                   "tapestry-debug",
                   IPC::Socket1::COMMAND_MATCH_EXACT,
                   [](const IPC::Socket1::SRequest&) -> IPC::Socket1::SResponse {

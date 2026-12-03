@@ -306,7 +306,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
       omarchy::canvas::hooks::stateFileContents(omarchy::canvas::g_runtime.hookStatus));
 
   return {"tapestry", "Tapestry: an infinite scrolling Map backed by native Hyprland dwindle",
-          "Omarchy", "0.1.1"};
+          "Omarchy", "0.1.2"};
 }
 
 APICALL EXPORT void PLUGIN_EXIT() {

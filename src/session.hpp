@@ -155,7 +155,11 @@ class MapSession {
   std::map<Workspace::CHLWorkspace*, std::pair<WorkspaceId, CHyprSignalListener>> ws_id_listeners_;
   std::vector<CHyprSignalListener> listeners_;
   // Windows opening that are an agent's (onWindowOpenEarly), until their open event (onWindowOpen).
-  std::vector<PHLWINDOWREF> agent_opens_;
+  struct AgentOpen {
+    PHLWINDOWREF window;
+    std::string agent;  // claimed for this agent (agent::OpenDecision::agent)
+  };
+  std::vector<AgentOpen> agent_opens_;
   // Canvas layout rules for workspaces Omarchy renumbered onto a number without a layout.
   struct CarriedLayout {
     WP<Workspace::CHLWorkspace> workspace;

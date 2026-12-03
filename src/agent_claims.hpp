@@ -5,6 +5,8 @@
 
 #include "agent.hpp"
 
+#include <hyprland/src/desktop/DesktopTypes.hpp>
+
 #include <optional>
 #include <string>
 #include <string_view>
@@ -24,6 +26,11 @@ const agent::ClaimStore& agentClaims();
 // focused window belongs to `focused_pid`: whether it is the agent's and where it goes
 // (agent::decideOpen, on the session clock). Takes that process's pid mark (`claim-pid`).
 agent::OpenDecision agentOpenDecision(int pid, agent::Address parent, std::optional<int> focused_pid);
+
+// Claims a window an agent's app just opened (an agentOpenDecision match), as `claim` would, for
+// `agent`. Called on window.open: the window is mapped and has its rule applicator, and nothing
+// can activate it yet.
+void claimOpeningWindow(const PHLWINDOW& w, std::string_view agent);
 
 void installAgentClaims();
 // Ends every claim, so a plugin reload never leaves agent-coloured borders.

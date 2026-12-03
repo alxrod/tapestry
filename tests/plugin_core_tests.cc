@@ -2160,6 +2160,8 @@ void TestAgentWindowsOpen() {
   // last is, without focus.
   auto d = decideOpen(s, 100, 0, claimed, std::nullopt, 2000 + kOpenFollowsActionMs - 1);
   CHECK(d.agents && d.follow == kClaimed && !d.workspace);
+  // It is claimed for the agent holding the window it follows.
+  CHECK(d.agent == "claude");
   // Not 8 s after it.
   d = decideOpen(s, 100, 0, claimed, std::nullopt, 2000 + kOpenFollowsActionMs);
   CHECK(!d.agents && !d.follow);
@@ -2177,11 +2179,11 @@ void TestAgentWindowsOpen() {
   d = decideOpen(s, 500, kClaimed, claimed, std::nullopt, 2500);
   CHECK(d.agents && d.follow == kClaimed);
   // The parent wins over the process's last-acted window.
-  s.mark(kOther, std::nullopt, 2600);
+  s.claim(kOther, "codex", 2600);
   d = decideOpen(s, 100, kClaimed, claimed, std::nullopt, 2700);
-  CHECK(d.agents && d.follow == kClaimed);
+  CHECK(d.agents && d.follow == kClaimed && d.agent == "claude");
   d = decideOpen(s, 100, 0, claimed, std::nullopt, 2700);
-  CHECK(d.agents && d.follow == kOther);
+  CHECK(d.agents && d.follow == kOther && d.agent == "codex");
   // A parent nobody acted on doesn't count.
   d = decideOpen(s, 500, kPortalParent, claimed, std::nullopt, 2700);
   CHECK(!d.agents);
@@ -2195,7 +2197,7 @@ void TestAgentWindowsOpen() {
   // workspace; the next one is the user's.
   s.claimPid(700, 3000, 4);
   d = decideOpen(s, 700, 0, claimed, std::nullopt, 3500);
-  CHECK(d.agents && !d.follow && d.workspace == 4);
+  CHECK(d.agents && !d.follow && d.workspace == 4 && d.agent.empty());  // a mark names no agent
   d = decideOpen(s, 700, 0, claimed, std::nullopt, 3600);
   CHECK(!d.agents);
   // Without a workspace it only opens without focus, where it opens.

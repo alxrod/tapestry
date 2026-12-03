@@ -481,7 +481,7 @@ never touched. Unloading the plugin ends every claim. `hyprctl tapestry-status` 
 under `agent_claims`, with each one's age and time since its last action.
 
 - **`claim-pid PID [WORKSPACE]`** marks a process the agent just started, for 30 s: the next
-  window it opens is the agent's (below). With a workspace (the agent's home tapestry), that
+  window it opens is the agent's, and claimed (below). With a workspace (the agent's home tapestry), that
   window opens there; without one it opens where it would anyway.
 
 ### Where the agent's windows go
@@ -498,7 +498,9 @@ The agent's windows stay in the Map and off the user's focus:
   `claim-pid` mark (the first window takes it) - unless the user's focused window belongs to that
   same process. Such a window opens on the workspace of the window the agent acted on (its parent
   first), or on the mark's workspace; on a tapestry it arrives Map-only, like a claimed window
-  above. It never takes focus, dialogs included.
+  above. It never takes focus, dialogs included. It is claimed as it opens, like `claim`, for the
+  agent holding the window it follows (unnamed for a `claim-pid` window): it gets the agent ring,
+  its app can't take focus by activating it, and the claim ends like any other.
 
 Only `tapestry-agent` commands set any of this up, so an agent that never claims a window changes
 nothing. Known limits:

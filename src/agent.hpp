@@ -293,9 +293,10 @@ struct ClaimedWindow {
 
 // What tapestry does with a window as it opens.
 struct OpenDecision {
-  bool agents = false;               // the agent's window: it opens without taking focus
+  bool agents = false;               // the agent's window: claimed, and it opens without focus
   std::optional<Address> follow;     // it opens where this claimed window is
   std::optional<int> workspace;      // or on this workspace (a pid mark's)
+  std::string agent;                 // claimed for this agent: the followed window's (none for a mark)
 };
 
 // A window opening from process `pid` (0 or less: unknown), with parent window `parent` (0: none;
@@ -304,6 +305,7 @@ struct OpenDecision {
 // within kOpenFollowsActionMs on its parent or on a claimed window of the same process (it then
 // opens where that window is: the parent first, else the one acted on last), or when its process
 // has a pid mark (taken here, whatever the outcome) - and the user isn't in that process's window.
+// It is then claimed like `claim`, for the agent holding the window it follows (none for a mark).
 inline OpenDecision decideOpen(ClaimStore& store, int pid, Address parent,
                                std::span<const ClaimedWindow> claimed, std::optional<int> focused_pid,
                                double now_ms) {
@@ -311,11 +313,8 @@ inline OpenDecision decideOpen(ClaimStore& store, int pid, Address parent,
   if (pid > 0 && focused_pid == pid) return {};
   OpenDecision d;
   if (parent && store.actedWithin(parent, kOpenFollowsActionMs, now_ms)) {
-    d.agents = true;
     d.follow = parent;
-    return d;
-  }
-  if (pid > 0) {
+  } else if (pid > 0) {
     std::optional<double> latest;
     for (const auto& c : claimed) {
       if (c.pid != pid || !store.actedWithin(c.address, kOpenFollowsActionMs, now_ms)) continue;
@@ -325,10 +324,11 @@ inline OpenDecision decideOpen(ClaimStore& store, int pid, Address parent,
         d.follow = c.address;
       }
     }
-    if (d.follow) {
-      d.agents = true;
-      return d;
-    }
+  }
+  if (d.follow) {
+    d.agents = true;
+    if (const auto* c = store.find(*d.follow)) d.agent = c->agent;
+    return d;
   }
   if (mark) {
     d.agents = true;

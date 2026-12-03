@@ -1145,8 +1145,8 @@ void MapSession::onWindowOpenEarly(PHLWINDOW w) {
   const auto decision = agentOpenDecision(static_cast<int>(w->backend().pid()),
                                           agentAddressOf(w->backend().parent()), focused_pid);
   if (!decision.agents) return;
-  std::erase_if(agent_opens_, [](const PHLWINDOWREF& ref) { return !ref.lock(); });
-  agent_opens_.emplace_back(w);
+  std::erase_if(agent_opens_, [](const AgentOpen& o) { return !o.window.lock(); });
+  agent_opens_.push_back({w, decision.agent});
 
   PHLWORKSPACE ws;
   if (decision.follow) {
@@ -1167,14 +1167,18 @@ void MapSession::onWindowOpenEarly(PHLWINDOW w) {
 void MapSession::onWindowOpen(PHLWINDOW w) {
   if (!w) return;
   // An agent's window (onWindowOpenEarly) doesn't take focus: Hyprland reads this right after the
-  // event, before deciding to focus a new window. Dialogs included, so before the canvas checks.
-  bool agents = false;
-  std::erase_if(agent_opens_, [&](const PHLWINDOWREF& ref) {
-    const auto opened = ref.lock();
-    if (opened == w) agents = true;
+  // event, before deciding to focus a new window. And it is claimed, ring and all, so a later
+  // activation by its app doesn't take focus either. Dialogs included, so before the canvas checks.
+  std::optional<std::string> agent;
+  std::erase_if(agent_opens_, [&](const AgentOpen& o) {
+    const auto opened = o.window.lock();
+    if (opened == w) agent = o.agent;
     return !opened || opened == w;
   });
-  if (agents) w->m_state |= Desktop::View::WINDOW_STATE_NO_INITIAL_FOCUS;
+  if (agent) {
+    w->m_state |= Desktop::View::WINDOW_STATE_NO_INITIAL_FOCUS;
+    claimOpeningWindow(w, *agent);
+  }
   if (!w->m_workspace || !isCanvasEligibleWindow(w)) return;
   const auto ws_id = w->m_workspace->numberedID();
   if (!ws_id || !isCanvasWorkspace(*ws_id)) return;

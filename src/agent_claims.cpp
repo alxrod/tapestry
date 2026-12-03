@@ -117,6 +117,12 @@ void unring(const PHLWINDOW& w) {
   damageMap(w);
 }
 
+// `claim`: the claim, and the ring (again on a repeat claim too: puts back anything that cleared it).
+void claimWindow(const PHLWINDOW& w, std::string_view agent, double now) {
+  g_agent.store.claim(addressOf(w), agent, now);
+  ring(w);
+}
+
 void expireClaims(double now) {
   for (const auto addr : g_agent.store.expire(now)) unring(findAnyWindow(addr));
 }
@@ -164,8 +170,7 @@ std::string agentCommand(std::string_view args) {
       break;
     case agent::Verb::kClaim:
       if (const auto w = findWindow(cmd->address)) {
-        g_agent.store.claim(cmd->address, cmd->agent, now);
-        ring(w);  // again on a repeat claim too: puts back anything that cleared it
+        claimWindow(w, cmd->agent, now);
       } else {
         reply = "no such window";
       }
@@ -205,6 +210,14 @@ std::string agentClaimsJson() {
 }
 
 const agent::ClaimStore& agentClaims() { return g_agent.store; }
+
+void claimOpeningWindow(const PHLWINDOW& w, std::string_view agent) {
+  if (!w || !w->mapped()) return;
+  const double now = g_session.nowMs();
+  expireClaims(now);
+  claimWindow(w, agent, now);
+  scheduleExpiry();
+}
 
 agent::OpenDecision agentOpenDecision(int pid, agent::Address parent, std::optional<int> focused_pid) {
   if (g_agent.store.claims().empty() && g_agent.store.pidMarks().empty()) return {};

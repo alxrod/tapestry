@@ -23,6 +23,7 @@ new_home() {
   n=$((n + 1))
   export HOME=$work/home$n XDG_CONFIG_HOME=$work/home$n/.config
   env_file=$XDG_CONFIG_HOME/passkey-push/env
+  connected=$XDG_CONFIG_HOME/passkey-push/connected
   flags=$XDG_CONFIG_HOME/chromium-flags.conf
   menu=$HOME/.config/omarchy/extensions/omarchy-menu.jsonc
   panel=$XDG_CONFIG_HOME/omarchy/plugins/alex.passkey-push
@@ -51,6 +52,7 @@ new_home
 check "first pair succeeds" pair
 check "first pair: opens the panel" called "omarchy-shell shell summon alex.passkey-push {}"
 check "first pair: a new topic, and nothing else" new_topic_only
+check "first pair: not connected until the phone taps" missing "$connected"
 check "first pair: the env file is mode 600" eq "$(mode "$env_file")" 600
 check "first pair: its folder is mode 700" eq "$(mode "$(dirname "$env_file")")" 700
 check "first pair: says how to share another laptop's topic" has "NTFY_TOPIC=<its topic> passkey-push pair" "$work/out"
@@ -100,6 +102,7 @@ check "after an upgrade: and rescans" called "omarchy-shell -q shell rescanPlugi
 
 # NTFY_TOPIC from the environment (another laptop's) replaces only the topic.
 other=pk-faketopic0000000000000000
+printf 'ntfy\nbark\n' >"$connected"
 # A topic from the environment keeps pairing in the terminal, which has no input here.
 NTFY_TOPIC=$other "$script" pair </dev/null >"$work/out" 2>&1
 check "pair with NTFY_TOPIC: sets up, then pairs in the terminal" has "Which app should get the sign-in notifications" "$work/out"
@@ -107,9 +110,15 @@ check "the given topic comes first" eq "$(head -n 1 "$env_file")" "NTFY_TOPIC=$o
 check "one topic line" eq "$(grep -c '^NTFY_TOPIC=' "$env_file")" 1
 check "every other line kept, in order" eq "$(tail -n +2 "$env_file")" "$(tail -n +2 "$work/env.before")"
 check "the old topic is gone" lacks_re "^NTFY_TOPIC=$topic\$" "$env_file"
+check "a new topic: ntfy no longer counts as connected, Bark still does" eq "$(cat "$connected")" bark
 cp "$env_file" "$work/env.before"
 check "pairing again without NTFY_TOPIC keeps the given one" pair
 check "and the file as it was" same "$env_file" "$work/env.before"
+check "the same topic: still connected" eq "$(cat "$connected")" bark
+printf 'ntfy\n' >"$connected"
+NTFY_TOPIC=pk-faketopic1111111111111111 "$script" pair </dev/null >"$work/out" 2>&1
+check "a new topic, with only ntfy connected: not connected at all" missing "$connected"
+NTFY_TOPIC=$other "$script" pair </dev/null >"$work/out" 2>&1
 
 # A file with no trailing newline and no topic keeps its line whole.
 printf 'BARK_KEY=FakeDeviceKey23456789ab' >"$env_file"
@@ -126,6 +135,7 @@ check "and still opens the panel" called "omarchy-shell shell summon alex.passke
 fake systemctl
 
 # unpair ---------------------------------------------------------------------------------------
+echo ntfy >"$connected"
 : >"$FAKE_CALLS"
 unpair
 check "unpair: disables passkey-push" called "systemctl --user disable --now passkey-push.service"
@@ -139,6 +149,7 @@ check "unpair: and the menu's empty folder" missing "$(dirname "$menu")"
 check "unpair: removes the env file" missing "$env_file"
 check "unpair: and its folder" missing "$(dirname "$env_file")"
 check "unpair: says to unsubscribe on the phone" has "delete Bark" "$work/out"
+check "unpair: no longer connected" missing "$connected"
 check "a second unpair is harmless" unpair
 check "unpair with an unknown option fails" eq "$(unpair --everything; echo $?)" 2
 
@@ -146,7 +157,9 @@ check "unpair with an unknown option fails" eq "$(unpair --everything; echo $?)"
 new_home
 pair
 cp "$env_file" "$work/env.before"
+echo ntfy >"$connected"
 unpair --keep-settings
+check "unpair --keep-settings: no longer connected (the watcher is off)" missing "$connected"
 check "unpair --keep-settings: keeps the env file" same "$env_file" "$work/env.before"
 check "unpair --keep-settings: says so" has "Kept $env_file" "$work/out"
 check "unpair --keep-settings: still turns the rest off" missing "$panel"

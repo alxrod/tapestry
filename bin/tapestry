@@ -196,7 +196,9 @@ WEAR_OFF_OLD="$STATE_HOME/tapestry/wear-switch-off"
 # and afterwards on an empty tapestry unless "Don't show again" left WELCOME_OFF.
 WELCOME_SEEN="$STATE_HOME/tapestry/welcome-seen"
 WELCOME_OFF="$STATE_HOME/tapestry/welcome-off"
-PASSKEY_ENV="${XDG_CONFIG_HOME:-$HOME/.config}/passkey-push/env"
+# passkey-push lists here the apps whose test notification the phone tapped while pairing; unpair
+# removes it. Its env file alone doesn't mean a phone is connected: pair writes it first.
+PASSKEY_CONNECTED="${XDG_CONFIG_HOME:-$HOME/.config}/passkey-push/connected"
 # passkey-push's command: the checklist's Connect phone runs it (tests point it elsewhere).
 PASSKEY_PUSH=${OMARCHY_CANVAS_PASSKEY_PUSH:-passkey-push}
 # Written by the plugin at each load when some Hyprland function hooks didn't install (always, off
@@ -4252,7 +4254,7 @@ cmd_onboarding() {
 
   if ! command -v "$PASSKEY_PUSH" >/dev/null 2>&1; then
     rows+=("$(onboarding_row passkey "Phone connected for passkeys" unavailable "passkey-push isn't installed")")
-  elif [[ -s $PASSKEY_ENV ]]; then
+  elif [[ -s $PASSKEY_CONNECTED ]]; then
     rows+=("$(onboarding_row passkey "Phone connected for passkeys" "done" "Passkey sign-ins arrive on your phone")")
   else
     rows+=("$(onboarding_row passkey "Phone connected for passkeys" todo "Sign in with your phone's passkeys without scanning a QR code" "Connect phone~" "$PASSKEY_PUSH" pair --menu)")

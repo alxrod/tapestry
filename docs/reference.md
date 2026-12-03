@@ -395,7 +395,9 @@ workspaces (dwindle, scrolling, floating) and the Map are unchanged.
   installs `tapestry.notifications`, a shell plugin that subclasses the built-in one and only
   moves the deck while the bar is gathered, and lets passkey-push's sign-in notification through
   Do Not Disturb; `disable` gives Omarchy's back. `tests/notifications_quiet_test.sh` (run by
-  hand: quickshell, a headless sway) checks the plugin against the installed Omarchy one.
+  hand: quickshell, a headless sway) checks the plugin against the installed Omarchy one, loaded
+  as the desktop loads it (Omarchy's shell directory as the config root, with its
+  `OmarchyLoadPatch` pragma, which loads Omarchy's files as `qs://`) and with plain `file://` URLs.
 - **The bar as an island**: with the widgets gathered, the bar shows only around them, a pill with
   round ends, and the dotted ground carries on up either side of it. `bar glasses` puts
   a `tapestry.island` widget at each outer end of the group (a little padding), which

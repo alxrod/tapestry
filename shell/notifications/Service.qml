@@ -30,20 +30,60 @@ Omarchy.Service {
     onLoadFailed: canvasNotifications.centered = false
   }
 
-  // Delivery.js is a shared library (Omarchy's Service.qml imports the same file), so wrapping its
-  // quietReason here changes the one the service calls. The wrap remembers Omarchy's function,
-  // never wraps twice, and is taken off again when this service unloads.
-  Component.onCompleted: {
-    var omarchy = Delivery.quietReason.omarchy || Delivery.quietReason
-    var wrapped = function(row, doNotDisturb, fullscreen) {
-      if (String((row && row.app) || "") === "passkey-push") return ""
-      return omarchy(row, doNotDisturb, fullscreen)
+  // Omarchy's Service.qml asks Delivery.quietReason, through its own import of Delivery.js,
+  // whether a card shows, and this file can't override that call. So the exception is wrapped
+  // around the very script instance it calls. Each URL a script is loaded under is a separate
+  // instance, and a shell may load Omarchy's files under another URL than this file's import
+  // names: Omarchy's shell (OmarchyLoadPatch) loads them as qs://, not file://. So the URL is
+  // the one Omarchy's Service.qml was compiled from, as a Component declared in it reports it
+  // (Qt.resolvedUrl would hand back file:// again), and a small helper imports Delivery.js
+  // relative to it, as that file does. The helper is this service's child: it unwraps when the
+  // service goes, and only its own wrap, so a reload that makes the next copy before dropping
+  // this one keeps the next copy's.
+  property QtObject quietException: null
+
+  function omarchyServiceUrl() {
+    var path = function(url) { return String(url).replace(/^[a-z]+:\/\//, "") }
+    var ownDir = path(Qt.resolvedUrl("."))
+    var objects = canvasNotifications.data
+    for (var i = 0; i < objects.length; i++) {
+      var candidates = [objects[i], objects[i].delegate]
+      for (var c = 0; c < candidates.length; c++) {
+        var component = candidates[c]
+        if (!component || String(component).indexOf("QQmlComponent") !== 0) continue
+        var url = String(component.url)
+        if (/\.qml$/.test(url) && path(url).indexOf(ownDir) !== 0) return url
+      }
     }
-    wrapped.omarchy = omarchy
-    Delivery.quietReason = wrapped
+    return ""
   }
-  Component.onDestruction: {
-    if (Delivery.quietReason.omarchy) Delivery.quietReason = Delivery.quietReason.omarchy
+
+  Component.onCompleted: {
+    var url = omarchyServiceUrl()
+    if (!url) {
+      console.warn("tapestry.notifications: Omarchy's notification service not found; passkey-push stays quiet")
+      return
+    }
+    quietException = Qt.createQmlObject(
+      'import QtQml\n' +
+      'import "Delivery.js" as Delivery\n' +
+      'QtObject {\n' +
+      '  property var wrap: null\n' +
+      '  Component.onCompleted: {\n' +
+      '    var omarchy = Delivery.quietReason.omarchy || Delivery.quietReason\n' +
+      '    var w = function(row, doNotDisturb, fullscreen) {\n' +
+      '      if (String((row && row.app) || "") === "passkey-push") return ""\n' +
+      '      return omarchy(row, doNotDisturb, fullscreen)\n' +
+      '    }\n' +
+      '    w.omarchy = omarchy\n' +
+      '    Delivery.quietReason = w\n' +
+      '    wrap = w\n' +
+      '  }\n' +
+      '  Component.onDestruction: {\n' +
+      '    if (wrap && Delivery.quietReason === wrap) Delivery.quietReason = wrap.omarchy\n' +
+      '  }\n' +
+      '}\n',
+      canvasNotifications, url.replace(/[^\/]*$/, "TapestryQuietException.qml"))
   }
 
   function marginsFor(screenName) {

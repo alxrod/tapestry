@@ -8,8 +8,9 @@
 #                        "glasses"), the QR window stays hidden and a notification takes its
 #                        place: it says the link is on its way, then whether it got there, and
 #                        has a "Cancel sign-in" button. Dismissing it doesn't cancel. If the
-#                        laptop screen takes over meanwhile, the QR window comes back. On the
-#                        laptop the QR window shows as always, with no notification.
+#                        notification server silences it (Do Not Disturb, say), or the laptop
+#                        screen takes over meanwhile, the QR window comes back. On the laptop
+#                        the QR window shows as always, with no notification.
 #   passkey-push pair    set passkey-push up for you (below), then choose ntfy or Bark, walk
 #                        through setting up the phone, and confirm it works: in the Omarchy
 #                        shell's "Connect your phone" panel when it's there, otherwise (or with
@@ -695,6 +696,7 @@ report_pushes() {
 SCREEN_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/tapestry/screen"
 HIDDEN_WORKSPACE=special:passkey-push   # tapestry.lua's rule names the same one
 CLOSE_GRACE=2                           # seconds a closed hidden window gets to exit before it's shown
+SILENCED_WITHIN_MS=1000                 # a notification gone this soon was silenced, not dismissed
 
 glasses_showing() { [[ $(cat "$SCREEN_FILE" 2>/dev/null) == glasses ]]; }
 
@@ -736,11 +738,21 @@ markup() {
 # sign-in" button, printing the notification's id and then "cancel" to a file of its own in
 # $banner_dir. Dismissing the notification ends them all with nothing printed, and the sign-in
 # goes on. Set up by sign_in_on_glasses, in its own subshell.
+#
+# A server can also refuse it: the Omarchy shell closes a card at once while Do Not Disturb is
+# on or a fullscreen window shows (tapestry's notifications plugin lets passkey-push through; the
+# built-in one doesn't), closing it as if dismissed. So a notification gone within
+# SILENCED_WITHIN_MS of showing, not by its button, or one that couldn't show at all, counts as
+# silenced: banner_silenced is set, and the QR window is shown instead, with its own Cancel.
 banner_dir=""
 banner_id=""
 banner_count=0
 banner_waiting=()
 banner_gone=""
+banner_shown_at=""   # when the notification first showed, in microseconds
+banner_silenced=""
+
+now_us() { local t=${EPOCHREALTIME//[.,]/}; printf '%s' "$((10#$t))"; }
 
 # banner SUMMARY BODY: show the notification, or update it in place, while it's there.
 banner() {
@@ -755,19 +767,28 @@ banner() {
   # The id it got, which updates replace.
   for _ in {1..30}; do
     banner_id=$(head -n 1 "$out" 2>/dev/null)
-    [[ $banner_id =~ ^[0-9]+$ ]] && return 0
+    if [[ $banner_id =~ ^[0-9]+$ ]]; then
+      banner_shown_at=$(now_us)
+      return 0
+    fi
     kill -0 "${banner_waiting[-1]}" 2>/dev/null || break
     sleep 0.1
   done
-  banner_id="" banner_gone=1
+  banner_id="" banner_gone=1 banner_silenced=1
   warn "couldn't show a notification"
 }
 
 # banner_check: is the notification still there? The last notify-send to show it ends when it
-# goes, whether by its button, dismissed, or closed by the server.
+# goes, whether by its button, dismissed, or closed by the server. Gone this soon after it
+# showed, and not by its button, the server silenced it.
 banner_check() {
   [[ -z $banner_gone ]] && ((${#banner_waiting[@]})) || return 0
-  kill -0 "${banner_waiting[-1]}" 2>/dev/null || banner_gone=1
+  kill -0 "${banner_waiting[-1]}" 2>/dev/null && return 0
+  banner_gone=1
+  if [[ -n $banner_shown_at ]] && ! banner_cancelled &&
+    (($(now_us) - banner_shown_at < SILENCED_WITHIN_MS * 1000)); then
+    banner_silenced=1
+  fi
 }
 
 banner_cancelled() { grep -qsx cancel "$banner_dir"/banner.*; }
@@ -805,8 +826,10 @@ glasses_pushed() {
 # the QR window. Pushes the link, and shows the notification until the window ends (the sign-in
 # done or cancelled). Its "Cancel sign-in" closes the hidden window, as the window's own Cancel
 # would. If the laptop screen takes over meanwhile, the window comes back and the notification goes.
+# If the notification is silenced, the window comes back in its place (its own Cancel and status).
 sign_in_on_glasses() {
   local pid=$1 site=${2:-} url=$3 title place address="" pusher pushed="" cancel="" closed_at="" shown="" ended=1
+  local instead=""
   title="Passkey: ${site:-sign-in}"
   banner_dir=$(mktemp -d) || return 1
   trap 'rm -rf "$banner_dir"' EXIT
@@ -841,7 +864,12 @@ sign_in_on_glasses() {
       show_window "$address"
       shown=1
     fi
-    if [[ -z $cancel && -n $address ]] && ! glasses_showing; then
+    if [[ -n $banner_silenced && -z $instead && -n $address ]]; then
+      echo "passkey-push: the notification for ${site:-unknown site} was silenced (Do Not Disturb or a fullscreen window?); showing the QR window"
+      show_window "$address"
+      instead=1
+    fi
+    if [[ -z $cancel && -z $instead && -n $address ]] && ! glasses_showing; then
       echo "passkey-push: the laptop screen took over; showing the QR window"
       show_window "$address"
       banner_close "The QR code is on the laptop screen."

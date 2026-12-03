@@ -7,6 +7,11 @@ With -p it prints the id. With -A it waits, as the real one does, until the noti
 the test writes "cancel" (the button: prints "cancel") or "dismiss" to $FAKE_NOTIFY/<id>. SIGINT
 closes it, as the real one's does: "closed <id>" goes to $FAKE_NOTIFY/events, and every other
 notify-send waiting on that id ends too.
+
+While $FAKE_NOTIFY/silence exists, the server shows nothing: it closes each notification at once
+with reason 2 (dismissed), as the Omarchy shell does under Do Not Disturb, so notify-send prints
+the id and returns. "closed <id> reason 2" goes to $FAKE_NOTIFY/events. While $FAKE_NOTIFY/broken
+exists, there is no server: notify-send fails, printing nothing.
 """
 import json
 import os
@@ -42,6 +47,10 @@ while i < len(args):
         texts.append(arg)
     i += 1
 
+if os.path.exists(os.path.join(state, "broken")):
+    print("notify-send: no notification server", file=sys.stderr)
+    sys.exit(1)
+
 if shown["replace"]:
     nid = int(shown["replace"])
 else:
@@ -59,6 +68,10 @@ with open(os.path.join(state, "notifications"), "a") as f:
     f.write(json.dumps(shown) + "\n")
 if print_id:
     print(nid, flush=True)
+if os.path.exists(os.path.join(state, "silence")):
+    with open(os.path.join(state, "events"), "a") as f:
+        f.write(f"closed {nid} reason 2\n")
+    sys.exit(0)
 if not shown["actions"]:
     sys.exit(0)
 

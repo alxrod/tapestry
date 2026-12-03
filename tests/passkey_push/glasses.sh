@@ -3,7 +3,8 @@
 # (glasses, laptop, or none). On the glasses the QR window stays hidden and a notification takes
 # its place, updated with the push's result, closed when the window ends, with a "Cancel sign-in"
 # button that closes the hidden window; dismissing it cancels nothing, and the laptop taking
-# over brings the window back. On the laptop nothing changes. Sealed (see lib.sh): hyprctl is a
+# over brings the window back. A notification the server silences at once (Do Not Disturb), or
+# can't show, brings the window back in its place; one dismissed later doesn't. On the laptop nothing changes. Sealed (see lib.sh): hyprctl is a
 # fake compositor holding one QR window, notify-send a fake notification server
 # (fake-notify-send.py), and the pushes go to fake-ntfy.py on 127.0.0.1.
 # shellcheck source-path=SCRIPTDIR source=lib.sh
@@ -97,6 +98,7 @@ at_least() { (($(shown_count) >= $1)); }
 alive() { kill -0 "$1" 2>/dev/null; }
 gone() { ! alive "$1"; }
 banner_id() { nth 1 id; }
+shown_again() { dispatched "hl.dsp.window.move({ workspace = \"3\", follow = false, window = \"address:$address\" })"; }
 
 # Laptop, and no screen file: as before -------------------------------------------------------
 for mode in laptop none; do
@@ -193,25 +195,62 @@ check "cancel, not drawing: shown on the workspace in front" \
   dispatched "hl.dsp.window.move({ workspace = \"3\", follow = false, window = \"address:$address\" })"
 check "cancel, not drawing: the watcher is done" until_true 10 watcher_done
 
-# Dismissing the notification cancels nothing ---------------------------------------------------
+# Dismissing the notification cancels nothing, and shows nothing ---------------------------------
+# By hand, so well after it showed: sooner than SILENCED_WITHIN_MS counts as silenced (below).
 start_bridge
 watch "${ntfy_ok[@]}"
 until_true 10 at_least 2
+sleep 1.2
 echo dismiss >"$work/notify/$(banner_id)"
 sleep 1.5
 check "dismissed: the window isn't closed" alive "$window"
 check "dismissed: no close sent" eq "$(calls | grep -c 'window.close')" 0
+check "dismissed: the window stays hidden" eq "$(calls | grep -c 'window.move')" 0
+check "dismissed: not focused" eq "$(calls | grep -c 'hl.dsp.focus')" 0
+check "dismissed: not taken for silenced" lacks "silenced" "$work/out"
 check "dismissed: the watcher waits on" alive "$watcher"
 kill "$window"
 check "dismissed: done when the window ends" until_true 10 watcher_done
 check "dismissed: the notification doesn't come back" eq "$(shown_count)" 2
+
+# The server silences the notification at once (Do Not Disturb): the window comes back instead --
+start_bridge
+touch "$work/notify/silence"
+watch "${ntfy_ok[@]}"
+check "silenced: the notification was tried" until_true 10 at_least 1
+check "silenced: and closed at once by the server" until_true 5 has_line "closed $(banner_id) reason 2" "$work/notify/events"
+check "silenced: the window is shown on the workspace in front" until_true 10 shown_again
+check "silenced: and focused" dispatched "hl.dsp.focus({ window = \"address:$address\" })"
+check "silenced: logged" until_true 5 has \
+  "passkey-push: the notification for example.com was silenced (Do Not Disturb or a fullscreen window?); showing the QR window" "$work/out"
+check "silenced: the push still goes out" until_true 10 has "passkey-push: sent link for example.com via ntfy" "$work/out"
+sleep 0.5
+check "silenced: shown once" eq "$(calls | grep -c 'window.move')" 1
+check "silenced: not closed" eq "$(calls | grep -c 'window.close')" 0
+check "silenced: the sign-in goes on" alive "$window"
+check "silenced: the watcher waits on" alive "$watcher"
+check "silenced: no update tried" eq "$(shown_count)" 1
+kill "$window"
+check "silenced: done when the window ends" until_true 10 watcher_done
+check "silenced: nothing tried at the end" eq "$(shown_count)" 1
+rm -f "$work/notify/silence"
+
+# No notification server at all: the same ---------------------------------------------------------
+start_bridge
+touch "$work/notify/broken"
+watch "${ntfy_ok[@]}"
+check "no server: the window is shown on the workspace in front" until_true 10 shown_again
+check "no server: logged" until_true 5 has "passkey-push: the notification for example.com was silenced" "$work/out"
+check "no server: the sign-in goes on" alive "$window"
+kill "$window"
+check "no server: done when the window ends" until_true 10 watcher_done
+rm -f "$work/notify/broken"
 
 # The laptop takes over while the window is hidden: it comes back ------------------------------
 start_bridge
 watch "${ntfy_ok[@]}"
 until_true 10 at_least 2
 echo laptop >"$screen"
-shown_again() { dispatched "hl.dsp.window.move({ workspace = \"3\", follow = false, window = \"address:$address\" })"; }
 check "laptop takes over: the window is shown on the workspace in front" until_true 10 shown_again
 check "laptop takes over: and focused" dispatched "hl.dsp.focus({ window = \"address:$address\" })"
 check "laptop takes over: the notification says where the QR code went" until_true 5 at_least 3

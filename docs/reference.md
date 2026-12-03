@@ -204,6 +204,13 @@ when the sign-in ends. If the laptop screen takes over meanwhile (the glasses un
 the head), the QR window comes back in front. On the laptop, nothing changes: the QR window
 shows, with no notification, and the push goes out either way.
 
+The notification gets through Do Not Disturb and fullscreen windows: tapestry's notifications
+plugin lets app `passkey-push` through quiet, since the user started that sign-in a moment ago,
+and keeps Omarchy's rule for everything else. A notification server that silences it anyway
+(Omarchy's built-in one, say) closes it at once; a notification gone within a second of showing,
+not by its button, or one that can't show at all, brings the QR window back in front instead, so
+its own Cancel and status are on screen. Dismissed later, it still cancels nothing and shows nothing.
+
 How: `tapestry.lua` has a window rule, on only while the glasses show and passkey-push is set up,
 that opens the window (app id `cable-uhid-bridge`) on the hidden special workspace
 `special:passkey-push`, without focus, so it never flashes up. It is only hidden: the bridge
@@ -386,7 +393,9 @@ workspaces (dwindle, scrolling, floating) and the Map are unchanged.
   keeps any other change made to the bar meanwhile. `tapestry bar glasses` and `bar laptop`
   do the same by hand, to try it without the glasses. The notifications are Omarchy's own: `enable`
   installs `tapestry.notifications`, a shell plugin that subclasses the built-in one and only
-  moves the deck while the bar is gathered; `disable` gives Omarchy's back.
+  moves the deck while the bar is gathered, and lets passkey-push's sign-in notification through
+  Do Not Disturb; `disable` gives Omarchy's back. `tests/notifications_quiet_test.sh` (run by
+  hand: quickshell, a headless sway) checks the plugin against the installed Omarchy one.
 - **The bar as an island**: with the widgets gathered, the bar shows only around them, a pill with
   round ends, and the dotted ground carries on up either side of it. `bar glasses` puts
   a `tapestry.island` widget at each outer end of the group (a little padding), which

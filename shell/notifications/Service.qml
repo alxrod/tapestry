@@ -5,6 +5,11 @@
 //
 // The marks are read from shell.json itself: the bar config the shell hands plugins lags one
 // change behind (it is published from onShellConfigChanged, before shell.barConfig follows).
+//
+// And passkey-push's sign-in notification gets through quiet (Do Not Disturb, or a fullscreen
+// window): on the glasses it stands in for the hidden QR window, with the only Cancel on screen,
+// and the user started that sign-in a moment ago. Everything else keeps Omarchy's rule.
+// tests/notifications_quiet_test.sh checks it against the installed Omarchy plugin.
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -23,6 +28,22 @@ Omarchy.Service {
     onFileChanged: reload()
     onLoaded: canvasNotifications.centered = text().indexOf('"canvasGlasses"') !== -1
     onLoadFailed: canvasNotifications.centered = false
+  }
+
+  // Delivery.js is a shared library (Omarchy's Service.qml imports the same file), so wrapping its
+  // quietReason here changes the one the service calls. The wrap remembers Omarchy's function,
+  // never wraps twice, and is taken off again when this service unloads.
+  Component.onCompleted: {
+    var omarchy = Delivery.quietReason.omarchy || Delivery.quietReason
+    var wrapped = function(row, doNotDisturb, fullscreen) {
+      if (String((row && row.app) || "") === "passkey-push") return ""
+      return omarchy(row, doNotDisturb, fullscreen)
+    }
+    wrapped.omarchy = omarchy
+    Delivery.quietReason = wrapped
+  }
+  Component.onDestruction: {
+    if (Delivery.quietReason.omarchy) Delivery.quietReason = Delivery.quietReason.omarchy
   }
 
   function marginsFor(screenName) {

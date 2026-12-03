@@ -1,0 +1,3 @@
+The shell plugins in shell/dock, shell/notifications and shell/omnibar extend
+Omarchy's own shell plugins (https://github.com/omacom/omarchy), which are
+licensed under the MIT License, Copyright (c) David Heinemeier Hansson.

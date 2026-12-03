@@ -92,6 +92,7 @@ usr/lib/omarchy-tapestry/omarchy-tapestry.so
 usr/lib/omarchy-tapestry/xreal-ultrawide
 usr/lib/omarchy-tapestry/xreal-wear
 usr/share/licenses/omarchy-tapestry/LICENSE
+usr/share/licenses/omarchy-tapestry/NOTICE
 usr/share/omarchy-tapestry/dock/Dock.qml
 usr/share/omarchy-tapestry/dock/manifest.json
 usr/share/omarchy-tapestry/glasses-time/GlassesTime.qml

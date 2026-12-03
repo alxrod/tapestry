@@ -579,7 +579,7 @@ set; `tapestry>>map-pan,WS` at the end of a pan; `tapestry>>card-moved,WS,ADDR` 
 card drag that changed its bounds; and `tapestry>>row-scroll,WS` when a row scroll settles. WS is
 the workspace id and addresses are hex without `0x`, as in Hyprland's own events.
 `hyprctl tapestry-cards` (no `-j`; it always answers JSON) answers `{"monitor","map_open","cards":[...]}` for the focused monitor, each card
-`{"address","x","y","w","h","picked","selected"}` in monitor-local logical coordinates; the list is
+`{"address","x","y","w","h","selected"}` in monitor-local logical coordinates; the list is
 empty when the Map is closed. The coach overlay reads it after each event, and again 450 ms
 later once the Map's motion has settled.
 

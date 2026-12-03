@@ -1256,6 +1256,36 @@ void TestWorkingRowOpensWhereTheMapHadIt() {
   CHECK(near(row::anchoredOffset(w5, std::vector<int>(5, 1), std::nan(""), view), 0));
 }
 
+// Leaving the Map the row opens on the stop nearest where the Map had the windows, never in
+// between: the places a swipe settles on (row::snapStops).
+void TestWorkingRowOpensOnAStop() {
+  const row::Settings s;
+  const double view = 1000;
+  // A window alone on the glasses: three quarters across would be 250 off center; it opens centered.
+  const auto w1 = rowWidths(1, s, view);
+  const std::vector<int> one{1};
+  CHECK(near(row::anchoredOffset(w1, one, 0.75, view), -250));
+  CHECK(near(row::openingOffset(w1, one, 0.75, view, false), 0));
+  CHECK(near(row::openingOffset(w1, one, 0.97, view, false), 0));
+  // Two on the glasses: the left window centered, the line between them, or the right one.
+  const auto w2 = rowWidths(2, s, view);
+  const std::vector<int> pair{1, 1};
+  CHECK(near(row::anchoredOffset(w2, pair, 0.42, view), 80));
+  CHECK(near(row::openingOffset(w2, pair, 0.42, view, false), 150));
+  CHECK(near(row::openingOffset(w2, pair, 0.47, view, false), 0));
+  CHECK(near(row::openingOffset(w2, pair, 0.60, view, false), -150));
+  // Five on the glasses: the nearest window centered or halfway between two.
+  const auto w5 = rowWidths(5, s, view);
+  CHECK(near(row::anchoredOffset(w5, std::vector<int>(5, 1), 0.62, view), -120));
+  CHECK(near(row::openingOffset(w5, std::vector<int>(5, 1), 0.62, view, false), -150));
+  // Three halves on the laptop: windows 1 and 2 side by side, or 2 and 3; nothing in between.
+  const std::vector<double> halves(3, 500);
+  const std::vector<int> three(3, 1);
+  CHECK(near(row::anchoredOffset(halves, three, 0.6, view), -100));
+  CHECK(near(row::openingOffset(halves, three, 0.6, view, true), -250));
+  CHECK(near(row::openingOffset(halves, three, 0.4, view, true), 250));
+}
+
 void TestLoneWindowCenteredOffTheGlasses() {
   const row::Settings s;
   const auto w1 = rowWidths(1, s, 1000);
@@ -1901,6 +1931,7 @@ int main() {
   TestMapCardsDontStack();
   TestAspectTags();
   TestWorkingRowOpensWhereTheMapHadIt();
+  TestWorkingRowOpensOnAStop();
   TestLoneWindowCenteredOffTheGlasses();
   TestRowSettlesOnWindowsAndBetween();
   TestWorkingRowPlacesNewWindows();

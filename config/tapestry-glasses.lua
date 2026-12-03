@@ -81,9 +81,10 @@ return {
   -- window; 2.0 twice as far.
   scroll_speed = 1.0,
 
-  -- On lifting the fingers, settle on a stop: the row centered, a window centered, or the row as
-  -- far as it goes either way. A short swipe (2% of the view) is enough to move on to the next
-  -- stop in that direction; a shorter one goes back.
+  -- On lifting the fingers, settle on a stop. On the glasses: a window centered, or halfway between
+  -- two windows (the line between them centered). On the laptop: two windows side by side, one
+  -- against each edge, so a swipe moves the row on by one window. A short swipe (2% of the view)
+  -- is enough to move on to the next stop in that direction; a shorter one goes back.
   snap_to_center = true,
 
   -- Focusing a window that is off screen, from the keyboard or a new window opening, scrolls

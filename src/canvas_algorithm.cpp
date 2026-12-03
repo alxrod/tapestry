@@ -574,11 +574,12 @@ void CCanvasAlgorithm::settleRow() {
   if (!m_row || !area) return;
   const auto s = glassesRowSettings();
   if (s.snap_to_center) {
+    // On the glasses a window centered, or halfway between two; on the laptop the windows against
+    // its edges, one window on per swipe (row::snapStops).
     const auto widths = rowWidths(area->w);
-    // On the laptop the row settles on whole windows (row::wholeWindowStops).
-    const bool whole = !rowOnGlasses(rowWorkspace());
-    m_offset = m_scrollFrom ? row::snapToward(widths, m_offset, *m_scrollFrom, area->w, whole)
-                            : row::snapOffset(widths, m_offset, area->w, whole);
+    const bool laptop = !rowOnGlasses(rowWorkspace());
+    m_offset = m_scrollFrom ? row::snapToward(widths, m_offset, *m_scrollFrom, area->w, laptop)
+                            : row::snapOffset(widths, m_offset, area->w, laptop);
   }
   m_scrollFrom.reset();
   rowRecalculate();

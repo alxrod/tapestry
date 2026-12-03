@@ -241,50 +241,54 @@ inline double anchoredOffset(std::span<const double> widths, std::span<const int
   return clampOffset(sum / count - std::clamp(fraction, 0.0, 1.0) * view_w, widths, view_w);
 }
 
-// On the laptop the view holds one glasses-sized window, or two half-width ones, so the row only
-// settles on whole windows: two neighbors that fit side by side settle together, centered, and a
-// window without such a neighbor settles centered on its own. It never settles between two wide
-// windows with both cut off, as centering the row of two would. A row that fits settles centered.
-inline std::vector<double> wholeWindowStops(std::span<const double> widths, double view_w) {
-  const double total = totalWidth(widths);
-  if (widths.empty() || total <= view_w + 0.5) return {0.0};
-  const Bounds b = scrollBounds(widths, view_w);
-  std::vector<double> stops;
-  std::vector<bool> paired(widths.size(), false);
+// The offset that puts the line between columns `i` and `i + 1` at the center of the view, half of
+// each showing.
+inline double betweenOffset(std::span<const double> widths, size_t i) {
   double before = 0;
-  for (size_t i = 0; i < widths.size(); ++i) {
-    if (i + 1 < widths.size() && widths[i] + widths[i + 1] <= view_w + 0.5) {
-      stops.push_back(before + (widths[i] + widths[i + 1]) / 2.0 - total / 2.0);
-      paired[i] = paired[i + 1] = true;
-    }
-    before += widths[i];
-  }
-  for (size_t i = 0; i < widths.size(); ++i) {
-    if (!paired[i]) stops.push_back(centeringOffset(widths, i));
-  }
-  for (double& s : stops) s = std::clamp(s, b.min, b.max);
-  return stops;
+  for (size_t k = 0; k <= i && k < widths.size(); ++k) before += widths[k];
+  return before - totalWidth(widths) / 2.0;
 }
 
-// Where the row can settle when the fingers lift: centered, a column centered, or as far as it
-// goes either way. `whole_windows` (the laptop): only on whole windows (wholeWindowStops).
-inline std::vector<double> snapStops(std::span<const double> widths, double view_w,
-                                     bool whole_windows = false) {
+// Where the row can settle when the fingers lift.
+// - On the glasses: each window centered, and halfway between each two neighbors (the line between
+//   them centered), as far as the row scrolls.
+// - On the laptop (`laptop`), like a filmstrip: each window against the view's left edge, never
+//   leaving room past the row's right end. With half-width windows that is a pair side by side,
+//   and one swipe moves on by one window; a row that fits the view stays put.
+// A row that doesn't scroll (a lone window on the laptop) stays centered.
+inline std::vector<double> snapStops(std::span<const double> widths, double view_w, bool laptop = false) {
   if (!scrollable(widths, view_w)) return {0.0};
-  if (whole_windows) return wholeWindowStops(widths, view_w);
-  const Bounds b = scrollBounds(widths, view_w);
-  std::vector<double> stops{0.0, b.min, b.max};
-  for (size_t i = 0; i < widths.size(); ++i) stops.push_back(centeringOffset(widths, i));
-  for (double& s : stops) s = std::clamp(s, b.min, b.max);
+  std::vector<double> stops;
+  if (laptop) {
+    const double total = totalWidth(widths);
+    if (total <= view_w + 0.5) return {0.0};
+    // The first window against the left edge, the last against the right.
+    const double lo = (view_w - total) / 2.0, hi = -lo;
+    double before = 0;
+    for (double w : widths) {
+      stops.push_back(std::clamp(before + lo, lo, hi));
+      before += w;
+    }
+  } else {
+    const Bounds b = scrollBounds(widths, view_w);
+    for (size_t i = 0; i < widths.size(); ++i) {
+      stops.push_back(centeringOffset(widths, i));
+      if (i + 1 < widths.size()) stops.push_back(betweenOffset(widths, i));
+    }
+    for (double& s : stops) s = std::clamp(s, b.min, b.max);
+  }
+  std::ranges::sort(stops);
+  const auto same = std::ranges::unique(stops, [](double a, double c) { return std::abs(a - c) < 0.5; });
+  stops.erase(same.begin(), same.end());
   return stops;
 }
 
 // The nearest stop to `offset`.
 inline double snapOffset(std::span<const double> widths, double offset, double view_w,
-                         bool whole_windows = false) {
+                         bool laptop = false) {
   double best = clampOffset(offset, widths, view_w);
   double best_distance = -1;
-  for (double stop : snapStops(widths, view_w, whole_windows)) {
+  for (double stop : snapStops(widths, view_w, laptop)) {
     const double distance = std::abs(stop - offset);
     if (best_distance < 0 || distance < best_distance) {
       best = stop;
@@ -301,16 +305,16 @@ inline constexpr double kSnapCommitShare = 0.02;
 // kSnapCommitShare of the view, it settles on the nearest stop on the side it moved toward, so a
 // short swipe is enough to move on. Short of that it goes back to the nearest stop.
 inline double snapToward(std::span<const double> widths, double offset, double from,
-                         double view_w, bool whole_windows = false) {
+                         double view_w, bool laptop = false) {
   const double moved = offset - from;
-  if (std::abs(moved) < kSnapCommitShare * view_w) return snapOffset(widths, offset, view_w, whole_windows);
+  if (std::abs(moved) < kSnapCommitShare * view_w) return snapOffset(widths, offset, view_w, laptop);
   const double direction = moved > 0 ? 1.0 : -1.0;
   std::optional<double> best;
-  for (double stop : snapStops(widths, view_w, whole_windows)) {
+  for (double stop : snapStops(widths, view_w, laptop)) {
     if ((stop - from) * direction <= 0.5) continue;
     if (!best || std::abs(stop - offset) < std::abs(*best - offset)) best = stop;
   }
-  return best ? *best : snapOffset(widths, offset, view_w, whole_windows);
+  return best ? *best : snapOffset(widths, offset, view_w, laptop);
 }
 
 // The smallest change of offset that shows all of column `i`, or centers it when it is wider

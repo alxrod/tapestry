@@ -461,6 +461,25 @@ Removing the tag (`-aspect:…`) tiles the window as usual again, and lets it fi
 fullscreen. `tapestry disable` first runs `hyprctl tapestry-aspect release`, which does that
 for every window while the plugin is still running, so unloading the plugin touches no window.
 
+## Windows an agent is using
+
+A coding agent that works in an app window claims it, and the window gets the agent ring: a mint
+(`#7CF0B0`) border, focused or not. While it is claimed the window doesn't take focus when its app
+activates it, and keeps drawing while it is hidden, so the agent's work never pulls the user away.
+
+```sh
+hyprctl tapestry-agent claim 0x55d0c3a1b2c0 claude   # address as `hyprctl clients` prints it
+hyprctl tapestry-agent mark 0x55d0c3a1b2c0 640 360   # an action, at a window-local point (optional)
+hyprctl tapestry-agent release 0x55d0c3a1b2c0
+hyprctl tapestry-agent claim-pid 12345               # a process the agent just started (30 s)
+```
+
+Each replies `ok`, `no such window`, or its usage. A claim ends on `release`, when the window
+closes, or after two minutes without a `claim` or `mark`; a `mark` on an unclaimed window claims it
+again. Ending a claim puts back only what tapestry set: window rules and `set_prop` values are
+never touched. Unloading the plugin ends every claim. `hyprctl tapestry-status` lists the claims
+under `agent_claims`, with each one's age and time since its last action.
+
 ## When Hyprland crashes
 
 Every load and unload of the plugin adds a line to `~/.local/state/tapestry/loads.log`,

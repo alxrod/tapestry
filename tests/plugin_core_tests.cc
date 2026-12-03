@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
-// Portable unit tests for dot_ground, chrome_layout, working_set, and build_identity.
+// Portable unit tests for dot_ground, chrome_layout, working_set, build_identity, and agent claims.
 
+#include "agent.hpp"
 #include "aspect.hpp"
 #include "build_identity.hpp"
 #include "chrome_layout.hpp"
@@ -2002,7 +2003,125 @@ void TestGlassesScaleRule() {
   CHECK(!scaleRuleWanted(a, unscaled, false));
 }
 
+void TestAgentCommandParsing() {
+  using namespace omarchy::canvas::agent;
+  using APoint = omarchy::canvas::agent::Point;
+  // Addresses as hyprctl prints them, with or without 0x, and with an `address:` prefix.
+  CHECK(parseAddress("0x55d0c3a1b2c0") == Address{0x55d0c3a1b2c0});
+  CHECK(parseAddress("55d0c3a1b2c0") == Address{0x55d0c3a1b2c0});
+  CHECK(parseAddress("address:0x55d0c3a1b2c0") == Address{0x55d0c3a1b2c0});
+  CHECK(!parseAddress("0x"));
+  CHECK(!parseAddress("0x0"));
+  CHECK(!parseAddress("0x55zz"));
+  CHECK(!parseAddress("pid:123"));
+
+  auto c = parseCommand(" claim 0xabc claude code \n");
+  CHECK(c && c->verb == Verb::kClaim && c->address == 0xabc && c->agent == "claude code");
+  c = parseCommand("claim address:0xabc");
+  CHECK(c && c->verb == Verb::kClaim && c->address == 0xabc && c->agent.empty());
+  c = parseCommand("claim 0xabc " + std::string(100, 'a'));
+  CHECK(c && c->agent.size() == kMaxAgentName);
+  c = parseCommand("release 0xabc");
+  CHECK(c && c->verb == Verb::kRelease && c->address == 0xabc);
+  CHECK(!parseCommand("release 0xabc extra"));
+  c = parseCommand("mark 0xabc");
+  CHECK(c && c->verb == Verb::kMark && !c->point);
+  c = parseCommand("mark 0xabc 12.5 -3");
+  CHECK(c && c->verb == Verb::kMark && (c->point == APoint{12.5, -3}));
+  CHECK(!parseCommand("mark 0xabc 12"));
+  CHECK(!parseCommand("mark 0xabc 12 y"));
+  CHECK(!parseCommand("mark 0xabc 1 2 3"));
+  c = parseCommand("claim-pid 4242");
+  CHECK(c && c->verb == Verb::kClaimPid && c->pid == 4242);
+  CHECK(!parseCommand("claim-pid 0"));
+  CHECK(!parseCommand("claim-pid -5"));
+  CHECK(!parseCommand("claim-pid 12x"));
+  CHECK(!parseCommand("claim-pid"));
+  CHECK(!parseCommand(""));
+  CHECK(!parseCommand("claim"));
+  CHECK(!parseCommand("claim nowindow"));
+  CHECK(!parseCommand("steal 0xabc"));
+  CHECK(kUsage.starts_with("usage: "));
+  CHECK(kRingRgba == 0x7CF0B0FFu);
+}
+
+void TestAgentClaims() {
+  using namespace omarchy::canvas::agent;
+  using APoint = omarchy::canvas::agent::Point;
+  ClaimStore s;
+  CHECK(!s.nextExpiry());
+
+  // A claim records the agent and the time; claiming again is an action, not a new claim.
+  CHECK(s.claim(0xa, "claude", 1000));
+  CHECK(!s.claim(0xa, "", 5000));
+  CHECK(s.find(0xa) && s.find(0xa)->agent == "claude");  // an unnamed repeat keeps the name
+  CHECK(s.find(0xa)->claimed_ms == 1000 && s.find(0xa)->last_action_ms == 5000);
+  CHECK(s.expire(1000 + kClaimIdleMs).empty());  // the repeat claim restarted the idle time
+  CHECK(!s.claim(0xa, "codex", 6000));
+  CHECK(s.find(0xa)->agent == "codex");
+  CHECK(s.nextExpiry() == 6000 + kClaimIdleMs);
+
+  // Two minutes without an action ends a claim, and only that one.
+  CHECK(s.claim(0xb, "claude", 60000));
+  CHECK(s.expire(6000 + kClaimIdleMs - 1).empty());
+  const auto ended = s.expire(6000 + kClaimIdleMs);
+  CHECK(ended.size() == 1 && ended[0] == 0xa);
+  CHECK(!s.find(0xa) && s.find(0xb));
+  CHECK(s.nextExpiry() == 60000 + kClaimIdleMs);
+
+  // A mark refreshes the idle time and keeps where and when.
+  CHECK(!s.mark(0xb, APoint{10, 20}, 100000));
+  CHECK(s.find(0xb)->last_action_ms == 100000);
+  CHECK(s.find(0xb)->mark && (s.find(0xb)->mark->point == APoint{10, 20}) && s.find(0xb)->mark->at_ms == 100000);
+  CHECK(s.expire(60000 + kClaimIdleMs).empty());
+  CHECK(markShowing(*s.find(0xb), 100000 + kMarkFadeMs - 1));
+  CHECK(!markShowing(*s.find(0xb), 100000 + kMarkFadeMs));
+  CHECK(!s.mark(0xb, std::nullopt, 101000));
+  CHECK(s.find(0xb)->mark && !s.find(0xb)->mark->point && s.find(0xb)->mark->at_ms == 101000);
+
+  // A mark on an unclaimed (or expired) window claims it first: the claim heals.
+  CHECK(s.mark(0xa, APoint{1, 2}, 200000));
+  CHECK(s.find(0xa) && s.find(0xa)->agent.empty() && s.find(0xa)->claimed_ms == 200000);
+
+  // The last action on each claimed window, for "acted on in the last 8 s".
+  CHECK(s.lastActionAt(0xa) == 200000.0 && s.lastActionAt(0xb) == 101000.0);
+  CHECK(s.actedWithin(0xa, kMarkFadeMs, 200000 + kMarkFadeMs - 1));
+  CHECK(!s.actedWithin(0xa, kMarkFadeMs, 200000 + kMarkFadeMs));
+  CHECK(!s.actedWithin(0xb, kMarkFadeMs, 200000));
+  CHECK(!s.lastActionAt(0xe) && !s.actedWithin(0xe, kMarkFadeMs, 200000));
+
+  // Release ends a claim at once; releasing again is harmless.
+  CHECK(s.release(0xa));
+  CHECK(!s.release(0xa));
+  CHECK(!s.find(0xa));
+
+  // A pid mark is taken by the first window its process opens, once.
+  s.claimPid(4242, 300000);
+  CHECK(!s.takePidMark(1, 300000));
+  CHECK(s.takePidMark(4242, 300000 + kPidMarkMs - 1));
+  CHECK(!s.takePidMark(4242, 300000 + kPidMarkMs - 1));
+  // It lapses kPidMarkMs after it was set (marking again starts it over), taken or not.
+  s.claimPid(4242, 300000);
+  s.claimPid(4242, 305000);
+  CHECK(!s.takePidMark(4242, 305000 + kPidMarkMs));
+  CHECK(s.pidMarks().empty());
+  s.claimPid(4242, 305000);
+  const auto later = s.expire(305000 + kPidMarkMs - 1);
+  CHECK(later.size() == 1 && later[0] == 0xb);  // idle since 101000
+  CHECK(s.pidMarks().size() == 1);
+  CHECK(s.expire(305000 + kPidMarkMs).empty() && s.pidMarks().empty());
+
+  // Plugin exit: every claim ends.
+  s.claim(0xc, "x", 400000);
+  s.claim(0xd, "y", 400000);
+  s.claimPid(7, 400000);
+  const auto all = s.releaseAll();
+  CHECK(all.size() == 2 && s.claims().empty() && s.pidMarks().empty() && !s.nextExpiry());
+}
+
 int main() {
+  TestAgentCommandParsing();
+  TestAgentClaims();
   TestHookStatus();
   TestBarStateFollowsTheGlasses();
   TestGlassesScaleRule();

@@ -4,6 +4,7 @@
 // frame loop, and polite Wayland/X11 close (R8'').
 
 #include "session.hpp"
+#include "agent_claims.hpp"
 #include "input.hpp"
 #include "aspect_lock.hpp"
 #include "canvas_algorithm.hpp"
@@ -1576,8 +1577,10 @@ std::string MapSession::statusJson() const {
     }
   }
   rows += ']';
-  return std::format("{{\"any_map_open\":{},\"workspaces\":{},\"carried_layouts\":{},\"rows\":{}}}",
-                     anyMapOpen() ? "true" : "false", ws_arr, carried, rows);
+  // Windows a coding agent has claimed (agent_claims.hpp).
+  return std::format(
+      "{{\"any_map_open\":{},\"workspaces\":{},\"carried_layouts\":{},\"rows\":{},\"agent_claims\":{}}}",
+      anyMapOpen() ? "true" : "false", ws_arr, carried, rows, agentClaimsJson());
 }
 
 }  // namespace omarchy::canvas

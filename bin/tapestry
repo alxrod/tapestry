@@ -8,8 +8,10 @@
 #   tapestry status          Show what is installed, enabled, and loaded
 #   tapestry default MODE    Default layout for workspaces without their own (adds "tapestry")
 #   tapestry xreal           Read plugged-in XREAL glasses' mode; changes nothing
-#   tapestry bar glasses     As with XREAL glasses in: widgets by the clock, light Lupine theme
-#   tapestry bar laptop [parked]  Widgets back; the theme back too, unless parked
+#   tapestry bar glasses     As with XREAL glasses showing: widgets by the clock, Lupine theme
+#   tapestry bar laptop [parked]  As with the laptop showing: widgets back, your own theme
+#   tapestry theme-changed NAME  Omarchy's theme-set hook: on the glasses, a theme picked by hand
+#                            becomes the laptop's and Lupine comes back
 #   tapestry refresh         Bring the copied shell plugins up to date with the package
 #   tapestry update          Install the latest release, or the plugin for a changed Hyprland
 #                            (--if-needed: quietly, only then; the post-update hook runs it)
@@ -19,7 +21,7 @@
 #
 # Nothing under /usr/share/omarchy is touched. enable writes one stub file that Omarchy already
 # loads (~/.local/state/omarchy/toggles/hypr/) and one row in the user's own menu extension file.
-# While XREAL glasses are in, `bar glasses` switches to Omarchy's Lupine; `bar laptop` switches back.
+# While XREAL glasses show, `bar glasses` switches to Omarchy's Lupine; `bar laptop` switches back.
 
 set -euo pipefail
 
@@ -85,15 +87,19 @@ MENU_ROWS='  "appearance.workspace-layout.tapestry": {"icon":"󰹑","label":"Tap
   "trigger.toggle.xreal-wear-on": {"icon":"󰊪","label":"Wear Detection On","description":"XREAL glasses: the laptop takes over while they are off the head","when":"[[ -x /usr/bin/tapestry && -f ~/.local/state/tapestry/wear-switch-off ]]","action":"tapestry wear on"},
   "trigger.toggle.xreal-wear-off": {"icon":"󰊪","label":"Wear Detection Off","description":"XREAL glasses: stay on whether worn or not","when":"[[ -x /usr/bin/tapestry && ! -f ~/.local/state/tapestry/wear-switch-off ]]","action":"tapestry wear off"},'
 MODES_DIR="$STATE_HOME/omarchy/workspace-layouts"
-# The glasses' theme: Omarchy's own light Lupine. THEME_BEFORE holds the theme `bar glasses`
-# switched away from; while it exists the glasses' theme is in force, and a theme picked since is
-# kept (it is given back only while Lupine is still showing).
+# The theme follows the screen: while the XREAL glasses show, Omarchy's own light Lupine; while
+# the laptop shows (the glasses unplugged, or off the head), the user's own theme. THEME_BEFORE
+# holds that one: saved whenever the glasses take over from another theme, and whenever a theme is
+# picked while the laptop shows (the theme-set hook). SCREEN is the screen the plugin last said is
+# showing, through `bar`.
 THEME_NAME=lupine
 THEME_CURRENT="$STATE_HOME/omarchy/current/theme.name"
 THEME_BEFORE="$STATE_HOME/tapestry/theme-before"
+SCREEN="$STATE_HOME/tapestry/screen"
+THEME_HOOK="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/hooks/theme-set.d/60-tapestry"
 
 usage() {
-  sed -n '3,18p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '3,20p' "$0" | sed 's/^# \{0,1\}//'
   exit "${1:-0}"
 }
 
@@ -186,31 +192,54 @@ current_theme() {
   cat "$THEME_CURRENT" 2>/dev/null || true
 }
 
-theme_add() {
-  [[ -f $THEME_BEFORE ]] && return 0
-  # Already showing (picked by hand): nothing to apply, and nothing to give back.
-  local before
-  before=$(current_theme)
+theme_save() {
   mkdir -p "$(dirname "$THEME_BEFORE")"
-  if [[ $before == "$THEME_NAME" ]]; then
-    : >"$THEME_BEFORE"
-  elif omarchy theme set "$THEME_NAME"; then
-    printf '%s\n' "$before" >"$THEME_BEFORE"
-  else
-    echo "tapestry: could not apply the $THEME_NAME theme" >&2
-  fi
+  printf '%s\n' "$1" >"$THEME_BEFORE"
 }
 
-# Only a theme theme_add applied is given back, and only while it is still the one showing.
+# The glasses show: Lupine, keeping the theme it replaces as the laptop's.
+theme_add() {
+  local current
+  current=$(current_theme)
+  [[ $current == "$THEME_NAME" ]] && return 0
+  [[ -n $current ]] && theme_save "$current"
+  omarchy theme set "$THEME_NAME" || echo "tapestry: could not apply the $THEME_NAME theme" >&2
+}
+
+# The laptop shows: the user's own theme back, if Lupine is still the glasses'.
 theme_remove() {
   [[ -f $THEME_BEFORE ]] || return 0
   local before
   before=$(<"$THEME_BEFORE")
   if [[ $(current_theme) == "$THEME_NAME" && -n $before && $before != "$THEME_NAME" ]]; then
-    omarchy theme set "$before" ||
-      echo "tapestry: could not switch back to the $before theme" >&2
+    omarchy theme set "$before" || echo "tapestry: could not switch back to the $before theme" >&2
   fi
-  rm -f "$THEME_BEFORE"
+}
+
+# Omarchy ran its theme-set hooks for NAME. While the glasses show, a theme picked by hand becomes
+# the laptop's and Lupine comes back; while the laptop shows, it is the laptop's. A theme `bar` set
+# itself lands here too and changes nothing: the screen was already recorded.
+cmd_theme_changed() {
+  local name=${1:-}
+  [[ -n $name ]] || usage 1
+  if [[ $(cat "$SCREEN" 2>/dev/null) == glasses ]]; then
+    [[ $name == "$THEME_NAME" ]] && return 0
+    theme_save "$name"
+    omarchy theme set "$THEME_NAME" || echo "tapestry: could not apply the $THEME_NAME theme" >&2
+  else
+    theme_save "$name"
+  fi
+}
+
+# Runs from Omarchy's theme-set hooks, detached: the hook returns at once, and a theme switched
+# back from it starts after the one that called it.
+theme_hook_add() {
+  mkdir -p "$(dirname "$THEME_HOOK")"
+  cat >"$THEME_HOOK" <<'HOOK'
+# tapestry: added by `tapestry enable`, removed by `tapestry disable`.
+command -v tapestry >/dev/null || exit 0
+setsid -f tapestry theme-changed "$1" >/dev/null 2>&1
+HOOK
 }
 
 island_add() {
@@ -421,9 +450,13 @@ cmd_enable() {
   clone_add "$OMNIBAR_SRC" "$OMNIBAR_ID" "${OMNIBAR_FILES[@]}"
   island_add
   glasses_time_add
-  if bar_gathered; then (cmd_bar glasses) || true; fi
+  # The island's ends for a bar gathered for the glasses; the layout only. Which screen shows, and
+  # so the theme, is the plugin's to say (it runs `bar` after every load): a bar still gathered
+  # may be on its way back to the laptop's.
+  if bar_gathered; then (BAR_LAYOUT_ONLY=1 cmd_bar glasses) || true; fi
   menu_add
   hook_add
+  theme_hook_add
   reload
   refresh_shell
   echo "Tapestry enabled. Press SUPER+L until the workspace shows tapestry, then SUPER+E for the Map."
@@ -435,7 +468,7 @@ cmd_disable() {
   # Windows kept at a fixed shape (an aspect tag) go back to ordinary tiles while the plugin is
   # still fully running, so unloading it touches no window. A moment lets that settle first.
   if hyprctl tapestry-aspect release >/dev/null 2>&1; then sleep 0.3; fi
-  rm -f "$STUB" "$UPDATE_HOOK"
+  rm -f "$STUB" "$UPDATE_HOOK" "$THEME_HOOK"
   # The bar as it was before the glasses, without the island's ends, whose widget goes next.
   (cmd_bar laptop) || true
   rm -rf "$ISLAND_DIR" "$GLASSES_TIME_DIR"
@@ -444,6 +477,7 @@ cmd_disable() {
   clone_remove "$OMNIBAR_ID"
   menu_remove
   theme_remove
+  rm -f "$THEME_BEFORE" "$SCREEN"
   # A tapestry default would otherwise stay saved for a layout that no longer loads.
   if [[ -f $MODES_DIR/default.lua ]] && grep -q 'default = "tapestry"' "$MODES_DIR/default.lua"; then
     rm -f "$MODES_DIR/default.lua"
@@ -469,7 +503,7 @@ cmd_status() {
   if [[ -f $THEME_BEFORE ]]; then
     local before
     before=$(<"$THEME_BEFORE")
-    echo "theme:     ${theme:-unknown}${before:+ (unplugging the glasses goes back to $before)}"
+    echo "theme:     ${theme:-unknown}${before:+ (laptop theme: $before)}"
   else
     echo "theme:     ${theme:-unknown}"
   fi
@@ -580,11 +614,17 @@ cmd_bar() {
   [[ -z $parked || ($mode == laptop && $parked == parked) ]] || usage 1
   # The plugin runs this after every load, so a package upgrade's shell plugins arrive here.
   refresh_copies
-  # The theme first: its Hyprland reload then lands while the glasses are still veiled.
-  case $mode in
-    glasses) theme_add ;;
-    laptop) [[ $parked == parked ]] || theme_remove ;;
-  esac
+  # The screen first, so the theme-set hook knows which theme belongs; then the theme, whose
+  # Hyprland reload keeps the glasses' scale (tapestry.lua says it on every pass).
+  if [[ -z ${BAR_LAYOUT_ONLY:-} ]]; then
+    case $mode in
+      glasses | laptop) mkdir -p "$(dirname "$SCREEN")" && printf '%s\n' "$mode" >"$SCREEN" ;;
+    esac
+    case $mode in
+      glasses) theme_add ;;
+      laptop) theme_remove ;;
+    esac
+  fi
   case $mode in
     glasses)
       # shellcheck disable=SC2016
@@ -679,6 +719,7 @@ case ${1:-} in
   default) shift; cmd_default "$@" ;;
   xreal) cmd_xreal ;;
   bar) shift; cmd_bar "$@" ;;
+  theme-changed) shift; cmd_theme_changed "$@" ;;
   wear) shift; cmd_wear "$@" ;;
   -h | --help | help) usage 0 ;;
   *) usage 1 ;;

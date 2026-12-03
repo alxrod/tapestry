@@ -9,7 +9,8 @@ local function check(name, ok)
 end
 
 local function run_pass(opts)
-  local calls = { loads = {}, binds = {}, rebinds = {}, configs = {}, gestures = {}, dispatched = {}, maps = {} }
+  local calls = { loads = {}, binds = {}, rebinds = {}, configs = {}, gestures = {}, dispatched = {}, maps = {},
+                  monitors = {} }
   local canvas_state = opts.state
   _G.hl = {
     plugin = {
@@ -19,8 +20,10 @@ local function run_pass(opts)
         state = function() return canvas_state end,
         map = function(cmd) table.insert(calls.maps, cmd) return true end,
         full_width = function() return opts.full_width_handled or false end,
+        xreal_monitor_rules = function() return opts.monitor_rules or {} end,
       } or nil,
     },
+    monitor = function(t) table.insert(calls.monitors, t) end,
     config = function(t) table.insert(calls.configs, t) end,
     gesture = function(t) table.insert(calls.gestures, t) end,
     dispatch = function(d) table.insert(calls.dispatched, d) end,
@@ -59,6 +62,7 @@ check("pass 2 still requests the plugin", #second.loads == 1)
 local cfg = second.configs[1] and second.configs[1].plugin and second.configs[1].plugin.tapestry
 check("pass 2 pushes theme titlebar colors", cfg ~= nil and cfg.titlebar_bg ~= nil and cfg.titlebar_fg ~= nil)
 check("pass 2 pushes the Map ground", cfg ~= nil and cfg.map_bg ~= nil and cfg.map_dot ~= nil)
+check("no glasses, no monitor rules", #second.monitors == 0)
 
 check("SUPER+E toggles the Map", second.binds["SUPER + E"] == "hyprctl tapestry-map toggle")
 check("SUPER+L uses the four-way cycle", second.rebinds["SUPER + L"] == "tapestry-layout-toggle")
@@ -229,6 +233,13 @@ do
   os.getenv = getenv
   os.execute("rm -rf '" .. state .. "'")
 end
+
+-- Glasses in ultrawide: their scale is a monitor rule on every pass, so a reload keeps it.
+local glasses_rule = { output = "DP-3", mode = "preferred", position = "auto", scale = 1.25 }
+local with_glasses = run_pass({ loaded = true, monitor_rules = { glasses_rule } })
+check("the glasses' scale is a monitor rule", #with_glasses.monitors == 1
+  and with_glasses.monitors[1].output == "DP-3" and with_glasses.monitors[1].scale == 1.25)
+check("pass 1 sets no monitor rules", #run_pass({ loaded = false, monitor_rules = { glasses_rule } }).monitors == 0)
 
 -- Last: a pass replaces the stubbed hl that earlier passes' gestures read.
 local row = run_pass({ loaded = true, full_width_handled = true })

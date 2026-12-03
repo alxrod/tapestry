@@ -167,6 +167,15 @@ struct Actions {
   bool forget_park = false;    // unplugged while parked: their output rule goes, the panel stays
 };
 
+// Whether glasses showing as `a` should be at the ultrawide scale. The plugin sets it when they
+// arrive, and tapestry.lua says it again on every config pass (hl.plugin.tapestry.xreal_monitor_rules),
+// since a reload otherwise puts them back at Hyprland's own scale for a moment. Not when Omarchy's
+// monitor panel saved a scale for them (that one wins), nor while parked: their output is off then.
+inline bool scaleRuleWanted(const Arrival& a, const Settings& s, bool parked) {
+  return a.kind == Kind::kUltrawideGlasses && a.showing_ultrawide && !a.scale_saved &&
+         s.ultrawide_scale > 0 && !parked;
+}
+
 // One connection of glasses, from plug to unplug, spanning their mode-change re-plugs.
 class Connection {
  public:
@@ -278,8 +287,7 @@ class Connection {
 
   // A config reload resets monitor rules, so the ultrawide scale goes back to auto.
   static bool wantsScale(const Arrival& a, const Settings& s) {
-    return a.kind == Kind::kUltrawideGlasses && a.showing_ultrawide && !a.scale_saved &&
-           s.ultrawide_scale > 0 && std::abs(a.scale - s.ultrawide_scale) > 0.001;
+    return scaleRuleWanted(a, s, false) && std::abs(a.scale - s.ultrawide_scale) > 0.001;
   }
 
   // The one-shot is about to change the glasses' mode: hold before their signal goes.
@@ -512,9 +520,13 @@ inline std::string formatMerged(const std::vector<MergedWorkspace>& entries) {
 // nothing when it's already done.
 enum class BarState { Laptop, Glasses, Parked };
 
+// Parked first: off the head, the glasses' output is off, and once Hyprland has removed it they
+// count as not connected while they stay parked. They are still parked, not unplugged: the laptop
+// shows, with its bar and the user's theme (`tapestry bar laptop parked`). Unplugged while parked,
+// the connection forgets the park (gone).
 inline BarState barStateFor(bool connected, bool parked) {
-  if (!connected) return BarState::Laptop;
-  return parked ? BarState::Parked : BarState::Glasses;
+  if (parked) return BarState::Parked;
+  return connected ? BarState::Glasses : BarState::Laptop;
 }
 
 inline std::vector<std::string> barCommandFor(BarState state) {

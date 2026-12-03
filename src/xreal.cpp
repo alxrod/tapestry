@@ -378,6 +378,35 @@ int luaXrealTransition(lua_State* L) {
   return 1;
 }
 
+// hl.plugin.tapestry.xreal_monitor_rules() -> a list of { output, mode, position, scale }: the
+// ultrawide scale of the glasses that should have it (xreal::scaleRuleWanted), as monitor rules.
+// tapestry.lua applies them on every config pass. The plugin sets the scale at runtime when the
+// glasses arrive, and a reload would otherwise show them at Hyprland's own scale until it set it
+// again: a jump of the whole desktop seconds after they came back, when a theme change reloads.
+int luaXrealMonitorRules(lua_State* L) {
+  lua_newtable(L);
+  if (!State::monitorState()) return 1;
+  const xreal::Settings s = settings();
+  int i = 0;
+  for (const auto& mon : State::monitorState()->monitors()) {
+    if (!mon || !mon->m_enabled || !plainName(mon->m_name)) continue;
+    const auto it = g_xreal.glasses.find(mon->m_name);
+    if (it == g_xreal.glasses.end()) continue;
+    if (!xreal::scaleRuleWanted(observe(mon, it->second), s, g_xreal.connection.parked())) continue;
+    lua_newtable(L);
+    lua_pushstring(L, mon->m_name.c_str());
+    lua_setfield(L, -2, "output");
+    lua_pushstring(L, "preferred");
+    lua_setfield(L, -2, "mode");
+    lua_pushstring(L, "auto");
+    lua_setfield(L, -2, "position");
+    lua_pushnumber(L, s.ultrawide_scale);
+    lua_setfield(L, -2, "scale");
+    lua_rawseti(L, -2, ++i);
+  }
+  return 1;
+}
+
 // The workspace showing on a screen about to go, to show again on the one that takes over.
 // One still waiting to be shown wins: the panel goes, then the glasses blink out for ultrawide
 // before it was shown, still on whatever workspace Hyprland gave them.
@@ -1072,6 +1101,7 @@ void installXreal(HANDLE handle) {
       "Show the laptop panel instead of XREAL glasses while they are off the head", true);
   HyprlandAPI::addConfigValueV2(handle, g_xreal.cfg.wearSwitch);
   HyprlandAPI::addLuaFunction(handle, "tapestry", "xreal_transition", luaXrealTransition);
+  HyprlandAPI::addLuaFunction(handle, "tapestry", "xreal_monitor_rules", luaXrealMonitorRules);
 
   // The one-shot's request before it changes the glasses' mode. "held" once the watcher lock is.
   g_xreal.holdCommand = HyprlandAPI::registerHyprCtlCommand(

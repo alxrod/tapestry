@@ -35,6 +35,15 @@ if not (hl.plugin and hl.plugin.tapestry) then
   return
 end
 
+-- XREAL glasses in ultrawide are shown at the plugin's scale (125%). The plugin sets it when they
+-- arrive; said again here, on every pass, a config reload (a theme change, say) keeps it instead
+-- of showing the glasses at Hyprland's own scale for a moment.
+if hl.plugin.tapestry.xreal_monitor_rules and hl.monitor then
+  for _, rule in ipairs(hl.plugin.tapestry.xreal_monitor_rules()) do
+    hl.monitor(rule)
+  end
+end
+
 -- Map card titlebars follow the current Omarchy theme, the same way Omarchy's floating-mode
 -- titlebars do: the theme's raised surface, falling back to its selection color.
 local function theme_colors()

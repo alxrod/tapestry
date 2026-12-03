@@ -1801,32 +1801,80 @@ void TestMapPushFlipsToTheNearSide() {
   CHECK(std::abs(b_end.y - b_home.y) < b_home.height);  // near home
 }
 
-// The bar and theme follow the glasses through plug, park (off the head), unpark and unplug: the
-// theme only goes back on the unplug, also when the glasses were parked first.
+// The bar follows the glasses through plug, park (off the head), unpark and unplug, as the
+// connection sees them: parked glasses' output goes, so they count as not connected while parked,
+// and still get `bar laptop parked`, not the unplug's `bar laptop`.
 void TestBarStateFollowsTheGlasses() {
   using namespace omarchy::canvas::xreal;
-  struct Step { bool connected, parked; };
-  const std::vector<Step> steps = {
-      {false, false}, {true, false}, {true, true}, {true, false}, {true, true}, {false, false}, {false, false}};
+  Settings s;
+  Arrival a;
+  a.kind = Kind::kUltrawideGlasses;
+  a.offers_ultrawide = a.showing_ultrawide = true;
+  a.scale = 1.25;
+  Connection c;
   std::optional<BarState> applied;
   std::vector<std::string> spawned;
-  for (const auto& step : steps) {
-    const BarState state = barStateFor(step.connected, step.parked);
-    if (applied == state) continue;
+  const auto bar = [&] {
+    const BarState state = barStateFor(c.connected(), c.parked());
+    if (applied == state) return;
     applied = state;
     std::string joined;
     for (const auto& arg : barCommandFor(state)) joined += (joined.empty() ? "" : " ") + arg;
     spawned.push_back(joined);
-  }
+  };
+  int64_t now = 0;
+  bar();                                  // no glasses
+  c.arrived(a, s, now += 100);            // plugged in
+  bar();
+  c.worn(false, s, now += 100);           // off the head: parked
+  bar();
+  c.removed(/*usb_attached=*/true, now += 100);  // their output off
+  CHECK(!c.connected() && c.parked());
+  bar();
+  c.worn(true, s, now += 100);            // back on
+  c.arrived(a, s, now += 100);            // their output back
+  bar();
+  c.worn(false, s, now += 100);           // off again
+  c.removed(true, now += 100);
+  bar();
+  c.gone();                               // unplugged while parked
+  bar();
   CHECK((spawned == std::vector<std::string>{
       "tapestry bar laptop", "tapestry bar glasses", "tapestry bar laptop parked",
       "tapestry bar glasses", "tapestry bar laptop parked", "tapestry bar laptop"}));
-  CHECK(barStateFor(false, true) == BarState::Laptop);  // parked means nothing once unplugged
+  CHECK(barStateFor(false, true) == BarState::Parked);
+  CHECK(barStateFor(false, false) == BarState::Laptop);
+}
+
+// The ultrawide scale as a monitor rule on every config pass: for ultrawide glasses showing
+// 3840x1080, unless Omarchy's monitor panel saved a scale for them or they are parked.
+void TestGlassesScaleRule() {
+  using namespace omarchy::canvas::xreal;
+  Settings s;
+  Arrival a;
+  a.kind = Kind::kUltrawideGlasses;
+  a.showing_ultrawide = true;
+  a.scale = 1.25;
+  CHECK(scaleRuleWanted(a, s, false));
+  CHECK(!scaleRuleWanted(a, s, true));    // parked: their output is off
+  Arrival regular = a;
+  regular.showing_ultrawide = false;      // still in their regular mode
+  CHECK(!scaleRuleWanted(regular, s, false));
+  Arrival saved = a;
+  saved.scale_saved = true;               // the monitor panel's scale wins
+  CHECK(!scaleRuleWanted(saved, s, false));
+  Arrival other = a;
+  other.kind = Kind::kNone;
+  CHECK(!scaleRuleWanted(other, s, false));
+  Settings unscaled = s;
+  unscaled.ultrawide_scale = 0;
+  CHECK(!scaleRuleWanted(a, unscaled, false));
 }
 
 int main() {
   TestHookStatus();
   TestBarStateFollowsTheGlasses();
+  TestGlassesScaleRule();
   TestMapOpensOnWorkingSet();
   TestSwipeAxis();
   TestRowEverywhereKeepsWidths();

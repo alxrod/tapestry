@@ -10,6 +10,7 @@
 #include "island.hpp"
 #include "working_row.hpp"
 #include "working_set.hpp"
+#include "xreal_edge_fade.hpp"
 #include "xreal_policy.hpp"
 
 #include <algorithm>
@@ -1069,6 +1070,24 @@ void TestXrealSavedScale() {
   CHECK(!identityFor(workspaces, "DP-4"));
 }
 
+void TestXrealEdgeFade() {
+  using namespace omarchy::canvas::xreal;
+  // Ultrawide: 3840x1080 pixels. Each side's fade is a narrow band of it.
+  const int band = edgeFadePixels(kEdgeFade, 1080);
+  CHECK(band >= 128 && band <= 256);
+  CHECK(edgeFadePixels(0.0, 1080) == 0);
+  CHECK(edgeFadePixels(-1.0, 1080) == 0);
+  // Black at the very edge, clear from the band in, half way at its middle.
+  CHECK(edgeFadeBlack(0.0, band) == 1.0);
+  CHECK(edgeFadeBlack(band, band) == 0.0);
+  CHECK(edgeFadeBlack(band * 4.0, band) == 0.0);
+  CHECK(std::abs(edgeFadeBlack(band / 2.0, band) - 0.5) < 1e-9);
+  // It eases in: barely there just inside the band, and only darker toward the edge.
+  CHECK(edgeFadeBlack(band - 1.0, band) < 0.01);
+  for (int d = 1; d <= band; ++d) CHECK(edgeFadeBlack(d, band) < edgeFadeBlack(d - 1, band));
+  CHECK(edgeFadeBlack(0.0, 0.0) == 0.0);
+}
+
 void TestXrealSharesThePanelsWorkspaces() {
   using namespace omarchy::canvas::xreal;
   const std::string state =
@@ -1965,6 +1984,7 @@ int main() {
   TestXrealVeil();
   TestXrealWear();
   TestXrealSavedScale();
+  TestXrealEdgeFade();
   TestMapFollowsFourTileLayout();
   TestMapCardsFollowWindows();
   TestMapFollowsStackedTiling();

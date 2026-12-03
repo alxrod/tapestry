@@ -372,23 +372,17 @@ class Connection {
 // unplugged while parked): Hyprland lit the panel, the veil lifted, and nothing more reached the
 // screen until a suspend and resume set its mode again, so it stayed black. So the panel is
 // watched until a frame reaches it: after its veil lifts, when parked glasses are unplugged, and
-// after the reload that follows. With none in kPanelFrameMs it is woken (turned off and on, which
-// sets its mode again, as a resume does) and watched once more; after that, the watch gives up.
+// after the reload that follows. With none in kPanelFrameMs the watch says so in xreal-plug.log
+// and ends. It only watches: turning the panel's DPMS off and on to wake it froze the desktop
+// twice on 2026-12-03 (Hyprland keeps a monitor's DPMS off across disabling and enabling it, and
+// stops moving the hardware cursor on it), so the plugin leaves the panel's DPMS alone.
 inline constexpr int64_t kPanelFrameMs = 1000;
 
 class PanelWatch {
  public:
-  enum class Verdict { kWait, kWake, kGiveUp };
+  enum class Verdict { kWait, kNoFrame };
 
-  void arm(int64_t now_ms) {
-    since_ms_ = now_ms;
-    woken_ = false;
-  }
-
-  // Back on after being woken: watched again from now.
-  void restart(int64_t now_ms) {
-    if (since_ms_) since_ms_ = now_ms;
-  }
+  void arm(int64_t now_ms) { since_ms_ = now_ms; }
 
   // A frame reached the panel: how long after the watch began, if one was running. It ends there.
   std::optional<int64_t> presented(int64_t now_ms) {
@@ -398,21 +392,15 @@ class PanelWatch {
     return took;
   }
 
-  // No frame yet: wait until the deadline, then wake it once, then give up.
+  // No frame yet: wait until the deadline, then say none came. The watch ends either way.
   Verdict tick(int64_t now_ms) {
     if (!since_ms_ || now_ms < *since_ms_ + kPanelFrameMs) return Verdict::kWait;
-    if (!woken_) {
-      woken_ = true;
-      since_ms_ = now_ms;
-      return Verdict::kWake;
-    }
     since_ms_.reset();
-    return Verdict::kGiveUp;
+    return Verdict::kNoFrame;
   }
 
   void cancel() { since_ms_.reset(); }
   bool watching() const { return since_ms_.has_value(); }
-  bool woken() const { return woken_; }
   std::optional<int64_t> deadline() const {
     if (!since_ms_) return std::nullopt;
     return *since_ms_ + kPanelFrameMs;
@@ -420,7 +408,6 @@ class PanelWatch {
 
  private:
   std::optional<int64_t> since_ms_;
-  bool woken_ = false;
 };
 
 // Omarchy's saved monitor settings (~/.local/state/omarchy/monitors/settings): one line per

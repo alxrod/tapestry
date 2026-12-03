@@ -161,12 +161,9 @@ struct XrealState {
   int panelBlackFrames = 0;
   std::function<void()> afterPanelBlackout;
   SP<CEventLoopTimer> panelBlackTimer;
-  // The panel taking over: watched until a frame reaches it, and woken if none does
-  // (xreal::PanelWatch). While waking, it has been turned off and is waiting to go back on.
+  // The panel taking over: watched until a frame reaches it, noted if none does (xreal::PanelWatch).
   xreal::PanelWatch panelWatch;
   std::string panelWatchReason;
-  bool panelWaking = false;
-  int64_t panelWakeStartedMs = 0;
   CHyprSignalListener panelPresentListener;
   SP<CEventLoopTimer> panelWatchTimer;
   // Parked glasses were unplugged: the reload that drops their rule is watched for too.
@@ -679,10 +676,6 @@ void blackOutPanelThen(std::function<void()> then) {
 
 // --- The panel watch: a frame has to reach the panel once it has taken over -----------------
 
-// Waking: off, then back on once the off has gone through (after Hyprland's DPMS fade).
-constexpr auto kPanelWakePoll = std::chrono::milliseconds(50);
-constexpr int64_t kPanelWakeOffMaxMs = 2000;
-
 void onPanelWatchTick();
 
 void schedulePanelWatch(std::chrono::milliseconds wait) {
@@ -698,24 +691,15 @@ void schedulePanelWatch(std::chrono::milliseconds wait) {
 
 void stopPanelWatch() {
   g_xreal.panelWatch.cancel();
-  if (g_xreal.panelWaking) {
-    // Never left off: the watch only ever turns it off to turn it back on. A panel disabled
-    // meanwhile stays disabled: turning DPMS on would light it.
-    if (const auto panel = builtInMonitor(); panel && panel->m_enabled) panel->setDPMS(true);
-  }
-  g_xreal.panelWaking = false;
   g_xreal.panelPresentListener.reset();
   if (g_xreal.panelWatchTimer) g_xreal.panelWatchTimer->updateTimeout(std::nullopt);
 }
 
 void onPanelPresented() {
-  if (g_xreal.panelWaking) return;  // a frame from before it went off
-  const bool woken = g_xreal.panelWatch.woken();
   const auto took = g_xreal.panelWatch.presented(nowMs());
   if (!took) return;  // the listener goes at the next tick, not from inside its own signal
-  xrealTrace(std::format("panel: a frame reached it {} ms after {}{}", *took, g_xreal.panelWatchReason,
-                         woken ? ", once woken" : ""),
-             false, true);
+  xrealTrace(std::format("panel: a frame reached it {} ms after {}", *took, g_xreal.panelWatchReason), false,
+             true);
 }
 
 // Ask the panel for a frame, and listen for one reaching the screen.
@@ -729,7 +713,12 @@ void watchPanel(const std::string& reason) {
   stopPanelWatch();
   const auto panel = builtInMonitor();
   if (!panel || !panel->m_enabled || !panel->m_dpmsStatus || !panel->m_output) {
-    xrealTrace(std::format("panel: {}, but it isn't lit; not watched", reason), false, true);
+    xrealTrace(std::format("panel: {}, but it isn't lit ({}); not watched", reason,
+                           !panel                ? "no panel"
+                           : !panel->m_enabled   ? "disabled"
+                           : !panel->m_dpmsStatus ? "DPMS off"
+                                                  : "no output"),
+               false, true);
     return;
   }
   g_xreal.panelWatchReason = reason;
@@ -745,24 +734,8 @@ void onPanelWatchTick() {
     stopPanelWatch();
     return;
   }
-  if (g_xreal.panelWaking) {
-    // Off once Hyprland's DPMS fade has run and its commit gone through; then back on, which
-    // sets the panel's mode again.
-    const bool off = !panel->m_output->state->state().enabled;
-    if (!off && nowMs() - g_xreal.panelWakeStartedMs < kPanelWakeOffMaxMs) {
-      schedulePanelWatch(kPanelWakePoll);
-      return;
-    }
-    g_xreal.panelWaking = false;
-    xrealTrace(std::format("panel: {}; turning it back on", off ? "off" : "still not off"), false, true);
-    panel->setDPMS(true);
-    g_xreal.panelWatch.restart(nowMs());
-    askPanelForFrame(panel);
-    schedulePanelWatch(std::chrono::milliseconds(xreal::kPanelFrameMs));
-    return;
-  }
   if (!panel->m_dpmsStatus) {
-    // Blanked by something else (idle, the lid): not ours to wake.
+    // Blanked by something else (idle, the lid).
     if (g_xreal.panelWatch.watching()) xrealTrace("panel: blanked while watched; watch ends", false, true);
     stopPanelWatch();
     return;
@@ -775,21 +748,14 @@ void onPanelWatchTick() {
         stopPanelWatch();  // a frame came: done
       }
       return;
-    case xreal::PanelWatch::Verdict::kWake:
-      xrealTrace(std::format("panel: no frame reached it in {} ms after {}; turning it off and on",
-                             xreal::kPanelFrameMs, g_xreal.panelWatchReason),
+    case xreal::PanelWatch::Verdict::kNoFrame:
+      // Only noted: the plugin leaves the panel's DPMS alone (see xreal::PanelWatch).
+      xrealTrace(std::format("panel: no frame reached it in {} ms after {} (output {}); left as it is",
+                             xreal::kPanelFrameMs, g_xreal.panelWatchReason,
+                             panel->m_output->state->state().enabled ? "on" : "off"),
                  false, true);
-      LOG(Hyprutils::CLI::LOG_WARN, "tapestry: xreal: no frame reached {} after {}; waking it", panel->m_name,
-          g_xreal.panelWatchReason);
-      g_xreal.panelPresentListener.reset();
-      g_xreal.panelWaking = true;
-      g_xreal.panelWakeStartedMs = nowMs();
-      panel->setDPMS(false);
-      schedulePanelWatch(kPanelWakePoll);
-      return;
-    case xreal::PanelWatch::Verdict::kGiveUp:
-      xrealTrace("panel: still no frame after waking it; giving up", false, true);
-      LOG(Hyprutils::CLI::LOG_ERR, "tapestry: xreal: no frame reached {} even after waking it", panel->m_name);
+      LOG(Hyprutils::CLI::LOG_WARN, "tapestry: xreal: no frame reached {} in {} ms after {}", panel->m_name,
+          xreal::kPanelFrameMs, g_xreal.panelWatchReason);
       stopPanelWatch();
       return;
   }
@@ -1173,8 +1139,7 @@ void onMonitorPreRemoved(const PHLMONITOR& mon) {
 void onMonitorRemoved(const PHLMONITOR& mon) {
   if (!mon) return;
   if (xreal::builtInConnector(mon->m_name)) {
-    if (g_xreal.panelWatch.watching() || g_xreal.panelWaking) xrealTrace("panel: off; watch ends", false, true);
-    g_xreal.panelWaking = false;  // gone, so nothing to turn back on
+    if (g_xreal.panelWatch.watching()) xrealTrace("panel: off; watch ends", false, true);
     stopPanelWatch();
     // The panel off for the glasses: show what it was showing on them.
     if (g_xreal.connection.connected() && !g_xreal.glasses.empty()) showWantedWorkspace();

@@ -1082,27 +1082,18 @@ void TestXrealPanelWatch() {
   CHECK(!w.watching() && !w.presented(1032));
   CHECK(w.tick(1000 + kPanelFrameMs) == PanelWatch::Verdict::kWait);  // the timer firing after
 
-  // None does (the 2026-12-03 black panel): woken once, watched again from when it's back on.
+  // None does (the 2026-12-03 black panel): said once, and the watch ends there. Nothing is
+  // woken: turning the panel's DPMS off and on froze the desktop.
   w.arm(5000);
-  CHECK(w.tick(5000 + kPanelFrameMs) == PanelWatch::Verdict::kWake);
-  CHECK(w.woken() && w.watching());
-  w.restart(6300);  // off, then back on
-  CHECK(w.deadline() == std::optional<int64_t>(6300 + kPanelFrameMs));
-  CHECK(w.tick(6300 + kPanelFrameMs - 1) == PanelWatch::Verdict::kWait);
-  CHECK(w.presented(6350) == std::optional<int64_t>(50) && w.woken());
+  CHECK(w.tick(5000 + kPanelFrameMs - 1) == PanelWatch::Verdict::kWait);
+  CHECK(w.tick(5000 + kPanelFrameMs) == PanelWatch::Verdict::kNoFrame);
+  CHECK(!w.watching() && !w.deadline());
+  CHECK(w.tick(9000) == PanelWatch::Verdict::kWait);
+  CHECK(!w.presented(9016));  // a late frame after the watch ended
 
-  // Still none once woken: give up rather than blink it forever.
-  w.arm(9000);
-  CHECK(!w.woken());
-  CHECK(w.tick(9000 + kPanelFrameMs) == PanelWatch::Verdict::kWake);
-  w.restart(10200);
-  CHECK(w.tick(10200 + kPanelFrameMs) == PanelWatch::Verdict::kGiveUp);
-  CHECK(!w.watching());
-
-  // Cancelled (the panel went off for the glasses), and restart() without a watch starts none.
+  // Cancelled (the panel went off for the glasses).
   w.arm(20000);
   w.cancel();
-  w.restart(20100);
   CHECK(!w.watching() && w.tick(30000) == PanelWatch::Verdict::kWait);
 }
 

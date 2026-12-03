@@ -50,7 +50,7 @@ Item {
   }
 
   function startTour() {
-    if (root.touring) return
+    if (root.touring || !checklist.tapestryHere) return
     root.practice = ({})
     root.tourMonitor = Hyprland.focusedMonitor ? Hyprland.focusedMonitor.name : ""
     root.tourWorkspace = Hyprland.focusedWorkspace ? Number(Hyprland.focusedWorkspace.id) : 0
@@ -111,6 +111,16 @@ Item {
       keys[i] = key.split("#")[0] + "#" + root.replaced
       root.practiceKeys = keys
     })
+  }
+
+  // Whether the focused workspace is a tapestry, asked again when it changes while the window is
+  // open (Hyprland's own tiledLayout lags a change and keeps it under floating).
+  Timer { id: rehere; interval: 300; onTriggered: if (root.opened) checklist.reload() }
+  Connections {
+    target: Hyprland
+    function onRawEvent(event) {
+      if (root.opened && (event.name === "workspacev2" || event.name === "focusedmonv2")) rehere.restart()
+    }
   }
 
   // Positions move while the Map animates: look again once it has settled.
@@ -215,7 +225,7 @@ Item {
           spacing: Style.spacing.lg
           Button {
             bordered: true
-            enabled: !root.touring && checklist.pluginOn
+            enabled: !root.touring && checklist.pluginOn && checklist.tapestryHere
             opacity: enabled ? 1 : 0.5
             text: root.touring ? "Tour running…" : "Take the tour"
             onClicked: root.startTour()
@@ -231,7 +241,16 @@ Item {
           }
           Text {
             Layout.fillWidth: true
-            visible: checklist.pluginOn && !checklist.mapAvailable
+            visible: checklist.pluginOn && !checklist.tapestryHere && !root.touring
+            text: "SUPER+L makes this workspace a tapestry first"
+            color: Commons.Color.muted
+            font.family: Style.font.family
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.Wrap
+          }
+          Text {
+            Layout.fillWidth: true
+            visible: checklist.pluginOn && checklist.tapestryHere && !checklist.mapAvailable
             text: "The Map is off on this machine, so the tour shows only the row."
             color: Commons.Color.muted
             font.family: Style.font.family

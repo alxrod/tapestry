@@ -569,8 +569,11 @@ the only source of row state and fix commands; the window renders it and runs a 
 a `state` (`done`, `todo`, `optional` or `unavailable`), a `detail`, and a `fix` when one exists.
 The wear detection row is a setting: it has a `toggle` with the `tapestry wear on` and
 `tapestry wear off` commands in place of a state. The top level also carries `show_when_empty`,
-the checkbox's state. Existing users get the plugin through `tapestry refresh`; `tapestry enable
---reopen-welcome` is what the Turn on button runs, and it reopens the window afterwards.
+the checkbox's state, and `tapestry_here`, whether the focused workspace is a tapestry (decided as
+`welcome --auto` decides it): Take the tour waits for one, and the window asks again when the
+focused workspace changes. Existing users get the plugin through `tapestry refresh`;
+`tapestry enable --reopen-welcome` is what the Turn on button runs, and it reopens the window
+afterwards.
 
 **The tour's events.** The plugin posts the Map's state changes to Hyprland's event socket, so the
 tour never polls: `tapestry>>map-open,WS`; `tapestry>>map-close,WS,HOW,ADDR...`, where HOW is

@@ -1225,10 +1225,11 @@ onboarding_row() {
 }
 
 # The welcome window's setup checklist. States: done, todo, optional, unavailable. The wear row
-# is a setting: a switch, not a state.
+# is a setting: a switch, not a state. tapestry_here says whether the focused workspace is a
+# tapestry (the tour runs only on one), decided as welcome --auto decides it.
 cmd_onboarding() {
   [[ ${1:-} == --json ]] || usage 1
-  local rows=() loaded=no features default_mode wear_on=false show=true
+  local rows=() loaded=no features default_mode wear_on=false show=true here=false
   plugin_loaded && loaded=yes
 
   if [[ -f $STUB && $loaded == yes ]]; then
@@ -1280,7 +1281,9 @@ cmd_onboarding() {
   fi
 
   [[ -f $WELCOME_OFF ]] && show=false
-  printf '%s\n' "${rows[@]}" | jq -cs --argjson show "$show" '{show_when_empty: $show, rows: .}'
+  if active_tapestry; then here=true; fi
+  printf '%s\n' "${rows[@]}" | jq -cs --argjson show "$show" --argjson here "$here" \
+    '{show_when_empty: $show, tapestry_here: $here, rows: .}'
 }
 
 case ${1:-} in

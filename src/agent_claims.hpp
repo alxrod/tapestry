@@ -40,6 +40,9 @@ agent::OpenDecision agentOpenDecision(int pid, agent::Address parent, agent::Add
 // yet.
 void claimOpeningWindow(const PHLWINDOW& w, std::string_view agent, double acted_ms);
 
+// `w`'s claim, or nullptr when no agent holds it.
+const agent::Claim* agentClaimOn(const PHLWINDOW& w);
+
 void installAgentClaims();
 // Ends every claim, so a plugin reload never leaves agent-coloured borders.
 void removeAgentClaims();

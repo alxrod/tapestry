@@ -74,6 +74,31 @@ inline CardControlHit hitCardControl(const holodesk::canvas::PresentedCard& card
   return CardControlHit::kNone;
 }
 
+// How a window is drawn into its card's content box (render_native.cpp): the window's geometry
+// (`window_w` x `window_h` logical px) with its top-left on the content's, scaled per axis. It
+// fills the content (cover, the overflow cropped right and below); within 15% of the content's
+// shape it is stretched to fit exactly instead, so its rounded corners are the card's.
+struct CardFit {
+  double scale_x = 1.0;
+  double scale_y = 1.0;
+};
+
+inline CardFit fitWindowInCard(const holodesk::canvas::Bounds& content, double window_w,
+                               double window_h) noexcept {
+  const double sx = content.width / std::max(1.0, window_w);
+  const double sy = content.height / std::max(1.0, window_h);
+  if (std::abs(sx / sy - 1.0) < 0.15) return {sx, sy};
+  const double cover = std::max(sx, sy);
+  return {cover, cover};
+}
+
+// A window-local logical point (an agent's mark) where it is drawn on the card.
+inline holodesk::canvas::Point windowPointOnCard(const holodesk::canvas::Bounds& content,
+                                                 const CardFit& fit,
+                                                 holodesk::canvas::Point window_local) noexcept {
+  return {content.x + window_local.x * fit.scale_x, content.y + window_local.y * fit.scale_y};
+}
+
 // Quantize renderText maxWidth to 16 px physical buckets so resizing/zooming doesn't
 // thrash Hyprland's synchronous Pango+Cairo+GL text upload every frame (R14').
 inline int quantizeTextMaxWidthPx(double logical_width, double mon_scale) noexcept {

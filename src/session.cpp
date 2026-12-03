@@ -692,7 +692,7 @@ void MapSession::drawCloseFade(Render::CRenderContext& ctx, PHLMONITOR mon) {
     card.opacity *= *opacity;
     renderCardChromeUnder(ctx, mon, card, w, /*active_in_dwindle=*/false, frame.draw_box, theme);
     renderNativeCardSurface(ctx, mon, w, card, frame.draw_box, /*send_frame_callbacks=*/false);
-    renderCardChromeOver(ctx, mon, card, card.selected, frame.draw_box, theme);
+    renderCardChromeOver(ctx, mon, card, w, card.selected, frame.draw_box, theme);
   }
 }
 
@@ -1557,7 +1557,13 @@ void MapSession::onRenderStage(Event::SRenderStageEvent event) {
     frame.presentation = next_pres;
     frame.camera_x = cam_x;
     frame.camera_y = cam_y;
-    frame.needs_next_frame = st->engine().animating(now) || descentProgress(mon, *ws_id).has_value();
+    // An agent's cursor on a card fades out over the frames after its mark (plan R26).
+    const bool agent_cursor = std::ranges::any_of(next_pres.cards, [&](const auto& card) {
+      const auto* claim = agentClaimOn(findWindowById(card.window));
+      return claim && agent::markCursorAlpha(*claim, now) > 0.0;
+    });
+    frame.needs_next_frame =
+        st->engine().animating(now) || descentProgress(mon, *ws_id).has_value() || agent_cursor;
     frame.valid = true;
 
     // Add damage BEFORE beginRender() snapshots m_damage so animating frames never stall!
@@ -1606,7 +1612,7 @@ void MapSession::onRenderStage(Event::SRenderStageEvent event) {
       // The windows of the latest working set (what leaving the Map returns to), plus whatever
       // the Map has selected; while picking, the pick alone.
       const bool highlight = picking ? picked : (card.selected || is_active_in_dwindle);
-      renderCardChromeOver(ctx, mon, card, highlight, it->second.draw_box, theme);
+      renderCardChromeOver(ctx, mon, card, w, highlight, it->second.draw_box, theme);
     };
     // While the hold shows the Map as it closed, the cards staying behind are already fading.
     const auto fade_out =

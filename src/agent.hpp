@@ -186,6 +186,20 @@ inline bool markShowing(const Claim& c, double now_ms) {
   return c.mark && now_ms - c.mark->at_ms < kMarkFadeMs;
 }
 
+// The Map's cursor for a mark at a point (plan R26): a ring this far from its centre to the middle
+// of its stroke, in logical px on screen (deskpilot's agent cursor), whatever the Map's zoom.
+inline constexpr double kCursorRadius = 5.5;
+inline constexpr double kCursorStroke = 2.0;
+
+// How opaque the cursor for `c`'s mark is at `now_ms`: 1 at the mark, easing out to 0 at
+// kMarkFadeMs (smoothstep, so it holds a moment and leaves without a hard edge); 0 with no mark,
+// no point, or once it has faded.
+inline double markCursorAlpha(const Claim& c, double now_ms) {
+  if (!c.mark || !c.mark->point || !markShowing(c, now_ms)) return 0.0;
+  const double t = std::clamp((now_ms - c.mark->at_ms) / kMarkFadeMs, 0.0, 1.0);
+  return 1.0 - t * t * (3.0 - 2.0 * t);
+}
+
 // `0x55d0c3a1b2c0`, `55d0c3a1b2c0` or `address:0x55d0c3a1b2c0`; nullopt for anything else or 0.
 inline std::optional<Address> parseAddress(std::string_view s) {
   if (s.starts_with("address:")) s.remove_prefix(8);

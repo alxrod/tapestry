@@ -480,6 +480,9 @@ again. Ending a claim puts back only what tapestry set: window rules and `set_pr
 never touched. Unloading the plugin ends every claim. `hyprctl tapestry-status` lists the claims
 under `agent_claims`, with each one's age and time since its last action.
 
+- **In the Map** a claimed window's card wears the ring at full width, selected or not. A `mark`
+  with a point also shows the agent's cursor there: a small ring in the agent colour that fades
+  out over the 8 s after it. A `mark` with no point, or a plain `claim`, shows the ring alone.
 - **`claim-pid PID [WORKSPACE]`** marks a process the agent just started, for 30 s: the next
   window it opens is the agent's, and claimed (below). With a workspace (the agent's home
   tapestry), that window opens there; without one it opens where it would anyway, and on a

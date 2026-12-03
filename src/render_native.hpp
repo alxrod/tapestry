@@ -3,12 +3,19 @@
 #pragma once
 
 #include "canvas_core/layout_types.h"
+#include "chrome_layout.hpp"
 
 #include <hyprland/src/desktop/view/window/Window.hpp>
 #include <hyprland/src/output/Monitor.hpp>
 #include <hyprland/src/render/Context.hpp>
 
+#include <optional>
+
 namespace omarchy::canvas {
+
+// How `w` is scaled into the card's `content` box (chrome_layout.hpp's fitWindowInCard, on the
+// window's geometry size); nullopt when it has no live surface.
+std::optional<CardFit> windowFitInCard(PHLWINDOW w, const holodesk::canvas::Bounds& content);
 
 void renderNativeCardSurface(Render::CRenderContext& ctx, PHLMONITOR mon, PHLWINDOW w,
                              const holodesk::canvas::PresentedCard& card,

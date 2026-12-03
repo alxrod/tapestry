@@ -2,13 +2,16 @@
 // Map-only 9 KB 1-tile GL_REPEAT scrolling dotted ground + native Omarchy chrome (R12'', R14').
 
 #include "render_chrome.hpp"
+#include "agent_claims.hpp"
 #include "canvas_rounding.hpp"
 #include "chrome_layout.hpp"
 #include "dot_ground.hpp"
+#include "render_native.hpp"
 
 #include <cairo/cairo.h>
 #include <hyprland/src/config/ConfigValue.hpp>
 #include <hyprland/src/config/shared/complex/ComplexDataTypes.hpp>
+#include <hyprland/src/desktop/rule/windowRule/WindowRuleApplicator.hpp>
 #include <hyprland/src/render/OpenGL.hpp>
 #include <hyprland/src/render/Renderer.hpp>
 #include <hyprland/src/render/pass/PassElement.hpp>
@@ -20,6 +23,7 @@
 #include <array>
 #include <cmath>
 #include <list>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <unordered_map>
@@ -503,12 +507,13 @@ void renderCardChromeUnder(Render::CRenderContext& ctx, PHLMONITOR mon,
 }
 
 void renderCardChromeOver(Render::CRenderContext& ctx, PHLMONITOR mon,
-                          const holodesk::canvas::PresentedCard& card, bool highlight,
+                          const holodesk::canvas::PresentedCard& card, PHLWINDOW w, bool highlight,
                           const holodesk::canvas::Bounds& draw_box_local,
                           const CanvasTheme& theme) {
   if (!mon || !g_pHyprRenderer) return;
   const double scale = mon->m_scale;
   const CBox clip_px = toMonitorPxBox(draw_box_local, scale);
+  const float alpha = static_cast<float>(std::clamp(card.opacity, 0.0, 1.0));
 
   // Read live native Omarchy Hyprland border_size and active/inactive border gradients; the
   // corners are the canvas rounding's. The selected card keeps the full border; the others get
@@ -518,13 +523,25 @@ void renderCardChromeOver(Render::CRenderContext& ctx, PHLMONITOR mon,
   static auto PINACTIVEBORDER =
       CConfigValue<Config::IComplexConfigValue>("general:col.inactive_border");
 
+  // A window an agent has claimed wears the agent ring: full width, highlighted or not, in the
+  // window's own override colour (agent_claims.cpp sets the agent's there; a window rule or
+  // set_prop colour wins over it, as it does in working mode).
+  const agent::Claim* claim = agentClaimOn(w);
+  const bool full = highlight || claim != nullptr;
+
   const int border_px =
-      highlight ? std::max(1, static_cast<int>(std::llround(*PBORDERSIZE * scale)))
-                : std::max(1, static_cast<int>(std::floor(*PBORDERSIZE * scale / 2.0)));
+      full ? std::max(1, static_cast<int>(std::llround(*PBORDERSIZE * scale)))
+           : std::max(1, static_cast<int>(std::floor(*PBORDERSIZE * scale / 2.0)));
   const double radius = std::min({canvasCornerRadius(), card.bounds.width / 2.0, card.bounds.height / 2.0});
   const int round_px = std::max(0, static_cast<int>(std::llround(radius * scale)));
   const auto* grad_ptr = static_cast<const Config::CGradientValueData*>(
       highlight ? PACTIVEBORDER.ptr() : PINACTIVEBORDER.ptr());
+  std::optional<Config::CGradientValueData> agent_grad;
+  if (claim && w->m_ruleApplicator) {
+    agent_grad = w->m_ruleApplicator->activeBorderColor().valueOr(
+        grad_ptr ? *grad_ptr : Config::CGradientValueData{});
+    grad_ptr = &*agent_grad;
+  }
 
   if (grad_ptr) {
     CClippedBorderPassElement::SData bd;
@@ -535,10 +552,37 @@ void renderCardChromeOver(Render::CRenderContext& ctx, PHLMONITOR mon,
     bd.grad = *grad_ptr;
     bd.border_size = border_px;
     bd.round = round_px;
-    bd.alpha = static_cast<float>(std::clamp(card.opacity, 0.0, 1.0));
+    bd.alpha = alpha;
     g_pHyprRenderer->addPassElement(ctx, makeUnique<CClippedBorderPassElement>(std::move(bd)));
   }
 
+  // The agent's cursor: a ring where it last acted on the window, fading out (session.cpp keeps
+  // damaging the Map while one shows).
+  if (!claim || !agent_grad) return;
+  const double cursor_alpha = agent::markCursorAlpha(*claim, g_session.nowMs());
+  if (!(cursor_alpha > 0.0)) return;
+  const auto fit = windowFitInCard(w, card.hits.content);
+  if (!fit) return;
+  const auto at = windowPointOnCard(card.hits.content, *fit,
+                                    {claim->mark->point->x, claim->mark->point->y});
+  // Only at a point on the window, and kept to the card and the Map's viewport.
+  if (!card.hits.content.contains(at)) return;
+  const CBox card_clip = toMonitorPxBox(card.bounds, scale).intersection(clip_px);
+  if (card_clip.empty()) return;
+  // Hyprland draws a border outside its box, the box's rounding inside it: a box of the ring's
+  // inner diameter, rounded to a circle, gives a ring kCursorStroke wide around kCursorRadius.
+  const double inner = agent::kCursorRadius - agent::kCursorStroke / 2.0;
+  const holodesk::canvas::Bounds ring{at.x - inner, at.y - inner, 2.0 * inner, 2.0 * inner};
+  const double outer = agent::kCursorRadius + agent::kCursorStroke / 2.0;
+  CClippedBorderPassElement::SData cd;
+  cd.logical_box = CBox{at.x - outer, at.y - outer, 2.0 * outer, 2.0 * outer};
+  cd.pixel_box = toMonitorPxBox(ring, scale);
+  cd.clip_px = card_clip;
+  cd.grad = *agent_grad;
+  cd.border_size = std::max(1, static_cast<int>(std::llround(agent::kCursorStroke * scale)));
+  cd.round = static_cast<int>(std::llround(cd.pixel_box.w / 2.0));
+  cd.alpha = alpha * static_cast<float>(cursor_alpha);
+  g_pHyprRenderer->addPassElement(ctx, makeUnique<CClippedBorderPassElement>(std::move(cd)));
 }
 
 void renderMapOverlays(Render::CRenderContext& ctx, PHLMONITOR mon, const MonitorMapFrame& frame,

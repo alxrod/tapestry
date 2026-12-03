@@ -462,6 +462,27 @@ bool CCanvasAlgorithm::toggleFullWidth() {
   return true;
 }
 
+// The Map shows each window as Working mode leaves it, so a full-width one goes back first: to the
+// width it had before SUPER+F, the row scrolled where it was. Its card is then that size, and
+// picking it again brings that width back, not full width; one sized by hand keeps that.
+void CCanvasAlgorithm::endFullWidth() {
+  if (!m_row) return;
+  bool changed = false;
+  for (auto& col : m_columns) {
+    if (col.size != row::ColumnSize::kFull) continue;
+    col.size = col.size_before_full;
+    col.scale = col.scale_before_full;
+    m_offset = col.offset_before_full;
+    keepSize(col);
+    changed = true;
+  }
+  // A window full width when it left the row doesn't come back full width either.
+  std::erase_if(m_keptSizes, [](const KeptSize& k) { return k.size == row::ColumnSize::kFull; });
+  if (!changed) return;
+  m_keepPlacement = false;
+  rowRecalculate();
+}
+
 std::optional<Vector2D> CCanvasAlgorithm::rowPredictSize() {
   const auto area = rowArea();
   if (!area) return std::nullopt;

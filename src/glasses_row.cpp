@@ -164,7 +164,15 @@ void onWindowActive(PHLWINDOW w, Desktop::eFocusReason reason) {
     algo->keepPlaceForFocus();
     return;
   }
+  const double before = algo->rowOffset();
   algo->recalculate();
+  // The row scrolled to show the window (SUPER+arrows): the onboarding tour's "scroll the row"
+  // step counts it, like a swipe.
+  if (algo->rowOffset() != before) {
+    if (const auto ws = algo->rowWorkspace()) {
+      if (const auto id = ws->numberedID()) g_session.postTourEvent("row-scroll", *id);
+    }
+  }
 }
 
 }  // namespace

@@ -1614,6 +1614,14 @@ check "onboarding: a phone connected" '[[ $(state_of passkey) == done ]]'
 rm -rf "$HOME/.config/passkey-push"
 unset OMARCHY_CANVAS_PASSKEY_PUSH
 check "onboarding: show_when_empty follows Don't show again" '[[ $("$cli" onboarding --json | jq -r .show_when_empty) == true ]] && "$cli" welcome off && [[ $("$cli" onboarding --json | jq -r .show_when_empty) == false ]] && "$cli" welcome on'
+here() { "$cli" onboarding --json | jq -r .tapestry_here; }
+check "onboarding: not on a tapestry" '[[ $(HYPR_ACTIVE=$tiled here) == false ]]'
+check "onboarding: on a tapestry, windows or not" '[[ $(HYPR_ACTIVE=$busy here) == true && $(HYPR_ACTIVE=$empty here) == true ]]'
+printf 'o.workspace_mode({ workspace = "3", mode = "tapestry" })\n' >"$modes/3.lua"
+check "onboarding: on a saved tapestry Hyprland still reports as dwindle" '[[ $(HYPR_ACTIVE=$tiled here) == true ]]'
+printf 'o.workspace_mode({ workspace = "3", mode = "floating" })\n' >"$modes/3.lua"
+check "onboarding: not on a floating workspace Hyprland still reports as tapestry" '[[ $(HYPR_ACTIVE=$busy here) == false ]]'
+rm -f "$modes/3.lua"
 check "onboarding needs --json" '! "$cli" onboarding >/dev/null 2>&1'
 
 # enable rewrites no plugin file that is already current: the shell reloads every plugin when one

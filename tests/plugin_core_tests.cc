@@ -1194,26 +1194,27 @@ void TestWorkingRowScrolls() {
   CHECK(near(at_max[4] + w5[4] / 2, view / 2));
   CHECK(near(row::clampOffset(5000, w5, view), 600));
 
-  // Settling: the nearest of a column centered, the row centered, or an end.
-  CHECK(near(row::snapOffset(w5, 140, view), 0));
-  CHECK(near(row::snapOffset(w5, 160, view), 300));
+  // Settling: the nearest of a window centered or halfway between two (the line between them
+  // centered). Five 300 px windows: centered at -600, -300, 0, 300, 600; between at +-450, +-150.
+  CHECK(near(row::snapOffset(w5, 140, view), 150));
+  CHECK(near(row::snapOffset(w5, 80, view), 150));
+  CHECK(near(row::snapOffset(w5, 70, view), 0));
   CHECK(near(row::snapOffset(w5, -1000, view), -600));
-  CHECK(near(row::snapOffset(w1, 100, view), 0));     // a lone window back to the center
-  CHECK(near(row::snapOffset(w1, 200, view), 300));   // or to the edge
-  CHECK(near(row::snapOffset(w1, -250, view), -300));
+  CHECK(near(row::snapOffset(w1, 200, view), 0));     // a lone window: back to the center
+  CHECK(near(row::snapOffset(w1, -250, view), 0));
   const auto w2 = rowWidths(2, s, view);
-  CHECK(near(row::snapOffset(w2, 50, view), 0));      // the pair centered
+  CHECK(near(row::snapOffset(w2, 50, view), 0));      // halfway: the line between them centered
   CHECK(near(row::snapOffset(w2, 120, view), 150));   // its right window centered
-  CHECK(near(row::snapOffset(w2, 190, view), 200));   // against the left edge
+  CHECK(near(row::snapOffset(w2, 190, view), 150));   // never against an edge
 
   // A short swipe moves on to the next stop that way; a tinier one goes back.
-  CHECK(near(row::snapToward(w1, -25, 0, view), -300));   // 2.5% toward the right edge
-  CHECK(near(row::snapToward(w1, -15, 0, view), 0));      // under 2%: back to the center
-  CHECK(near(row::snapToward(w1, -275, -300, view), 0));  // back from the edge to the center
-  CHECK(near(row::snapToward(w1, -330, -300, view), -300));  // already at the end
-  CHECK(near(row::snapToward(w5, 30, 0, view), 300));     // the next column
-  CHECK(near(row::snapToward(w5, 520, 0, view), 600));    // far past it: the nearest that way
+  CHECK(near(row::snapToward(w1, -25, 0, view), 0));      // a lone window has nowhere to go
+  CHECK(near(row::snapToward(w5, 30, 0, view), 150));     // halfway to the next window
+  CHECK(near(row::snapToward(w5, 15, 0, view), 0));       // under 2%: back
+  CHECK(near(row::snapToward(w5, 180, 150, view), 300));  // then that window centered
+  CHECK(near(row::snapToward(w5, 520, 0, view), 450));    // far past: the nearest that way
   CHECK(near(row::snapToward(w5, -30, 300, view), 0));    // and back
+  CHECK(near(row::snapToward(w5, 640, 600, view), 600));  // already at the end
   CHECK(near(row::snapToward(w2, 25, 0, view), 150));
 
   // Following focus: the least movement that shows the whole column.
@@ -1267,31 +1268,34 @@ void TestLoneWindowCenteredOffTheGlasses() {
   CHECK(!row::centeredAlone(std::span<const double>{}, false));
 }
 
-void TestLaptopSettlesOnWholeWindows() {
-  const double view = 1260;
-  // Two wide windows (as in the bug: both cut off with the row centered): each settles centered.
+// The glasses settle on every window centered and halfway between every two; the laptop like a
+// filmstrip, windows against its edges, one window on per swipe.
+void TestRowSettlesOnWindowsAndBetween() {
+  const auto has = [](const std::vector<double>& stops, std::vector<double> want) {
+    if (stops.size() != want.size()) return false;
+    for (size_t i = 0; i < want.size(); ++i)
+      if (!near(stops[i], want[i])) return false;
+    return true;
+  };
+  // Three windows at 30% of the glasses' 3048 px view.
+  const std::vector<double> glasses(3, 914.4);
+  CHECK(has(row::snapStops(glasses, 3048), {-914.4, -457.2, 0, 457.2, 914.4}));
+  // Two windows wider than half the view, on the glasses: each centered, or halfway.
   const std::vector<double> wide{1206, 1206};
-  const auto stops = row::snapStops(wide, view, true);
-  CHECK(std::ranges::none_of(stops, [](double s) { return near(s, 0); }));
-  CHECK(near(row::snapToward(wide, 200, 0, view, true), row::centeringOffset(wide, 1)));
-  // Leaving the first window centered goes to the second, never in between.
-  const double first = row::centeringOffset(wide, 0);
-  CHECK(near(row::snapToward(wide, first + 300, first, view, true), row::centeringOffset(wide, 1)));
-  // The glasses keep their stops, the row centered among them.
-  CHECK(std::ranges::any_of(row::snapStops(wide, view, false), [](double s) { return near(s, 0); }));
-  // Three half-width windows: a pair side by side at either end, no window cut in half.
-  const std::vector<double> halves{630, 630, 630};
-  const auto h = row::snapStops(halves, view, true);
-  CHECK(h.size() == 2);
-  CHECK(std::ranges::any_of(h, [](double s) { return near(s, -315); }));
-  CHECK(std::ranges::any_of(h, [](double s) { return near(s, 315); }));
-  // A glasses-sized window before a pair of halves: it alone, then the pair.
-  const std::vector<double> mixed{902, 630, 630};
-  const auto m = row::snapStops(mixed, view, true);
-  CHECK(m.size() == 2);
-  CHECK(std::ranges::any_of(m, [&](double s) { return near(s, row::clampOffset(row::centeringOffset(mixed, 0), mixed, view)); }));
-  // A row that fits settles centered.
-  CHECK(row::snapStops(std::vector<double>{630, 630}, view, true) == std::vector<double>{0.0});
+  CHECK(has(row::snapStops(wide, 1260), {-603, 0, 603}));
+
+  // The laptop: three halves are windows 1 and 2 side by side, or 2 and 3; never one centered.
+  const std::vector<double> halves(3, 630);
+  CHECK(has(row::snapStops(halves, 1260, true), {-315, 315}));
+  CHECK(near(row::snapToward(halves, -315 + 60, -315, 1260, true), 315));  // one swipe: one window on
+  CHECK(near(row::snapToward(halves, 315 - 60, 315, 1260, true), -315));   // and back
+  CHECK(has(row::snapStops(std::vector<double>(4, 630), 1260, true), {-630, 0, 630}));
+  // A 50/50 split fills the laptop: nothing to swipe to.
+  CHECK(row::snapStops(std::vector<double>{628, 628}, 1256, true) == std::vector<double>{0.0});
+  // Two wide windows: the first against the left edge, or the second against the right.
+  CHECK(has(row::snapStops(wide, 1260, true), {-576, 576}));
+  // A window alone on the laptop doesn't scroll: it stays centered.
+  CHECK(row::snapStops(std::vector<double>{1256}, 1256, true) == std::vector<double>{0.0});
 }
 
 void TestWorkingRowPlacesNewWindows() {
@@ -1898,7 +1902,7 @@ int main() {
   TestAspectTags();
   TestWorkingRowOpensWhereTheMapHadIt();
   TestLoneWindowCenteredOffTheGlasses();
-  TestLaptopSettlesOnWholeWindows();
+  TestRowSettlesOnWindowsAndBetween();
   TestWorkingRowPlacesNewWindows();
   TestWorkingRowFromTheMap();
   TestXrealSharesThePanelsWorkspaces();

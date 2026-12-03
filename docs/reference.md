@@ -344,8 +344,10 @@ workspaces (dwindle, scrolling, floating) and the Map are unchanged.
   as wide as the laptop's view, so it neither opens off to one side nor scrolls.
 - **Scrolling**: a three-finger sideways swipe scrolls the row, with any number of windows: a row
   narrower than the view from one edge of it to the other, a wider one far enough to center the
-  leftmost or rightmost window. It settles on a stop (the row centered, a window centered, or
-  either end), and a short swipe is enough to move on to the next one. Two-finger scrolling stays with the apps, and three fingers up still opens the
+  leftmost or rightmost window. It settles on a stop, and a short swipe is enough to move on to the
+  next one. On the glasses a stop is a window centered, or halfway between two (the line between
+  them centered). On the laptop it is two windows side by side, one against each edge, so a swipe
+  moves the row on by one window: the one on the right goes to the left, or the other way. Two-finger scrolling stays with the apps, and three fingers up still opens the
   Map. Focusing a window off screen scrolls to it.
 - **Stacking**: at most two windows share a column. New windows go like dwindle's: beside the
   focused one, or under it when that one is taller than wide. `hl.dsp.window.move({ direction = "l" })`

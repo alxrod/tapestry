@@ -165,8 +165,8 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
   void beginRowScroll() { m_scrollFrom = m_offset; }
   // Scroll by `px` (positive moves the row left), following the fingers without animation.
   void scrollRowBy(double px);
-  // On lifting the fingers: settle on the nearest stop (row centered, a window centered, or an
-  // end of the scroll), if the settings say so.
+  // On lifting the fingers: settle on the next stop (row::snapStops: on the glasses a window
+  // centered or halfway between two, on the laptop windows against its edges), if the settings say so.
   void settleRow();
   // For `hyprctl tapestry-status`: windows per column and the scroll offset.
   std::string rowStatusJson() const;

@@ -9,9 +9,10 @@ import qs.Ui
 // The setup checklist: `tapestry onboarding --json`, drawn. Every row that isn't done has its own
 // fix button; the wear row is a switch. A fix runs its argv, then every row is read again. A
 // failed fix shows its last stderr line on its row; pressing again retries. Each row's fix runs
-// on its own, so one that waits (Connect phone can wait on a terminal) holds up only its row. A
-// detached fix (Turn on, Update, Refresh) may close or restart the shell this runs in, so nothing
-// waits for it: the rows are read again a little later.
+// on its own, so one that waits holds up only its row (Make default, and the wear switch, wait).
+// A detached fix (Turn on, Update, Refresh, Connect phone) may close or restart the shell this
+// runs in, or open a terminal or a panel that outlives the window, so nothing waits for it: the
+// rows are read again a little later.
 ColumnLayout {
   id: list
   spacing: Style.spacing.lg

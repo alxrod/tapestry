@@ -2,10 +2,11 @@ import QtQuick
 import Quickshell.Io
 import Quickshell.Hyprland
 
-// The welcome plugin's service: notices a tapestry becoming empty (switching to an empty one, or
-// its last window closing or moving away) and runs `tapestry welcome --auto`, which decides
-// (first time, "Don't show again"). The welcome window and the tour's practice windows closing
-// never count, so the window can't reopen itself.
+// The welcome plugin's service: notices the focused workspace becoming empty (switching to an
+// empty one, or its last window closing or moving away) and runs `tapestry welcome --auto`, which
+// decides the rest: whether it's a tapestry (from the saved layout; Hyprland's tiledLayout lags a
+// change and keeps the tiled layout under floating), first time, "Don't show again". The welcome
+// window and the tour's practice windows closing never count, so the window can't reopen itself.
 Item {
   id: watcher
   property var shell: null
@@ -13,7 +14,7 @@ Item {
 
   // Our own windows, by address, learnt from their titles (openwindow, windowtitlev2).
   property var own: ({})
-  // Per monitor, the workspace last seen focused there and whether it was an empty tapestry.
+  // Per monitor, the workspace last seen focused there and whether it was empty.
   // Focus follows the pointer, so crossing to another monitor changes the focused workspace
   // without anything emptying: each monitor is compared with itself only.
   property var seen: ({})
@@ -35,6 +36,8 @@ Item {
 
   Connections {
     target: Hyprland
+    // A workspace whose last refresh changed nothing gives no lastIpcObjectChanged below.
+    function onFocusedWorkspaceChanged() { watcher.check() }
     function onRawEvent(event) {
       var name = event.name
       if (name === "openwindow") {
@@ -72,7 +75,7 @@ Item {
     var ws = Hyprland.focusedWorkspace
     var o = ws ? ws.lastIpcObject : null
     if (!o || o.id === undefined) return
-    var empty = String(o.tiledLayout || "") === "tapestry" && Number(o.windows) === 0
+    var empty = Number(o.windows) === 0
     var key = String(o.monitor || "")
     // The first sighting of a monitor only records it, so a shell start or reload doesn't count.
     var prev = watcher.seen[key]

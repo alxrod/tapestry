@@ -97,6 +97,11 @@ if (( APPLIED )); then
   omarchy-shell -q omarchy.dock refresh
 fi
 
+# The welcome window: the first time on a tapestry, or an empty one unless "Don't show again".
+if (( APPLIED )) && [[ $NEW_MODE == tapestry ]]; then
+  "$(dirname "$0")/tapestry" welcome --auto >/dev/null 2>&1 || true
+fi
+
 # Floating's titlebar plugin only loads with the config, as in the stock toggle.
 if (( APPLIED )) && [[ $NEW_MODE == "floating" ]] && ! hyprctl plugin list -j 2>/dev/null | jq -e 'any(.[]?; .name == "hyprbars")' >/dev/null 2>&1; then
   omarchy-restart-hyprctl

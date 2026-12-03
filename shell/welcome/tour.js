@@ -138,7 +138,7 @@ function hintFor(s, ev) {
   if (ev.kind !== "map-close") return ""
   if (step === "pan" || step === "move")
     return "The Map closed. Open it again: three fingers up, or SUPER+E."
-  if (step !== "dismiss") {
+  if (step === "pick" || step === "shift" || step === "marquee") {
     if (ev.how === "dismiss") return "You left the Map without picking anything. Open the Map and try again."
     if (ev.how === "launch") return "That opened an app. Open the Map and try again."
   }
@@ -169,8 +169,11 @@ var KINDS = ["map-open", "map-close", "map-pan", "card-moved", "row-scroll"]
 function advance(s, ev) {
   if (KINDS.indexOf(ev.kind) === -1) return s
   if (s.ws && ev.ws !== s.ws) return s
+  // Until all three practice windows are known, row scrolls are just them opening.
+  if (!s.practice[1] || !s.practice[2] || !s.practice[3]) return s
   if (finishes(s, ev)) return next(s)
   var t = copy(s)
+  if (ev.kind === "map-open") t.hint = ""
   var hint = hintFor(t, ev)
   if (hint !== "") t.hint = hint
   return t

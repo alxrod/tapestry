@@ -111,6 +111,44 @@ reload() {
   fi
 }
 
+plugin_loaded() {
+  hyprctl plugin list -j 2>/dev/null | jq -e 'any(.[]?; .name == "tapestry")' >/dev/null 2>&1
+}
+
+# The running Hyprland's executable: its own file, even after a package replaced /usr/bin/Hyprland.
+running_hyprland() {
+  if [[ -n ${OMARCHY_CANVAS_RUNNING_HYPRLAND:-} ]]; then
+    echo "$OMARCHY_CANVAS_RUNNING_HYPRLAND"
+    return
+  fi
+  local pid
+  pid=$(hyprctl instances -j 2>/dev/null |
+    jq -r --arg sig "${HYPRLAND_INSTANCE_SIGNATURE:-}" 'map(select(.instance == $sig)) | .[0].pid // empty' 2>/dev/null) || true
+  if [[ -n $pid && -r /proc/$pid/exe ]]; then echo "/proc/$pid/exe"; fi
+}
+
+# Hyprland loads the plugins the config asks for only when that set changes. A plugin it refused
+# (built for another Hyprland) and that an install then replaced at the same path is not tried
+# again by a reload, so it stays unloaded until the next login. Load it here, but only when it was
+# built for the Hyprland that is running: mid-update the running one may be the old build.
+load_plugin() {
+  local exe id _
+  exe=$(running_hyprland)
+  [[ -n $exe ]] || return 0
+  id=$(readelf -n "$exe" 2>/dev/null | sed -n 's/.*Build ID: //p' | head -n1)
+  [[ -n $id ]] || return 0
+  grep -aF "$id" "$PLUGIN" >/dev/null || return 0
+  # The reload may be loading it already.
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    plugin_loaded && return 0
+    sleep 0.1
+  done
+  if hyprctl plugin load "$PLUGIN" >/dev/null 2>&1 && plugin_loaded; then
+    return 0
+  fi
+  echo "tapestry: Hyprland didn't load the plugin; log out and back in to load it" >&2
+}
+
 refresh_shell() {
   omarchy-shell -q omarchy.workspaces refresh 2>/dev/null || true
   omarchy-shell -q omarchy.dock refresh 2>/dev/null || true
@@ -458,6 +496,7 @@ cmd_enable() {
   hook_add
   theme_hook_add
   reload
+  load_plugin
   refresh_shell
   echo "Tapestry enabled. Press SUPER+L until the workspace shows tapestry, then SUPER+E for the Map."
   # Exit 1 so an installer (omarchy-setup) knows to run enable again.
@@ -491,9 +530,7 @@ cmd_status() {
   local installed=no enabled=no loaded=no
   [[ -f $PLUGIN && -f $CANVAS_LUA ]] && installed=yes
   [[ -f $STUB ]] && enabled=yes
-  if hyprctl plugin list -j 2>/dev/null | jq -e 'any(.[]?; .name == "tapestry")' >/dev/null 2>&1; then
-    loaded=yes
-  fi
+  if plugin_loaded; then loaded=yes; fi
   echo "installed: $installed"
   echo "enabled:   $enabled"
   echo "loaded:    $loaded"

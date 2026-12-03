@@ -248,10 +248,13 @@ copy_changed() { # copy_changed SOURCE DEST
   COPIED=1
 }
 
-# A plugin that replaces a built-in one (clonedFrom): <source> <id> <file>...
+# A plugin that replaces a built-in one (clonedFrom): [--once] <source> <id> <file>...
 # Copied over what is there, never removed first: a plugin rescan in between would drop the
-# running service. The shell needs a moment to notice the folder before enabling.
+# running service. The shell needs a moment to notice the folder before enabling. --once tries
+# to enable it once and says nothing when that fails (CLONES_FAILED still says so).
 clone_add() {
+  local tries=10 quiet=""
+  if [[ $1 == --once ]]; then tries=1; quiet=1; shift; fi
   local src=$1 id=$2 dir="$HOME/.config/omarchy/plugins/$2" file
   shift 2
   [[ -f $src/manifest.json ]] || return 0
@@ -267,11 +270,11 @@ clone_add() {
     omarchy plugin disable "$(jq -r .id "$other")" >/dev/null 2>&1 || true
   done
   local attempt
-  for ((attempt = 0; attempt < 10; attempt++)); do
+  for ((attempt = 0; attempt < tries; attempt++)); do
+    if ((attempt)); then sleep 0.3; fi
     omarchy plugin enable "$id" >/dev/null 2>&1 && return 0
-    sleep 0.3
   done
-  echo "tapestry: the $id plugin is in place but not enabled; run 'tapestry enable' again once the Omarchy shell is running" >&2
+  [[ -n $quiet ]] || echo "tapestry: the $id plugin is in place but not enabled; run 'tapestry enable' again once the Omarchy shell is running" >&2
   CLONES_FAILED=1
 }
 
@@ -426,9 +429,9 @@ welcome_upgrade() {
   local dir="$HOME/.config/omarchy/plugins/$WELCOME_ID"
   if [[ ! -d $dir ]]; then
     # A copy the shell couldn't enable (not running during the update) goes again, so the next
-    # refresh retries rather than finding the folder there.
+    # refresh retries rather than finding the folder there. One quiet try: the shell may be down.
     CLONES_FAILED=""
-    clone_add "$(plugin_src "$WELCOME_SRC" shell/welcome)" "$WELCOME_ID" "${WELCOME_FILES[@]}"
+    clone_add --once "$(plugin_src "$WELCOME_SRC" shell/welcome)" "$WELCOME_ID" "${WELCOME_FILES[@]}"
     if [[ -n $CLONES_FAILED ]]; then rm -rf "$dir"; fi
   fi
   if [[ -f $MENU_FILE ]] && grep -qF 'tapestry: added by' "$MENU_FILE" &&
@@ -1140,17 +1143,15 @@ welcome_reopen() {
   return 1
 }
 
-# The focused workspace is a tapestry; with `empty`, one with no windows. Hyprland reports a
-# layout change a moment after it (and dwindle before the plugin loads), so the layout saved for
-# the workspace, which the toggle and `default` write first, counts too. Windows are Hyprland's.
+# The focused workspace is a tapestry; with `empty`, one with no windows. Omarchy's own answer
+# decides the layout: the mode saved for the workspace (which the toggle and `default` write
+# first), then the saved default, then Hyprland's report. Hyprland's report alone isn't enough:
+# it lags a change, says dwindle before the plugin loads, and keeps the tiled layout floating
+# replaced. The window count is Hyprland's.
 active_tapestry() {
-  local workspace
-  workspace=$(hyprctl activeworkspace -j 2>/dev/null) || return 1
-  if ! jq -e '.tiledLayout == "tapestry"' <<<"$workspace" >/dev/null 2>&1; then
-    [[ $(omarchy-hyprland-workspace-layout-current 2>/dev/null) == tapestry ]] || return 1
-  fi
+  [[ $(omarchy-hyprland-workspace-layout-current 2>/dev/null) == tapestry ]] || return 1
   [[ ${1:-} == empty ]] || return 0
-  jq -e '(.windows // 1) == 0' <<<"$workspace" >/dev/null 2>&1
+  hyprctl activeworkspace -j 2>/dev/null | jq -e '(.windows // 1) == 0' >/dev/null 2>&1
 }
 
 cmd_welcome() {

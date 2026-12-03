@@ -471,7 +471,7 @@ activates it, and keeps drawing while it is hidden, so the agent's work never pu
 hyprctl tapestry-agent claim 0x55d0c3a1b2c0 claude   # address as `hyprctl clients` prints it
 hyprctl tapestry-agent mark 0x55d0c3a1b2c0 640 360   # an action, at a window-local point (optional)
 hyprctl tapestry-agent release 0x55d0c3a1b2c0
-hyprctl tapestry-agent claim-pid 12345               # a process the agent just started (30 s)
+hyprctl tapestry-agent claim-pid 12345               # a process the agent just started
 ```
 
 Each replies `ok`, `no such window`, or its usage. A claim ends on `release`, when the window
@@ -479,6 +479,15 @@ closes, or after two minutes without a `claim` or `mark`; a `mark` on an unclaim
 again. Ending a claim puts back only what tapestry set: window rules and `set_prop` values are
 never touched. Unloading the plugin ends every claim. `hyprctl tapestry-status` lists the claims
 under `agent_claims`, with each one's age and time since its last action.
+
+- **`claim-pid`** marks a process the agent just started, for 30 s. Nothing acts on it yet: making
+  that process's next window the agent's arrives with the placement change.
+- **Window rules and `set_prop` win.** A claim sets the lowest-priority override, so a window rule
+  or `set_prop` value for the border colour, focus on activate or render-unfocused on the same
+  window takes precedence: on such a window the ring may not show, and an activating app may
+  still take focus.
+- **After a release** the window can keep drawing at Hyprland's unfocused frame rate until some
+  other window in that list closes (Hyprland prunes the list only then). It is harmless.
 
 ## When Hyprland crashes
 

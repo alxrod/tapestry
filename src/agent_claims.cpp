@@ -9,9 +9,20 @@
 // 0.57.2 doesn't use: window rule rechecks reset only PRIORITY_WINDOW_RULE, and `set_prop` users
 // (hypruse, the user) own PRIORITY_SET_PROP, so neither clears it and releasing a claim leaves
 // theirs alone. No window tag is involved.
+//
+// PRIORITY_LAYOUT is the lowest slot, so a window rule or a set_prop value on the same property
+// wins over a claim: on such a window the ring may not show, and focus on activate may not be
+// held off.
+//
+// Hyprland's render-unfocused list is protected: a released window stays in it (drawing at its
+// unfocused frame rate) until some window in the list closes and the timer prunes it. Harmless.
+//
+// claim-pid only records the mark here; the placement code takes it (takeAgentPidMark) when the
+// process opens its next window.
 
 #include "agent_claims.hpp"
 
+#include "json_escape.hpp"
 #include "session.hpp"
 
 #include <hyprland/src/config/shared/complex/ComplexDataTypes.hpp>
@@ -135,21 +146,6 @@ void scheduleExpiry() {
   } else {
     g_agent.expiryTimer->updateTimeout(wait);
   }
-}
-
-std::string jsonEscape(std::string_view in) {
-  std::string out;
-  for (char c : in) {
-    if (c == '"' || c == '\\') {
-      out += '\\';
-      out += c;
-    } else if (static_cast<unsigned char>(c) < 0x20) {
-      out += ' ';
-    } else {
-      out += c;
-    }
-  }
-  return out;
 }
 
 }  // namespace

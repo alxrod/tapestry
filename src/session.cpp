@@ -5,6 +5,7 @@
 
 #include "session.hpp"
 #include "agent_claims.hpp"
+#include "json_escape.hpp"
 #include "input.hpp"
 #include "aspect_lock.hpp"
 #include "canvas_algorithm.hpp"
@@ -1467,25 +1468,6 @@ std::string MapSession::focusedWorkspaceMode() const {
   if (!ws_id || !isCanvasWorkspace(*ws_id)) return "";
   return isMapOpenOn(mon) ? "map" : "working";
 }
-
-namespace {
-
-std::string jsonEscape(std::string_view in) {
-  std::string out;
-  for (char c : in) {
-    if (c == '"' || c == '\\') {
-      out += '\\';
-      out += c;
-    } else if (static_cast<unsigned char>(c) < 0x20) {
-      out += ' ';
-    } else {
-      out += c;
-    }
-  }
-  return out;
-}
-
-}  // namespace
 
 std::string MapSession::debugJson() const {
   std::string out = "{\"workspaces\":[";

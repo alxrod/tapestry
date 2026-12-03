@@ -9,6 +9,7 @@
 #include "glasses_time_log.hpp"
 #include "hook_status.hpp"
 #include "island.hpp"
+#include "json_escape.hpp"
 #include "working_row.hpp"
 #include "working_set.hpp"
 #include "xreal_edge_fade.hpp"
@@ -2041,8 +2042,22 @@ void TestAgentCommandParsing() {
   CHECK(!parseCommand("claim"));
   CHECK(!parseCommand("claim nowindow"));
   CHECK(!parseCommand("steal 0xabc"));
-  CHECK(kUsage.starts_with("usage: "));
-  CHECK(kRingRgba == 0x7CF0B0FFu);
+  CHECK(!parseCommand("claim-pid 1 2"));
+  CHECK(!parseCommand("mark 0xabc nan 1"));
+  CHECK(!parseCommand("mark 0xabc 1 inf"));
+  CHECK(!parseAddress("0x10000000000000000"));  // 17 hex digits: past 64 bits
+  CHECK(!parseCommand("claim 0x10000000000000000"));
+
+  // A long name is cut on a character boundary: 63 ASCII bytes, then a 2-byte "é" that would
+  // straddle the 64-byte limit, goes whole; one that fits stays.
+  c = parseCommand("claim 0xabc " + std::string(63, 'a') + "\xC3\xA9tail");
+  CHECK(c && c->agent == std::string(63, 'a'));
+  c = parseCommand("claim 0xabc " + std::string(62, 'a') + "\xC3\xA9tail");
+  CHECK(c && c->agent == std::string(62, 'a') + "\xC3\xA9");
+  // A 4-byte emoji starting at byte 62 goes whole too.
+  c = parseCommand("claim 0xabc " + std::string(62, 'a') + "\xF0\x9F\xA4\x96");
+  CHECK(c && c->agent == std::string(62, 'a'));
+  CHECK(jsonEscape("a\"b\\c\nd") == "a\\\"b\\\\c d");
 }
 
 void TestAgentClaims() {

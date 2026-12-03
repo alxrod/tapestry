@@ -200,8 +200,17 @@ inline std::optional<double> number(std::string_view s) {
 
 }  // namespace detail
 
+// `s` cut to at most `max` bytes, never inside a UTF-8 sequence: a sequence the cut would split
+// goes whole, lead byte and all.
+inline void truncateUtf8(std::string& s, std::size_t max) {
+  if (s.size() <= max) return;
+  std::size_t cut = max;
+  while (cut > 0 && (static_cast<unsigned char>(s[cut]) & 0xC0u) == 0x80u) --cut;
+  s.resize(cut);
+}
+
 // The arguments after `tapestry-agent`. An agent name is the rest of the line after the address
-// (words joined by one space), at most kMaxAgentName characters.
+// (words joined by one space), at most kMaxAgentName bytes of whole UTF-8 characters.
 inline std::optional<Command> parseCommand(std::string_view args) {
   const auto w = detail::words(args);
   if (w.size() < 2) return std::nullopt;
@@ -224,7 +233,7 @@ inline std::optional<Command> parseCommand(std::string_view args) {
       if (!c.agent.empty()) c.agent += ' ';
       c.agent += w[i];
     }
-    if (c.agent.size() > kMaxAgentName) c.agent.resize(kMaxAgentName);
+    truncateUtf8(c.agent, kMaxAgentName);
     return c;
   }
   if (w[0] == "release") {

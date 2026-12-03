@@ -5,8 +5,6 @@
 
 #include "agent.hpp"
 
-#include <hyprland/src/plugins/PluginAPI.hpp>
-
 #include <string>
 #include <string_view>
 

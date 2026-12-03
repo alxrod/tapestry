@@ -499,7 +499,7 @@ cmd_enable() {
   load_plugin
   refresh_shell
   echo "Tapestry enabled. Press SUPER+L until the workspace shows tapestry, then SUPER+E for the Map."
-  # Exit 1 so an installer (omarchy-setup) knows to run enable again.
+  # Exit 1 so the installer (install.sh) knows enable did not finish.
   [[ -z ${CLONES_FAILED:-} ]] || exit 1
 }
 

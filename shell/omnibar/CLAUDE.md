@@ -36,9 +36,11 @@ linked from `~/git/rstack`. Its always-applied rules:
 - To try a change without a package build: `OMARCHY_CANVAS_OMNIBAR=$PWD/shell/omnibar
   tapestry enable` (it also reloads Hyprland), then `omarchy restart shell`
   (Quickshell 0.3.2 never clears its QML cache). Never symlink the plugin folder to the repo.
-- After a package upgrade the copies stay old until `tapestry enable` and
-  `omarchy restart shell`. Machines get the package through omarchy-setup's `canvas`
-  component, which runs `enable` when its pin moves.
+- Machines get the package from the release installer (`install.sh`, the one-liner in the
+  README), which runs `tapestry enable` after installing. Tapestry's post-update hook
+  (`tapestry refresh`, then `tapestry update --if-needed`) installs a new release or the plugin
+  for a changed Hyprland and brings the copies up to date; a running shell still needs
+  `omarchy restart shell` to pick up changed QML.
 - Only one plugin may replace `omarchy.menu`: an enabled `alex.omnibar` (the old standalone
   repo) must be disabled and removed first.
 - `tapestry disable` restores the stock menu everywhere.

@@ -34,8 +34,9 @@
 --   3 windows    30% each, row 90%    50% each, row 150%
 --   4 windows    30% each, row 120%   50% each, row 200%
 --
--- Leaving the Map, the row opens where the windows you picked sat across it: pick a card on the
--- right of the Map and its window opens on the right of the glasses.
+-- Leaving the Map, the row opens on the stop nearest where the windows you picked sat across it:
+-- pick cards on the right of the Map and the row opens on a stop toward the right. A window alone
+-- opens centered.
 --
 -- A sideways swipe with `scroll_fingers` fingers scrolls the row, however many windows it has.
 -- A row narrower than the view goes from one edge of it to the other; a wider one goes far
@@ -84,7 +85,9 @@ return {
   -- On lifting the fingers, settle on a stop. On the glasses: a window centered, or halfway between
   -- two windows (the line between them centered). On the laptop: two windows side by side, one
   -- against each edge, so a swipe moves the row on by one window. A short swipe (2% of the view)
-  -- is enough to move on to the next stop in that direction; a shorter one goes back.
+  -- is enough to move on to the next stop in that direction; a shorter one goes back. Leaving the
+  -- Map, the row opens on a stop too. Off: the row stays wherever the fingers leave it, and opens
+  -- exactly where the Map had its windows.
   snap_to_center = true,
 
   -- Focusing a window that is off screen, from the keyboard, a click or a new window opening,

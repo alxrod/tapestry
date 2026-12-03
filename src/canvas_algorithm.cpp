@@ -239,7 +239,12 @@ void CCanvasAlgorithm::rowArrange(const TargetArrangement& tree, std::optional<d
   if (const auto area = rowArea(); center_at && area) {
     std::vector<int> windows;
     for (const auto& c : m_columns) windows.push_back(static_cast<int>(c.windows.size()));
-    m_offset = row::anchoredOffset(rowWidths(area->w), windows, *center_at, area->w);
+    // At the stop nearest where the Map had them, as a swipe would settle (settleRow).
+    const auto widths = rowWidths(area->w);
+    m_offset = glassesRowSettings().snap_to_center
+                   ? row::openingOffset(widths, windows, *center_at, area->w,
+                                        !rowOnGlasses(rowWorkspace()))
+                   : row::anchoredOffset(widths, windows, *center_at, area->w);
     // Focusing one of the picked windows next shouldn't scroll them away from there.
     m_keepPlacement = true;
   }

@@ -12,9 +12,9 @@
 //   on 30% each (the row scrolling from four); on the laptop two are a 50/50 split and more
 //   scroll. SUPER+F makes a column full width whatever else is in the row, and a column resized by
 //   hand keeps its width as a multiple of the default, so it scales with the screen too.
-// - The row opens where its windows sat across the Map, and scrolls with any number of windows:
-//   a row narrower than the view from one edge of it to the other, a wider one from its leftmost
-//   column centered to its rightmost one centered. Off the glasses a window alone stays centered.
+// - The row opens at the stop nearest where its windows sat across the Map, and scrolls with any
+//   number of windows: a row narrower than the view from one edge of it to the other, a wider one
+//   from its leftmost column centered to its rightmost one centered. A window alone stays centered.
 // - A column holds up to `max_stack` windows on top of each other.
 //
 // Header-only and Hyprland-free so tests/plugin_core_tests.cc can drive it; canvas_algorithm.cpp
@@ -186,7 +186,8 @@ inline Bounds scrollBounds(std::span<const double> widths, double view_w) {
 
 // Off the glasses a window alone stays centered: it is as wide as the laptop's view (full width),
 // so it doesn't open where its card sat in the Map, scroll, or settle against an edge. On the
-// glasses it does all three.
+// glasses it scrolls with the fingers, but opens and settles centered unless `snap_to_center` is
+// off.
 inline bool centeredAlone(std::span<const double> widths, bool glasses) {
   return widths.size() == 1 && !glasses;
 }
@@ -296,6 +297,14 @@ inline double snapOffset(std::span<const double> widths, double offset, double v
     }
   }
   return best;
+}
+
+// Leaving the Map when the row settles on stops (`snap_to_center`): the stop nearest where the Map
+// had the windows (anchoredOffset). The row opens only where a swipe could also leave it, never in
+// between, so a window alone on the glasses opens centered.
+inline double openingOffset(std::span<const double> widths, std::span<const int> windows,
+                            double fraction, double view_w, bool laptop) {
+  return snapOffset(widths, anchoredOffset(widths, windows, fraction, view_w), view_w, laptop);
 }
 
 // A swipe that moved the row this share of the view's width moves on to the next stop.

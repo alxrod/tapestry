@@ -337,11 +337,12 @@ workspaces (dwindle, scrolling, floating) and the Map are unchanged.
   automatically gets whatever the row it lands in gives it. The widths are settings in
   `tapestry-glasses.lua` (`width`, `min_width`, `full_width`, `laptop_width`, `laptop_min_width`,
   `laptop_full_width`).
-- **Where it opens**: leaving the Map, the row opens where the windows you picked sat across it,
-  their average center at the same share of the glasses' width. Pick a card on the right of the
-  Map and its window opens on the right. A row narrower than the view opens wholly on it. An app
-  launched from the Map opens centered. On the laptop a window alone always sits centered: it is
-  as wide as the laptop's view, so it neither opens off to one side nor scrolls.
+- **Where it opens**: leaving the Map, the row opens on the scrolling stop (below) nearest where
+  the windows you picked sat across it, their average center at the same share of the view's
+  width. Pick cards on the right of the Map and the row opens on a stop toward the right; it never
+  opens between two stops. A row narrower than the view opens wholly on it. An app launched from
+  the Map opens centered. A window alone always opens centered, on the glasses and the laptop.
+  With `snap_to_center = false` the row opens exactly where the windows sat instead.
 - **Scrolling**: a three-finger sideways swipe scrolls the row, with any number of windows: a row
   narrower than the view from one edge of it to the other, a wider one far enough to center the
   leftmost or rightmost window. It settles on a stop, and a short swipe is enough to move on to the

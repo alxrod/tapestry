@@ -245,9 +245,9 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
   // Make the working set exactly the windows in `tree`, tiled the way they sit in Map:
   // dwindle's tree is rebuilt split by split with its own preselect + focal-point insert, so
   // it stays an ordinary dwindle tree afterwards. Every other window here ends up hidden.
-  // In row mode the Map's arrangement becomes the row's columns instead, with the windows'
-  // average center at `center_at` of the view's width (where the cards were across the Map), or
-  // centered without it.
+  // In row mode the Map's arrangement becomes the row's columns instead, scrolled to the stop
+  // nearest the windows' average center at `center_at` of the view's width (where the cards were
+  // across the Map), or centered without it.
   void arrange(const TargetArrangement& tree, std::optional<double> center_at = std::nullopt) {
     setFrozen(false);
     std::vector<SP<Layout::ITarget>> chosen;

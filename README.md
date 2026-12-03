@@ -54,7 +54,7 @@ flowchart LR
   end
   subgraph omarchy["Omarchy shell"]
     direction TB
-    SH["shell plugins: dock, notifications,<br/>omnibar, island, glasses-time"]
+    SH["shell plugins: dock, notifications,<br/>omnibar, island, glasses-time, welcome"]
     MENU["menu rows"]
     HOOK["post-update hook"]
   end

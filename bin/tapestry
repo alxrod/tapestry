@@ -4234,7 +4234,7 @@ cmd_onboarding() {
 
   features=$([[ -s $DISABLED_FEATURES ]] && sed -n 's/^features=//p' "$DISABLED_FEATURES" | head -n 1 || true)
   if [[ $loaded != yes ]]; then
-    rows+=("$(onboarding_row map "Map available" todo "Turn Tapestry on first")")
+    rows+=("$(onboarding_row map "Map available" unavailable "Turn Tapestry on first")")
   elif [[ -n $features ]]; then
     rows+=("$(onboarding_row map "Map available" unavailable "Off on this machine: $features")")
   else

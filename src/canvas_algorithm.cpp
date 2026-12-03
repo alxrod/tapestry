@@ -79,6 +79,10 @@ PHLWORKSPACE CCanvasAlgorithm::rowWorkspace() const {
 }
 
 std::vector<double> CCanvasAlgorithm::rowWidths(double view_w) const {
+  return row::columnWidths(rowSizing(), rowScreenWidths(rowWorkspace(), view_w));
+}
+
+std::vector<row::ColumnSizing> CCanvasAlgorithm::rowSizing() const {
   const auto area = rowArea();
   std::vector<row::ColumnSizing> sizing;
   sizing.reserve(m_columns.size());
@@ -92,7 +96,7 @@ std::vector<double> CCanvasAlgorithm::rowWidths(double view_w) const {
     }
     sizing.push_back(col);
   }
-  return row::columnWidths(sizing, rowScreenWidths(rowWorkspace(), view_w));
+  return sizing;
 }
 
 void CCanvasAlgorithm::rowPrune() {
@@ -461,9 +465,11 @@ bool CCanvasAlgorithm::toggleFullWidth() {
 std::optional<Vector2D> CCanvasAlgorithm::rowPredictSize() {
   const auto area = rowArea();
   if (!area) return std::nullopt;
-  // Full width alone in the row, the default width beside others.
-  const auto sw = rowScreenWidths(rowWorkspace(), area->w);
-  return Vector2D{std::min(m_columns.empty() ? sw.full : sw.normal, area->w), area->h};
+  // A column of its own, as the row would size it: full width alone, sharing the view beside
+  // others.
+  auto sizing = rowSizing();
+  sizing.push_back({});
+  return Vector2D{row::columnWidths(sizing, rowScreenWidths(rowWorkspace(), area->w)).back(), area->h};
 }
 
 void CCanvasAlgorithm::rowSwap(const SP<Layout::ITarget>& a, const SP<Layout::ITarget>& b) {

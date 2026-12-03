@@ -16,8 +16,9 @@
 --
 -- Windows sit side by side in columns. Widths are fractions of each screen's usable width,
 -- inside Omarchy's outer gaps: 1.0 is the whole view. Each screen has a default width and a full
--- width. A window alone gets full width; from two on, every window gets the default width, so
--- each new one widens the row by that much, past the edges of the view if need be. SUPER+F gives
+-- width. A window alone gets full width; from two on, every window gets the default width while
+-- they all fit, and the minimum width once they don't, past the edges of the view if need be
+-- (the row then scrolls). SUPER+F gives
 -- a window full width beside others too. A width you set by hand is kept as a multiple of the
 -- default, so it grows or shrinks with the screen. A window keeps SUPER+F or its hand-set width
 -- when you pick it in the Map again.
@@ -30,7 +31,8 @@
 --                glasses              laptop
 --   1 window     50% (full width)     100% (full width)
 --   2 windows    40% each, row 80%    50% each
---   3 windows    40% each, row 120%   50% each, row 150%
+--   3 windows    30% each, row 90%    50% each, row 150%
+--   4 windows    30% each, row 120%   50% each, row 200%
 --
 -- Leaving the Map, the row opens where the windows you picked sat across it: pick a card on the
 -- right of the Map and its window opens on the right of the glasses.
@@ -48,11 +50,15 @@ return {
 
   -- On the glasses: how wide each window is once there are two or more...
   width = 0.40,
+  -- ...how wide once that many no longer fit the view (three or more at 40%)...
+  min_width = 0.30,
   -- ...and full width: a window alone, or one made full width with SUPER+F.
   full_width = 0.50,
 
-  -- The same on the laptop: two windows split it in half, and a window alone fills it.
+  -- The same on the laptop: two windows split it in half, more scroll at half each, and a window
+  -- alone fills it.
   laptop_width = 0.50,
+  laptop_min_width = 0.50,
   laptop_full_width = 1.0,
 
   -- At most this many windows on top of each other in one column.

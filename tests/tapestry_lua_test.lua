@@ -169,13 +169,13 @@ local function glasses_config(calls)
 end
 check("no glasses file, no glasses options", glasses_config(run_pass({ loaded = true })) == nil)
 local with_file = glasses_config(run_pass({ loaded = true, glasses = {
-  enabled = true, width = 0.25, laptop_full_width = 0.9, max_stack = 2.0, new_window = "column",
+  enabled = true, width = 0.25, laptop_full_width = 0.9, min_width = 0.25, max_stack = 2.0, new_window = "column",
   scroll_fingers = 3, full_width = "wide", snap_to_center = false,
   -- The widths before full widths: no longer settings, so left out.
   single_window_width = 0.40, window_width = 0.30,
 } }))
 check("glasses file values reach the plugin", with_file ~= nil and with_file.glasses_width == 0.25
-  and with_file.glasses_laptop_full_width == 0.9
+  and with_file.glasses_laptop_full_width == 0.9 and with_file.glasses_min_width == 0.25
   and with_file.glasses_new_window == "column" and with_file.glasses_snap_to_center == false)
 check("glasses integers are integers", with_file ~= nil and math.type(with_file.glasses_max_stack) == "integer")
 check("a setting of the wrong type is left out", with_file ~= nil and with_file.glasses_full_width == nil)

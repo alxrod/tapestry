@@ -6,10 +6,12 @@
 //   the screen the row is on (screenWidths), so it changes with the screen. Each screen has a
 //   default width and a full width, shares of its own view: on the glasses `width` (40%) and
 //   `full_width` (50%), on the laptop `laptop_width` (half) and `laptop_full_width` (all of it).
-// - A column alone in the row is full width; from two on, every column is the default width, so
-//   two windows are 40% each on the glasses and a 50/50 split on the laptop. SUPER+F makes a
-//   column full width whatever else is in the row, and a column resized by hand keeps its width
-//   as a multiple of the default, so it scales with the screen too.
+// - A column alone in the row is full width; from two on, the columns sized automatically are the
+//   default width while that many fit in the view, and the minimum (`min_width`,
+//   `laptop_min_width`) once they don't: on the glasses two windows are 40% each, and from three
+//   on 30% each (the row scrolling from four); on the laptop two are a 50/50 split and more
+//   scroll. SUPER+F makes a column full width whatever else is in the row, and a column resized by
+//   hand keeps its width as a multiple of the default, so it scales with the screen too.
 // - The row opens where its windows sat across the Map, and scrolls with any number of windows:
 //   a row narrower than the view from one edge of it to the other, a wider one from its leftmost
 //   column centered to its rightmost one centered. Off the glasses a window alone stays centered.
@@ -38,6 +40,10 @@ struct Settings {
   double full_width = 0.50;
   double laptop_width = 0.50;
   double laptop_full_width = 1.0;
+  // What a column sized automatically drops to once the default width no longer fits them all;
+  // never more than the default width.
+  double min_width = 0.30;
+  double laptop_min_width = 0.50;
   int max_stack = 2;
   NewWindow new_window = NewWindow::kAspect;
   int scroll_fingers = 3;
@@ -66,6 +72,8 @@ inline Settings sanitized(Settings s) {
   s.full_width = width(s.full_width, 0.50);
   s.laptop_width = width(s.laptop_width, 0.50);
   s.laptop_full_width = width(s.laptop_full_width, 1.0);
+  s.min_width = width(s.min_width, 0.30);
+  s.laptop_min_width = width(s.laptop_min_width, 0.50);
   s.max_stack = std::clamp(s.max_stack, 1, kMaxStackLimit);
   // Two fingers are app scrolling; Hyprland's swipes start at three.
   s.scroll_fingers = std::clamp(s.scroll_fingers, 3, 5);
@@ -96,12 +104,14 @@ struct ScreenWidths {
   double view = 0;
   double normal = 0;
   double full = 0;
+  double min = 0;  // the least a column sized automatically shrinks to, at most `normal`
 };
 
 inline ScreenWidths screenWidths(const Settings& s, bool glasses, double view_w) {
   if (!(view_w > 0.0)) return {};
-  return {view_w, (glasses ? s.width : s.laptop_width) * view_w,
-          (glasses ? s.full_width : s.laptop_full_width) * view_w};
+  const double normal = (glasses ? s.width : s.laptop_width) * view_w;
+  return {view_w, normal, (glasses ? s.full_width : s.laptop_full_width) * view_w,
+          std::min(normal, (glasses ? s.min_width : s.laptop_min_width) * view_w)};
 }
 
 // How a column is sized. kAuto: full width while it is the only column, the default width from
@@ -119,15 +129,28 @@ struct ColumnSizing {
 // Each column's width in pixels on a screen, never narrower than kMinWidth of its view nor wider
 // than the view.
 inline std::vector<double> columnWidths(std::span<const ColumnSizing> columns, const ScreenWidths& sw) {
+  const auto held = [&](double w) { return std::clamp(w, kMinWidth * sw.view, sw.view); };
+  const auto sized = [&](const ColumnSizing& c) -> std::optional<double> {
+    if (c.size == ColumnSize::kFull) return sw.full;
+    if (c.size == ColumnSize::kCustom) return c.scale * sw.normal;
+    if (c.shaped) return *c.shaped;
+    return std::nullopt;
+  };
+  // The columns sized automatically are the default width while that many of them fit in what the
+  // others leave of the view, and the minimum once they don't (then the row may scroll).
+  double taken = 0;
+  int automatic = 0;
+  for (const auto& c : columns) {
+    if (const auto w = sized(c)) taken += held(*w);
+    else ++automatic;
+  }
+  const double share = automatic > 0 ? (sw.view - taken) / automatic : 0;
+  const double fitted = share >= sw.normal - 0.5 ? sw.normal : sw.min;
   std::vector<double> out;
   out.reserve(columns.size());
   for (const auto& c : columns) {
-    double w = sw.normal;
-    if (c.size == ColumnSize::kFull) w = sw.full;
-    else if (c.size == ColumnSize::kCustom) w = c.scale * sw.normal;
-    else if (c.shaped) w = *c.shaped;
-    else if (columns.size() == 1) w = sw.full;
-    out.push_back(std::clamp(w, kMinWidth * sw.view, sw.view));
+    const auto w = sized(c);
+    out.push_back(held(w ? *w : columns.size() == 1 ? sw.full : fitted));
   }
   return out;
 }

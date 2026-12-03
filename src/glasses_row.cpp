@@ -53,6 +53,8 @@ struct RowConfig {
   SP<CFloatValue> fullWidth;
   SP<CFloatValue> laptopWidth;
   SP<CFloatValue> laptopFullWidth;
+  SP<CFloatValue> minWidth;
+  SP<CFloatValue> laptopMinWidth;
   SP<CIntValue> maxStack;
   SP<CStringValue> newWindow;
   SP<CIntValue> scrollFingers;
@@ -164,6 +166,8 @@ row::Settings glassesRowSettings() {
   if (g_cfg.fullWidth) s.full_width = g_cfg.fullWidth->value();
   if (g_cfg.laptopWidth) s.laptop_width = g_cfg.laptopWidth->value();
   if (g_cfg.laptopFullWidth) s.laptop_full_width = g_cfg.laptopFullWidth->value();
+  if (g_cfg.minWidth) s.min_width = g_cfg.minWidth->value();
+  if (g_cfg.laptopMinWidth) s.laptop_min_width = g_cfg.laptopMinWidth->value();
   if (g_cfg.maxStack) s.max_stack = static_cast<int>(g_cfg.maxStack->value());
   if (g_cfg.newWindow) s.new_window = row::parseNewWindow(g_cfg.newWindow->value());
   if (g_cfg.scrollFingers) s.scroll_fingers = static_cast<int>(g_cfg.scrollFingers->value());
@@ -247,6 +251,10 @@ void installGlassesRow(HANDLE handle) {
                             "Default width of a window on the laptop, as a fraction of its view", 0.50);
   g_cfg.laptopFullWidth = width("plugin:tapestry:glasses_laptop_full_width",
                                 "Full width on the laptop (a window alone, or SUPER+F), as a fraction of its view", 1.0);
+  g_cfg.minWidth = width("plugin:tapestry:glasses_min_width",
+                         "Width of each window on the glasses once the default no longer fits them all, as a fraction of their view", 0.30);
+  g_cfg.laptopMinWidth = width("plugin:tapestry:glasses_laptop_min_width",
+                               "Width of each window on the laptop once the default no longer fits them all, as a fraction of its view", 0.50);
   g_cfg.maxStack = makeShared<CIntValue>("plugin:tapestry:glasses_max_stack",
                                          "At most this many windows on top of each other in a column", 2,
                                          Config::Values::SIntValueOptions{.min = 1, .max = row::kMaxStackLimit});
@@ -270,7 +278,8 @@ void installGlassesRow(HANDLE handle) {
   g_cfg.laptop = makeShared<CBoolValue>("plugin:tapestry:glasses_laptop",
                                         "Lay Working mode out as the row on the laptop too, not just on XREAL glasses", true);
   for (const auto& value : std::initializer_list<SP<Config::Values::IValue>>{
-           g_cfg.enabled, g_cfg.width, g_cfg.fullWidth, g_cfg.laptopWidth, g_cfg.laptopFullWidth, g_cfg.maxStack,
+           g_cfg.enabled, g_cfg.width, g_cfg.fullWidth, g_cfg.laptopWidth, g_cfg.laptopFullWidth, g_cfg.minWidth,
+           g_cfg.laptopMinWidth, g_cfg.maxStack,
            g_cfg.newWindow, g_cfg.scrollFingers, g_cfg.scrollSpeed, g_cfg.snapToCenter, g_cfg.followFocus,
            g_cfg.laptop}) {
     HyprlandAPI::addConfigValueV2(handle, value);

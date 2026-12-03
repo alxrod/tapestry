@@ -220,7 +220,7 @@ watch "${ntfy_ok[@]}"
 check "silenced: the notification was tried" until_true 10 at_least 1
 check "silenced: and closed at once by the server" until_true 5 has_line "closed $(banner_id) reason 2" "$work/notify/events"
 check "silenced: the window is shown on the workspace in front" until_true 10 shown_again
-check "silenced: and focused" dispatched "hl.dsp.focus({ window = \"address:$address\" })"
+check "silenced: and focused" until_true 5 dispatched "hl.dsp.focus({ window = \"address:$address\" })"
 check "silenced: logged" until_true 5 has \
   "passkey-push: the notification for example.com was silenced (Do Not Disturb or a fullscreen window?); showing the QR window" "$work/out"
 check "silenced: the push still goes out" until_true 10 has "passkey-push: sent link for example.com via ntfy" "$work/out"
@@ -252,7 +252,7 @@ watch "${ntfy_ok[@]}"
 until_true 10 at_least 2
 echo laptop >"$screen"
 check "laptop takes over: the window is shown on the workspace in front" until_true 10 shown_again
-check "laptop takes over: and focused" dispatched "hl.dsp.focus({ window = \"address:$address\" })"
+check "laptop takes over: and focused" until_true 5 dispatched "hl.dsp.focus({ window = \"address:$address\" })"
 check "laptop takes over: the notification says where the QR code went" until_true 5 at_least 3
 check "laptop takes over: briefly" eq "$(nth 3 body) $(nth 3 urgency)" "The QR code is on the laptop screen. low"
 check "laptop takes over: then closes" until_true 5 has_line "closed $(banner_id)" "$work/notify/events"

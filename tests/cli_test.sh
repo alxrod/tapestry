@@ -210,6 +210,27 @@ OMARCHY_CANVAS_YAY=no-such-yay "$cli" rebuild --if-needed >/dev/null 2>&1 && no_
 check "rebuild without yay says what to run and fails" '[[ $no_yay_rc == 1 ]]'
 : >"$OMARCHY_CANVAS_PLUGIN"
 
+# enable loads a plugin Hyprland didn't, when it was built for the running Hyprland (a reload doesn't
+# retry a path it refused before a package replaced the file).
+echo "hyprland-build-aaa" >"$OMARCHY_CANVAS_PLUGIN"
+echo aaa >"$FAKE_BUILD_ID"
+: >"$log"
+OMARCHY_CANVAS_RUNNING_HYPRLAND="$tmp/Hyprland" "$cli" enable >/dev/null 2>&1 || true
+check "enable loads a plugin built for the running Hyprland" 'grep -qx "hyprctl plugin load $OMARCHY_CANVAS_PLUGIN" "$log"'
+check "  after the reload" '(( $(grep -n "omarchy-restart-hyprctl" "$log" | head -1 | cut -d: -f1) < $(grep -n "hyprctl plugin load" "$log" | head -1 | cut -d: -f1) ))'
+echo bbb >"$FAKE_BUILD_ID"
+: >"$log"
+OMARCHY_CANVAS_RUNNING_HYPRLAND="$tmp/Hyprland" "$cli" enable >/dev/null 2>&1 || true
+check "enable doesn't load a plugin built for another Hyprland" '! grep -q "hyprctl plugin load" "$log"'
+echo aaa >"$FAKE_BUILD_ID"
+: >"$log"
+OMARCHY_CANVAS_RUNNING_HYPRLAND="$tmp/Hyprland" HYPR_PLUGINS='[{"name":"tapestry"}]' "$cli" enable >/dev/null 2>&1 || true
+check "enable doesn't load a plugin that is already loaded" '! grep -q "hyprctl plugin load" "$log"'
+: >"$log"
+"$cli" enable >/dev/null 2>&1 || true
+check "enable loads nothing without a running Hyprland" '! grep -q "hyprctl plugin load" "$log"'
+: >"$OMARCHY_CANVAS_PLUGIN"
+
 "$cli" default tapestry >/dev/null
 check "default tapestry is saved" 'grep -qx "o.workspace_mode({ default = \"tapestry\" })" "$modes/default.lua"'
 check "busy workspace keeps its own layout" '[[ $(omarchy-hyprland-workspace-layout-current 3) == tapestry ]]'

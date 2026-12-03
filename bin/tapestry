@@ -17,8 +17,8 @@
 #   tapestry update          Install the latest release, or the plugin for a changed Hyprland
 #                            (--if-needed: quietly, only then; the post-update hook runs it)
 #   tapestry rebuild         The same as update (its old name)
-#   tapestry wear [on|off]   XREAL wear detection: the laptop takes over while the glasses are
-#                            off the head; prints the setting when given none
+#   tapestry wear [on|off]   XREAL wear detection (off by default): the laptop takes over while
+#                            the glasses are off the head; prints the setting when given none
 #   tapestry dev CHECKOUT    Run tapestry.lua, the tapestry commands, the shell plugins and
 #                            passkey-push's watcher from a git checkout, with no package and no
 #                            sudo (the compiled plugin stays packaged). The first time:
@@ -77,9 +77,11 @@ YAY=${OMARCHY_CANVAS_YAY:-yay}
 INSTALLER=${OMARCHY_CANVAS_INSTALLER:-/usr/lib/omarchy-tapestry/install.sh}
 INSTALL_SOURCE="$STATE_HOME/tapestry/install-source"
 RELEASE_URL=${TAPESTRY_RELEASE_URL:-https://github.com/alxrod/tapestry/releases/latest/download}
-# XREAL wear detection is on unless this flag is there; tapestry.lua reads it on every config pass.
-# The menu rows look for it at ~/.local/state, like Omarchy's own toggles.
-WEAR_OFF="$STATE_HOME/tapestry/wear-switch-off"
+# XREAL wear detection is off unless this flag is there; tapestry.lua reads it on every config pass.
+# The menu rows look for it at ~/.local/state, like Omarchy's own toggles. WEAR_OFF_OLD is the flag
+# from when it was on by default; enable deletes it.
+WEAR_ON="$STATE_HOME/tapestry/wear-switch-on"
+WEAR_OFF_OLD="$STATE_HOME/tapestry/wear-switch-off"
 # Written by the plugin at each load when some Hyprland function hooks didn't install (always, off
 # x86_64): why, and which features are off. Removed when every hook installed, and at unload.
 DISABLED_FEATURES="$STATE_HOME/tapestry/disabled-features"
@@ -91,8 +93,8 @@ MENU_IDS=('"appearance.workspace-layout.tapestry"' '"trigger.toggle.xreal-wear-o
 MENU_MARK='  // tapestry: added by `tapestry enable`, removed by `tapestry disable`'
 # shellcheck disable=SC2016
 MENU_ROWS='  "appearance.workspace-layout.tapestry": {"icon":"󰹑","label":"Tapestry","when":"[[ -f /usr/lib/omarchy-tapestry/omarchy-tapestry.so ]]","checked":"[[ $(omarchy-hyprland-workspace-layout-default) == \"tapestry\" ]]","action":"tapestry default tapestry"},
-  "trigger.toggle.xreal-wear-on": {"icon":"󰊪","label":"Wear Detection On","description":"XREAL glasses: the laptop takes over while they are off the head","when":"[[ -x /usr/bin/tapestry && -f ~/.local/state/tapestry/wear-switch-off ]]","action":"tapestry wear on"},
-  "trigger.toggle.xreal-wear-off": {"icon":"󰊪","label":"Wear Detection Off","description":"XREAL glasses: stay on whether worn or not","when":"[[ -x /usr/bin/tapestry && ! -f ~/.local/state/tapestry/wear-switch-off ]]","action":"tapestry wear off"},'
+  "trigger.toggle.xreal-wear-on": {"icon":"󰊪","label":"Wear Detection On","description":"XREAL glasses: the laptop takes over while they are off the head","when":"[[ -x /usr/bin/tapestry && ! -f ~/.local/state/tapestry/wear-switch-on ]]","action":"tapestry wear on"},
+  "trigger.toggle.xreal-wear-off": {"icon":"󰊪","label":"Wear Detection Off","description":"XREAL glasses: stay on whether worn or not","when":"[[ -x /usr/bin/tapestry && -f ~/.local/state/tapestry/wear-switch-on ]]","action":"tapestry wear off"},'
 MODES_DIR="$STATE_HOME/omarchy/workspace-layouts"
 # The theme follows the screen: while the XREAL glasses show, Omarchy's own light Lupine; while
 # the laptop shows (the glasses unplugged, or off the head), the user's own theme. THEME_BEFORE
@@ -455,7 +457,8 @@ migrate_from_canvas() {
       sed -i -E 's/(mode|default) = "canvas"/\1 = "tapestry"/g' "$file"
     fi
   done
-  # The wear-switch-off flag, theme-before and the logs. Anything already in the new place stays.
+  # theme-before and the logs (and an old wear-switch-off, which enable then deletes). Anything
+  # already in the new place stays.
   local old_state="$STATE_HOME/$OLD_NAME" new_state="$STATE_HOME/tapestry"
   if [[ -d $old_state && ! -e $new_state ]]; then
     mv "$old_state" "$new_state"
@@ -511,6 +514,8 @@ migrate_from_canvas() {
 cmd_enable() {
   require_installed
   migrate_from_canvas
+  # Wear detection was on by default, with a flag to turn it off; now off is the default.
+  rm -f "$WEAR_OFF_OLD"
   write_stub
   # The user's own copy to edit; one already there is theirs and stays as it is.
   if [[ -f $GLASSES_DEFAULTS && ! -e $GLASSES_FILE ]]; then
@@ -791,17 +796,17 @@ cmd_bar() {
 }
 
 wear_state() {
-  [[ -f $WEAR_OFF ]] && echo off || echo on
+  [[ -f $WEAR_ON ]] && echo on || echo off
 }
 
-# The setting is a flag tapestry.lua turns into plugin:tapestry:xreal_wear_switch, so it
+# The setting is a flag tapestry.lua turns into plugin:tapestry:xreal_wear_switch = true, so it
 # applies at the reload and is kept across them. Off while the glasses are parked off the head
 # brings them back.
 cmd_wear() {
   case ${1:-} in
     "") wear_state; return ;;
-    on) rm -f "$WEAR_OFF" ;;
-    off) mkdir -p "$(dirname "$WEAR_OFF")" && : >"$WEAR_OFF" ;;
+    on) mkdir -p "$(dirname "$WEAR_ON")" && : >"$WEAR_ON" ;;
+    off) rm -f "$WEAR_ON" ;;
     *) usage 1 ;;
   esac
   reload

@@ -164,8 +164,9 @@ user over, and does nothing more once that is done:
 
 - removes the old toggles stub, the old post-update hook and the old menu row;
 - saves workspaces and the default that were canvas as tapestry;
-- moves `~/.local/state/omarchy-canvas` (the wear detection setting, your laptop theme, the
-  logs) to `~/.local/state/tapestry`, and `~/.config/hypr/canvas-glasses.lua` to
+- moves `~/.local/state/omarchy-canvas` (your laptop theme and the
+  logs; wear detection is off by default now, so an old "off" flag is deleted) to
+  `~/.local/state/tapestry`, and `~/.config/hypr/canvas-glasses.lua` to
   `tapestry-glasses.lua` unless you already have one;
 - disables and deletes the `omarchy-canvas.*` shell plugins, and renames their bar entries in
   `~/.config/omarchy/shell.json` to `tapestry.*`, keeping the bar as it was.
@@ -310,11 +311,11 @@ where they were measured on a One Pro.
   `~/.local/state/tapestry/xreal-plug.log`. The plugin restarts the watcher if it stops, and the watcher checks
   every 10 s that the plugin shows what it decided. Each second it saw is in
   `~/.local/state/tapestry/xreal-wear.log`.
-- **Wear detection on or off**: Trigger > Toggle > Wear Detection Off in the Omarchy menu, or
-  `tapestry wear off`, keeps the glasses on whether worn or not, and brings them back if
-  they were off the head; Wear Detection On (`tapestry wear on`) turns it back on. The
-  setting is kept across reloads and logins (a flag, `~/.local/state/tapestry/wear-switch-off`,
-  that `tapestry.lua` turns into `xreal_wear_switch = false`). Worn time is still counted either way.
+- **Wear detection on or off**: off by default. Trigger > Toggle > Wear Detection On in the Omarchy
+  menu, `tapestry wear on`, or the switch in the welcome window turns it on: the laptop takes over
+  while the glasses are off the head. Wear Detection Off (`tapestry wear off`) turns it off again.
+  The setting is kept across reloads and logins (a flag, `~/.local/state/tapestry/wear-switch-on`,
+  that `tapestry.lua` turns into `xreal_wear_switch = true`). Worn time is still counted either way.
 - **Scale**: 125% in ultrawide, unless you saved a scale for the glasses in Omarchy's monitor panel.
 - **Same workspaces as the laptop**: Omarchy gives each monitor its own block of ten workspace
   numbers. The plugin gives the glasses the panel's block in Omarchy's monitor state, so the
@@ -335,7 +336,7 @@ hl.config({ plugin = { tapestry = {
   xreal_ultrawide_scale = 1.25,    -- 0 leaves the scale to Omarchy
   xreal_share_workspaces = true,   -- the glasses use the laptop panel's workspaces
   xreal_veil = true,               -- keep the glasses black from the plug until ultrawide is ready
-  xreal_wear_switch = true,        -- the laptop panel while the glasses are off the head
+  xreal_wear_switch = false,       -- the laptop panel while the glasses are off the head
   xreal_edge_fade = 0.15,          -- fade the glasses' left and right edges to black over this share of the height (0: off)
 } } })
 ```

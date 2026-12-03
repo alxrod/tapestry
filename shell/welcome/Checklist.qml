@@ -21,6 +21,9 @@ ColumnLayout {
   property bool mapAvailable: true
   // Off until the first read lands, so the tour can't start before the checklist says it can.
   property bool pluginOn: false
+  // The focused workspace is a tapestry (the CLI decides, from the saved layout): the tour runs
+  // only on one.
+  property bool tapestryHere: false
   property var busyRows: ({})       // row id -> true while its fix runs
   property var errors: ({})
   property bool readAgain: false
@@ -79,6 +82,7 @@ ColumnLayout {
           var j = JSON.parse(text)
           var rows = j.rows || []
           list.showWhenEmpty = j.show_when_empty !== false
+          list.tapestryHere = j.tapestry_here === true
           for (var i = 0; i < rows.length; i++) {
             if (rows[i].id === "map") list.mapAvailable = rows[i].state === "done"
             if (rows[i].id === "enabled") list.pluginOn = rows[i].state === "done"

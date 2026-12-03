@@ -65,6 +65,11 @@ mkdir -p "$old_omnibar"
 echo '{"id":"alex.omnibar","omarchy":{"clonedFrom":"omarchy.menu"}}' >"$old_omnibar/manifest.json"
 export OMARCHY_CANVAS_OMNIBAR="$tmp/omnibar"
 omnibar="$HOME/.config/omarchy/plugins/tapestry.omnibar"
+mkdir -p "$tmp/welcome"
+for f in Watcher.qml Welcome.qml Checklist.qml Coach.qml Practice.qml tour.js; do echo "$f" >"$tmp/welcome/$f"; done
+echo '{"id":"tapestry.welcome"}' >"$tmp/welcome/manifest.json"
+export OMARCHY_CANVAS_WELCOME="$tmp/welcome"
+welcome_dir="$HOME/.config/omarchy/plugins/tapestry.welcome"
 theme_name="$HOME/.local/state/omarchy/current/theme.name"
 mkdir -p "$(dirname "$theme_name")"
 echo tokyo-night >"$theme_name"
@@ -76,7 +81,7 @@ cat >"$stubs/hyprctl" <<'EOF'
 #!/usr/bin/env bash
 echo "hyprctl $*" >>"$CALLS"
 case "$1" in
-  activeworkspace) echo '{"id":3,"tiledLayout":"dwindle"}' ;;
+  activeworkspace) if [[ -n ${HYPR_ACTIVE:-} ]]; then echo "$HYPR_ACTIVE"; else echo '{"id":3,"tiledLayout":"dwindle"}'; fi ;;
   workspaces) echo '[{"id":3,"windows":2,"tiledLayout":"dwindle"},{"id":5,"windows":0,"tiledLayout":"dwindle"}]' ;;
   clients) echo '[]' ;;
   getoption) echo '{"str":"dwindle"}' ;;
@@ -84,9 +89,16 @@ case "$1" in
   eval|reload) ;;
 esac
 EOF
-for cmd in omarchy-restart-hyprctl omarchy-shell omarchy-notification-send; do
+for cmd in omarchy-restart-hyprctl omarchy-notification-send; do
   printf '#!/usr/bin/env bash\necho "%s $*" >>"$CALLS"\n' "$cmd" >"$stubs/$cmd"
 done
+# omarchy-shell: logged; `shell summon` answers ok like the real one, unless $SHELL_DOWN.
+cat >"$stubs/omarchy-shell" <<'EOF'
+#!/usr/bin/env bash
+echo "omarchy-shell $*" >>"$CALLS"
+[[ $1 == shell && $2 == summon && -z ${SHELL_DOWN:-} ]] && echo ok
+exit 0
+EOF
 printf '#!/usr/bin/env bash\necho "$1"\n' >"$stubs/omarchy-i18n"
 # omarchy plugin enable|disable: logged; fails while $OMARCHY_PLUGIN_FAILS is set.
 # omarchy theme set: logged, and recorded as the current theme like the real one.
@@ -183,7 +195,7 @@ s = re.sub(r",(\s*[}\]])", r"\1", s)
 print(" ".join(sorted(json.loads(s))))
 PY
 }
-check "menu keeps user entries and adds tapestry" '[[ $(parse_menu "$menu") == "appearance.workspace-layout.tapestry personal personal.notes trigger.toggle.xreal-wear-off trigger.toggle.xreal-wear-on" ]]'
+check "menu keeps user entries and adds tapestry" '[[ $(parse_menu "$menu") == "appearance.workspace-layout.tapestry personal personal.notes tapestry tapestry.help trigger.toggle.xreal-wear-off trigger.toggle.xreal-wear-on" ]]'
 "$cli" enable >/dev/null
 check "enabling twice adds one row" '[[ $(grep -c "appearance.workspace-layout.tapestry" "$menu") == 1 && $(grep -c "trigger.toggle.xreal-wear-on" "$menu") == 1 ]]'
 check "enable reloads Hyprland" 'grep -q "omarchy-restart-hyprctl" "$log"'
@@ -270,7 +282,7 @@ check "disable removes the theme-set hook" '[[ ! -e $theme_hook ]]'
 # A user with no menu file gets a valid one.
 rm -f "$menu"
 "$cli" enable >/dev/null
-check "fresh menu file parses" '[[ $(parse_menu "$menu") == "appearance.workspace-layout.tapestry trigger.toggle.xreal-wear-off trigger.toggle.xreal-wear-on" ]]'
+check "fresh menu file parses" '[[ $(parse_menu "$menu") == "appearance.workspace-layout.tapestry tapestry tapestry.help trigger.toggle.xreal-wear-off trigger.toggle.xreal-wear-on" ]]'
 
 # wear: a flag tapestry.lua reads, applied with a reload; off by default.
 wear_flag="$HOME/.local/state/tapestry/wear-switch-on"
@@ -558,7 +570,7 @@ HOME=$old_home "$cli" bar glasses
 old_menu="$old_home/.config/omarchy/extensions/omarchy-menu.jsonc"
 check "migration: the old menu mark and row are gone" '! grep -q "omarchy-canvas" "$old_menu"'
 check "migration: the menu has the new rows once, and the user's" \
-  '[[ $(parse_menu "$old_menu") == "appearance.workspace-layout.tapestry personal trigger.toggle.xreal-wear-off trigger.toggle.xreal-wear-on" && $(grep -c "xreal-wear-on" "$old_menu") == 1 ]]'
+  '[[ $(parse_menu "$old_menu") == "appearance.workspace-layout.tapestry personal tapestry tapestry.help trigger.toggle.xreal-wear-off trigger.toggle.xreal-wear-on" && $(grep -c "xreal-wear-on" "$old_menu") == 1 ]]'
 check "migration: the old post-update hook is gone" '[[ ! -e $old_home/.config/omarchy/hooks/post-update.d/60-omarchy-canvas && -f $old_home/.config/omarchy/hooks/post-update.d/60-tapestry ]]'
 HOME=$old_home "$cli" status >"$tmp/old-status"
 check "migration: status lists the tapestry" 'grep -qx "tapestries: 1" "$tmp/old-status"'
@@ -798,6 +810,127 @@ check "  and removes the skill's links to the checkout" 'no_links'
 "$cli" enable >/dev/null
 check "enable after disable writes the packaged stub" 'cmp -s "$stub" "$tmp/stub.enabled"'
 "$cli" disable >/dev/null
+
+# The welcome window: installed by enable; opened by `welcome`, and by `welcome --auto` the first
+# time on a tapestry, then on an empty tapestry unless "Don't show again" is set.
+: >"$log"
+"$cli" enable >/dev/null
+check "enable installs the welcome plugin" '[[ -f $welcome_dir/Welcome.qml && -f $welcome_dir/tour.js && -f $welcome_dir/manifest.json ]]'
+check "enable enables it" 'grep -qx "omarchy plugin enable tapestry.welcome" "$log"'
+welcome_seen="$HOME/.local/state/tapestry/welcome-seen"
+welcome_off="$HOME/.local/state/tapestry/welcome-off"
+rm -f "$welcome_seen" "$welcome_off"
+busy='{"id":3,"windows":2,"tiledLayout":"tapestry"}'
+empty='{"id":3,"windows":0,"tiledLayout":"tapestry"}'
+tiled='{"id":3,"windows":0,"tiledLayout":"dwindle"}'
+summons() { grep -c "omarchy-shell shell summon tapestry.welcome" "$log" || true; }
+: >"$log"
+HYPR_ACTIVE=$tiled "$cli" welcome --auto
+check "auto: never on a workspace that isn't a tapestry" '[[ $(summons) == 0 && ! -e $welcome_seen ]]'
+HYPR_ACTIVE=$busy "$cli" welcome --auto
+check "auto: the first time on a tapestry, windows or not" '[[ $(summons) == 1 && -f $welcome_seen ]]'
+HYPR_ACTIVE=$busy "$cli" welcome --auto
+check "auto: not again on a busy tapestry" '[[ $(summons) == 1 ]]'
+HYPR_ACTIVE=$empty "$cli" welcome --auto
+check "auto: on an empty tapestry" '[[ $(summons) == 2 ]]'
+"$cli" welcome off
+HYPR_ACTIVE=$empty "$cli" welcome --auto
+check "auto: not once Don't show again is set" '[[ $(summons) == 2 && -f $welcome_off ]]'
+"$cli" welcome
+check "welcome opens it anyway" '[[ $(summons) == 3 ]]'
+"$cli" welcome on
+check "welcome on clears Don't show again" '[[ ! -e $welcome_off ]]'
+check "welcome fails without the shell" '! SHELL_DOWN=1 "$cli" welcome 2>/dev/null'
+rm -f "$welcome_seen"
+printf 'o.workspace_mode({ workspace = "3", mode = "floating" })\n' >"$modes/3.lua"
+: >"$log"
+HYPR_ACTIVE=$busy "$toggle"
+check "SUPER+L onto tapestry opens it the first time" '[[ $(summons) == 1 ]]'
+HYPR_ACTIVE=$busy "$toggle"
+check "SUPER+L off tapestry doesn't" '[[ $(summons) == 1 ]]'
+rm -f "$modes/3.lua"
+rm -f "$welcome_seen"
+"$cli" disable >/dev/null
+: >"$log"
+HYPR_ACTIVE=$busy "$cli" welcome --auto
+check "auto: never while tapestry isn't enabled" '[[ $(summons) == 0 && ! -e $welcome_seen ]]'
+"$cli" enable >/dev/null
+rm -f "$welcome_seen"
+: >"$log"
+HYPR_ACTIVE=$busy "$cli" default tapestry >/dev/null
+check "default tapestry opens it the first time on a tapestry" '[[ $(summons) == 1 ]]'
+rm -f "$modes/default.lua" "$modes/3.lua"
+
+# onboarding --json: the checklist rows, in order, and their fixes.
+state_of() { "$cli" onboarding --json | jq -r --arg id "$1" '.rows[] | select(.id == $id) | .state'; }
+fix_of() { "$cli" onboarding --json | jq -c --arg id "$1" '.rows[] | select(.id == $id) | .fix.argv'; }
+check "onboarding: the rows, in order" '[[ $("$cli" onboarding --json | jq -r "[.rows[].id] | join(\" \")") == "enabled hyprland shell map default wear passkey" ]]'
+check "onboarding: not loaded, Turn on" '[[ $(state_of enabled) == todo && $(fix_of enabled) == "[\"tapestry\",\"enable\"]" ]]'
+export HYPR_PLUGINS=$loaded_list
+check "onboarding: loaded, done" '[[ $(state_of enabled) == done ]]'
+unset HYPR_PLUGINS
+echo "hyprland-build-aaa" >"$OMARCHY_CANVAS_PLUGIN"
+echo aaa >"$FAKE_BUILD_ID"
+check "onboarding: built for this Hyprland" '[[ $(state_of hyprland) == done ]]'
+echo bbb >"$FAKE_BUILD_ID"
+check "onboarding: Hyprland changed, Update in a terminal" '[[ $(state_of hyprland) == todo && $(fix_of hyprland) == "[\"omarchy-launch-floating-terminal-with-presentation\",\"tapestry update\"]" ]]'
+check "onboarding: Update runs detached" '[[ $("$cli" onboarding --json | jq -r ".rows[] | select(.id == \"hyprland\") | .fix.detached") == true ]]'
+: >"$FAKE_BUILD_ID"
+check "onboarding: no build ID, unavailable" '[[ $(state_of hyprland) == unavailable ]]'
+echo aaa >"$FAKE_BUILD_ID"
+: >"$OMARCHY_CANVAS_PLUGIN"
+check "onboarding: shell copies current" '[[ $(state_of shell) == done ]]'
+echo stale >"$welcome_dir/Welcome.qml"
+check "onboarding: a stale copy, Refresh" '[[ $(state_of shell) == todo && $(fix_of shell) == "[\"tapestry\",\"refresh\",\"--restart-shell\"]" ]]'
+check "onboarding: Refresh runs detached" '[[ $("$cli" onboarding --json | jq -r ".rows[] | select(.id == \"shell\") | .fix.detached") == true ]]'
+check "onboarding: checking changes nothing" '[[ $(<"$welcome_dir/Welcome.qml") == stale ]]'
+"$cli" refresh
+check "refresh brings the welcome copy up to date" 'cmp -s "$welcome_dir/Welcome.qml" "$OMARCHY_CANVAS_WELCOME/Welcome.qml"'
+check "onboarding: Map needs the plugin loaded" '[[ $(state_of map) == todo ]]'
+export HYPR_PLUGINS=$loaded_list
+check "onboarding: Map available" '[[ $(state_of map) == done ]]'
+mkdir -p "$(dirname "$disabled_file")"
+printf 'reason=no hooks on this CPU\nfeatures=Map, rounded corners\n' >"$disabled_file"
+check "onboarding: Map off on this CPU" '[[ $(state_of map) == unavailable ]] && "$cli" onboarding --json | jq -e ".rows[] | select(.id == \"map\") | .detail | test(\"Map, rounded corners\")" >/dev/null'
+rm -f "$disabled_file"
+unset HYPR_PLUGINS
+if [[ $(omarchy-hyprland-workspace-layout-default) == tapestry ]]; then
+  check "onboarding: tapestry is the default" '[[ $(state_of default) == done ]]'
+else
+  check "onboarding: tapestry as the default is optional" '[[ $(state_of default) == optional && $(fix_of default) == "[\"tapestry\",\"default\",\"tapestry\"]" ]]'
+fi
+wear_toggle() { "$cli" onboarding --json | jq -c '.rows[] | select(.id == "wear") | .toggle'; }
+check "onboarding: wear is a switch, off" '[[ $(wear_toggle) == "{\"on\":false,\"on_argv\":[\"tapestry\",\"wear\",\"on\"],\"off_argv\":[\"tapestry\",\"wear\",\"off\"]}" ]]'
+"$cli" wear on >/dev/null
+check "onboarding: wear on" '[[ $(wear_toggle | jq -r .on) == true ]]'
+"$cli" wear off >/dev/null
+export OMARCHY_CANVAS_PASSKEY_PUSH=no-such-passkey-push
+check "onboarding: no passkey-push, unavailable" '[[ $(state_of passkey) == unavailable ]]'
+printf '#!/usr/bin/env bash\necho "passkey-push $*" >>"$CALLS"\n' >"$tmp/passkey-push"
+chmod +x "$tmp/passkey-push"
+export OMARCHY_CANVAS_PASSKEY_PUSH="$tmp/passkey-push"
+check "onboarding: passkey-push not paired, Connect phone" '[[ $(state_of passkey) == todo && $(fix_of passkey | jq -c ".[1:]") == "[\"pair\",\"--menu\"]" ]]'
+mkdir -p "$HOME/.config/passkey-push"
+echo "NTFY_TOPIC=pk-test" >"$HOME/.config/passkey-push/env"
+check "onboarding: paired" '[[ $(state_of passkey) == done ]]'
+rm -rf "$HOME/.config/passkey-push"
+unset OMARCHY_CANVAS_PASSKEY_PUSH
+check "onboarding: show_when_empty follows Don't show again" '[[ $("$cli" onboarding --json | jq -r .show_when_empty) == true ]] && "$cli" welcome off && [[ $("$cli" onboarding --json | jq -r .show_when_empty) == false ]] && "$cli" welcome on'
+check "onboarding needs --json" '! "$cli" onboarding >/dev/null 2>&1'
+
+# The Tapestry menu rows are found by their own ids: a user's row that mentions tapestry stays.
+"$cli" disable >/dev/null
+check "disable removes the welcome plugin" '[[ ! -e $welcome_dir ]] && grep -qx "omarchy plugin disable tapestry.welcome" "$log"'
+check "disable removes the Tapestry menu rows" '! grep -qF "\"tapestry.help\"" "$menu" && ! grep -qF "\"tapestry\":" "$menu"'
+cp "$menu" "$tmp/menu.before-mine"
+sed -i '0,/{/s//{\n  "mine": {"icon":"z","label":"tapestry","action":"tapestry welcome"},/' "$menu"
+cp "$menu" "$tmp/menu.mine"
+"$cli" enable >/dev/null
+check "enable adds Tapestry > Help" '[[ $(grep -c "\"tapestry.help\":" "$menu") == 1 && $(grep -c "\"tapestry\":" "$menu") == 1 ]]'
+"$cli" disable >/dev/null
+check "disable keeps a user's row that mentions tapestry" 'cmp -s "$menu" "$tmp/menu.mine"'
+cp "$tmp/menu.before-mine" "$menu"
+"$cli" enable >/dev/null
 
 # --- tapestry agent -----------------------------------------------------------------------------
 # A fake /proc (OMARCHY_CANVAS_PROC), fake hyprctl, ss and uv, and deskpilot as uv "installs" it.

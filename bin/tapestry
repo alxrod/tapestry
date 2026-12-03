@@ -3,8 +3,8 @@
 # tapestry: turn the tapestry layout on or off for the current user.
 #
 #   tapestry enable          Load the tapestry plugin, bind SUPER+E / SUPER+L, add the menu row
-#                            and the shell plugins (dock, notifications, menu, island); link the
-#                            agent skill into Claude Code's, Codex's and ~/.agents' skills
+#                            and the shell plugins (dock, notifications, menu, island, welcome);
+#                            link the agent skill into Claude Code's, Codex's and ~/.agents' skills
 #   tapestry disable         Undo enable: tapestries tile, Omarchy's plugins come back
 #   tapestry status          Show what is installed, enabled, and loaded
 #   tapestry default MODE    Default layout for workspaces without their own (adds "tapestry")
@@ -15,6 +15,13 @@
 #                            becomes the laptop's and Lupine comes back
 #   tapestry refresh         Bring the copied shell plugins up to date with the package (in dev
 #                            mode, with the checkout's shell/), and the agent skill's links
+#   tapestry refresh --restart-shell  The same, then restart the Omarchy shell and reopen the
+#                            welcome window (the welcome window's Refresh)
+#   tapestry welcome         Open the welcome window (setup checklist and guided tour)
+#   tapestry welcome --auto  Open it the first time on a tapestry, or on an empty one unless
+#                            "Don't show again" is set (SUPER+L and the welcome plugin run this)
+#   tapestry welcome on|off  "Don't show again": off sets it, on clears it
+#   tapestry onboarding --json   The setup checklist the welcome window shows
 #   tapestry update          Install the latest release, or the plugin for a changed Hyprland
 #                            (--if-needed: quietly, only then; the post-update hook runs it)
 #   tapestry rebuild         The same as update (its old name)
@@ -70,6 +77,11 @@ DOCK_ID=tapestry.dock
 OMNIBAR_SRC=${OMARCHY_CANVAS_OMNIBAR:-/usr/share/omarchy-tapestry/omnibar}
 OMNIBAR_ID=tapestry.omnibar
 OMNIBAR_FILES=(MenuSwitch.qml Omnibar.qml BarWidget.qml glow-bridge.py i18n/en.json)
+# The welcome window (setup checklist and guided tour): a shell plugin whose service notices a
+# tapestry becoming empty and whose panel is the window. Copied like the dock.
+WELCOME_SRC=${OMARCHY_CANVAS_WELCOME:-/usr/share/omarchy-tapestry/welcome}
+WELCOME_ID=tapestry.welcome
+WELCOME_FILES=(Watcher.qml Welcome.qml Checklist.qml Coach.qml Practice.qml tour.js)
 ISLAND_SRC=${OMARCHY_CANVAS_ISLAND:-/usr/share/omarchy-tapestry/island}
 ISLAND_DIR="$HOME/.config/omarchy/plugins/tapestry.island"
 # Today's time in the glasses, from glasses-time.tsv, as a bar widget. Installed, not placed:
@@ -104,19 +116,28 @@ RELEASE_URL=${TAPESTRY_RELEASE_URL:-https://github.com/alxrod/tapestry/releases/
 # from when it was on by default; enable deletes it.
 WEAR_ON="$STATE_HOME/tapestry/wear-switch-on"
 WEAR_OFF_OLD="$STATE_HOME/tapestry/wear-switch-off"
+# The welcome window opens by itself the first time on a tapestry (then WELCOME_SEEN is there),
+# and afterwards on an empty tapestry unless "Don't show again" left WELCOME_OFF.
+WELCOME_SEEN="$STATE_HOME/tapestry/welcome-seen"
+WELCOME_OFF="$STATE_HOME/tapestry/welcome-off"
+PASSKEY_ENV="${XDG_CONFIG_HOME:-$HOME/.config}/passkey-push/env"
+# passkey-push's command: the checklist's Connect phone runs it (tests point it elsewhere).
+PASSKEY_PUSH=${OMARCHY_CANVAS_PASSKEY_PUSH:-passkey-push}
 # Written by the plugin at each load when some Hyprland function hooks didn't install (always, off
 # x86_64): why, and which features are off. Removed when every hook installed, and at unload.
 DISABLED_FEATURES="$STATE_HOME/tapestry/disabled-features"
 MENU_FILE="$HOME/.config/omarchy/extensions/omarchy-menu.jsonc"
 # Rows are found again by their ids, so a row from an older version is replaced, not repeated.
-MENU_IDS=('"appearance.workspace-layout.tapestry"' '"trigger.toggle.xreal-wear-on"' '"trigger.toggle.xreal-wear-off"')
+MENU_IDS=('"appearance.workspace-layout.tapestry"' '"trigger.toggle.xreal-wear-on"' '"trigger.toggle.xreal-wear-off"' '"tapestry":' '"tapestry.help":')
 # Literal text written into the menu file; nothing here should expand.
 # shellcheck disable=SC2016
 MENU_MARK='  // tapestry: added by `tapestry enable`, removed by `tapestry disable`'
 # shellcheck disable=SC2016
 MENU_ROWS='  "appearance.workspace-layout.tapestry": {"icon":"󰹑","label":"Tapestry","when":"[[ -f /usr/lib/omarchy-tapestry/omarchy-tapestry.so ]]","checked":"[[ $(omarchy-hyprland-workspace-layout-default) == \"tapestry\" ]]","action":"tapestry default tapestry"},
   "trigger.toggle.xreal-wear-on": {"icon":"󰊪","label":"Wear Detection On","description":"XREAL glasses: the laptop takes over while they are off the head","when":"[[ -x /usr/bin/tapestry && ! -f ~/.local/state/tapestry/wear-switch-on ]]","action":"tapestry wear on"},
-  "trigger.toggle.xreal-wear-off": {"icon":"󰊪","label":"Wear Detection Off","description":"XREAL glasses: stay on whether worn or not","when":"[[ -x /usr/bin/tapestry && -f ~/.local/state/tapestry/wear-switch-on ]]","action":"tapestry wear off"},'
+  "trigger.toggle.xreal-wear-off": {"icon":"󰊪","label":"Wear Detection Off","description":"XREAL glasses: stay on whether worn or not","when":"[[ -x /usr/bin/tapestry && -f ~/.local/state/tapestry/wear-switch-on ]]","action":"tapestry wear off"},
+  "tapestry": {"icon":"󰹑","label":"Tapestry","description":"Help and setup","when":"[[ -x /usr/bin/tapestry ]]"},
+  "tapestry.help": {"icon":"󰋖","label":"Help","description":"Setup checklist and tour","action":"tapestry welcome"},'
 MODES_DIR="$STATE_HOME/omarchy/workspace-layouts"
 # The theme follows the screen: while the XREAL glasses show, Omarchy's own light Lupine; while
 # the laptop shows (the glasses unplugged, or off the head), the user's own theme. THEME_BEFORE
@@ -176,7 +197,7 @@ load_plugin() {
   local exe id _
   exe=$(running_hyprland)
   [[ -n $exe ]] || return 0
-  id=$(readelf -n "$exe" 2>/dev/null | sed -n 's/.*Build ID: //p' | head -n1)
+  id=$(build_id "$exe")
   [[ -n $id ]] || return 0
   grep -aF "$id" "$PLUGIN" >/dev/null || return 0
   # The reload may be loading it already.
@@ -374,18 +395,18 @@ plugin_src() { # plugin_src PACKAGED CHECKOUT_DIR
   fi
 }
 
-# Package upgrades never touch the copies in ~/.config/omarchy/plugins: bring any file that
-# differs from the packaged one (in dev mode, the checkout's) up to date, only for plugins that
-# are installed. The shell reloads a plugin whose files change.
-refresh_copies() {
-  local spec src id file dir
-  # bar runs this on every screen change: a menu that can't be rewritten must not stop it.
-  wear_default_upgrade || true
+# Package upgrades never touch the copies in ~/.config/omarchy/plugins. `sync_copies refresh`
+# brings any file that differs from the packaged one (in dev mode, the checkout's) up to date,
+# only for plugins that are installed; the shell reloads a plugin whose files change.
+# `sync_copies check` changes nothing and succeeds when some file differs.
+sync_copies() {
+  local mode=$1 spec src id file dir stale=1
   for spec in "$(plugin_src "$NOTIFICATIONS_SRC" shell/notifications)|$NOTIFICATIONS_ID|Service.qml" \
     "$(plugin_src "$DOCK_SRC" shell/dock)|$DOCK_ID|Dock.qml" \
     "$(plugin_src "$OMNIBAR_SRC" shell/omnibar)|$OMNIBAR_ID|${OMNIBAR_FILES[*]}" \
     "$(plugin_src "$ISLAND_SRC" shell/island)|tapestry.island|Island.qml" \
     "$(plugin_src "$GLASSES_TIME_SRC" shell/glasses-time)|tapestry.glasses-time|GlassesTime.qml i18n/en.json" \
+    "$(plugin_src "$WELCOME_SRC" shell/welcome)|$WELCOME_ID|${WELCOME_FILES[*]}" \
     "$(plugin_src "$PASSKEY_PLUGIN_SRC" passkey-push/plugin)|alex.passkey-push|Card.qml Pairing.qml Panel.qml"; do
     IFS='|' read -r src id file <<<"$spec"
     dir="$HOME/.config/omarchy/plugins/$id"
@@ -393,10 +414,38 @@ refresh_copies() {
     for file in $file manifest.json; do
       [[ -f $src/$file ]] || continue
       cmp -s "$src/$file" "$dir/$file" && continue
+      stale=0
+      [[ $mode == check ]] && continue
       mkdir -p "$dir/$(dirname "$file")"
       cp -f "$src/$file" "$dir/$file"
     done
   done
+  if [[ $mode == check ]]; then return "$stale"; fi
+  return 0
+}
+
+# The post-update hook, bar and dev run this. It also brings old wear menu rows up to date.
+refresh_copies() {
+  # bar runs this on every screen change: a menu that can't be rewritten must not stop it.
+  wear_default_upgrade || true
+  sync_copies refresh
+}
+
+# `refresh`: the copies, and the skill's links while tapestry is enabled. With --restart-shell,
+# the welcome window's Refresh: the shell runs the copies it loaded, so it restarts, which closes
+# the window; it opens again once the shell answers.
+cmd_refresh() {
+  refresh_copies
+  if [[ -f $STUB ]]; then skill_link; fi
+  [[ ${1:-} == --restart-shell ]] || return 0
+  omarchy restart shell
+  local attempt
+  for ((attempt = 0; attempt < 20; attempt++)); do
+    welcome_open && return 0
+    sleep 0.5
+  done
+  echo "tapestry: the Omarchy shell didn't come back to reopen the welcome window" >&2
+  return 1
 }
 
 # The agent skill: the packaged folder, or while dev mode is on, the checkout's when it has one.
@@ -453,12 +502,6 @@ skill_unlink() {
   done
 }
 
-# Refresh: the copies, and the skill's links while tapestry is enabled.
-cmd_refresh() {
-  refresh_copies
-  if [[ -f $STUB ]]; then skill_link; fi
-}
-
 # prebuilt or source (install.sh), aur (yay lists it as foreign) or manual (built by hand).
 install_source() {
   local recorded
@@ -512,7 +555,7 @@ cmd_update() {
     fi
   fi
   local id
-  id=$(readelf -n "$HYPRLAND_BIN" 2>/dev/null | sed -n 's/.*Build ID: //p' | head -n1)
+  id=$(build_id "$HYPRLAND_BIN")
   [[ -n $id ]] || return 0
   if grep -aqF "$id" "$PLUGIN"; then
     [[ -n $if_needed ]] || echo "tapestry: built for this Hyprland ($id)"
@@ -619,6 +662,7 @@ cmd_enable() {
   clone_add "$(plugin_src "$NOTIFICATIONS_SRC" shell/notifications)" "$NOTIFICATIONS_ID" Service.qml
   clone_add "$(plugin_src "$DOCK_SRC" shell/dock)" "$DOCK_ID" Dock.qml
   clone_add "$(plugin_src "$OMNIBAR_SRC" shell/omnibar)" "$OMNIBAR_ID" "${OMNIBAR_FILES[@]}"
+  clone_add "$(plugin_src "$WELCOME_SRC" shell/welcome)" "$WELCOME_ID" "${WELCOME_FILES[@]}"
   island_add
   glasses_time_add
   skill_link --say
@@ -667,6 +711,7 @@ cmd_disable() {
   clone_remove "$DOCK_ID"
   clone_remove "$OMNIBAR_ID"
   skill_unlink
+  clone_remove "$WELCOME_ID"
   menu_remove
   theme_remove
   rm -f "$THEME_BEFORE" "$SCREEN"
@@ -788,6 +833,7 @@ cmd_default() {
   reload
   refresh_shell
   omarchy-notification-send -g 󱂬 "Default layout set to tapestry" >/dev/null 2>&1 || true
+  cmd_welcome --auto || true
 }
 
 XREAL_ULTRAWIDE=${OMARCHY_CANVAS_XREAL_ULTRAWIDE:-/usr/lib/omarchy-tapestry/xreal-ultrawide}
@@ -2117,9 +2163,142 @@ cmd_agent() {
   esac
 }
 
+# --- The welcome window ---------------------------------------------------------------------
+
+# The welcome window is the tapestry.welcome plugin's panel; the shell answers ok once it's open.
+welcome_open() {
+  [[ $(omarchy-shell shell summon "$WELCOME_ID" '{}' 2>/dev/null) == ok ]] || return 1
+  mkdir -p "$(dirname "$WELCOME_SEEN")"
+  : >"$WELCOME_SEEN"
+}
+
+# The focused workspace is a tapestry; with `empty`, one with no windows.
+active_tapestry() {
+  local filter='.tiledLayout == "tapestry"'
+  [[ ${1:-} == empty ]] && filter+=' and (.windows // 1) == 0'
+  hyprctl activeworkspace -j 2>/dev/null | jq -e "$filter" >/dev/null 2>&1
+}
+
+cmd_welcome() {
+  case ${1:-} in
+    "")
+      welcome_open || {
+        echo "tapestry: couldn't open the welcome window; is the Omarchy shell running, and tapestry enabled?" >&2
+        exit 1
+      }
+      ;;
+    --auto)
+      # SUPER+L onto a tapestry, `default tapestry`, and the welcome plugin's watcher when a
+      # tapestry empties. Quiet: nothing to say when it doesn't open.
+      [[ -f $STUB ]] || return 0
+      if [[ ! -f $WELCOME_SEEN ]]; then
+        active_tapestry || return 0
+      else
+        [[ ! -f $WELCOME_OFF ]] || return 0
+        active_tapestry empty || return 0
+      fi
+      welcome_open || true
+      ;;
+    on) rm -f "$WELCOME_OFF" ;;
+    off) mkdir -p "$(dirname "$WELCOME_OFF")" && : >"$WELCOME_OFF" ;;
+    *) usage 1 ;;
+  esac
+}
+
+# The build ID compiled into an ELF file (Hyprland's), or nothing.
+build_id() {
+  readelf -n "$1" 2>/dev/null | sed -n 's/.*Build ID: //p' | head -n1
+}
+
+# Whether the installed plugin was built for the installed Hyprland: yes, no, or unknown.
+hyprland_match() {
+  [[ -f $PLUGIN && -x $HYPRLAND_BIN ]] || { echo unknown; return; }
+  local id
+  id=$(build_id "$HYPRLAND_BIN")
+  [[ -n $id ]] || { echo unknown; return; }
+  if grep -aqF "$id" "$PLUGIN"; then echo yes; else echo no; fi
+}
+
+# One checklist row: ID LABEL STATE DETAIL [FIX_LABEL ARGV...]. A fix whose label ends in "~"
+# runs detached (the shell it runs from may restart under it); the "~" isn't shown.
+onboarding_row() {
+  local id=$1 label=$2 state=$3 detail=$4
+  shift 4
+  if (($# == 0)); then
+    jq -cn --arg id "$id" --arg label "$label" --arg state "$state" --arg detail "$detail" \
+      '{id: $id, label: $label, state: $state, detail: $detail}'
+    return
+  fi
+  local fix=$1 detached=false
+  shift
+  if [[ $fix == *"~" ]]; then fix=${fix%"~"}; detached=true; fi
+  jq -cn --arg id "$id" --arg label "$label" --arg state "$state" --arg detail "$detail" \
+    --arg fix "$fix" --argjson detached "$detached" \
+    '{id: $id, label: $label, state: $state, detail: $detail,
+      fix: {label: $fix, argv: $ARGS.positional, detached: $detached}}' --args -- "$@"
+}
+
+# The welcome window's setup checklist. States: done, todo, optional, unavailable. The wear row
+# is a setting: a switch, not a state.
+cmd_onboarding() {
+  [[ ${1:-} == --json ]] || usage 1
+  local rows=() loaded=no features default_mode wear_on=false show=true
+  plugin_loaded && loaded=yes
+
+  if [[ -f $STUB && $loaded == yes ]]; then
+    rows+=("$(onboarding_row enabled "Tapestry is on" "done" "The layout, the Map and the shell plugins are running")")
+  else
+    rows+=("$(onboarding_row enabled "Tapestry is on" todo "Load the plugin and add the shell plugins and menu rows" "Turn on" tapestry enable)")
+  fi
+
+  case $(hyprland_match) in
+    yes) rows+=("$(onboarding_row hyprland "Built for this Hyprland" "done" "The plugin matches the Hyprland installed now")") ;;
+    no) rows+=("$(onboarding_row hyprland "Built for this Hyprland" todo "Hyprland changed since the plugin was built, so it won't load until it's updated" "Update~" omarchy-launch-floating-terminal-with-presentation "tapestry update")") ;;
+    *) rows+=("$(onboarding_row hyprland "Built for this Hyprland" unavailable "Couldn't read Hyprland's build ID")") ;;
+  esac
+
+  if sync_copies check; then
+    rows+=("$(onboarding_row shell "Shell plugins up to date" todo "Some copied shell plugins are older than the package" "Refresh~" tapestry refresh --restart-shell)")
+  else
+    rows+=("$(onboarding_row shell "Shell plugins up to date" "done" "The copied shell plugins match the package")")
+  fi
+
+  features=$([[ -s $DISABLED_FEATURES ]] && sed -n 's/^features=//p' "$DISABLED_FEATURES" | head -n 1 || true)
+  if [[ $loaded != yes ]]; then
+    rows+=("$(onboarding_row map "Map available" todo "Turn Tapestry on first")")
+  elif [[ -n $features ]]; then
+    rows+=("$(onboarding_row map "Map available" unavailable "Off on this machine: $features")")
+  else
+    rows+=("$(onboarding_row map "Map available" "done" "SUPER+E or three fingers up opens it")")
+  fi
+
+  default_mode=$(omarchy-hyprland-workspace-layout-default 2>/dev/null || echo unknown)
+  if [[ $default_mode == tapestry ]]; then
+    rows+=("$(onboarding_row default "Tapestry is the default layout" "done" "New workspaces open as tapestries")")
+  else
+    rows+=("$(onboarding_row default "Tapestry is the default layout" optional "New workspaces open as $default_mode; SUPER+L makes any one a tapestry" "Make default" tapestry default tapestry)")
+  fi
+
+  [[ $(wear_state) == on ]] && wear_on=true
+  rows+=("$(jq -cn --argjson on "$wear_on" '{id: "wear", label: "XREAL wear detection",
+    detail: "The laptop takes over while the glasses are off your head",
+    toggle: {on: $on, on_argv: ["tapestry", "wear", "on"], off_argv: ["tapestry", "wear", "off"]}}')")
+
+  if ! command -v "$PASSKEY_PUSH" >/dev/null 2>&1; then
+    rows+=("$(onboarding_row passkey "Phone connected for passkeys" unavailable "passkey-push isn't installed")")
+  elif [[ -s $PASSKEY_ENV ]]; then
+    rows+=("$(onboarding_row passkey "Phone connected for passkeys" "done" "Passkey sign-ins arrive on your phone")")
+  else
+    rows+=("$(onboarding_row passkey "Phone connected for passkeys" todo "Sign in with your phone's passkeys without scanning a QR code" "Connect phone" "$PASSKEY_PUSH" pair --menu)")
+  fi
+
+  [[ -f $WELCOME_OFF ]] && show=false
+  printf '%s\n' "${rows[@]}" | jq -cs --argjson show "$show" '{show_when_empty: $show, rows: .}'
+}
+
 case ${1:-} in
   enable) cmd_enable ;;
-  refresh) cmd_refresh ;;
+  refresh) shift; cmd_refresh "$@" ;;
   update | rebuild) shift; cmd_update "$@" ;;
   disable) cmd_disable ;;
   status) cmd_status ;;
@@ -2130,6 +2309,8 @@ case ${1:-} in
   wear) shift; cmd_wear "$@" ;;
   dev) shift; cmd_dev "$@" ;;
   agent) shift; cmd_agent "$@" ;;
+  welcome) shift; cmd_welcome "$@" ;;
+  onboarding) shift; cmd_onboarding "$@" ;;
   -h | --help | help) usage 0 ;;
   *) usage 1 ;;
 esac

@@ -353,7 +353,10 @@ workspaces (dwindle, scrolling, floating) and the Map are unchanged.
   only passing over a window doesn't.
 - **Stacking**: at most two windows share a column. New windows go like dwindle's: beside the
   focused one, or under it when that one is taller than wide. `hl.dsp.window.move({ direction = "l" })`
-  takes a window out of a shared column or into the neighbor's.
+  takes a window out of a shared column or into the neighbor's. `SUPER+J` (Omarchy's "Toggle window
+  split") works as in dwindle: a window alone stacks with the column to its right (or to its left
+  when there is none, or it is full), the left one's windows on top; a stacked window goes back
+  beside the other, the top one on the left.
 - **From and back to the laptop**: the row moves with the workspace, its windows at the same
   widths. With `laptop = false`, the Map's arrangement carries over from dwindle (side by side
   becomes columns, one above the other shares a column), and unplugging hands the row back to

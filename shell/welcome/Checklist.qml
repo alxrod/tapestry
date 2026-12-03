@@ -8,9 +8,10 @@ import qs.Ui
 
 // The setup checklist: `tapestry onboarding --json`, drawn. Every row that isn't done has its own
 // fix button; the wear row is a switch. A fix runs its argv, then every row is read again. A
-// failed fix shows its last stderr line on its row; pressing again retries. A detached fix
-// (Turn on, Update, Refresh) may close or restart the shell this runs in, so nothing waits for
-// it: the rows are read again a little later.
+// failed fix shows its last stderr line on its row; pressing again retries. Each row's fix runs
+// on its own, so one that waits (Connect phone can wait on a terminal) holds up only its row. A
+// detached fix (Turn on, Update, Refresh) may close or restart the shell this runs in, so nothing
+// waits for it: the rows are read again a little later.
 ColumnLayout {
   id: list
   spacing: Style.spacing.lg
@@ -18,30 +19,59 @@ ColumnLayout {
   property var rows: []
   property bool showWhenEmpty: true
   property bool mapAvailable: true
-  property bool pluginOn: true
-  property string runningId: ""
+  // Off until the first read lands, so the tour can't start before the checklist says it can.
+  property bool pluginOn: false
+  property var busyRows: ({})       // row id -> true while its fix runs
   property var errors: ({})
+  property bool readAgain: false
 
-  function reload() { if (!reader.running) reader.running = true }
+  // A read already running may have started before the change being looked for: read once more
+  // when it ends.
+  function reload() {
+    if (reader.running) list.readAgain = true
+    else reader.running = true
+  }
+
+  function setBusy(rowId, busy) {
+    var b = Object.assign({}, list.busyRows)
+    if (busy) b[rowId] = true
+    else delete b[rowId]
+    list.busyRows = b
+  }
+
+  function setError(rowId, text) {
+    var e = Object.assign({}, list.errors)
+    if (text) e[rowId] = text
+    else delete e[rowId]
+    list.errors = e
+  }
 
   function run(rowId, argv, detached) {
-    if (list.runningId !== "" || !argv || argv.length === 0) return
-    var e = Object.assign({}, list.errors)
-    delete e[rowId]
-    list.errors = e
+    if (list.busyRows[rowId] || !argv || argv.length === 0) return
+    list.setError(rowId, "")
     if (detached) {
       Quickshell.execDetached(argv)
       later.restart()
       return
     }
-    list.runningId = rowId
-    fixer.command = argv
-    fixer.running = true
+    var p = fixer.createObject(list, { rowId: rowId, command: argv })
+    if (!p) {
+      list.setError(rowId, "Couldn't run " + argv[0])
+      return
+    }
+    list.setBusy(rowId, true)
+    p.running = true
   }
 
   Process {
     id: reader
     command: ["tapestry", "onboarding", "--json"]
+    onRunningChanged: {
+      if (!running && list.readAgain) {
+        list.readAgain = false
+        Qt.callLater(function() { if (!reader.running) reader.running = true })
+      }
+    }
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
@@ -62,18 +92,36 @@ ColumnLayout {
     }
   }
 
-  Process {
+  // One process per running fix, for its row. A command that fails to start gives no exit, so
+  // the end is taken from running going false; the exit only supplies the error text.
+  Component {
     id: fixer
-    stderr: StdioCollector { id: fixerErr; waitForEnd: true }
-    onExited: function(exitCode, exitStatus) {
-      if (exitCode !== 0) {
-        var lines = String(fixerErr.text || "").trim().split("\n")
-        var e = Object.assign({}, list.errors)
-        e[list.runningId] = lines[lines.length - 1] || ("Failed (exit " + exitCode + ")")
-        list.errors = e
+    Process {
+      id: proc
+      property string rowId: ""
+      property bool done: false
+      function finish() {
+        if (proc.done) return
+        proc.done = true
+        list.setBusy(proc.rowId, false)
+        list.reload()
+        proc.destroy()
       }
-      list.runningId = ""
-      list.reload()
+      stderr: StdioCollector { id: procErr; waitForEnd: true }
+      onExited: function(exitCode, exitStatus) {
+        if (exitCode === 0) return
+        var lines = String(procErr.text || "").trim().split("\n")
+        list.setError(proc.rowId, lines[lines.length - 1] || ("Failed (exit " + exitCode + ")"))
+      }
+      // Later, so the exit's error text is in first.
+      onRunningChanged: if (!running) Qt.callLater(function() { proc.finish() })
+      // In case a command that can't start never reports running at all: by now a started one
+      // is running, or has finished.
+      property Timer startCheck: Timer {
+        interval: 1000
+        running: true
+        onTriggered: if (!proc.running) proc.finish()
+      }
     }
   }
 
@@ -86,6 +134,7 @@ ColumnLayout {
       id: row
       required property var modelData
       readonly property string fixError: list.errors[row.modelData.id] || ""
+      readonly property bool busy: list.busyRows[row.modelData.id] === true
       Layout.fillWidth: true
       spacing: Style.spacing.xl
 
@@ -128,9 +177,8 @@ ColumnLayout {
         visible: !!row.modelData.fix && row.modelData.state !== "done"
         Layout.alignment: Qt.AlignVCenter
         bordered: true
-        opacity: list.runningId === "" || list.runningId === row.modelData.id ? 1 : 0.5
-        text: list.runningId === row.modelData.id ? "Working…"
-            : (row.modelData.fix ? row.modelData.fix.label : "")
+        enabled: !row.busy
+        text: row.busy ? "Working…" : (row.modelData.fix ? row.modelData.fix.label : "")
         onClicked: {
           var fix = row.modelData.fix
           if (fix) list.run(row.modelData.id, fix.argv, !!fix.detached)
@@ -141,7 +189,7 @@ ColumnLayout {
         visible: !!row.modelData.toggle
         Layout.alignment: Qt.AlignVCenter
         checked: row.modelData.toggle ? row.modelData.toggle.on === true : false
-        busy: list.runningId !== ""
+        busy: row.busy
         onToggled: {
           var t = row.modelData.toggle
           if (t) list.run(row.modelData.id, t.on ? t.off_argv : t.on_argv, false)

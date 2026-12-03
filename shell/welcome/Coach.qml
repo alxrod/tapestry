@@ -13,6 +13,10 @@ import qs.Ui
 // the Map or the windows, and it never takes the keyboard, so Shift reaches the Map.
 PanelWindow {
   id: coach
+  // Whether the coach is showing. Drive this instead of visible: a remap hides it for a turn.
+  property bool shown: false
+  property bool remapping: false
+  property bool closeRecoveryAttempted: false
   property var step: null          // tour.js STEPS entry
   property string hint: ""
   property var practice: ({})      // n -> address (lower-case hex, no 0x)
@@ -23,11 +27,44 @@ PanelWindow {
   signal exit()
 
   // The tour's monitor, not the focused one: focus follows the pointer between monitors, and the
-  // coach shouldn't follow it away from the practice windows.
+  // coach shouldn't follow it away from the practice windows. If that monitor is gone, the
+  // focused one.
+  readonly property string screenName: {
+    var screens = Quickshell.screens
+    for (var i = 0; i < screens.length; i++)
+      if (screens[i].name === coach.monitorName) return coach.monitorName
+    return Hyprland.focusedMonitor ? Hyprland.focusedMonitor.name : ""
+  }
   screen: {
-    for (var i = 0; i < Quickshell.screens.length; i++)
-      if (Quickshell.screens[i].name === coach.monitorName) return Quickshell.screens[i]
-    return Quickshell.screens.length > 0 ? Quickshell.screens[0] : null
+    var screens = Quickshell.screens
+    for (var i = 0; i < screens.length; i++)
+      if (screens[i].name === coach.screenName) return screens[i]
+    return screens.length > 0 ? screens[0] : null
+  }
+  visible: coach.shown && !coach.remapping && Quickshell.screens.length > 0
+
+  // The compositor closes a layer surface whose monitor goes away. Map it again once, on the
+  // next turn, so it lands on a live monitor (as Omarchy's Ui/OverlayWindow.qml does).
+  function remap() {
+    coach.remapping = true
+    Qt.callLater(function() { if (coach) coach.remapping = false })
+  }
+  onClosed: {
+    if (coach.shown && !coach.remapping && !coach.closeRecoveryAttempted) {
+      coach.closeRecoveryAttempted = true
+      coach.remap()
+    }
+  }
+  onShownChanged: {
+    coach.remapping = false
+    coach.closeRecoveryAttempted = false
+  }
+  Connections {
+    target: Quickshell
+    function onScreensChanged() {
+      coach.closeRecoveryAttempted = false
+      if (coach.shown && !coach.remapping && !coach.visible) coach.remap()
+    }
   }
   anchors { top: true; bottom: true; left: true; right: true }
   color: "transparent"
@@ -42,7 +79,7 @@ PanelWindow {
   function monitor() {
     var monitors = Hyprland.monitors.values
     for (var i = 0; i < monitors.length; i++)
-      if (monitors[i].name === coach.monitorName) return monitors[i]
+      if (monitors[i].name === coach.screenName) return monitors[i]
     return null
   }
 
@@ -58,7 +95,7 @@ PanelWindow {
       onStreamFinished: {
         var j = null
         try { j = JSON.parse(text) } catch (e) { j = null }
-        if (j && j.map_open && j.monitor === coach.monitorName && Array.isArray(j.cards)) {
+        if (j && j.map_open && j.monitor === coach.screenName && Array.isArray(j.cards)) {
           var r = {}
           for (var n in coach.practice)
             for (var i = 0; i < j.cards.length; i++)

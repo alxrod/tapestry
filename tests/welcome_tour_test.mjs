@@ -3,8 +3,13 @@
 import fs from "node:fs"
 import vm from "node:vm"
 
-const src = fs.readFileSync(new URL("../shell/welcome/tour.js", import.meta.url), "utf8")
-  .replace(/^\.pragma library\s*$/m, "")
+// tour.js must keep to top-level var/function declarations so the vm context exposes them.
+const raw = fs.readFileSync(new URL("../shell/welcome/tour.js", import.meta.url), "utf8")
+if (raw.split("\n")[0] !== ".pragma library") {
+  console.log("FAIL tour.js must start with the line `.pragma library`")
+  process.exit(1)
+}
+const src = raw.replace(/^\.pragma library\s*$/m, "")
 const T = {}
 vm.createContext(T)
 vm.runInContext(src, T)
@@ -67,12 +72,51 @@ check("picking in the dismiss step says to swipe down", id(s) === "dismiss" && /
 s = T.advance(s, ev("map-close,3,dismiss,b"))
 check("dismissing ends the tour", id(s) === "done")
 
-// The keyboard way to scroll: focus moving to another practice window.
+// Focus changes (the mouse passing over windows) never drive the tour or touch its hint.
 let k = T.next(T.start(practice, true))
-k = T.advance(k, { kind: "focus", window: "0xa" })
-check("focusing the first practice window doesn't count yet", id(k) === "scroll")
-k = T.advance(k, { kind: "focus", window: "0xb" })
-check("focus moving to another practice window scrolls", id(k) === "open")
+k = T.advance(k, ev("map-close,3,pick,a"))
+k.hint = "kept"
+k = T.advance(k, { kind: "focus", window: "b" })
+check("a focus event is ignored, hint and all", id(k) === "scroll" && k.hint === "kept")
+
+// Events from another workspace are ignored.
+let w = T.next(T.start(practice, true, 3))
+w = T.advance(w, ev("row-scroll,7"))
+check("another workspace's row-scroll doesn't count", id(w) === "scroll")
+w = T.advance(w, ev("row-scroll,3"))
+check("this workspace's row-scroll does", id(w) === "open")
+
+// Leaving the Map in ways the step didn't ask for.
+function inStep(stepId) {
+  let x = T.next(T.start(practice, true))
+  for (let g = 0; id(x) !== stepId && g < 20; g++) x = T.next(x)
+  return x
+}
+let h = T.advance(inStep("pick"), ev("map-close,3,dismiss"))
+check("pick step + dismiss", id(h) === "pick" && /without picking anything/.test(h.hint))
+h = T.advance(inStep("marquee"), ev("map-close,3,launch"))
+check("marquee step + launch", id(h) === "marquee" && /opened an app/.test(h.hint))
+h = T.advance(inStep("dismiss"), ev("map-close,3,launch"))
+check("dismiss step + launch", id(h) === "dismiss" && /opened an app/.test(h.hint) && /down/.test(h.hint))
+h = T.advance(inStep("pan"), ev("map-close,3,dismiss"))
+check("the Map closing during pan", id(h) === "pan" && /The Map closed/.test(h.hint))
+h = T.advance(inStep("move"), ev("map-close,3,pick,a"))
+check("the Map closing during move", id(h) === "move" && /The Map closed/.test(h.hint))
+
+// Naming what a pick took.
+h = T.advance(inStep("pick"), ev("map-close,3,pick,b"))
+check("one practice window: window 2", /took window 2\./.test(h.hint))
+h = T.advance(inStep("shift"), ev("map-close,3,shift-pick,a,zz"))
+check("a practice window and a stranger", /windows 1 and another window\./.test(h.hint))
+h = T.advance(inStep("shift"), ev("map-close,3,shift-pick,a,c,x,y"))
+check("several others", /windows 1, 3 and 2 other windows\./.test(h.hint))
+h = T.advance(inStep("pick"), ev("map-close,3,pick"))
+check("zero windows", /didn't take any windows/.test(h.hint))
+h = T.advance(inStep("pick"), ev("map-close,3,pick,zz"))
+check("one stranger", /took another window\./.test(h.hint))
+check("every step has a button string", [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].every((i) => {
+  const x = T.start(practice, true); x.index = i; return typeof T.current(x).button === "string"
+}))
 
 // Without the Map: only the row steps and the end.
 let m = T.start(practice, false)

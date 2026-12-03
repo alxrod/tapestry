@@ -109,11 +109,12 @@ EOF
 for cmd in omarchy-restart-hyprctl omarchy-notification-send; do
   printf '#!/usr/bin/env bash\necho "%s $*" >>"$CALLS"\n' "$cmd" >"$stubs/$cmd"
 done
-# omarchy-shell: logged; `shell summon` answers ok like the real one, unless $SHELL_DOWN.
+# omarchy-shell: logged; `shell summon` and `shell ping` answer ok like the real one, unless
+# $SHELL_DOWN.
 cat >"$stubs/omarchy-shell" <<'EOF'
 #!/usr/bin/env bash
 echo "omarchy-shell $*" >>"$CALLS"
-[[ $1 == shell && $2 == summon && -z ${SHELL_DOWN:-} ]] && echo ok
+[[ $1 == shell && ($2 == summon || $2 == ping) && -z ${SHELL_DOWN:-} ]] && echo ok
 exit 0
 EOF
 printf '#!/usr/bin/env bash\necho "$1"\n' >"$stubs/omarchy-i18n"
@@ -123,7 +124,9 @@ cat >"$stubs/pacman" <<'EOF'
 [[ $1 == -Q && ${2:-} == omarchy-tapestry && -n ${PACMAN_TAPESTRY:-} ]] || exit 1
 echo "omarchy-tapestry $PACMAN_TAPESTRY"
 EOF
-# omarchy plugin enable|disable: logged; fails while $OMARCHY_PLUGIN_FAILS is set.
+# omarchy plugin enable|disable: logged; fails while $OMARCHY_PLUGIN_FAILS is set. With
+# $ENABLE_FAILS_FIRST=N, `plugin enable` fails its first N calls (counted in $ENABLE_TRIES), as
+# while the shell hasn't noticed a new plugin folder yet.
 # omarchy theme set: logged, and recorded as the current theme like the real one.
 cat >"$stubs/omarchy" <<'EOF'
 #!/usr/bin/env bash
@@ -131,6 +134,11 @@ echo "omarchy $*" >>"$CALLS"
 if [[ $1 == theme && $2 == set ]]; then
   echo "$3" >"$HOME/.local/state/omarchy/current/theme.name"
   exit 0
+fi
+if [[ $1 == plugin && $2 == enable && -n ${ENABLE_FAILS_FIRST:-} ]]; then
+  tries=$(($(cat "$ENABLE_TRIES" 2>/dev/null || echo 0) + 1))
+  echo "$tries" >"$ENABLE_TRIES"
+  ((tries > ENABLE_FAILS_FIRST)) || exit 1
 fi
 [[ -z ${OMARCHY_PLUGIN_FAILS:-} ]]
 EOF
@@ -216,7 +224,7 @@ echo "${m:-dwindle}"
 EOF
 fi
 chmod +x "$stubs"/*
-export PATH="$stubs:$PATH" CALLS="$log"
+export PATH="$stubs:$PATH" CALLS="$log" ENABLE_TRIES="$tmp/enable-tries"
 
 fail=0
 check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
@@ -1633,17 +1641,34 @@ check "a second refresh changes nothing" 'cmp -s "$menu" "$tmp/menu-upgraded" &&
 # sleep, logged and instant, for the next checks.
 printf '#!/usr/bin/env bash\necho "sleep $*" >>"$CALLS"\n' >"$stubs/sleep"
 chmod +x "$stubs/sleep"
-# A welcome plugin the shell couldn't enable (not running during the update) is taken out again,
-# so the next refresh tries again.
+# The shell down during the update (it can't enable a plugin): nothing is copied and the menu
+# isn't touched, quietly, and the next refresh tries again.
+help_rows() { grep -c -e '"tapestry.help":' -e '"tapestry":' "$menu" || true; }
+# The Tapestry submenu row stays for the glasses theme rows; only Help waits for the plugin.
 rm -rf "$welcome_dir"
+grep -vF -e '"tapestry":' -e '"tapestry.help":' "$menu" >"$tmp/m" && cat "$tmp/m" >"$menu"
+: >"$log"
+SHELL_DOWN=1 "$cli" refresh 2>"$tmp/refresh-err" && refresh_rc=0 || refresh_rc=$?
+check "refresh with the shell down copies nothing" '[[ $refresh_rc == 0 && ! -e $welcome_dir ]] && ! grep -q "omarchy plugin enable" "$log"'
+check "  says nothing, and adds no Tapestry > Help" '[[ ! -s $tmp/refresh-err && $(help_rows) == 1 ]] && ! grep -qF "\"tapestry.help\":" "$menu"'
+# The shell answering but not yet aware of the new folder: enabling is tried again until it is.
+: >"$log"
+rm -f "$ENABLE_TRIES"
+ENABLE_FAILS_FIRST=3 "$cli" refresh 2>"$tmp/refresh-err" && refresh_rc=0 || refresh_rc=$?
+check "refresh keeps trying to enable the welcome plugin" \
+  '[[ $refresh_rc == 0 && -f $welcome_dir/Welcome.qml && $(grep -c "omarchy plugin enable tapestry.welcome" "$log") == 4 ]] && grep -q "^sleep" "$log"'
+check "  then adds Tapestry > Help" '[[ $(help_rows) == 2 && ! -s $tmp/refresh-err ]]'
+# A welcome plugin the shell never enabled is taken out again, so the next refresh retries.
+rm -rf "$welcome_dir"
+grep -vF -e '"tapestry":' -e '"tapestry.help":' "$menu" >"$tmp/m" && cat "$tmp/m" >"$menu"
 : >"$log"
 OMARCHY_PLUGIN_FAILS=1 "$cli" refresh 2>"$tmp/refresh-err" && refresh_rc=0 || refresh_rc=$?
 check "refresh takes out a welcome plugin the shell couldn't enable" '[[ $refresh_rc == 0 && ! -e $welcome_dir ]]'
-check "  quietly, trying once without waiting" \
-  '! grep -q tapestry.welcome "$tmp/refresh-err" && [[ $(grep -c "omarchy plugin enable tapestry.welcome" "$log") == 1 ]] && ! grep -q "^sleep" "$log"'
+check "  quietly, after trying a while, and adds no Tapestry > Help" \
+  '[[ ! -s $tmp/refresh-err && $(grep -c "omarchy plugin enable tapestry.welcome" "$log") == 10 && $(help_rows) == 1 ]] && ! grep -qF "\"tapestry.help\":" "$menu"'
 : >"$log"
 "$cli" refresh
-check "  and the next refresh installs it" '[[ -f $welcome_dir/Welcome.qml ]] && grep -qx "omarchy plugin enable tapestry.welcome" "$log"'
+check "  and the next refresh installs it" '[[ -f $welcome_dir/Welcome.qml && $(help_rows) == 2 ]] && grep -qx "omarchy plugin enable tapestry.welcome" "$log"'
 # New plugin files make the shell reload every plugin, closing the window: the reopen waits for
 # that reload first, and only then.
 echo stale >"$dock/Dock.qml"

@@ -1321,7 +1321,7 @@ The `tapestry.welcome` shell plugin (`shell/welcome/`) shows a setup checklist, 
 switch, passkey-push pairing, and a guided tour of the Map and Working mode on three practice
 windows. `tapestry enable` installs it with the Omarchy menu entry Tapestry > Help; `tapestry
 refresh`, which the post-update hook runs, adds both for a user who enabled tapestry before they
-existed. The plugin has a service (it watches Hyprland's events) and a panel (the window, the
+existed, once the Omarchy shell is running to enable the plugin. The plugin has a service (it watches Hyprland's events) and a panel (the window, the
 practice windows and a full-monitor coach overlay). The step logic is `tour.js`, tested under
 node by `tests/welcome_tour_test.mjs`.
 

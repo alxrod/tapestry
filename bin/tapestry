@@ -357,7 +357,8 @@ plugin_src() { # plugin_src PACKAGED CHECKOUT_DIR
 # are installed. The shell reloads a plugin whose files change.
 refresh_copies() {
   local spec src id file dir
-  wear_default_upgrade
+  # bar runs this on every screen change: a menu that can't be rewritten must not stop it.
+  wear_default_upgrade || true
   for spec in "$(plugin_src "$NOTIFICATIONS_SRC" shell/notifications)|$NOTIFICATIONS_ID|Service.qml" \
     "$(plugin_src "$DOCK_SRC" shell/dock)|$DOCK_ID|Dock.qml" \
     "$(plugin_src "$OMNIBAR_SRC" shell/omnibar)|$OMNIBAR_ID|${OMNIBAR_FILES[*]}" \

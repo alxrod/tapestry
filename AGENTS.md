@@ -56,3 +56,9 @@ A hyprctl command renamed again needs its `remove_prefix(N)` length changed with
   build machine, not on the Omarchy laptop used for development.
 - Install on the development laptop only to test live, one branch at a time: each install
   replaces the plugin the desktop is running.
+- To test anything except the compiled plugin live (tapestry.lua, `bin/`, passkey-push), use
+  `tapestry dev <checkout>` and `tapestry dev off` (the first time:
+  `<checkout>/bin/tapestry dev <checkout>`), not `sudo install` into `/usr`. It doesn't cover the
+  plugin `.so`, cable-uhid-bridge, or the shell plugins and XREAL helpers under `/usr/share` and
+  `/usr/lib`; those need a package build. Turning dev mode on is the owner's step, not an agent's.
+  See "Testing a branch: dev mode" in docs/reference.md.

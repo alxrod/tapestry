@@ -438,6 +438,59 @@ line of code:
    line. Check that `readelf -n` on that file shows the logged `build_id`: an update since the
    crash replaced it.
 
+## Testing a branch: dev mode
+
+`tapestry dev` makes the laptop run tapestry and passkey-push from a git checkout: no package, no
+sudo, nothing under `/usr` changed. `tapestry dev off` puts the packaged files back.
+
+```sh
+~/git/tapestry-topic/bin/tapestry dev ~/git/tapestry-topic   # the first time (see below)
+tapestry dev ~/git/tapestry-other                            # switch to another checkout
+tapestry dev                                                 # on or off, and from where
+tapestry dev off                                             # back to the package
+```
+
+A checkout must have `bin/tapestry`, `lua/tapestry.lua` and `passkey-push/passkey-push`, and its
+`bin/tapestry` must have the `dev` command (so a branch from before it needs a rebase onto `main`),
+and Tapestry must be enabled. Three things are redirected, each a user-level override:
+
+- **tapestry.lua.** The stub `enable` writes, `~/.local/state/omarchy/toggles/hypr/tapestry.lua`,
+  loads the checkout's `lua/tapestry.lua` instead of `/usr/share/omarchy-tapestry/tapestry.lua`.
+  If the checkout disappears, it falls back to the packaged one.
+- **The tapestry commands.** `~/.local/state/tapestry/dev-bin/` holds links to the checkout's
+  `bin/tapestry` and `bin/tapestry-layout-toggle`, and the stub puts that folder first on
+  Hyprland's PATH (`hl.env`, applied on every config pass). The plugin runs `tapestry bar ...` by
+  name, and SUPER+L runs `tapestry-layout-toggle`, so both come from the checkout. A link in
+  `~/.local/bin` wouldn't do: Omarchy appends `~/.local/bin` to PATH, after `/usr/bin`. What
+  Hyprland starts afterwards, new terminals included, inherits the new PATH. Terminals already
+  open and the Omarchy shell (its menu rows run `tapestry`) keep running `/usr/bin/tapestry` until
+  restarted; `command -v tapestry` tells you which one a terminal has.
+- **passkey-push's watcher.** A drop-in,
+  `~/.config/systemd/user/passkey-push.service.d/tapestry-dev.conf`, replaces only `ExecStart`
+  with `<checkout>/passkey-push/passkey-push watch`; the rest of the packaged unit, its
+  `EnvironmentFile` included, stays. The watcher restarts if it was running. Without the
+  `passkey-push` package this part is skipped.
+
+The checkout is recorded in `~/.local/state/tapestry/dev`; `tapestry status` shows a
+`dev mode:` line while it is on, and says so if the checkout has been deleted. Turning it on,
+switching and turning it off each reload Hyprland. Running `tapestry dev` with another checkout
+switches everything to it.
+
+`enable` (which `install.sh` runs) keeps a dev stub while dev mode is on, and nothing else
+rewrites the stub: `update`, `refresh`, the post-update and theme-set hooks, `bar` and package
+upgrades leave it alone. `tapestry disable` turns dev mode off first: after it nothing runs from a
+checkout, and a later `enable` writes the packaged stub.
+
+**Not covered:** the compiled Hyprland plugin (`omarchy-tapestry.so`, which needs a package
+build), cable-uhid-bridge, and the shell plugins, XREAL helpers and passkey-push's panel and
+Chromium extension under `/usr/share` and `/usr/lib`. Those stay packaged.
+
+**The first time.** A `/usr/bin/tapestry` from a release without dev mode has no `dev` command, so
+run the checkout's own: `<checkout>/bin/tapestry dev <checkout>`. In a terminal opened before that,
+`tapestry` is still `/usr/bin/tapestry`, so turn it off the same way:
+`<checkout>/bin/tapestry dev off` (any checkout with the command works, even after the dev
+checkout is deleted).
+
 ## Layout
 
 | Path | What |

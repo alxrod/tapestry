@@ -135,3 +135,17 @@ sudo pacman -R omarchy-tapestry passkey-push cable-uhid-bridge
 
 Build, checks and source layout: [docs/reference.md](docs/reference.md). Working rules:
 [AGENTS.md](AGENTS.md). MIT license.
+
+### Testing a branch
+
+Dev mode runs tapestry.lua, the `tapestry` commands and passkey-push's watcher from a checkout,
+with no package and no sudo:
+
+```sh
+~/git/tapestry-topic/bin/tapestry dev ~/git/tapestry-topic   # the checkout's own the first time
+tapestry dev off                                             # back to the package
+```
+
+The compiled plugin, cable-uhid-bridge, and the shell plugins and helpers under `/usr` stay
+packaged; changes to those need a package build. Details:
+[docs/reference.md](docs/reference.md#testing-a-branch-dev-mode).

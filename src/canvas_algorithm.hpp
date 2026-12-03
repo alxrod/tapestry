@@ -153,6 +153,9 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
   bool toggleFullWidth();
   // Opening the Map ends SUPER+F: every full-width column goes back to the width it had before.
   void endFullWidth();
+  // The focused window is taken as shown where it is: the row doesn't scroll to it, now or at the
+  // next layout (focus that only followed the pointer).
+  void keepPlaceForFocus();
   // This layout's workspace, for the row's settings on its screen.
   PHLWORKSPACE rowWorkspace() const;
   // Into or out of row mode, as the glasses module wants for this workspace now.

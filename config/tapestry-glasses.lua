@@ -87,8 +87,8 @@ return {
   -- is enough to move on to the next stop in that direction; a shorter one goes back.
   snap_to_center = true,
 
-  -- Focusing a window that is off screen, from the keyboard or a new window opening, scrolls
-  -- the row to show it.
+  -- Focusing a window that is off screen, from the keyboard, a click or a new window opening,
+  -- scrolls the row to show it. The pointer only passing over a window doesn't.
   follow_focus = true,
 
   -- While the glasses are plugged in, the bar's left and right widgets move in beside the clock

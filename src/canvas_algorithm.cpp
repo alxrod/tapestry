@@ -438,6 +438,10 @@ Config::ErrorResult CCanvasAlgorithm::rowLayoutMsg(std::string_view sv) {
   return {};
 }
 
+void CCanvasAlgorithm::keepPlaceForFocus() {
+  if (m_row) m_lastFocused = focusedTarget();
+}
+
 bool CCanvasAlgorithm::toggleFullWidth() {
   const auto area = rowArea();
   const auto at = locate(m_columns, focusedTarget());

@@ -348,7 +348,8 @@ workspaces (dwindle, scrolling, floating) and the Map are unchanged.
   next one. On the glasses a stop is a window centered, or halfway between two (the line between
   them centered). On the laptop it is two windows side by side, one against each edge, so a swipe
   moves the row on by one window: the one on the right goes to the left, or the other way. Two-finger scrolling stays with the apps, and three fingers up still opens the
-  Map. Focusing a window off screen scrolls to it.
+  Map. Focusing a window off screen, from the keyboard or with a click, scrolls to it; the pointer
+  only passing over a window doesn't.
 - **Stacking**: at most two windows share a column. New windows go like dwindle's: beside the
   focused one, or under it when that one is taller than wide. `hl.dsp.window.move({ direction = "l" })`
   takes a window out of a shared column or into the neighbor's.

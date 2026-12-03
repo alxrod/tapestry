@@ -147,10 +147,17 @@ void onSwipeEnd(IPointer::SSwipeEndEvent /*e*/, Event::SCallbackInfo& /*info*/) 
   g_swipe = {};
 }
 
-// Focus moved within a row, from the keyboard or a window opening: show the window.
-void onWindowActive(PHLWINDOW w) {
+// Focus moved within a row, from the keyboard, a click or a window opening: show the window. Not
+// when the pointer only passed over it (focus follows the mouse): the row stays where it is.
+void onWindowActive(PHLWINDOW w, Desktop::eFocusReason reason) {
   if (!w || !glassesRowSettings().follow_focus) return;
-  if (auto* algo = canvasOf(w->m_workspace); algo && algo->rowMode()) algo->recalculate();
+  auto* algo = canvasOf(w->m_workspace);
+  if (!algo || !algo->rowMode()) return;
+  if (reason == Desktop::FOCUS_REASON_FFM) {
+    algo->keepPlaceForFocus();
+    return;
+  }
+  algo->recalculate();
 }
 
 }  // namespace
@@ -290,7 +297,7 @@ void installGlassesRow(HANDLE handle) {
   g_listeners.push_back(ev.monitor.removed.listen([](PHLMONITOR) { syncGlassesRowsSoon(); }));
   g_listeners.push_back(ev.workspace.moveToMonitor.listen([](PHLWORKSPACE, PHLMONITOR) { syncGlassesRowsSoon(); }));
   g_listeners.push_back(ev.config.reloaded.listen([]() { syncGlassesRowsSoon(); }));
-  g_listeners.push_back(ev.window.active.listen([](PHLWINDOW w, Desktop::eFocusReason) { onWindowActive(w); }));
+  g_listeners.push_back(ev.window.active.listen([](PHLWINDOW w, Desktop::eFocusReason reason) { onWindowActive(w, reason); }));
   g_listeners.push_back(ev.gesture.swipe.begin.listen(onSwipeBegin));
   g_listeners.push_back(ev.gesture.swipe.update.listen(onSwipeUpdate));
   g_listeners.push_back(ev.gesture.swipe.end.listen(onSwipeEnd));

@@ -18,6 +18,11 @@
 #   tapestry rebuild         The same as update (its old name)
 #   tapestry wear [on|off]   XREAL wear detection: the laptop takes over while the glasses are
 #                            off the head; prints the setting when given none
+#   tapestry dev CHECKOUT    Run tapestry.lua, the tapestry commands and passkey-push's watcher
+#                            from a git checkout, with no package and no sudo (the compiled
+#                            plugin stays packaged). The first time: CHECKOUT/bin/tapestry dev CHECKOUT
+#   tapestry dev off         Back to the packaged files (disable turns dev mode off too)
+#   tapestry dev             Say whether dev mode is on, and from which checkout
 #
 # Nothing under /usr/share/omarchy is touched. enable writes one stub file that Omarchy already
 # loads (~/.local/state/omarchy/toggles/hypr/) and one row in the user's own menu extension file.
@@ -97,9 +102,19 @@ THEME_CURRENT="$STATE_HOME/omarchy/current/theme.name"
 THEME_BEFORE="$STATE_HOME/tapestry/theme-before"
 SCREEN="$STATE_HOME/tapestry/screen"
 THEME_HOOK="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/hooks/theme-set.d/60-tapestry"
+# Dev mode (`tapestry dev`, below): the checkout it runs from, a folder of links to the checkout's
+# commands that the stub puts first on Hyprland's PATH, and a drop-in that points passkey-push's
+# watcher at the checkout. All user-level; nothing under /usr changes.
+DEV_STATE="$STATE_HOME/tapestry/dev"
+DEV_BIN="$STATE_HOME/tapestry/dev-bin"
+DEV_COMMANDS=(tapestry tapestry-layout-toggle)
+DEV_MARK='-- tapestry dev:'
+PASSKEY_UNIT="passkey-push.service"
+PASSKEY_DROPIN="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$PASSKEY_UNIT.d/tapestry-dev.conf"
 
 usage() {
-  sed -n '3,20p' "$0" | sed 's/^# \{0,1\}//'
+  # The comment block at the top: the title and the commands, up to the next empty line.
+  awk 'NR >= 3 { if ($0 == "#" && ++blank == 2) exit; sub(/^# ?/, ""); print }' "$0"
   exit "${1:-0}"
 }
 
@@ -474,10 +489,7 @@ migrate_from_canvas() {
 cmd_enable() {
   require_installed
   migrate_from_canvas
-  mkdir -p "$(dirname "$STUB")"
-  # Guarded: if the package goes without `disable`, a missing tapestry.lua must not stop the rest of
-  # Omarchy's toggles from loading.
-  printf 'local f = io.open("%s")\nif f then f:close(); dofile("%s") end\n' "$CANVAS_LUA" "$CANVAS_LUA" >"$STUB"
+  write_stub
   # The user's own copy to edit; one already there is theirs and stays as it is.
   if [[ -f $GLASSES_DEFAULTS && ! -e $GLASSES_FILE ]]; then
     mkdir -p "$(dirname "$GLASSES_FILE")"
@@ -503,7 +515,25 @@ cmd_enable() {
   [[ -z ${CLONES_FAILED:-} ]] || exit 1
 }
 
+# The one place the stub is written: enable, and dev on and off. Guarded: if the package goes
+# without `disable`, a missing tapestry.lua must not stop the rest of Omarchy's toggles from
+# loading. While dev mode is on it is dev_stub's instead, so an enable (an install runs one) keeps
+# dev mode on.
+write_stub() {
+  mkdir -p "$(dirname "$STUB")"
+  local checkout
+  checkout=$(dev_checkout)
+  if [[ -n $checkout ]]; then
+    dev_stub "$checkout" >"$STUB"
+  else
+    printf 'local f = io.open("%s")\nif f then f:close(); dofile("%s") end\n' "$CANVAS_LUA" "$CANVAS_LUA" >"$STUB"
+  fi
+}
+
 cmd_disable() {
+  # Dev mode goes first: once disabled, nothing should run from a checkout, and a later enable
+  # shouldn't bring one back. The stub and the reload are disable's own.
+  dev_teardown
   # Windows kept at a fixed shape (an aspect tag) go back to ordinary tiles while the plugin is
   # still fully running, so unloading it touches no window. A moment lets that settle first.
   if hyprctl tapestry-aspect release >/dev/null 2>&1; then sleep 0.3; fi
@@ -534,6 +564,15 @@ cmd_status() {
   echo "installed: $installed"
   echo "enabled:   $enabled"
   echo "loaded:    $loaded"
+  local checkout
+  checkout=$(dev_checkout)
+  if [[ -n $checkout ]]; then
+    if dev_checkout_present "$checkout"; then
+      echo "dev mode:  $checkout"
+    else
+      echo "dev mode:  $checkout (gone: Hyprland falls back to the packaged tapestry.lua; run 'tapestry dev off')"
+    fi
+  fi
   echo "default:   $(omarchy-hyprland-workspace-layout-default 2>/dev/null || echo unknown)"
   local theme
   theme=$(current_theme)
@@ -747,6 +786,200 @@ cmd_wear() {
   fi
 }
 
+# --- Dev mode -------------------------------------------------------------------------------
+#
+# `tapestry dev CHECKOUT` runs a git checkout's tapestry.lua, its bin/ commands and passkey-push's
+# watcher, so a branch is tested with no package and no sudo. Three user-level redirects:
+#   - the stub (write_stub) loads CHECKOUT/lua/tapestry.lua, and puts $DEV_BIN first on Hyprland's
+#     PATH with hl.env, which Hyprland applies on every config pass, reloads too;
+#   - $DEV_BIN holds links to CHECKOUT/bin/tapestry and tapestry-layout-toggle. The plugin runs
+#     `tapestry bar ...` and the SUPER+L bind runs tapestry-layout-toggle by name, from Hyprland's
+#     environment. Omarchy appends ~/.local/bin to PATH, after /usr/bin, so a link there would
+#     never be found before /usr/bin/tapestry;
+#   - a systemd drop-in gives passkey-push.service CHECKOUT/passkey-push/passkey-push as ExecStart,
+#     keeping the rest of the packaged unit (EnvironmentFile and Restart included).
+# Still packaged: the compiled plugin, cable-uhid-bridge, the shell plugins and the XREAL helpers
+# under /usr/share and /usr/lib. Processes started before dev mode (the Omarchy shell, open
+# terminals) keep their PATH, and so /usr/bin/tapestry, until they restart.
+#
+# `tapestry dev off` runs through the link into the checkout's own bin/tapestry, so a checkout
+# must have this command to be put in dev mode.
+
+dev_checkout() {
+  head -n 1 "$DEV_STATE" 2>/dev/null || true
+}
+
+dev_checkout_present() {
+  [[ -f $1/lua/tapestry.lua && -f $1/bin/tapestry && -f $1/passkey-push/passkey-push ]]
+}
+
+# The stub while dev mode is on. The PATH entry stays in Hyprland until it restarts; after
+# `dev off` it names a folder that is gone, so lookups pass over it. A checkout deleted while in
+# dev mode falls back to the packaged tapestry.lua.
+dev_stub() {
+  local checkout=$1
+  # shellcheck disable=SC2016
+  printf '%s tapestry.lua from %s; `tapestry dev off` puts the packaged one back.\n' "$DEV_MARK" "$checkout"
+  printf 'local dev, bin, packaged = "%s", "%s", "%s"\n' "$checkout/lua/tapestry.lua" "$DEV_BIN" "$CANVAS_LUA"
+  cat <<'LUA'
+local path = os.getenv("PATH") or ""
+if hl and hl.env and not (":" .. path .. ":"):find(":" .. bin .. ":", 1, true) then
+  hl.env("PATH", bin .. ":" .. path)
+end
+local f = io.open(dev)
+if not f then dev = packaged; f = io.open(dev) end
+if f then f:close(); dofile(dev) end
+LUA
+}
+
+passkey_unit_installed() {
+  [[ $(systemctl --user show -p LoadState --value "$PASSKEY_UNIT" 2>/dev/null) == loaded ]]
+}
+
+# Restarts the watcher only when it runs (try-restart), so a stopped one stays stopped.
+passkey_reload() {
+  systemctl --user daemon-reload 2>/dev/null || true
+  systemctl --user try-restart "$PASSKEY_UNIT" 2>/dev/null || true
+}
+
+# Undo dev mode, except the stub and the reload (dev_off and disable each do their own).
+dev_teardown() {
+  if [[ -e $PASSKEY_DROPIN ]]; then
+    rm -f "${PASSKEY_DROPIN:?}"
+    rmdir "${PASSKEY_DROPIN%/*}" 2>/dev/null || true
+    passkey_reload
+  fi
+  local name
+  for name in "${DEV_COMMANDS[@]}"; do
+    # Only links are ours; anything else there was put by someone else.
+    if [[ -L $DEV_BIN/$name ]]; then
+      rm -f "${DEV_BIN:?}/${name:?}"
+    elif [[ -e $DEV_BIN/$name ]]; then
+      echo "tapestry: $DEV_BIN/$name isn't a link 'tapestry dev' made, so it was left in place" >&2
+    fi
+  done
+  rmdir "$DEV_BIN" 2>/dev/null || true
+  rm -f "${DEV_STATE:?}"
+}
+
+dev_is_on() {
+  [[ -e $DEV_STATE || -e $PASSKEY_DROPIN || -L $DEV_BIN/tapestry ]] && return 0
+  [[ -f $STUB ]] && grep -qF -- "$DEV_MARK" "$STUB"
+}
+
+dev_on() {
+  local checkout
+  if ! checkout=$(cd -- "$1" 2>/dev/null && pwd -P); then
+    echo "tapestry: no checkout at $1" >&2
+    exit 1
+  fi
+  # The path goes into Lua and systemd strings as it is.
+  if [[ $checkout == *[\"\\]* || $checkout == *$'\n'* ]]; then
+    echo "tapestry: a checkout path can't contain quotes, backslashes or newlines: $checkout" >&2
+    exit 1
+  fi
+  local missing=() file
+  for file in bin/tapestry lua/tapestry.lua passkey-push/passkey-push; do
+    [[ -f $checkout/$file ]] || missing+=("$file")
+  done
+  if ((${#missing[@]})); then
+    echo "tapestry: $checkout isn't a tapestry checkout: it has no ${missing[*]}" >&2
+    exit 1
+  fi
+  if ! grep -q '^cmd_dev()' "$checkout/bin/tapestry"; then
+    echo "tapestry: $checkout/bin/tapestry has no dev command, so 'tapestry dev off' couldn't run from it; rebase the branch onto one that has it" >&2
+    exit 1
+  fi
+  if [[ ! -f $STUB ]]; then
+    echo "tapestry: Tapestry isn't enabled; run 'tapestry enable' first" >&2
+    exit 1
+  fi
+  local name
+  for name in "${DEV_COMMANDS[@]}"; do
+    if [[ -e $DEV_BIN/$name && ! -L $DEV_BIN/$name ]]; then
+      echo "tapestry: $DEV_BIN/$name isn't a link 'tapestry dev' made; move it away first" >&2
+      exit 1
+    fi
+  done
+
+  local previous
+  previous=$(dev_checkout)
+  mkdir -p "$(dirname "$DEV_STATE")" "$DEV_BIN"
+  printf '%s\n' "$checkout" >"$DEV_STATE"
+  for name in "${DEV_COMMANDS[@]}"; do
+    [[ -f $checkout/bin/$name ]] || continue
+    ln -sfn "$checkout/bin/$name" "$DEV_BIN/$name"
+  done
+  write_stub
+
+  local passkey
+  if passkey_unit_installed; then
+    mkdir -p "${PASSKEY_DROPIN%/*}"
+    # Quoted for a path with spaces; % is systemd's specifier character.
+    {
+      echo "# tapestry dev: passkey-push from $checkout; 'tapestry dev off' removes this file."
+      echo "[Service]"
+      echo "ExecStart="
+      echo "ExecStart=\"${checkout//%/%%}/passkey-push/passkey-push\" watch"
+    } >"$PASSKEY_DROPIN"
+    passkey_reload
+    if systemctl --user is-active --quiet "$PASSKEY_UNIT" 2>/dev/null; then
+      passkey="$checkout/passkey-push/passkey-push watch (restarted)"
+    else
+      passkey="$checkout/passkey-push/passkey-push watch (when it next starts)"
+    fi
+  else
+    passkey="packaged: $PASSKEY_UNIT isn't installed, so it was left alone"
+  fi
+
+  reload
+  if [[ -n $previous && $previous != "$checkout" ]]; then
+    echo "Dev mode switched from $previous to $checkout:"
+  else
+    echo "Dev mode on, from $checkout:"
+  fi
+  echo "  tapestry.lua        $checkout/lua/tapestry.lua"
+  echo "  tapestry commands   $checkout/bin/ (for Hyprland: the plugin, key binds, and terminals opened from now on)"
+  echo "  passkey-push        $passkey"
+  echo "  still packaged      the Hyprland plugin (.so), cable-uhid-bridge, the shell plugins and XREAL helpers"
+  echo "Back to the packaged files: tapestry dev off (or $checkout/bin/tapestry dev off)"
+}
+
+dev_off() {
+  if ! dev_is_on; then
+    echo "Dev mode is off; nothing to undo."
+    return 0
+  fi
+  local checkout
+  checkout=$(dev_checkout)
+  dev_teardown
+  # What enable writes, when tapestry is enabled.
+  if [[ -f $STUB ]]; then write_stub; fi
+  reload
+  echo "Dev mode off${checkout:+ (was $checkout)}: tapestry.lua, the tapestry commands and passkey-push run from the package again."
+}
+
+dev_show() {
+  local checkout
+  checkout=$(dev_checkout)
+  if [[ -z $checkout ]]; then
+    echo "Dev mode is off."
+  elif dev_checkout_present "$checkout"; then
+    echo "Dev mode is on, from $checkout."
+  else
+    echo "Dev mode is on, from $checkout, which is gone; run 'tapestry dev off'."
+  fi
+}
+
+cmd_dev() {
+  (($# <= 1)) || usage 1
+  case ${1:-} in
+    "") dev_show ;;
+    off) dev_off ;;
+    *) dev_on "$1" ;;
+  esac
+}
+
 case ${1:-} in
   enable) cmd_enable ;;
   refresh) refresh_copies ;;
@@ -758,6 +991,7 @@ case ${1:-} in
   bar) shift; cmd_bar "$@" ;;
   theme-changed) shift; cmd_theme_changed "$@" ;;
   wear) shift; cmd_wear "$@" ;;
+  dev) shift; cmd_dev "$@" ;;
   -h | --help | help) usage 0 ;;
   *) usage 1 ;;
 esac

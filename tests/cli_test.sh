@@ -505,4 +505,170 @@ check "migration: and enable fails, to be run again" '[[ $failed_rc == 1 ]]'
 HOME=$old_home "$cli" enable >/dev/null
 check "migration: the next enable finishes it" '[[ -z $(find "$old_plugins" -maxdepth 1 -name "omarchy-canvas.*") ]]'
 
+# Dev mode: tapestry.lua, the commands and passkey-push's watcher from a checkout, all user-level.
+# systemctl is a stand-in: passkey-push.service is installed (LoadState loaded) and running, unless
+# PASSKEY_LOADSTATE / PASSKEY_ACTIVE say otherwise.
+cat >"$stubs/systemctl" <<'EOF'
+#!/usr/bin/env bash
+echo "systemctl $*" >>"$CALLS"
+case "$*" in
+  "--user show -p LoadState --value passkey-push.service") echo "${PASSKEY_LOADSTATE:-loaded}" ;;
+  "--user is-active --quiet passkey-push.service") [[ ${PASSKEY_ACTIVE:-yes} == yes ]] ;;
+esac
+EOF
+chmod +x "$stubs/systemctl"
+state="$HOME/.local/state/tapestry"
+dev_state="$state/dev"
+dev_bin="$state/dev-bin"
+dropin="$HOME/.config/systemd/user/passkey-push.service.d/tapestry-dev.conf"
+# Two checkouts: this one, and a copy whose path has a space and systemd's % in it.
+ck_a=$root
+ck_b="$tmp/check out%b"
+mkdir -p "$ck_b"
+cp -r "$root/bin" "$root/lua" "$root/passkey-push" "$ck_b/"
+# Runs a stub as Hyprland would, printing what it asks of hl.env and dofile.
+run_stub() {
+  PATH=${1:-/usr/bin} lua -e 'hl = { env = function(k, v) print("env " .. k .. "=" .. v) end }
+    dofile = function(p) print("dofile " .. p) end' "$stub"
+}
+
+: >"$log"
+check "dev: off to begin with" '[[ $("$cli" dev) == "Dev mode is off." ]]'
+check "dev off when off says so and changes nothing" \
+  '[[ $("$cli" dev off) == "Dev mode is off; nothing to undo." && ! -s $log ]]'
+"$cli" dev a b >/dev/null 2>&1 && dev_rc=0 || dev_rc=$?
+check "dev takes one checkout" '[[ $dev_rc == 1 ]]'
+
+# Not enabled: dev mode needs the stub enable writes.
+HOME="$tmp/never-enabled" "$cli" dev "$ck_a" >/dev/null 2>"$tmp/dev-err" && dev_rc=0 || dev_rc=$?
+check "dev refuses while tapestry isn't enabled" '[[ $dev_rc == 1 ]] && grep -q "tapestry enable" "$tmp/dev-err" && [[ ! -e $tmp/never-enabled/.local/state/tapestry/dev ]]'
+
+"$cli" enable >/dev/null
+cp "$stub" "$tmp/stub.enabled"
+: >"$log"
+"$cli" dev "$tmp/no-such-checkout" >/dev/null 2>"$tmp/dev-err" && dev_rc=0 || dev_rc=$?
+check "dev: a missing checkout fails with a message" '[[ $dev_rc == 1 ]] && grep -q "no checkout at $tmp/no-such-checkout" "$tmp/dev-err"'
+check "  and changes nothing" '[[ ! -e $dev_state && ! -e $dev_bin && ! -e $dropin ]] && cmp -s "$stub" "$tmp/stub.enabled" && ! grep -q restart-hyprctl "$log"'
+mkdir -p "$tmp/not-a-checkout/bin" && cp "$cli" "$tmp/not-a-checkout/bin/"
+"$cli" dev "$tmp/not-a-checkout" >/dev/null 2>"$tmp/dev-err" && dev_rc=0 || dev_rc=$?
+check "dev: a folder without tapestry.lua and passkey-push isn't a checkout" \
+  '[[ $dev_rc == 1 ]] && grep -q "it has no lua/tapestry.lua passkey-push/passkey-push" "$tmp/dev-err" && [[ ! -e $dev_state ]]'
+ck_old="$tmp/checkout-without-dev"
+cp -r "$ck_b" "$ck_old"
+sed -i 's/^cmd_dev()/cmd_other()/' "$ck_old/bin/tapestry"
+"$cli" dev "$ck_old" >/dev/null 2>"$tmp/dev-err" && dev_rc=0 || dev_rc=$?
+check "dev: a checkout without the dev command is refused (dev off couldn't run from it)" \
+  '[[ $dev_rc == 1 ]] && grep -q "has no dev command" "$tmp/dev-err" && [[ ! -e $dev_state ]]'
+
+# On. ~/.local/bin is never touched: on Omarchy it comes after /usr/bin on PATH.
+mkdir -p "$HOME/.local/bin"
+echo 'mine' >"$HOME/.local/bin/tapestry"
+: >"$log"
+"$cli" dev "$ck_a" >"$tmp/dev-out"
+check "dev on records the checkout" '[[ $(<"$dev_state") == "$ck_a" ]]'
+check "dev on links the checkout's commands" \
+  '[[ $(readlink "$dev_bin/tapestry") == "$ck_a/bin/tapestry" && $(readlink "$dev_bin/tapestry-layout-toggle") == "$ck_a/bin/tapestry-layout-toggle" ]]'
+check "dev on leaves a ~/.local/bin/tapestry alone" '[[ ! -L $HOME/.local/bin/tapestry && $(<"$HOME/.local/bin/tapestry") == mine ]]'
+check "dev on: the stub loads the checkout's tapestry.lua" '[[ $(run_stub | grep ^dofile) == "dofile $ck_a/lua/tapestry.lua" ]]'
+check "dev on: the stub puts the links first on Hyprland's PATH" '[[ $(run_stub /usr/bin:/bin | grep ^env) == "env PATH=$dev_bin:/usr/bin:/bin" ]]'
+check "  once: a reload doesn't add it again" '[[ -z $(run_stub "/x:$dev_bin:/usr/bin" | grep ^env) ]]'
+check "  and it is a plain file, which Omarchy's toggles load" '[[ -f $stub && ! -L $stub ]]'
+printf '%s\n' "# tapestry dev: passkey-push from $ck_a; 'tapestry dev off' removes this file." "[Service]" "ExecStart=" \
+  "ExecStart=\"$ck_a/passkey-push/passkey-push\" watch" >"$tmp/dropin.expected"
+check "dev on: the drop-in only replaces ExecStart" 'cmp -s "$dropin" "$tmp/dropin.expected"'
+check "dev on: daemon-reload, then the running watcher restarts" \
+  '(( $(grep -n "systemctl --user daemon-reload" "$log" | head -1 | cut -d: -f1) < $(grep -n "systemctl --user try-restart passkey-push.service" "$log" | head -1 | cut -d: -f1) ))'
+check "dev on reloads Hyprland" 'grep -q "omarchy-restart-hyprctl" "$log"'
+check "dev on says what runs from where" \
+  'grep -q "^Dev mode on, from $ck_a:" "$tmp/dev-out" && grep -q "passkey-push .*$ck_a/passkey-push/passkey-push watch (restarted)" "$tmp/dev-out" && grep -q "still packaged .*plugin (.so)" "$tmp/dev-out"'
+check "dev with no argument names the checkout" '[[ $("$cli" dev) == "Dev mode is on, from $ck_a." ]]'
+# grep without -q: one that stops at an early line would fail the pipe under pipefail.
+check "status shows dev mode" '"$cli" status | grep -x "dev mode:  $ck_a" >/dev/null'
+
+# Nothing that writes the stub (enable, and the migration inside it) or runs around it (refresh,
+# update, the post-update and theme-set hooks, bar) puts the packaged path back while dev mode is on.
+cp "$stub" "$tmp/stub.dev"
+stub_kept() { cmp -s "$stub" "$tmp/stub.dev"; }
+"$cli" enable >/dev/null
+check "dev mode survives enable" 'stub_kept'
+mkdir -p "$HOME/.local/state/omarchy/toggles/hypr"
+echo 'dofile("/usr/share/omarchy-canvas/canvas.lua")' >"$HOME/.local/state/omarchy/toggles/hypr/omarchy-canvas.lua"
+"$cli" enable >/dev/null
+check "dev mode survives the migration from omarchy-canvas" 'stub_kept && [[ ! -e $HOME/.local/state/omarchy/toggles/hypr/omarchy-canvas.lua ]]'
+"$cli" refresh
+check "dev mode survives refresh" 'stub_kept'
+"$cli" update --if-needed >/dev/null 2>&1 || true
+"$cli" rebuild >/dev/null 2>&1 || true
+check "dev mode survives update and rebuild" 'stub_kept'
+# The hooks run `tapestry` by name: with Hyprland's PATH, that is the checkout's.
+: >"$log"
+PATH="$dev_bin:$PATH" bash "$hook" >/dev/null 2>&1 || true
+check "dev mode survives the post-update hook" 'stub_kept'
+PATH="$dev_bin:$PATH" bash "$theme_hook" catppuccin; sleep 0.3
+check "dev mode survives the theme-set hook" 'stub_kept'
+"$cli" bar glasses
+"$cli" bar laptop
+check "dev mode survives bar (run after every plugin load)" 'stub_kept'
+check "dev mode is still on" '[[ $(<"$dev_state") == "$ck_a" && -L $dev_bin/tapestry && -f $dropin ]]'
+
+# Switch to another checkout: everything follows it.
+: >"$log"
+"$cli" dev "$ck_b" >"$tmp/dev-out"
+check "dev switches checkouts" '[[ $(<"$dev_state") == "$ck_b" && $(readlink "$dev_bin/tapestry") == "$ck_b/bin/tapestry" ]]'
+check "  the stub loads the new one" '[[ $(run_stub | grep ^dofile) == "dofile $ck_b/lua/tapestry.lua" ]] && ! grep -qF "$ck_a/" "$stub"'
+check "  the drop-in quotes a path with a space and escapes %" 'grep -qxF "ExecStart=\"$tmp/check out%%b/passkey-push/passkey-push\" watch" "$dropin" && [[ $(grep -c "^ExecStart" "$dropin") == 2 ]]'
+check "  the watcher restarts again" 'grep -q "systemctl --user try-restart passkey-push.service" "$log"'
+check "  and it says so" 'grep -q "^Dev mode switched from $ck_a to $ck_b:" "$tmp/dev-out"'
+
+# A refused foreign file in the links folder.
+: >"$log"
+rm "$dev_bin/tapestry-layout-toggle"
+echo 'not ours' >"$dev_bin/tapestry-layout-toggle"
+"$cli" dev "$ck_a" >/dev/null 2>"$tmp/dev-err" && dev_rc=0 || dev_rc=$?
+check "dev refuses to replace a command it didn't link" '[[ $dev_rc == 1 && $(<"$dev_bin/tapestry-layout-toggle") == "not ours" ]] && grep -q "move it away" "$tmp/dev-err"'
+check "  and changes nothing" '[[ $(<"$dev_state") == "$ck_b" ]] && ! grep -q restart-hyprctl "$log"'
+rm "$dev_bin/tapestry-layout-toggle"
+ln -s "$ck_b/bin/tapestry-layout-toggle" "$dev_bin/tapestry-layout-toggle"
+
+# The checkout is deleted while in dev mode.
+mv "$ck_b" "$tmp/ck_b.away"
+check "status says the checkout is gone" '"$cli" status | grep -x "dev mode:  $ck_b (gone: .*tapestry dev off.*)" >/dev/null'
+check "dev says it is gone" '[[ $("$cli" dev) == *"which is gone"* ]]'
+check "the stub falls back to the packaged tapestry.lua" '[[ $(run_stub | grep ^dofile) == "dofile $OMARCHY_CANVAS_LUA" ]]'
+# Off, run from another checkout (the links point nowhere now).
+: >"$log"
+"$ck_a/bin/tapestry" dev off >"$tmp/dev-out"
+check "dev off cleans up after a deleted checkout" '[[ ! -e $dev_state && ! -e $dev_bin && ! -e $dropin && ! -e ${dropin%/*} ]]'
+check "dev off writes exactly the stub enable writes" 'cmp -s "$stub" "$tmp/stub.enabled"'
+check "dev off: daemon-reload and the watcher back on the package" \
+  'grep -q "systemctl --user daemon-reload" "$log" && grep -q "systemctl --user try-restart passkey-push.service" "$log"'
+check "dev off reloads Hyprland and says so" 'grep -q omarchy-restart-hyprctl "$log" && grep -q "^Dev mode off (was $ck_b)" "$tmp/dev-out"'
+check "dev off leaves a ~/.local/bin/tapestry alone" '[[ $(<"$HOME/.local/bin/tapestry") == mine ]]'
+check "status has no dev line once off" '! "$cli" status | grep -q "^dev mode"'
+: >"$log"
+check "dev off again is a no-op" '[[ $("$cli" dev off) == "Dev mode is off; nothing to undo." && ! -s $log ]]'
+mv "$tmp/ck_b.away" "$ck_b"
+
+# No passkey-push installed: the watcher is skipped, with a note.
+: >"$log"
+PASSKEY_LOADSTATE=not-found "$cli" dev "$ck_a" >"$tmp/dev-out"
+check "dev without passkey-push installed skips the watcher" \
+  '[[ ! -e $dropin ]] && ! grep -q "daemon-reload\|try-restart" "$log" && grep -q "passkey-push .*isn.t installed" "$tmp/dev-out"'
+check "  and redirects the rest" '[[ $(<"$dev_state") == "$ck_a" && -L $dev_bin/tapestry ]] && grep -qF -- "-- tapestry dev:" "$stub"'
+"$cli" dev off >/dev/null
+check "  off again" 'cmp -s "$stub" "$tmp/stub.enabled" && [[ ! -e $dev_state ]]'
+
+# A stopped watcher isn't started (try-restart), and the summary says when it takes effect.
+PASSKEY_ACTIVE=no "$cli" dev "$ck_a" >"$tmp/dev-out"
+check "dev with the watcher stopped leaves it stopped" '! grep -q "systemctl --user restart\|systemctl --user start" "$log" && grep -q "(when it next starts)" "$tmp/dev-out"'
+
+# disable turns dev mode off first, and enable afterwards is the packaged one.
+: >"$log"
+"$cli" disable >/dev/null
+check "disable turns dev mode off" '[[ ! -e $dev_state && ! -e $dev_bin && ! -e $dropin && ! -e $stub ]]'
+check "  and puts the watcher back on the package" 'grep -q "systemctl --user try-restart passkey-push.service" "$log"'
+"$cli" enable >/dev/null
+check "enable after disable writes the packaged stub" 'cmp -s "$stub" "$tmp/stub.enabled"'
+"$cli" disable >/dev/null
+
 exit $fail

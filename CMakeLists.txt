@@ -161,6 +161,10 @@ if(OMARCHY_CANVAS_BUILD_PLUGIN)
     install(FILES agents/skills/${skill}/SKILL.md
             DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-tapestry/skills/${skill}")
   endforeach()
+  install(FILES shell/welcome/manifest.json shell/welcome/Watcher.qml shell/welcome/Welcome.qml
+          shell/welcome/Checklist.qml shell/welcome/Coach.qml shell/welcome/Practice.qml
+          shell/welcome/tour.js
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-tapestry/welcome")
   install(PROGRAMS bin/tapestry bin/tapestry-layout-toggle
     DESTINATION "${CMAKE_INSTALL_BINDIR}")
   # Started by the plugin when XREAL One-family glasses arrive in their regular mode.

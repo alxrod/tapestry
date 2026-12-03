@@ -214,7 +214,7 @@ do
   os.execute("rm -rf '" .. home .. "'")
 end
 
--- Wear detection: off only while `tapestry wear off`'s flag is there.
+-- Wear detection: on only while `tapestry wear on`'s flag is there.
 do
   local state = os.tmpname()
   os.remove(state)
@@ -229,7 +229,9 @@ do
   end
   check("wear detection left alone without the flag", wear_switch(run_pass({ loaded = true })) == nil)
   assert(io.open(state .. "/tapestry/wear-switch-off", "w")):close()
-  check("the flag turns wear detection off", wear_switch(run_pass({ loaded = true })) == false)
+  check("the old off flag means nothing now", wear_switch(run_pass({ loaded = true })) == nil)
+  assert(io.open(state .. "/tapestry/wear-switch-on", "w")):close()
+  check("the flag turns wear detection on", wear_switch(run_pass({ loaded = true })) == true)
   check("pass 1 leaves wear detection alone", wear_switch(run_pass({ loaded = false })) == nil)
   os.getenv = getenv
   os.execute("rm -rf '" .. state .. "'")

@@ -1267,7 +1267,7 @@ cmd_onboarding() {
   elif [[ -s $PASSKEY_ENV ]]; then
     rows+=("$(onboarding_row passkey "Phone connected for passkeys" "done" "Passkey sign-ins arrive on your phone")")
   else
-    rows+=("$(onboarding_row passkey "Phone connected for passkeys" todo "Sign in with your phone's passkeys without scanning a QR code" "Connect phone" "$PASSKEY_PUSH" pair --menu)")
+    rows+=("$(onboarding_row passkey "Phone connected for passkeys" todo "Sign in with your phone's passkeys without scanning a QR code" "Connect phone~" "$PASSKEY_PUSH" pair --menu)")
   fi
 
   [[ -f $WELCOME_OFF ]] && show=false

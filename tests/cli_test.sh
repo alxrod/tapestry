@@ -893,6 +893,7 @@ printf '#!/usr/bin/env bash\necho "passkey-push $*" >>"$CALLS"\n' >"$tmp/passkey
 chmod +x "$tmp/passkey-push"
 export OMARCHY_CANVAS_PASSKEY_PUSH="$tmp/passkey-push"
 check "onboarding: passkey-push not paired, Connect phone" '[[ $(state_of passkey) == todo && $(fix_of passkey | jq -c ".[1:]") == "[\"pair\",\"--menu\"]" ]]'
+check "onboarding: Connect phone runs detached" '[[ $("$cli" onboarding --json | jq -r ".rows[] | select(.id == \"passkey\") | .fix | \"\\(.label) \\(.detached)\"") == "Connect phone true" ]]'
 mkdir -p "$HOME/.config/passkey-push"
 echo "NTFY_TOPIC=pk-test" >"$HOME/.config/passkey-push/env"
 check "onboarding: paired" '[[ $(state_of passkey) == done ]]'

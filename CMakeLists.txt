@@ -144,6 +144,10 @@ if(OMARCHY_CANVAS_BUILD_PLUGIN)
   # The coding agents' skill for `tapestry agent`; `tapestry enable` links it into their skills folders.
   install(FILES agents/skills/tapestry-agent/SKILL.md
           DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-tapestry/skills/tapestry-agent")
+  install(FILES shell/welcome/manifest.json shell/welcome/Watcher.qml shell/welcome/Welcome.qml
+          shell/welcome/Checklist.qml shell/welcome/Coach.qml shell/welcome/Practice.qml
+          shell/welcome/tour.js
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-tapestry/welcome")
   install(PROGRAMS bin/tapestry bin/tapestry-layout-toggle
     DESTINATION "${CMAKE_INSTALL_BINDIR}")
   # Started by the plugin when XREAL One-family glasses arrive in their regular mode.

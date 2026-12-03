@@ -794,6 +794,45 @@ Its plugin is built for the running Hyprland and loaded on first use, and stays 
 and `type` refuse with uv's error if the install fails, and give up on an action still pending
 after 60 seconds. A deskpilot plugin of another build already loaded may answer `usage:`:
 `tapestry agent` says so, and `$(uv tool dir --bin)/deskpilot plugin load` replaces it.
+## Welcome window
+
+The `tapestry.welcome` shell plugin (`shell/welcome/`) shows a setup checklist, the wear detection
+switch, passkey-push pairing, and a guided tour of the Map and Working mode on three practice
+windows. `tapestry enable` installs it with the Omarchy menu entry Tapestry > Help; `tapestry
+refresh`, which the post-update hook runs, adds both for a user who enabled tapestry before they
+existed. The plugin has a service (it watches Hyprland's events) and a panel (the window, the
+practice windows and a full-monitor coach overlay). The step logic is `tour.js`, tested under
+node by `tests/welcome_tour_test.mjs`.
+
+**When it opens.** `tapestry welcome --auto` decides, and it is quiet when it doesn't open. The
+first time (no `~/.local/state/tapestry/welcome-seen`) it opens on any tapestry, after `SUPER+L`
+or `tapestry default tapestry` makes one, and writes `welcome-seen`. After that it opens only
+when the focused workspace is an empty tapestry, and only while `~/.local/state/tapestry/welcome-off`
+doesn't exist. The plugin's watcher runs `--auto` when the focused workspace becomes an empty
+tapestry; closing the welcome window or a practice window doesn't count. `tapestry welcome` opens
+it whatever the flags say, and so does Omarchy menu > Tapestry > Help. `tapestry welcome off` and
+`tapestry welcome on` write and remove `welcome-off`, which is the window's "Don't show again"
+checkbox. An open window is left alone.
+
+**The checklist.** `tapestry onboarding --json` prints `{"rows": [...]}`, in display order, and is
+the only source of row state and fix commands; the window renders it and runs a fix's `argv`
+(`detached` when the command may restart the shell or open a terminal), then asks again. A row has
+a `state` (`done`, `todo`, `optional` or `unavailable`), a `detail`, and a `fix` when one exists.
+The wear detection row is a setting: it has a `toggle` with the `tapestry wear on` and
+`tapestry wear off` commands in place of a state. The top level also carries `show_when_empty`,
+the checkbox's state. Existing users get the plugin through `tapestry refresh`; `tapestry enable
+--reopen-welcome` is what the Turn on button runs, and it reopens the window afterwards.
+
+**The tour's events.** The plugin posts the Map's state changes to Hyprland's event socket, so the
+tour never polls: `tapestry>>map-open,WS`; `tapestry>>map-close,WS,HOW,ADDR...`, where HOW is
+`pick`, `shift-pick`, `marquee`, `dismiss` or `launch` and the addresses are the resulting working
+set; `tapestry>>map-pan,WS` at the end of a pan; `tapestry>>card-moved,WS,ADDR` at the release of a
+card drag that changed its bounds; and `tapestry>>row-scroll,WS` when a row scroll settles. WS is
+the workspace id and addresses are hex without `0x`, as in Hyprland's own events.
+`hyprctl tapestry-cards` (no `-j`; it always answers JSON) answers `{"monitor","map_open","cards":[...]}` for the focused monitor, each card
+`{"address","x","y","w","h","picked","selected"}` in monitor-local logical coordinates; the list is
+empty when the Map is closed. The coach overlay reads it after each event, and again 450 ms
+later once the Map's motion has settled.
 
 ## Layout
 
@@ -805,6 +844,7 @@ after 60 seconds. A deskpilot plugin of another build already loaded may answer 
 | `shell/notifications/` | The notifications shell plugin: Omarchy's own, top-center in glasses mode |
 | `shell/dock/` | The dock shell plugin: Omarchy's own, never shown on a tapestry |
 | `shell/omnibar/` | The menu shell plugin: the omnibar on tapestries, Omarchy's own menu elsewhere; also its Jev server (`server/`, not packaged) and plan |
+| `shell/welcome/` | The welcome window shell plugin: setup checklist, practice windows and the guided tour (`tour.js`) |
 | `config/tapestry-glasses.lua` | Defaults for Working mode on XREAL glasses, copied to `~/.config/hypr/` |
 | `bin/` | `tapestry` and the four-way `tapestry-layout-toggle` |
 | `libexec/` | `xreal-ultrawide`, the one-shot that switches XREAL glasses to ultrawide |
@@ -818,7 +858,7 @@ after 60 seconds. A deskpilot plugin of another build already loaded may answer 
 ## Checks
 
 ```sh
-ci/check.sh           # host CTest + CLI tests, then per channel (stable, rc) in a container: compile, CTest, symbol check, Lua, makepkg
+ci/check.sh           # host CTest + CLI tests (the tour test needs node), then per channel (stable, rc) in a container: compile, CTest, symbol check, Lua, makepkg
 ci/check.sh --host    # host only
 bash tests/passkey_push/run.sh   # passkey-push, sealed (Linux; the container runs it too)
 bash tests/install_test.sh       # install.sh and tapestry update, sealed: fake pacman, sudo and makepkg, release on loopback (Linux)

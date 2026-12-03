@@ -110,7 +110,14 @@ usr/share/omarchy-tapestry/omnibar/i18n/en.json
 usr/share/omarchy-tapestry/omnibar/manifest.json
 usr/share/omarchy-tapestry/skills/tapestry-agent/SKILL.md
 usr/share/omarchy-tapestry/tapestry-glasses.lua
-usr/share/omarchy-tapestry/tapestry.lua'
+usr/share/omarchy-tapestry/tapestry.lua
+usr/share/omarchy-tapestry/welcome/Checklist.qml
+usr/share/omarchy-tapestry/welcome/Coach.qml
+usr/share/omarchy-tapestry/welcome/Practice.qml
+usr/share/omarchy-tapestry/welcome/Watcher.qml
+usr/share/omarchy-tapestry/welcome/Welcome.qml
+usr/share/omarchy-tapestry/welcome/manifest.json
+usr/share/omarchy-tapestry/welcome/tour.js'
 check_contents "$passkey_pkg" 'usr/bin/passkey-push
 usr/lib/systemd/user/passkey-push.service
 usr/share/applications/passkey-push-pair.desktop

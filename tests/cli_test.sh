@@ -941,7 +941,8 @@ check "refresh --restart-shell restarts the shell, then reopens the window" \
 start=$SECONDS
 SHELL_DOWN=1 OMARCHY_CANVAS_WELCOME_TRIES=1 "$cli" refresh --restart-shell 2>/dev/null && restart_rc=0 || restart_rc=$?
 check "refresh --restart-shell fails when the shell doesn't come back" '[[ $restart_rc != 0 ]] && (( SECONDS - start < 3 ))'
-check "onboarding: Map needs the plugin loaded" '[[ $(state_of map) == todo ]]'
+check "onboarding: Map needs the plugin loaded, with no fix of its own" \
+  '"$cli" onboarding --json | jq -e ".rows[] | select(.id == \"map\") | .state == \"unavailable\" and .detail == \"Turn Tapestry on first\" and (has(\"fix\") | not)" >/dev/null'
 export HYPR_PLUGINS=$loaded_list
 check "onboarding: Map available" '[[ $(state_of map) == done ]]'
 mkdir -p "$(dirname "$disabled_file")"

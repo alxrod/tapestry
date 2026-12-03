@@ -42,6 +42,19 @@
 #include <vector>
 
 namespace omarchy::canvas {
+
+agent::Address windowAddress(const PHLWINDOW& w) {
+  return static_cast<agent::Address>(reinterpret_cast<uintptr_t>(w.get()));
+}
+
+PHLWINDOW windowAtAddress(agent::Address addr) {
+  if (!addr || !Desktop::windowState()) return nullptr;
+  for (const auto& w : Desktop::windowState()->windows()) {
+    if (w && windowAddress(w) == addr) return w;
+  }
+  return nullptr;
+}
+
 namespace {
 
 using Desktop::Types::PRIORITY_LAYOUT;
@@ -54,22 +67,9 @@ struct AgentClaims {
 
 AgentClaims g_agent;
 
-agent::Address addressOf(const PHLWINDOW& w) {
-  return static_cast<agent::Address>(reinterpret_cast<uintptr_t>(w.get()));
-}
-
-// The window object at `addr`, mapped or not.
-PHLWINDOW findAnyWindow(agent::Address addr) {
-  if (!Desktop::windowState()) return nullptr;
-  for (const auto& w : Desktop::windowState()->windows()) {
-    if (w && addressOf(w) == addr) return w;
-  }
-  return nullptr;
-}
-
 // A window an agent can claim: one that is mapped.
 PHLWINDOW findWindow(agent::Address addr) {
-  const auto w = findAnyWindow(addr);
+  const auto w = windowAtAddress(addr);
   return w && w->mapped() ? w : nullptr;
 }
 
@@ -121,12 +121,12 @@ void unring(const PHLWINDOW& w) {
 // `acted`: when the action behind it was, when that wasn't now (agent::ClaimStore::claim).
 void claimWindow(const PHLWINDOW& w, std::string_view agent, double now,
                  std::optional<double> acted = std::nullopt) {
-  g_agent.store.claim(addressOf(w), agent, now, acted);
+  g_agent.store.claim(windowAddress(w), agent, now, acted);
   ring(w);
 }
 
 void expireClaims(double now) {
-  for (const auto addr : g_agent.store.expire(now)) unring(findAnyWindow(addr));
+  for (const auto addr : g_agent.store.expire(now)) unring(windowAtAddress(addr));
 }
 
 void scheduleExpiry();
@@ -189,7 +189,7 @@ std::string agentCommand(std::string_view args) {
       }
       break;
     case agent::Verb::kRelease: {
-      const auto w = findAnyWindow(cmd->address);
+      const auto w = windowAtAddress(cmd->address);
       if (g_agent.store.release(cmd->address)) unring(w);
       if (!w) reply = "no such window";
       break;
@@ -226,7 +226,7 @@ agent::OpenDecision agentOpenDecision(int pid, agent::Address parent, agent::Add
   if (g_agent.store.claims().empty() && g_agent.store.pidMarks().empty()) return {};
   std::vector<agent::ClaimedWindow> claimed;
   for (const auto& [addr, c] : g_agent.store.claims()) {
-    if (const auto w = findAnyWindow(addr)) claimed.push_back({addr, static_cast<int>(w->backend().pid())});
+    if (const auto w = windowAtAddress(addr)) claimed.push_back({addr, static_cast<int>(w->backend().pid())});
   }
   return agent::decideOpen(g_agent.store, pid, parent, claimed, focused, focused_pid, g_session.nowMs());
 }
@@ -236,7 +236,7 @@ void installAgentClaims() {
   // A closed window's claim ends with it, so a new window at the same address starts unclaimed,
   // and an X11 window mapped again later comes back without the ring.
   g_agent.listeners.push_back(Event::bus()->m_events.window.close.listen([](PHLWINDOW w) {
-    if (!w || !g_agent.store.release(addressOf(w))) return;
+    if (!w || !g_agent.store.release(windowAddress(w))) return;
     unsetOverrides(w);  // it is going away: nothing to draw again
     scheduleExpiry();
   }));
@@ -246,7 +246,7 @@ void removeAgentClaims() {
   g_agent.listeners.clear();
   if (g_agent.expiryTimer && g_pEventLoopManager) g_pEventLoopManager->removeTimer(g_agent.expiryTimer);
   g_agent.expiryTimer.reset();
-  for (const auto addr : g_agent.store.releaseAll()) unring(findAnyWindow(addr));
+  for (const auto addr : g_agent.store.releaseAll()) unring(windowAtAddress(addr));
 }
 
 }  // namespace omarchy::canvas

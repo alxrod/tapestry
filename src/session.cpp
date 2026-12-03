@@ -24,6 +24,7 @@
 #include <hyprland/src/desktop/state/WindowState.hpp>
 #include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
 #include <hyprland/src/event/EventBus.hpp>
+#include <hyprland/src/ipc/s2/S2.hpp>
 #include <hyprland/src/managers/SessionLockManager.hpp>
 #include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
 #include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
@@ -105,19 +106,6 @@ bool shownOnAnyMonitor(const PHLWORKSPACE& ws) noexcept {
   return false;
 }
 
-// A window's address as hyprctl prints it, and agent_claims keys claims by (0: none).
-agent::Address agentAddressOf(const PHLWINDOW& w) noexcept {
-  return static_cast<agent::Address>(reinterpret_cast<uintptr_t>(w.get()));
-}
-
-PHLWINDOW windowAtAddress(agent::Address addr) noexcept {
-  if (!addr || !Desktop::windowState()) return nullptr;
-  for (const auto& w : Desktop::windowState()->windows()) {
-    if (w && agentAddressOf(w) == addr) return w;
-  }
-  return nullptr;
-}
-
 bool monitorYieldsMap(PHLMONITOR mon) noexcept {
   if (!mon || !mon->m_enabled || mon->isMirror() || !mon->m_dpmsStatus) return true;
   if (g_pSessionLockManager && g_pSessionLockManager->isSessionLocked()) return true;
@@ -127,13 +115,8 @@ bool monitorYieldsMap(PHLMONITOR mon) noexcept {
 
 }  // namespace
 
-double MapSession::nowMs() const noexcept {
-  using Clock = std::chrono::steady_clock;
-  const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                      Clock::now().time_since_epoch())
-                      .count();
-  return static_cast<double>(ns) * 1e-6;
-}
+// The same clock the layout times arrive-Map-only marks on.
+double MapSession::nowMs() const noexcept { return agent::steadyNowMs(); }
 
 holodesk::canvas::Bounds MapSession::workingAreaLocal(PHLMONITOR mon) noexcept {
   if (!mon) return {0, 0, 1920, 1080};
@@ -1131,13 +1114,14 @@ void MapSession::damageNativeSurfaceInMap(PHLMONITOR mon, PHLWINDOW w,
 }
 
 // A window an agent's app opens (plan R44) is the agent's when agent::decideOpen says so: it opens
-// where the agent is working, the window it came from or the workspace of the agent's pid mark,
-// and on a tapestry it goes straight to the Map (CCanvasAlgorithm::markArriveHidden). This runs
-// before Hyprland hands the window to the layout (CLayoutManager::newTarget reads m_workspace after
-// this event), and moves it the way a workspace window rule does, workspace and monitor together.
-// onWindowOpen then keeps it from taking focus.
+// where the agent is working, the window it came from or the workspace of the agent's pid mark
+// (else where it was opening), and on a tapestry it goes straight to the Map
+// (CCanvasAlgorithm::markArriveHidden). This runs before Hyprland hands the window to the layout
+// (CLayoutManager::newTarget reads m_workspace after this event), and moves it the way a workspace
+// window rule does, workspace and monitor together. onWindowOpen then keeps it from taking focus.
+// X11 override-redirect windows (menus, tooltips) are never the agent's, so they can't take a mark.
 void MapSession::onWindowOpenEarly(PHLWINDOW w) {
-  if (!w) return;
+  if (!w || w->backend().traits().overrideRedirect) return;
   PHLWINDOW focused;
   std::optional<int> focused_pid;
   if (Desktop::focusState()) {
@@ -1145,9 +1129,9 @@ void MapSession::onWindowOpenEarly(PHLWINDOW w) {
     if (focused) focused_pid = static_cast<int>(focused->backend().pid());
   }
   const auto decision =
-      agentOpenDecision(static_cast<int>(w->backend().pid()), agentAddressOf(w->backend().parent()),
-                        agentAddressOf(focused), focused_pid);
-  if (!decision.agents) return;
+      agentOpenDecision(static_cast<int>(w->backend().pid()), windowAddress(w->backend().parent()),
+                        windowAddress(focused), focused_pid);
+  if (!decision.belongs_to_agent) return;
   std::erase_if(agent_opens_, [](const AgentOpen& o) { return !o.window.lock(); });
   agent_opens_.push_back({w, decision.agent, decision.acted_ms, nullptr});
   auto& pending = agent_opens_.back();
@@ -1171,11 +1155,23 @@ void MapSession::onWindowOpenEarly(PHLWINDOW w) {
       }
     }
   }
+  // Nowhere to send it (a mark without a workspace, the followed window gone): where it opens.
+  if (!ws || !ws->m_monitor.lock()) ws = w->m_workspace;
   const auto mon = ws ? ws->m_monitor.lock() : nullptr;
-  if (!mon) return;  // nowhere to send it: it only opens without focus
-  LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: an agent's window opens on workspace {}", ws->addressableName());
-  w->m_workspace = ws;
-  w->m_monitor = mon;
+  if (!mon) return;
+  if (ws != w->m_workspace) {
+    LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: an agent's window opens on workspace {}", ws->addressableName());
+    w->m_workspace = ws;
+    w->m_monitor = mon;
+    // Hyprland already announced it on the workspace it was opening on (`openwindow`); tell
+    // event-driven clients where it is now, as CWindow::moveToWorkspace does.
+    if (IPC::Socket2::sock()) {
+      const auto addr = std::format("{:x}", windowAddress(w));
+      IPC::Socket2::sock()->postEvent({.event = "movewindow", .data = std::format("{},{}", addr, ws->addressableName())});
+      IPC::Socket2::sock()->postEvent(
+          {.event = "movewindowv2", .data = std::format("{},{},{}", addr, ws->addressableName(), ws->displayName())});
+    }
+  }
   const auto target = w->layoutTarget();
   if (auto* algo = canvasAlgorithmFor(ws); algo && target && !target->floating())
     algo->markArriveHidden(target);
@@ -1290,7 +1286,7 @@ void MapSession::onWindowMoveToWorkspace(PHLWINDOW w, PHLWORKSPACE dst_ws) {
   // which asks this layout, is left out here.
   const auto target = w->layoutTarget();
   const auto src_ws = target ? target->workspace() : nullptr;
-  const bool map_only = target && src_ws && src_ws != dst_ws && agentClaims().find(agentAddressOf(w)) &&
+  const bool map_only = target && src_ws && src_ws != dst_ws && agentClaims().find(windowAddress(w)) &&
                         !shownOnAnyMonitor(src_ws) && canvasTileable(w);
   if (!map_only && !isCanvasEligibleWindow(w)) return;
   if (map_only) dst_algo->markArriveHidden(target);

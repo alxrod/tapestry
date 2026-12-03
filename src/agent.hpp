@@ -74,8 +74,9 @@ class ClaimStore {
  public:
   // Claims `addr` for `agent` (or renames the agent holding it) and counts as an action: it
   // restarts the claim's idle time. True when the window wasn't claimed before. `acted_ms` dates
-  // that action earlier (never later than an action the claim already has): a window claimed
-  // because it opened carries the agent action it came from, not a new one (OpenDecision).
+  // that action earlier (never after `now_ms`), and never moves an existing claim's last action
+  // back: a window claimed because it opened carries the agent action it came from, not a new one
+  // (OpenDecision).
   bool claim(Address addr, std::string_view agent, double now_ms,
              std::optional<double> acted_ms = std::nullopt) {
     auto [it, added] = claims_.try_emplace(addr);
@@ -298,7 +299,7 @@ struct ClaimedWindow {
 
 // What tapestry does with a window as it opens.
 struct OpenDecision {
-  bool agents = false;               // the agent's window: claimed, and it opens without focus
+  bool belongs_to_agent = false;     // the agent's window: claimed, and it opens without focus
   std::optional<Address> follow;     // it opens where this claimed window is
   std::optional<int> workspace;      // or on this workspace (a pid mark's)
   std::string agent;                 // claimed for this agent: the followed window's (none for a mark)
@@ -340,13 +341,13 @@ inline OpenDecision decideOpen(ClaimStore& store, int pid, Address parent,
     for (const auto& c : claimed) {
       if (c.address == *d.follow && c.pid > 0 && focused_pid == c.pid) return {};
     }
-    d.agents = true;
+    d.belongs_to_agent = true;
     d.acted_ms = *store.lastActionAt(*d.follow);
     if (const auto* c = store.find(*d.follow)) d.agent = c->agent;
     return d;
   }
   if (mark) {
-    d.agents = true;
+    d.belongs_to_agent = true;
     d.workspace = mark->workspace;
     d.acted_ms = mark->at_ms;
   }
@@ -364,8 +365,9 @@ inline double steadyNowMs() {
 // Layout targets marked to arrive Map-only: the canvas layout takes a target's mark when that
 // target next reaches it (newTarget or movedTarget) and hides it instead of tiling it. Marks are set
 // just before Hyprland hands the window to the layout, in the same call; one the layout never sees
-// (the window floated, joined a group, or swallowed another) lapses after kArriveHiddenMs, so it
-// can't hide that window later. `Ref` is a weak reference (lock() gives the target or null).
+// (the window floated, or joined a group) lapses after kArriveHiddenMs, so it can't hide that
+// window later. A window that swallows another still reaches the layout (Hyprland's standalone
+// swallow hands the new window to it in place of the one it swallows) and uses its mark. `Ref` is a weak reference (lock() gives the target or null).
 template <class Ref>
 class ArriveHiddenMarks {
  public:

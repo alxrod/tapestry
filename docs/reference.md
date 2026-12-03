@@ -482,7 +482,8 @@ under `agent_claims`, with each one's age and time since its last action.
 
 - **`claim-pid PID [WORKSPACE]`** marks a process the agent just started, for 30 s: the next
   window it opens is the agent's, and claimed (below). With a workspace (the agent's home
-  tapestry), that window opens there; without one it opens where it would anyway.
+  tapestry), that window opens there; without one it opens where it would anyway, and on a
+  tapestry goes Map-only there.
 - **Window rules and `set_prop` win.** A claim sets the lowest-priority override, so a window rule
   or `set_prop` value for the border colour, focus on activate or render-unfocused on the same
   window takes precedence: on such a window the ring may not show, and an activating app may
@@ -505,8 +506,10 @@ The agent's windows stay in the Map and off the user's focus:
   same process, or is the window it would follow or belongs to that window's process (a file
   chooser the user opens from a claimed window is theirs). Such a window opens on the workspace
   of the window the agent acted on (its parent first), or on the mark's workspace (made if
-  Hyprland had deleted it while empty); on a tapestry it arrives Map-only, like a claimed window
-  above. It never takes focus, dialogs included. It is claimed as it opens, like `claim`, for the
+  Hyprland had deleted it while empty), or where it was opening when there is neither (a mark
+  without a workspace, or the window it follows gone); on a tapestry it arrives Map-only, like a
+  claimed window above. X11 menus and tooltips (override-redirect windows) are never the agent's.
+  Hyprland's `movewindow` events report where such a window went. It never takes focus, dialogs included. It is claimed as it opens, like `claim`, for the
   agent holding the window it follows (unnamed for a `claim-pid` window): it gets the agent ring,
   its app can't take focus by activating it, and the claim ends like any other. That claim
   carries the agent action the window came from rather than counting as a new one, so windows
@@ -521,10 +524,14 @@ nothing. Known limits:
   window the user opens from it while focused elsewhere goes Map-only and unfocused too.
 - **A claimed fullscreen window** brought in Map-only may go fullscreen again: Hyprland restores
   fullscreen after the move.
-- **With `misc:new_window_takes_over_fullscreen = 2`**, an agent's window opening on a workspace
-  with a fullscreen window still ends that fullscreen, though the new window stays Map-only.
+- **A fullscreen window on the workspace an agent's window opens on is ended**, though the new
+  window stays Map-only: that is `misc:on_focus_under_fullscreen = 2` (exit_fullscreen), Hyprland's
+  default. With 0 or 1 the fullscreen stays.
 - **Grouped claimed windows** (window groups) aren't handled: one brought in, or one joining the
   group of the user's focused window as it opens, may tile with the group.
+- **Swallowing** (`misc:enable_swallow`): an agent's window that swallows another (a terminal it
+  was started from) goes Map-only, and Hyprland takes the swallowed window out of the layout as
+  usual, so it leaves the working set too.
 - **When the workspace a window would have opened on has a fullscreen window**, Hyprland makes
   it transparent before tapestry sends it elsewhere, and it stays so until it is focused. While it
   is Map-only this doesn't show.

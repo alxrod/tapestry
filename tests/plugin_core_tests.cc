@@ -2159,74 +2159,74 @@ void TestAgentWindowsOpen() {
   // The same process opens a window within 8 s of an action: it goes where the window acted on
   // last is, without focus.
   auto d = decideOpen(s, 100, 0, claimed, 0, std::nullopt, 2000 + kOpenFollowsActionMs - 1);
-  CHECK(d.agents && d.follow == kClaimed && !d.workspace);
+  CHECK(d.belongs_to_agent && d.follow == kClaimed && !d.workspace);
   // It is claimed for the agent holding the window it follows.
   CHECK(d.agent == "claude");
   // Not 8 s after it.
   d = decideOpen(s, 100, 0, claimed, 0, std::nullopt, 2000 + kOpenFollowsActionMs);
-  CHECK(!d.agents && !d.follow);
+  CHECK(!d.belongs_to_agent && !d.follow);
   // Another process, no parent: not the agent's.
   d = decideOpen(s, 200, 0, claimed, 0, std::nullopt, 2500);
-  CHECK(!d.agents);
+  CHECK(!d.belongs_to_agent);
   // The user is in that process's window (a browser they share with the agent): theirs.
   d = decideOpen(s, 100, 0, claimed, 0, 100, 2500);
-  CHECK(!d.agents);
+  CHECK(!d.belongs_to_agent);
   // Focus elsewhere doesn't matter.
   d = decideOpen(s, 100, 0, claimed, 0, 300, 2500);
-  CHECK(d.agents && d.follow == kClaimed);
+  CHECK(d.belongs_to_agent && d.follow == kClaimed);
 
   // A portal's file chooser: another process, parented to the window acted on (xdg-foreign).
   d = decideOpen(s, 500, kClaimed, claimed, 0, std::nullopt, 2500);
-  CHECK(d.agents && d.follow == kClaimed);
+  CHECK(d.belongs_to_agent && d.follow == kClaimed);
   // The parent wins over the process's last-acted window.
   s.claim(kOther, "codex", 2600);
   d = decideOpen(s, 100, kClaimed, claimed, 0, std::nullopt, 2700);
-  CHECK(d.agents && d.follow == kClaimed && d.agent == "claude");
+  CHECK(d.belongs_to_agent && d.follow == kClaimed && d.agent == "claude");
   d = decideOpen(s, 100, 0, claimed, 0, std::nullopt, 2700);
-  CHECK(d.agents && d.follow == kOther && d.agent == "codex");
+  CHECK(d.belongs_to_agent && d.follow == kOther && d.agent == "codex");
   // A parent nobody acted on doesn't count.
   d = decideOpen(s, 500, kPortalParent, claimed, 0, std::nullopt, 2700);
-  CHECK(!d.agents);
+  CHECK(!d.belongs_to_agent);
   // An unknown process matches only by its parent.
   d = decideOpen(s, 0, 0, claimed, 0, 0, 2700);
-  CHECK(!d.agents);
+  CHECK(!d.belongs_to_agent);
   d = decideOpen(s, 0, kOther, claimed, 0, 0, 2700);
-  CHECK(d.agents && d.follow == kOther);
+  CHECK(d.belongs_to_agent && d.follow == kOther);
 
   // A process the agent just started: its first window takes the pid mark and goes to the mark's
   // workspace; the next one is the user's.
   s.claimPid(700, 3000, 4);
   d = decideOpen(s, 700, 0, claimed, 0, std::nullopt, 3500);
-  CHECK(d.agents && !d.follow && d.workspace == 4 && d.agent.empty());  // a mark names no agent
+  CHECK(d.belongs_to_agent && !d.follow && d.workspace == 4 && d.agent.empty());  // a mark names no agent
   d = decideOpen(s, 700, 0, claimed, 0, std::nullopt, 3600);
-  CHECK(!d.agents);
+  CHECK(!d.belongs_to_agent);
   // Without a workspace it only opens without focus, where it opens.
   s.claimPid(701, 3000);
   d = decideOpen(s, 701, 0, claimed, 0, std::nullopt, 3500);
-  CHECK(d.agents && !d.follow && !d.workspace);
+  CHECK(d.belongs_to_agent && !d.follow && !d.workspace);
   // The mark is taken even when the user's focus refuses the window.
   s.claimPid(702, 3000, 4);
   d = decideOpen(s, 702, 0, claimed, 0, 702, 3500);
-  CHECK(!d.agents && s.pidMarks().empty());
+  CHECK(!d.belongs_to_agent && s.pidMarks().empty());
   // A lapsed mark doesn't count.
   s.claimPid(703, 3000, 4);
   d = decideOpen(s, 703, 0, claimed, 0, std::nullopt, 3000 + kPidMarkMs);
-  CHECK(!d.agents);
+  CHECK(!d.belongs_to_agent);
   // The user in the followed window, or in its process, makes a window from it theirs: a portal
   // file chooser (process 500) the user opens from a claimed window opens normally.
   s.mark(kClaimed, std::nullopt, 3700);
   d = decideOpen(s, 500, kClaimed, claimed, kClaimed, 100, 3800);
-  CHECK(!d.agents);
+  CHECK(!d.belongs_to_agent);
   d = decideOpen(s, 500, kClaimed, claimed, 0xf, 100, 3800);  // another window of process 100
-  CHECK(!d.agents);
+  CHECK(!d.belongs_to_agent);
   d = decideOpen(s, 500, kClaimed, claimed, 0xf, 300, 3800);  // the user is elsewhere
-  CHECK(d.agents && d.follow == kClaimed);
+  CHECK(d.belongs_to_agent && d.follow == kClaimed);
 
   // An acted-on window of the process comes before its pid mark (the mark is used up anyway).
   s.claimPid(100, 4000, 9);
   s.mark(kClaimed, std::nullopt, 4000);
   d = decideOpen(s, 100, 0, claimed, 0, std::nullopt, 4100);
-  CHECK(d.agents && d.follow == kClaimed && !d.workspace && s.pidMarks().empty());
+  CHECK(d.belongs_to_agent && d.follow == kClaimed && !d.workspace && s.pidMarks().empty());
   CHECK(d.acted_ms == 4000);  // dated by the action it came from
 
   // Claiming a window that opened doesn't count as an agent action: the user's own burst of
@@ -2238,12 +2238,12 @@ void TestAgentWindowsOpen() {
   Address next = 0x20;
   for (double t = 11000; t < 10000 + kOpenFollowsActionMs; t += 1000) {
     const auto o = decideOpen(b, 900, 0, shared, 0, std::nullopt, t);
-    CHECK(o.agents && o.acted_ms == 10000);
+    CHECK(o.belongs_to_agent && o.acted_ms == 10000);
     b.claim(next, o.agent, t, o.acted_ms);  // as claimOpeningWindow does
     CHECK(b.lastActionAt(next) == 10000.0);
     shared.push_back({next++, 900});
   }
-  CHECK(!decideOpen(b, 900, 0, shared, 0, std::nullopt, 10000 + kOpenFollowsActionMs).agents);
+  CHECK(!decideOpen(b, 900, 0, shared, 0, std::nullopt, 10000 + kOpenFollowsActionMs).belongs_to_agent);
   // A real action on one of them restarts it; a dated claim never moves an action back.
   b.claim(0x20, "", 19000);
   CHECK(b.lastActionAt(0x20) == 19000.0);
@@ -2253,6 +2253,11 @@ void TestAgentWindowsOpen() {
   // A pid mark's window is dated by the mark.
   b.claimPid(950, 20000, 2);
   CHECK(decideOpen(b, 950, 0, shared, 0, std::nullopt, 21000).acted_ms == 20000);
+  // A date after now is clamped to now, for a new claim and a repeat one alike.
+  b.claim(0x30, "", 30000, 31000);
+  CHECK(b.lastActionAt(0x30) == 30000.0);
+  b.claim(0x30, "", 30500, 99000);
+  CHECK(b.lastActionAt(0x30) == 30500.0);
 }
 
 void TestArriveHiddenMarks() {

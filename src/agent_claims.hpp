@@ -13,6 +13,11 @@
 
 namespace omarchy::canvas {
 
+// A window's address as hyprctl prints it, which claims are keyed by (0 for none).
+agent::Address windowAddress(const PHLWINDOW& w);
+// The window object at `addr`, mapped or not (none for 0).
+PHLWINDOW windowAtAddress(agent::Address addr);
+
 // The arguments after `tapestry-agent`; the one-line reply: `ok`, `no such window`, or the usage.
 std::string agentCommand(std::string_view args);
 

@@ -5,6 +5,7 @@
 #   tapestry enable          Load the tapestry plugin, bind SUPER+E / SUPER+L, add the menu row
 #                            and the shell plugins (dock, notifications, menu, island, welcome);
 #                            link the agent skill into Claude Code's, Codex's and ~/.agents' skills
+#   tapestry enable --reopen-welcome  The same, then reopen the welcome window (its Turn on)
 #   tapestry disable         Undo enable: tapestries tile, Omarchy's plugins come back
 #   tapestry status          Show what is installed, enabled, and loaded
 #   tapestry default MODE    Default layout for workspaces without their own (adds "tapestry")
@@ -259,6 +260,14 @@ menu_add() {
   rm -f "$tmp"
 }
 
+# Copy a shell plugin's file only when it differs: the shell reloads every plugin whenever a
+# file in a plugin folder is written, which would close the welcome window that ran Turn on.
+copy_changed() { # copy_changed SOURCE DEST
+  cmp -s "$1" "$2" && return 0
+  mkdir -p "$(dirname "$2")"
+  cp -f "$1" "$2"
+}
+
 # A plugin that replaces a built-in one (clonedFrom): <source> <id> <file>...
 # Copied over what is there, never removed first: a plugin rescan in between would drop the
 # running service. The shell needs a moment to notice the folder before enabling.
@@ -267,8 +276,7 @@ clone_add() {
   shift 2
   [[ -f $src/manifest.json ]] || return 0
   for file in "$@" manifest.json; do
-    mkdir -p "$dir/$(dirname "$file")"
-    cp -f "$src/$file" "$dir/$file"
+    copy_changed "$src/$file" "$dir/$file"
   done
   # Only one plugin may stand in for a built-in: turn off any other (an older alex.omnibar, say).
   local base other
@@ -357,17 +365,17 @@ island_add() {
   local src
   src=$(plugin_src "$ISLAND_SRC" shell/island)
   [[ -f $src/manifest.json ]] || return 0
-  mkdir -p "$ISLAND_DIR"
-  cp -f "$src/manifest.json" "$src/Island.qml" "$ISLAND_DIR/"
+  copy_changed "$src/manifest.json" "$ISLAND_DIR/manifest.json"
+  copy_changed "$src/Island.qml" "$ISLAND_DIR/Island.qml"
 }
 
 glasses_time_add() {
   local src
   src=$(plugin_src "$GLASSES_TIME_SRC" shell/glasses-time)
   [[ -f $src/manifest.json ]] || return 0
-  mkdir -p "$GLASSES_TIME_DIR/i18n"
-  cp -f "$src/manifest.json" "$src/GlassesTime.qml" "$GLASSES_TIME_DIR/"
-  cp -f "$src/i18n/en.json" "$GLASSES_TIME_DIR/i18n/"
+  copy_changed "$src/manifest.json" "$GLASSES_TIME_DIR/manifest.json"
+  copy_changed "$src/GlassesTime.qml" "$GLASSES_TIME_DIR/GlassesTime.qml"
+  copy_changed "$src/i18n/en.json" "$GLASSES_TIME_DIR/i18n/en.json"
 }
 
 # A bar already gathered for the glasses gets its island ends now, not at the next plug.
@@ -416,8 +424,7 @@ sync_copies() {
       cmp -s "$src/$file" "$dir/$file" && continue
       stale=0
       [[ $mode == check ]] && continue
-      mkdir -p "$dir/$(dirname "$file")"
-      cp -f "$src/$file" "$dir/$file"
+      copy_changed "$src/$file" "$dir/$file"
     done
   done
   if [[ $mode == check ]]; then return "$stale"; fi
@@ -431,21 +438,31 @@ refresh_copies() {
   sync_copies refresh
 }
 
-# `refresh`: the copies, and the skill's links while tapestry is enabled. With --restart-shell,
-# the welcome window's Refresh: the shell runs the copies it loaded, so it restarts, which closes
-# the window; it opens again once the shell answers.
+# A user who enabled tapestry before the welcome window existed gets it on upgrade (the
+# post-update hook runs `refresh`), without running enable again: its plugin, and Tapestry > Help
+# in the menu. Each only while it is missing, so a second refresh changes nothing.
+welcome_upgrade() {
+  [[ -f $STUB ]] || return 0
+  if [[ ! -d $HOME/.config/omarchy/plugins/$WELCOME_ID ]]; then
+    clone_add "$(plugin_src "$WELCOME_SRC" shell/welcome)" "$WELCOME_ID" "${WELCOME_FILES[@]}"
+  fi
+  if [[ -f $MENU_FILE ]] && grep -qF 'tapestry: added by' "$MENU_FILE" &&
+    ! grep -qF '"tapestry.help":' "$MENU_FILE"; then
+    menu_add
+  fi
+}
+
+# `refresh`: the copies, the skill's links while tapestry is enabled, and the welcome window for
+# a user who enabled tapestry before it existed. With --restart-shell, the welcome window's
+# Refresh: the shell runs the copies it loaded, so it restarts, which closes the window; it opens
+# again once the shell answers.
 cmd_refresh() {
   refresh_copies
   if [[ -f $STUB ]]; then skill_link; fi
+  welcome_upgrade
   [[ ${1:-} == --restart-shell ]] || return 0
-  omarchy restart shell
-  local attempt
-  for ((attempt = 0; attempt < 20; attempt++)); do
-    welcome_open && return 0
-    sleep 0.5
-  done
-  echo "tapestry: the Omarchy shell didn't come back to reopen the welcome window" >&2
-  return 1
+  omarchy restart shell || echo "tapestry: the shell restart reported a problem" >&2
+  welcome_reopen
 }
 
 # The agent skill: the packaged folder, or while dev mode is on, the checkout's when it has one.
@@ -650,6 +667,12 @@ migrate_from_canvas() {
 }
 
 cmd_enable() {
+  local reopen=""
+  case ${1:-} in
+    "") ;;
+    --reopen-welcome) reopen=1 ;;
+    *) usage 1 ;;
+  esac
   require_installed
   migrate_from_canvas
   wear_default_upgrade
@@ -677,6 +700,8 @@ cmd_enable() {
   load_plugin
   refresh_shell
   echo "Tapestry enabled. Press SUPER+L until the workspace shows tapestry, then SUPER+E for the Map."
+  # The welcome window's Turn on: the shell reloads its plugins for the new ones, which closes it.
+  if [[ -n $reopen ]]; then welcome_reopen || true; fi
   # Exit 1 so the installer (install.sh) knows enable did not finish.
   [[ -z ${CLONES_FAILED:-} ]] || exit 1
 }
@@ -2172,11 +2197,29 @@ welcome_open() {
   : >"$WELCOME_SEEN"
 }
 
-# The focused workspace is a tapestry; with `empty`, one with no windows.
+# Open it again once the shell answers: after a shell restart, or the plugin reload that new
+# plugin files cause. OMARCHY_CANVAS_WELCOME_TRIES makes the wait short in tests.
+welcome_reopen() {
+  local attempt tries=${OMARCHY_CANVAS_WELCOME_TRIES:-20}
+  for ((attempt = 0; attempt < tries; attempt++)); do
+    if ((attempt)); then sleep 0.5; fi
+    welcome_open && return 0
+  done
+  echo "tapestry: the Omarchy shell didn't come back to reopen the welcome window" >&2
+  return 1
+}
+
+# The focused workspace is a tapestry; with `empty`, one with no windows. Hyprland reports a
+# layout change a moment after it (and dwindle before the plugin loads), so the layout saved for
+# the workspace, which the toggle and `default` write first, counts too. Windows are Hyprland's.
 active_tapestry() {
-  local filter='.tiledLayout == "tapestry"'
-  [[ ${1:-} == empty ]] && filter+=' and (.windows // 1) == 0'
-  hyprctl activeworkspace -j 2>/dev/null | jq -e "$filter" >/dev/null 2>&1
+  local workspace
+  workspace=$(hyprctl activeworkspace -j 2>/dev/null) || return 1
+  if ! jq -e '.tiledLayout == "tapestry"' <<<"$workspace" >/dev/null 2>&1; then
+    [[ $(omarchy-hyprland-workspace-layout-current 2>/dev/null) == tapestry ]] || return 1
+  fi
+  [[ ${1:-} == empty ]] || return 0
+  jq -e '(.windows // 1) == 0' <<<"$workspace" >/dev/null 2>&1
 }
 
 cmd_welcome() {
@@ -2210,9 +2253,11 @@ build_id() {
   readelf -n "$1" 2>/dev/null | sed -n 's/.*Build ID: //p' | head -n1
 }
 
-# Whether the installed plugin was built for the installed Hyprland: yes, no, or unknown.
+# Whether the installed plugin was built for the installed Hyprland: yes, no, missing (no
+# plugin installed), or unknown.
 hyprland_match() {
-  [[ -f $PLUGIN && -x $HYPRLAND_BIN ]] || { echo unknown; return; }
+  [[ -f $PLUGIN ]] || { echo missing; return; }
+  [[ -x $HYPRLAND_BIN ]] || { echo unknown; return; }
   local id
   id=$(build_id "$HYPRLAND_BIN")
   [[ -n $id ]] || { echo unknown; return; }
@@ -2248,12 +2293,13 @@ cmd_onboarding() {
   if [[ -f $STUB && $loaded == yes ]]; then
     rows+=("$(onboarding_row enabled "Tapestry is on" "done" "The layout, the Map and the shell plugins are running")")
   else
-    rows+=("$(onboarding_row enabled "Tapestry is on" todo "Load the plugin and add the shell plugins and menu rows" "Turn on" tapestry enable)")
+    rows+=("$(onboarding_row enabled "Tapestry is on" todo "Load the plugin and add the shell plugins and menu rows" "Turn on~" tapestry enable --reopen-welcome)")
   fi
 
   case $(hyprland_match) in
     yes) rows+=("$(onboarding_row hyprland "Built for this Hyprland" "done" "The plugin matches the Hyprland installed now")") ;;
     no) rows+=("$(onboarding_row hyprland "Built for this Hyprland" todo "Hyprland changed since the plugin was built, so it won't load until it's updated" "Update~" omarchy-launch-floating-terminal-with-presentation "tapestry update")") ;;
+    missing) rows+=("$(onboarding_row hyprland "Built for this Hyprland" unavailable "The tapestry plugin isn't installed")") ;;
     *) rows+=("$(onboarding_row hyprland "Built for this Hyprland" unavailable "Couldn't read Hyprland's build ID")") ;;
   esac
 
@@ -2297,7 +2343,7 @@ cmd_onboarding() {
 }
 
 case ${1:-} in
-  enable) cmd_enable ;;
+  enable) shift; cmd_enable "$@" ;;
   refresh) shift; cmd_refresh "$@" ;;
   update | rebuild) shift; cmd_update "$@" ;;
   disable) cmd_disable ;;

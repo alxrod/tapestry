@@ -302,7 +302,11 @@ where they were measured on a One Pro.
   turns the glasses' output off and the panel on, and the bar goes back to the laptop's layout; on,
   the reverse, with your workspace carried across and the bar gathered again. Both screens are painted black before they go off, since each
   keeps showing its last frame and shows it again as it next lights, and the screen taking over is
-  black until it has settled. The plugin restarts the watcher if it stops, and the watcher checks
+  black until it has settled. Once the panel's black lifts, and again when the glasses are
+  unplugged while off the head (and after the reload that follows), the plugin checks that a frame
+  reaches the panel within a second; if none does, it turns the panel off and on once, which sets
+  its mode again as a resume does. Each check's outcome goes in
+  `~/.local/state/tapestry/xreal-plug.log`. The plugin restarts the watcher if it stops, and the watcher checks
   every 10 s that the plugin shows what it decided. Each second it saw is in
   `~/.local/state/tapestry/xreal-wear.log`.
 - **Wear detection on or off**: Trigger > Toggle > Wear Detection Off in the Omarchy menu, or

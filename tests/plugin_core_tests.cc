@@ -1070,6 +1070,42 @@ void TestXrealSavedScale() {
   CHECK(!identityFor(workspaces, "DP-4"));
 }
 
+void TestXrealPanelWatch() {
+  using namespace omarchy::canvas::xreal;
+  // A frame reaches the panel in time: the watch ends there, nothing to wake.
+  PanelWatch w;
+  CHECK(!w.watching() && !w.deadline());
+  w.arm(1000);
+  CHECK(w.watching() && w.deadline() == std::optional<int64_t>(1000 + kPanelFrameMs));
+  CHECK(w.tick(1000 + kPanelFrameMs - 1) == PanelWatch::Verdict::kWait);
+  CHECK(w.presented(1016) == std::optional<int64_t>(16));
+  CHECK(!w.watching() && !w.presented(1032));
+  CHECK(w.tick(1000 + kPanelFrameMs) == PanelWatch::Verdict::kWait);  // the timer firing after
+
+  // None does (the 2026-12-03 black panel): woken once, watched again from when it's back on.
+  w.arm(5000);
+  CHECK(w.tick(5000 + kPanelFrameMs) == PanelWatch::Verdict::kWake);
+  CHECK(w.woken() && w.watching());
+  w.restart(6300);  // off, then back on
+  CHECK(w.deadline() == std::optional<int64_t>(6300 + kPanelFrameMs));
+  CHECK(w.tick(6300 + kPanelFrameMs - 1) == PanelWatch::Verdict::kWait);
+  CHECK(w.presented(6350) == std::optional<int64_t>(50) && w.woken());
+
+  // Still none once woken: give up rather than blink it forever.
+  w.arm(9000);
+  CHECK(!w.woken());
+  CHECK(w.tick(9000 + kPanelFrameMs) == PanelWatch::Verdict::kWake);
+  w.restart(10200);
+  CHECK(w.tick(10200 + kPanelFrameMs) == PanelWatch::Verdict::kGiveUp);
+  CHECK(!w.watching());
+
+  // Cancelled (the panel went off for the glasses), and restart() without a watch starts none.
+  w.arm(20000);
+  w.cancel();
+  w.restart(20100);
+  CHECK(!w.watching() && w.tick(30000) == PanelWatch::Verdict::kWait);
+}
+
 void TestXrealEdgeFade() {
   using namespace omarchy::canvas::xreal;
   // Ultrawide: 3840x1080 pixels. Each side's fade is a narrow band of it.
@@ -1985,6 +2021,7 @@ int main() {
   TestXrealWear();
   TestXrealSavedScale();
   TestXrealEdgeFade();
+  TestXrealPanelWatch();
   TestMapFollowsFourTileLayout();
   TestMapCardsFollowWindows();
   TestMapFollowsStackedTiling();

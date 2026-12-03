@@ -526,9 +526,12 @@ void renderCardChromeOver(Render::CRenderContext& ctx, PHLMONITOR mon,
   // A window an agent has claimed wears the agent ring: full width, highlighted or not, in the
   // window's own override colour (agent_claims.cpp sets the agent's there; a window rule or
   // set_prop colour wins over it, as it does in working mode).
-  const agent::Claim* claim = agentClaimOn(w);
+  const agent::Claim* claim = agentClaims().claims().empty() ? nullptr : agentClaimOn(w);
   const bool full = highlight || claim != nullptr;
 
+  // Device px, though Hyprland's renderBorder scales the width by the monitor itself: the card
+  // border is twice as wide as configured on HiDPI (known, tracked separately). The cursor below
+  // passes its stroke in logical px on purpose; don't change it to match.
   const int border_px =
       full ? std::max(1, static_cast<int>(std::llround(*PBORDERSIZE * scale)))
            : std::max(1, static_cast<int>(std::floor(*PBORDERSIZE * scale / 2.0)));
@@ -537,9 +540,8 @@ void renderCardChromeOver(Render::CRenderContext& ctx, PHLMONITOR mon,
   const auto* grad_ptr = static_cast<const Config::CGradientValueData*>(
       highlight ? PACTIVEBORDER.ptr() : PINACTIVEBORDER.ptr());
   std::optional<Config::CGradientValueData> agent_grad;
-  if (claim && w->m_ruleApplicator) {
-    agent_grad = w->m_ruleApplicator->activeBorderColor().valueOr(
-        grad_ptr ? *grad_ptr : Config::CGradientValueData{});
+  if (claim && w->m_ruleApplicator && w->m_ruleApplicator->activeBorderColor().hasValue()) {
+    agent_grad = w->m_ruleApplicator->activeBorderColor().value();
     grad_ptr = &*agent_grad;
   }
 
@@ -557,32 +559,33 @@ void renderCardChromeOver(Render::CRenderContext& ctx, PHLMONITOR mon,
   }
 
   // The agent's cursor: a ring where it last acted on the window, fading out (session.cpp keeps
-  // damaging the Map while one shows).
-  if (!claim || !agent_grad) return;
+  // damaging the Map while one shows), in the ring's colour.
+  if (!claim || !grad_ptr || !claim->mark || !claim->mark->point) return;
   const double cursor_alpha = agent::markCursorAlpha(*claim, g_session.nowMs());
   if (!(cursor_alpha > 0.0)) return;
-  const auto fit = windowFitInCard(w, card.hits.content);
+  const auto fit = cardFitForWindow(w, card.hits.content);
   if (!fit) return;
-  const auto at = windowPointOnCard(card.hits.content, *fit,
-                                    {claim->mark->point->x, claim->mark->point->y});
+  const auto& point = *claim->mark->point;
+  const auto at = windowPointOnCard(card.hits.content, *fit, {point.x, point.y});
   // Only at a point on the window, and kept to the card and the Map's viewport.
   if (!card.hits.content.contains(at)) return;
   const CBox card_clip = toMonitorPxBox(card.bounds, scale).intersection(clip_px);
   if (card_clip.empty()) return;
   // Hyprland draws a border outside its box, the box's rounding inside it, and scales the
   // border's width itself: a box of the ring's inner diameter, rounded to a circle, with the
-  // stroke in logical px (agent::cursorRing).
+  // stroke in logical px (agent::cursorRing). The box is built in whole device px around the
+  // point's pixel, so the circle is centred and round.
   const auto geom = agent::cursorRing(scale);
-  const holodesk::canvas::Bounds ring{at.x - geom.inner, at.y - geom.inner, 2.0 * geom.inner,
-                                      2.0 * geom.inner};
+  const double cx = std::round(at.x * scale), cy = std::round(at.y * scale);
+  const double r = std::max(1.0, std::round(geom.inner * scale));
   const double outer = geom.inner + geom.stroke;
   CClippedBorderPassElement::SData cd;
   cd.logical_box = CBox{at.x - outer, at.y - outer, 2.0 * outer, 2.0 * outer};
-  cd.pixel_box = toMonitorPxBox(ring, scale);
+  cd.pixel_box = CBox{cx - r, cy - r, 2.0 * r, 2.0 * r};
   cd.clip_px = card_clip;
-  cd.grad = *agent_grad;
+  cd.grad = *grad_ptr;
   cd.border_size = static_cast<int>(agent::kCursorStroke);  // logical: Hyprland scales it
-  cd.round = static_cast<int>(std::llround(cd.pixel_box.w / 2.0));
+  cd.round = static_cast<int>(r);
   cd.alpha = alpha * static_cast<float>(cursor_alpha);
   g_pHyprRenderer->addPassElement(ctx, makeUnique<CClippedBorderPassElement>(std::move(cd)));
 }

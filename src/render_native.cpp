@@ -16,7 +16,7 @@
 
 namespace omarchy::canvas {
 
-std::optional<CardFit> windowFitInCard(PHLWINDOW w, const holodesk::canvas::Bounds& content) {
+std::optional<CardFit> cardFitForWindow(PHLWINDOW w, const holodesk::canvas::Bounds& content) {
   if (!w || !w->wlSurface()) return std::nullopt;
   const auto root = w->wlSurface()->resource();
   if (!root || !root->good()) return std::nullopt;
@@ -26,13 +26,6 @@ std::optional<CardFit> windowFitInCard(PHLWINDOW w, const holodesk::canvas::Boun
       w->backend().isX11() ? Vector2D{} : w->backend().geometry().box.size();
   const double root_w = geom_size.x >= 1 ? geom_size.x : root->m_current.size.x / unit_scale;
   const double root_h = geom_size.y >= 1 ? geom_size.y : root->m_current.size.y / unit_scale;
-  // Fill the card (cover, clipped to the content box). Map asks each window for its card's
-  // shape, so once the app commits that size this is an exact fit; until then, or for an app
-  // that refuses the size, the edge is cropped instead of leaving bare card behind it.
-  // The card is the window's shape less the same inset on every side, so a short or narrow window
-  // is up to about 10% off it. Within 15%, the window is stretched to fit exactly (hard to see at
-  // Map size), so its rounded corners are the card's: Hyprland rounds a window's own outline, which
-  // a crop would cut square. Further off (mid-resize, or an app refusing its size), it is cropped.
   return fitWindowInCard(content, root_w, root_h);
 }
 
@@ -60,7 +53,7 @@ void renderNativeCardSurface(Render::CRenderContext& ctx, PHLMONITOR mon, PHLWIN
 
   const Vector2D geom = w->backend().isX11() ? Vector2D{} : w->backend().geometry().box.pos();
   const double unit_scale = w->backend().isX11() ? w->backend().surfaceScale() : 1.0;
-  const auto fit = windowFitInCard(w, content);
+  const auto fit = cardFitForWindow(w, content);
   if (!fit) return;
   const double scale_x = fit->scale_x, scale_y = fit->scale_y;
 

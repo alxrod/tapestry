@@ -87,6 +87,13 @@ inline CardFit fitWindowInCard(const holodesk::canvas::Bounds& content, double w
                                double window_h) noexcept {
   const double sx = content.width / std::max(1.0, window_w);
   const double sy = content.height / std::max(1.0, window_h);
+  // Map asks each window for its card's shape, so once the app commits that size this is an exact
+  // fit; until then, or for an app that refuses the size, the edge is cropped instead of leaving
+  // bare card behind it. The card is the window's shape less the same inset on every side, so a
+  // short or narrow window is up to about 10% off it. Within 15%, the window is stretched to fit
+  // exactly (hard to see at Map size), so its rounded corners are the card's: Hyprland rounds a
+  // window's own outline, which a crop would cut square. Further off (mid-resize, or an app
+  // refusing its size), it is cropped.
   if (std::abs(sx / sy - 1.0) < 0.15) return {sx, sy};
   const double cover = std::max(sx, sy);
   return {cover, cover};

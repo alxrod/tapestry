@@ -15,7 +15,7 @@ namespace omarchy::canvas {
 
 // How `w` is scaled into the card's `content` box (chrome_layout.hpp's fitWindowInCard, on the
 // window's geometry size); nullopt when it has no live surface.
-std::optional<CardFit> windowFitInCard(PHLWINDOW w, const holodesk::canvas::Bounds& content);
+std::optional<CardFit> cardFitForWindow(PHLWINDOW w, const holodesk::canvas::Bounds& content);
 
 void renderNativeCardSurface(Render::CRenderContext& ctx, PHLMONITOR mon, PHLWINDOW w,
                              const holodesk::canvas::PresentedCard& card,

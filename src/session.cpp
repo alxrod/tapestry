@@ -1558,10 +1558,12 @@ void MapSession::onRenderStage(Event::SRenderStageEvent event) {
     frame.camera_x = cam_x;
     frame.camera_y = cam_y;
     // An agent's cursor on a card fades out over the frames after its mark (plan R26).
-    const bool agent_cursor = std::ranges::any_of(next_pres.cards, [&](const auto& card) {
-      const auto* claim = agentClaimOn(findWindowById(card.window));
-      return claim && agent::markCursorAlpha(*claim, now) > 0.0;
-    });
+    const bool agent_cursor =
+        !agentClaims().claims().empty() &&
+        std::ranges::any_of(next_pres.cards, [&](const auto& card) {
+          const auto* claim = agentClaimOn(findWindowById(card.window));
+          return claim && agent::markCursorAlpha(*claim, now) > 0.0;
+        });
     frame.needs_next_frame =
         st->engine().animating(now) || descentProgress(mon, *ws_id).has_value() || agent_cursor;
     frame.valid = true;

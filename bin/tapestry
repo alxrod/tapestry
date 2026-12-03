@@ -270,13 +270,13 @@ copy_changed() { # copy_changed SOURCE DEST
   COPIED=1
 }
 
-# A plugin that replaces a built-in one (clonedFrom): [--once] <source> <id> <file>...
+# A plugin that replaces a built-in one (clonedFrom): [--quiet] <source> <id> <file>...
 # Copied over what is there, never removed first: a plugin rescan in between would drop the
-# running service. The shell needs a moment to notice the folder before enabling. --once tries
-# to enable it once and says nothing when that fails (CLONES_FAILED still says so).
+# running service. The shell needs a moment to notice the folder before enabling, so enabling is
+# tried for a few seconds. --quiet says nothing when it fails (CLONES_FAILED still says so).
 clone_add() {
   local tries=10 quiet=""
-  if [[ $1 == --once ]]; then tries=1; quiet=1; shift; fi
+  if [[ $1 == --quiet ]]; then quiet=1; shift; fi
   local src=$1 id=$2 dir="$HOME/.config/omarchy/plugins/$2" file
   shift 2
   [[ -f $src/manifest.json ]] || return 0
@@ -450,12 +450,19 @@ welcome_upgrade() {
   [[ -f $STUB ]] || return 0
   local dir="$HOME/.config/omarchy/plugins/$WELCOME_ID"
   if [[ ! -d $dir ]]; then
-    # A copy the shell couldn't enable (not running during the update) goes again, so the next
-    # refresh retries rather than finding the folder there. One quiet try: the shell may be down.
+    # Only the running shell can enable it, once it has noticed the new folder. While the shell
+    # doesn't answer, copy nothing: the next refresh tries again.
+    [[ $(omarchy-shell shell ping 2>/dev/null) == ok ]] || return 0
     CLONES_FAILED=""
-    clone_add --once "$(plugin_src "$WELCOME_SRC" shell/welcome)" "$WELCOME_ID" "${WELCOME_FILES[@]}"
-    if [[ -n $CLONES_FAILED ]]; then rm -rf "$dir"; fi
+    clone_add --quiet "$(plugin_src "$WELCOME_SRC" shell/welcome)" "$WELCOME_ID" "${WELCOME_FILES[@]}"
+    # A copy the shell still didn't enable goes again, so the next refresh retries rather than
+    # finding the folder there.
+    if [[ -n $CLONES_FAILED ]]; then
+      rm -rf "$dir"
+      return 0
+    fi
   fi
+  # Tapestry > Help only opens the window once the plugin is there.
   if [[ -f $MENU_FILE ]] && grep -qF 'tapestry: added by' "$MENU_FILE" &&
     ! grep -qF '"tapestry.help":' "$MENU_FILE"; then
     menu_add

@@ -106,6 +106,7 @@ class MapSession {
   static holodesk::canvas::Bounds workingAreaGlobal(PHLMONITOR mon) noexcept;
 
  private:
+  void onWindowOpenEarly(PHLWINDOW w);
   void onWindowOpen(PHLWINDOW w);
   void onWindowClose(PHLWINDOW w);
   void onWindowMoveToWorkspace(PHLWINDOW w, PHLWORKSPACE ws);
@@ -153,6 +154,8 @@ class MapSession {
   std::map<Monitor::CMonitor*, MonitorMapFrame> frames_;
   std::map<Workspace::CHLWorkspace*, std::pair<WorkspaceId, CHyprSignalListener>> ws_id_listeners_;
   std::vector<CHyprSignalListener> listeners_;
+  // Windows opening that are an agent's (onWindowOpenEarly), until their open event (onWindowOpen).
+  std::vector<PHLWINDOWREF> agent_opens_;
   // Canvas layout rules for workspaces Omarchy renumbered onto a number without a layout.
   struct CarriedLayout {
     WP<Workspace::CHLWorkspace> workspace;

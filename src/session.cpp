@@ -83,6 +83,40 @@ CCanvasAlgorithm* canvasAlgorithmForWindow(const PHLWINDOW& w) noexcept {
   return w ? canvasAlgorithmFor(w->m_workspace) : nullptr;
 }
 
+// A mapped window the canvas could tile: not special, floating, pinned or a dialog. Whether it is
+// hidden is the caller's question (isCanvasEligibleWindow).
+bool canvasTileable(const PHLWINDOW& w) noexcept {
+  if (!w || !w->mapped()) return false;
+  if (w->onSpecialWorkspace()) return false;
+  if (w->isFloating()) return false;
+  if (w->m_state & Desktop::View::WINDOW_STATE_PINNED) return false;
+  const auto traits = w->backend().traits();
+  if (traits.overrideRedirect || traits.modal || traits.transient) return false;
+  return true;
+}
+
+// Some monitor shows `ws` (as its workspace, or its special workspace).
+bool shownOnAnyMonitor(const PHLWORKSPACE& ws) noexcept {
+  if (!ws || !State::monitorState()) return false;
+  for (const auto& mon : State::monitorState()->monitors()) {
+    if (mon && (mon->m_activeWorkspace == ws || mon->m_activeSpecialWorkspace == ws)) return true;
+  }
+  return false;
+}
+
+// A window's address as hyprctl prints it, and agent_claims keys claims by (0: none).
+agent::Address agentAddressOf(const PHLWINDOW& w) noexcept {
+  return static_cast<agent::Address>(reinterpret_cast<uintptr_t>(w.get()));
+}
+
+PHLWINDOW windowAtAddress(agent::Address addr) noexcept {
+  if (!addr || !Desktop::windowState()) return nullptr;
+  for (const auto& w : Desktop::windowState()->windows()) {
+    if (w && agentAddressOf(w) == addr) return w;
+  }
+  return nullptr;
+}
+
 bool monitorYieldsMap(PHLMONITOR mon) noexcept {
   if (!mon || !mon->m_enabled || mon->isMirror() || !mon->m_dpmsStatus) return true;
   if (g_pSessionLockManager && g_pSessionLockManager->isSessionLocked()) return true;
@@ -120,14 +154,9 @@ holodesk::canvas::Bounds MapSession::workingAreaGlobal(PHLMONITOR mon) noexcept 
 }
 
 bool MapSession::isCanvasEligibleWindow(PHLWINDOW w) const noexcept {
-  if (!w || !w->mapped()) return false;
+  if (!w) return false;
   if (w->isHidden() && !isHiddenByCanvas(w)) return false;  // e.g. swallowed or inactive group member
-  if (w->onSpecialWorkspace()) return false;
-  if (w->isFloating()) return false;
-  if (w->m_state & Desktop::View::WINDOW_STATE_PINNED) return false;
-  const auto traits = w->backend().traits();
-  if (traits.overrideRedirect || traits.modal || traits.transient) return false;
-  return true;
+  return canvasTileable(w);
 }
 
 bool MapSession::isHiddenByCanvas(PHLWINDOW w) const noexcept {
@@ -159,6 +188,7 @@ void MapSession::install(HANDLE handle) {
   resolveX11CloseHelpers();
 
   auto& ev = Event::bus()->m_events;
+  listeners_.push_back(ev.window.openEarly.listen([this](PHLWINDOW w) { onWindowOpenEarly(w); }));
   listeners_.push_back(ev.window.open.listen([this](PHLWINDOW w) { onWindowOpen(w); }));
   listeners_.push_back(ev.window.close.listen([this](PHLWINDOW w) { onWindowClose(w); }));
   listeners_.push_back(ev.window.moveToWorkspace.listen(
@@ -218,6 +248,7 @@ void MapSession::uninstall() {
   carried_layouts_.clear();
   frames_.clear();
   windows_by_id_.clear();
+  agent_opens_.clear();
 }
 
 PHLWORKSPACE MapSession::findNumberedWorkspace(WorkspaceId ws_id) const {
@@ -1098,8 +1129,53 @@ void MapSession::damageNativeSurfaceInMap(PHLMONITOR mon, PHLWINDOW w,
   }
 }
 
+// A window an agent's app opens (plan R44) is the agent's when agent::decideOpen says so: it opens
+// where the agent is working, the window it came from or the workspace of the agent's pid mark,
+// and on a tapestry it goes straight to the Map (CCanvasAlgorithm::markArriveHidden). This runs
+// before Hyprland hands the window to the layout (CLayoutManager::newTarget reads m_workspace after
+// this event), and moves it the way a workspace window rule does, workspace and monitor together.
+// onWindowOpen then keeps it from taking focus.
+void MapSession::onWindowOpenEarly(PHLWINDOW w) {
+  if (!w) return;
+  std::optional<int> focused_pid;
+  if (Desktop::focusState()) {
+    if (const auto focused = Desktop::focusState()->window())
+      focused_pid = static_cast<int>(focused->backend().pid());
+  }
+  const auto decision = agentOpenDecision(static_cast<int>(w->backend().pid()),
+                                          agentAddressOf(w->backend().parent()), focused_pid);
+  if (!decision.agents) return;
+  std::erase_if(agent_opens_, [](const PHLWINDOWREF& ref) { return !ref.lock(); });
+  agent_opens_.emplace_back(w);
+
+  PHLWORKSPACE ws;
+  if (decision.follow) {
+    if (const auto followed = windowAtAddress(*decision.follow)) ws = followed->m_workspace;
+  } else if (decision.workspace) {
+    ws = findNumberedWorkspace(static_cast<WorkspaceId>(*decision.workspace));
+  }
+  const auto mon = ws ? ws->m_monitor.lock() : nullptr;
+  if (!mon) return;  // nowhere to send it: it only opens without focus
+  LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: an agent's window opens on workspace {}", ws->addressableName());
+  w->m_workspace = ws;
+  w->m_monitor = mon;
+  const auto target = w->layoutTarget();
+  if (auto* algo = canvasAlgorithmFor(ws); algo && target && !target->floating())
+    algo->markArriveHidden(target);
+}
+
 void MapSession::onWindowOpen(PHLWINDOW w) {
-  if (!w || !w->m_workspace || !isCanvasEligibleWindow(w)) return;
+  if (!w) return;
+  // An agent's window (onWindowOpenEarly) doesn't take focus: Hyprland reads this right after the
+  // event, before deciding to focus a new window. Dialogs included, so before the canvas checks.
+  bool agents = false;
+  std::erase_if(agent_opens_, [&](const PHLWINDOWREF& ref) {
+    const auto opened = ref.lock();
+    if (opened == w) agents = true;
+    return !opened || opened == w;
+  });
+  if (agents) w->m_state |= Desktop::View::WINDOW_STATE_NO_INITIAL_FOCUS;
+  if (!w->m_workspace || !isCanvasEligibleWindow(w)) return;
   const auto ws_id = w->m_workspace->numberedID();
   if (!ws_id || !isCanvasWorkspace(*ws_id)) return;
   const double now = nowMs();
@@ -1107,11 +1183,14 @@ void MapSession::onWindowOpen(PHLWINDOW w) {
   windows_by_id_[wid] = w;
   auto& st = manager_.ensureState(*ws_id, workingAreaLocal(w->m_monitor.lock()));
   attachWorkspaceIdListener(w->m_workspace);
-  st.admitWindow(wid, /*tiled=*/true, now);
+  // Already hidden by the layout: it arrived Map-only (an agent's window, plan R44).
+  const bool map_only = isHiddenByCanvas(w);
+  st.admitWindow(wid, /*tiled=*/!map_only, now);
   if (st.mapOpen()) {
     // An app launched from the Map is where the user is going: show it, on its own, not
-    // joined to the windows that were picked before the Map opened.
-    if (auto mon = w->m_monitor.lock(); mon && activeNumberedWorkspaceId(mon) == ws_id) {
+    // joined to the windows that were picked before the Map opened. An agent's window only
+    // adds its card; the Map stays open.
+    if (auto mon = w->m_monitor.lock(); !map_only && mon && activeNumberedWorkspaceId(mon) == ws_id) {
       if (auto* algo = canvasAlgorithmFor(mon->m_activeWorkspace)) algo->setFrozen(false);
       leaveMapWithOnly(mon, *ws_id, st, wid);
       refreshMonitor(mon);
@@ -1172,13 +1251,31 @@ void MapSession::onWindowMoveToWorkspace(PHLWINDOW w, PHLWORKSPACE dst_ws) {
     }
   }
 
-  if (dst_ws && isCanvasEligibleWindow(w)) {
-    if (const auto dst_nid = dst_ws->numberedID(); dst_nid && isCanvasWorkspace(*dst_nid)) {
-      windows_by_id_[wid] = w;
-      auto& st = manager_.ensureState(*dst_nid, workingAreaLocal(w->m_monitor.lock()));
-      attachWorkspaceIdListener(dst_ws);
-      st.admitWindow(wid, /*tiled=*/true, now);
-    }
+  if (!dst_ws) return;
+  const auto dst_nid = dst_ws->numberedID();
+  auto* dst_algo = canvasAlgorithmFor(dst_ws);
+  if (!dst_nid || !dst_algo) return;
+
+  // A window the agent claimed, brought here from a workspace no monitor shows (where the agent's
+  // tools open apps), arrives Map-only: the agent works in it without it joining the user's working
+  // set (plan R15). One the user moves from a workspace on screen tiles as usual, claimed or not.
+  // Hyprland emits this event from CWindow::moveToWorkspace before it hands the window's layout
+  // target to this workspace's layout, so the target still names the workspace it came from, and
+  // the window isn't on this layout yet: that is why the hidden check of isCanvasEligibleWindow,
+  // which asks this layout, is left out here.
+  const auto target = w->layoutTarget();
+  const auto src_ws = target ? target->workspace() : nullptr;
+  const bool map_only = target && src_ws && src_ws != dst_ws && agentClaims().find(agentAddressOf(w)) &&
+                        !shownOnAnyMonitor(src_ws) && canvasTileable(w);
+  if (!map_only && !isCanvasEligibleWindow(w)) return;
+  if (map_only) dst_algo->markArriveHidden(target);
+  windows_by_id_[wid] = w;
+  auto& st = manager_.ensureState(*dst_nid, workingAreaLocal(w->m_monitor.lock()));
+  attachWorkspaceIdListener(dst_ws);
+  st.admitWindow(wid, /*tiled=*/!map_only, now);
+  // Its card shows in a Map open there, and the Map stays open.
+  if (map_only && st.mapOpen()) {
+    if (const auto mon = dst_ws->m_monitor.lock()) damageMapViewport(mon);
   }
 }
 

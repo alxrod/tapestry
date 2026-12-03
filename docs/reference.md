@@ -471,7 +471,7 @@ activates it, and keeps drawing while it is hidden, so the agent's work never pu
 hyprctl tapestry-agent claim 0x55d0c3a1b2c0 claude   # address as `hyprctl clients` prints it
 hyprctl tapestry-agent mark 0x55d0c3a1b2c0 640 360   # an action, at a window-local point (optional)
 hyprctl tapestry-agent release 0x55d0c3a1b2c0
-hyprctl tapestry-agent claim-pid 12345               # a process the agent just started
+hyprctl tapestry-agent claim-pid 12345 3             # a process the agent just started, and its workspace
 ```
 
 Each replies `ok`, `no such window`, or its usage. A claim ends on `release`, when the window
@@ -480,8 +480,36 @@ again. Ending a claim puts back only what tapestry set: window rules and `set_pr
 never touched. Unloading the plugin ends every claim. `hyprctl tapestry-status` lists the claims
 under `agent_claims`, with each one's age and time since its last action.
 
-- **`claim-pid`** marks a process the agent just started, for 30 s. Nothing acts on it yet: making
-  that process's next window the agent's arrives with the placement change.
+- **`claim-pid PID [WORKSPACE]`** marks a process the agent just started, for 30 s: the next
+  window it opens is the agent's (below). With a workspace (the agent's home tapestry), that
+  window opens there; without one it opens where it would anyway.
+
+### Where the agent's windows go
+
+The agent's windows stay in the Map and off the user's focus:
+
+- **A claimed window brought onto a tapestry from a workspace no monitor shows** (where agent
+  tools open apps, `movetoworkspacesilent` from workspace 99, say) arrives Map-only: its card
+  joins the Map, the working set doesn't change, and a Map open there stays open. A window the
+  user moves from a workspace on screen tiles as usual, claimed or not.
+- **A window an agent's app opens** is the agent's when its process owns a claimed window the
+  agent acted on (`claim` or `mark`) in the last 8 s, when its parent window is one (a portal's
+  file chooser counts: Hyprland records the parent across processes), or when its process holds a
+  `claim-pid` mark (the first window takes it) - unless the user's focused window belongs to that
+  same process. Such a window opens on the workspace of the window the agent acted on (its parent
+  first), or on the mark's workspace; on a tapestry it arrives Map-only, like a claimed window
+  above. It never takes focus, dialogs included.
+
+Only `tapestry-agent` commands set any of this up, so an agent that never claims a window changes
+nothing. Known limits:
+
+- **A floating or modal dialog** sent to a workspace on screen appears there, unfocused, over the
+  working set, and not in the Map (the Map shows only tiled windows).
+- **One process for many windows** (a browser): within 8 s of an agent action in that process, a
+  window the user opens from it while focused elsewhere goes Map-only and unfocused too.
+- **When the workspace a window would have opened on has a fullscreen window**, Hyprland makes
+  it transparent before tapestry sends it elsewhere, and it stays so until it is focused. While it
+  is Map-only this doesn't show.
 - **Window rules and `set_prop` win.** A claim sets the lowest-priority override, so a window rule
   or `set_prop` value for the border colour, focus on activate or render-unfocused on the same
   window takes precedence: on such a window the ring may not show, and an activating app may

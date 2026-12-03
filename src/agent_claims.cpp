@@ -17,8 +17,8 @@
 // Hyprland's render-unfocused list is protected: a released window stays in it (drawing at its
 // unfocused frame rate) until some window in the list closes and the timer prunes it. Harmless.
 //
-// claim-pid only records the mark here; the placement code takes it (takeAgentPidMark) when the
-// process opens its next window.
+// claim-pid only records the mark here; the placement code (MapSession::onWindowOpenEarly) takes it
+// through agentOpenDecision when the process opens its next window.
 
 #include "agent_claims.hpp"
 
@@ -160,7 +160,7 @@ std::string agentCommand(std::string_view args) {
   std::string reply = "ok";
   switch (cmd->verb) {
     case agent::Verb::kClaimPid:
-      g_agent.store.claimPid(cmd->pid, now);
+      g_agent.store.claimPid(cmd->pid, now, cmd->workspace);
       break;
     case agent::Verb::kClaim:
       if (const auto w = findWindow(cmd->address)) {
@@ -206,7 +206,14 @@ std::string agentClaimsJson() {
 
 const agent::ClaimStore& agentClaims() { return g_agent.store; }
 
-bool takeAgentPidMark(int pid) { return g_agent.store.takePidMark(pid, g_session.nowMs()); }
+agent::OpenDecision agentOpenDecision(int pid, agent::Address parent, std::optional<int> focused_pid) {
+  if (g_agent.store.claims().empty() && g_agent.store.pidMarks().empty()) return {};
+  std::vector<agent::ClaimedWindow> claimed;
+  for (const auto& [addr, c] : g_agent.store.claims()) {
+    if (const auto w = findAnyWindow(addr)) claimed.push_back({addr, static_cast<int>(w->backend().pid())});
+  }
+  return agent::decideOpen(g_agent.store, pid, parent, claimed, focused_pid, g_session.nowMs());
+}
 
 void installAgentClaims() {
   g_agent.store = {};

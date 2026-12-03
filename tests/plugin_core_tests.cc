@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <set>
 #include <span>
 #include <string>
@@ -2033,7 +2034,14 @@ void TestAgentCommandParsing() {
   CHECK(!parseCommand("mark 0xabc 12 y"));
   CHECK(!parseCommand("mark 0xabc 1 2 3"));
   c = parseCommand("claim-pid 4242");
-  CHECK(c && c->verb == Verb::kClaimPid && c->pid == 4242);
+  CHECK(c && c->verb == Verb::kClaimPid && c->pid == 4242 && !c->workspace);
+  // With the agent's home workspace, where the process's next window goes.
+  c = parseCommand("claim-pid 4242 3");
+  CHECK(c && c->verb == Verb::kClaimPid && c->pid == 4242 && c->workspace == 3);
+  CHECK(!parseCommand("claim-pid 4242 0"));
+  CHECK(!parseCommand("claim-pid 4242 -1"));
+  CHECK(!parseCommand("claim-pid 4242 three"));
+  CHECK(!parseCommand("claim-pid 4242 3 4"));
   CHECK(!parseCommand("claim-pid 0"));
   CHECK(!parseCommand("claim-pid -5"));
   CHECK(!parseCommand("claim-pid 12x"));
@@ -2042,7 +2050,6 @@ void TestAgentCommandParsing() {
   CHECK(!parseCommand("claim"));
   CHECK(!parseCommand("claim nowindow"));
   CHECK(!parseCommand("steal 0xabc"));
-  CHECK(!parseCommand("claim-pid 1 2"));
   CHECK(!parseCommand("mark 0xabc nan 1"));
   CHECK(!parseCommand("mark 0xabc 1 inf"));
   CHECK(!parseAddress("0x10000000000000000"));  // 17 hex digits: past 64 bits
@@ -2110,11 +2117,15 @@ void TestAgentClaims() {
   CHECK(!s.release(0xa));
   CHECK(!s.find(0xa));
 
-  // A pid mark is taken by the first window its process opens, once.
+  // A pid mark is taken by the first window its process opens, once, with its workspace.
   s.claimPid(4242, 300000);
   CHECK(!s.takePidMark(1, 300000));
-  CHECK(s.takePidMark(4242, 300000 + kPidMarkMs - 1));
+  const auto taken = s.takePidMark(4242, 300000 + kPidMarkMs - 1);
+  CHECK(taken && !taken->workspace);
   CHECK(!s.takePidMark(4242, 300000 + kPidMarkMs - 1));
+  s.claimPid(4242, 300000, 3);
+  const auto taken_ws = s.takePidMark(4242, 300000);
+  CHECK(taken_ws && taken_ws->workspace == 3);
   // It lapses kPidMarkMs after it was set (marking again starts it over), taken or not.
   s.claimPid(4242, 300000);
   s.claimPid(4242, 305000);
@@ -2134,9 +2145,117 @@ void TestAgentClaims() {
   CHECK(all.size() == 2 && s.claims().empty() && s.pidMarks().empty() && !s.nextExpiry());
 }
 
+void TestAgentWindowsOpen() {
+  using namespace omarchy::canvas::agent;
+  constexpr Address kClaimed = 0xa;   // the agent's window, process 100
+  constexpr Address kOther = 0xb;     // another claimed window of process 100
+  constexpr Address kPortalParent = 0xc;
+  const std::vector<ClaimedWindow> claimed = {{kClaimed, 100}, {kOther, 100}};
+  ClaimStore s;
+  s.claim(kClaimed, "claude", 1000);
+  s.claim(kOther, "claude", 1500);
+  s.mark(kClaimed, std::nullopt, 2000);  // kClaimed acted on last
+
+  // The same process opens a window within 8 s of an action: it goes where the window acted on
+  // last is, without focus.
+  auto d = decideOpen(s, 100, 0, claimed, std::nullopt, 2000 + kOpenFollowsActionMs - 1);
+  CHECK(d.agents && d.follow == kClaimed && !d.workspace);
+  // Not 8 s after it.
+  d = decideOpen(s, 100, 0, claimed, std::nullopt, 2000 + kOpenFollowsActionMs);
+  CHECK(!d.agents && !d.follow);
+  // Another process, no parent: not the agent's.
+  d = decideOpen(s, 200, 0, claimed, std::nullopt, 2500);
+  CHECK(!d.agents);
+  // The user is in that process's window (a browser they share with the agent): theirs.
+  d = decideOpen(s, 100, 0, claimed, 100, 2500);
+  CHECK(!d.agents);
+  // Focus elsewhere doesn't matter.
+  d = decideOpen(s, 100, 0, claimed, 300, 2500);
+  CHECK(d.agents && d.follow == kClaimed);
+
+  // A portal's file chooser: another process, parented to the window acted on (xdg-foreign).
+  d = decideOpen(s, 500, kClaimed, claimed, std::nullopt, 2500);
+  CHECK(d.agents && d.follow == kClaimed);
+  // The parent wins over the process's last-acted window.
+  s.mark(kOther, std::nullopt, 2600);
+  d = decideOpen(s, 100, kClaimed, claimed, std::nullopt, 2700);
+  CHECK(d.agents && d.follow == kClaimed);
+  d = decideOpen(s, 100, 0, claimed, std::nullopt, 2700);
+  CHECK(d.agents && d.follow == kOther);
+  // A parent nobody acted on doesn't count.
+  d = decideOpen(s, 500, kPortalParent, claimed, std::nullopt, 2700);
+  CHECK(!d.agents);
+  // An unknown process matches only by its parent.
+  d = decideOpen(s, 0, 0, claimed, 0, 2700);
+  CHECK(!d.agents);
+  d = decideOpen(s, 0, kOther, claimed, 0, 2700);
+  CHECK(d.agents && d.follow == kOther);
+
+  // A process the agent just started: its first window takes the pid mark and goes to the mark's
+  // workspace; the next one is the user's.
+  s.claimPid(700, 3000, 4);
+  d = decideOpen(s, 700, 0, claimed, std::nullopt, 3500);
+  CHECK(d.agents && !d.follow && d.workspace == 4);
+  d = decideOpen(s, 700, 0, claimed, std::nullopt, 3600);
+  CHECK(!d.agents);
+  // Without a workspace it only opens without focus, where it opens.
+  s.claimPid(701, 3000);
+  d = decideOpen(s, 701, 0, claimed, std::nullopt, 3500);
+  CHECK(d.agents && !d.follow && !d.workspace);
+  // The mark is taken even when the user's focus refuses the window.
+  s.claimPid(702, 3000, 4);
+  d = decideOpen(s, 702, 0, claimed, 702, 3500);
+  CHECK(!d.agents && s.pidMarks().empty());
+  // A lapsed mark doesn't count.
+  s.claimPid(703, 3000, 4);
+  d = decideOpen(s, 703, 0, claimed, std::nullopt, 3000 + kPidMarkMs);
+  CHECK(!d.agents);
+  // An acted-on window of the process comes before its pid mark (the mark is used up anyway).
+  s.claimPid(100, 4000, 9);
+  s.mark(kClaimed, std::nullopt, 4000);
+  d = decideOpen(s, 100, 0, claimed, std::nullopt, 4100);
+  CHECK(d.agents && d.follow == kClaimed && !d.workspace && s.pidMarks().empty());
+}
+
+void TestArriveHiddenMarks() {
+  using namespace omarchy::canvas::agent;
+  ArriveHiddenMarks<std::weak_ptr<int>> marks;
+  auto a = std::make_shared<int>(1);
+  auto b = std::make_shared<int>(2);
+  CHECK(marks.empty() && !marks.take(a, 0));
+
+  // A mark is used once, by its own target.
+  marks.mark(a, 100);
+  CHECK(!marks.take(b, 100));
+  CHECK(marks.take(a, 100 + kArriveHiddenMs - 1));
+  CHECK(!marks.take(a, 100 + kArriveHiddenMs - 1));
+  CHECK(marks.empty());
+
+  // One the layout never saw lapses, so it can't hide the window later.
+  marks.mark(a, 200);
+  CHECK(!marks.take(a, 200 + kArriveHiddenMs));
+  CHECK(marks.empty());
+
+  // Marking again starts it over; marks on two targets are independent.
+  marks.mark(a, 300);
+  marks.mark(b, 400);
+  marks.mark(a, 900);
+  CHECK(marks.take(a, 300 + kArriveHiddenMs + 50));  // timed from the second mark
+  CHECK(marks.take(b, 1350));
+  CHECK(marks.empty());
+
+  // A target that went away takes its mark with it.
+  marks.mark(b, 1000);
+  b.reset();
+  CHECK(!marks.take(a, 1000));
+  CHECK(marks.empty());
+}
+
 int main() {
   TestAgentCommandParsing();
   TestAgentClaims();
+  TestAgentWindowsOpen();
+  TestArriveHiddenMarks();
   TestHookStatus();
   TestBarStateFollowsTheGlasses();
   TestGlassesScaleRule();

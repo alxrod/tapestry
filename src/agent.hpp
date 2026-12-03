@@ -1,23 +1,27 @@
 // SPDX-License-Identifier: MIT
 // Coding agents acting on app windows (agent computer use): which windows an agent has claimed,
-// where it last acted on each, and which processes it just started (plan R25).
+// where it last acted on each, and which processes it just started (plan R25); which new windows
+// are the agent's (plan R44); and which layout targets arrive Map-only (plan R15, R44).
 //
-// `hyprctl tapestry-agent claim ADDR [agent] | claim-pid PID | release ADDR | mark ADDR [x y]`
-// drives it (agent_claims.cpp). A claim lasts until it is released or goes two minutes without an
-// action; a claim and a mark are both actions, and a mark claims the window first when it isn't
-// claimed, so an expired claim heals on the agent's next action. Each claim keeps the time of its
-// last action (the Map fades its cursor 8 s after the last mark). A pid mark says the next window
-// that process opens is the agent's: the first such window takes it, and it lapses 30 s after it
-// was set either way.
+// `hyprctl tapestry-agent claim ADDR [agent] | claim-pid PID [WORKSPACE] | release ADDR |
+// mark ADDR [x y]` drives it (agent_claims.cpp). A claim lasts until it is released or goes two
+// minutes without an action; a claim and a mark are both actions, and a mark claims the window
+// first when it isn't claimed, so an expired claim heals on the agent's next action. Each claim
+// keeps the time of its last action (the Map fades its cursor 8 s after the last mark). A pid mark
+// says the next window that process opens is the agent's, and where it goes (the agent's home
+// workspace, when given): the first such window takes it, and it lapses 30 s after it was set
+// either way.
 //
 // Header-only and Hyprland-free so tests/plugin_core_tests.cc can drive it.
 #pragma once
 
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -30,12 +34,16 @@ using Address = uint64_t;
 inline constexpr double kClaimIdleMs = 2.0 * 60.0 * 1000.0;
 inline constexpr double kMarkFadeMs = 8000.0;
 inline constexpr double kPidMarkMs = 30000.0;
+// A new window from a process whose window the agent acted on this recently is the agent's.
+inline constexpr double kOpenFollowsActionMs = 8000.0;
+// An unused arrive-Map-only mark lapses after this (ArriveHiddenMarks).
+inline constexpr double kArriveHiddenMs = 1000.0;
 // The agent ring: deskpilot's colour for an unnamed agent, #7CF0B0, opaque.
 inline constexpr uint32_t kRingRgba = 0x7CF0B0FFu;
 inline constexpr std::size_t kMaxAgentName = 64;
 
 inline constexpr std::string_view kUsage =
-    "usage: tapestry-agent claim ADDR [agent] | claim-pid PID | release ADDR | mark ADDR [x y]";
+    "usage: tapestry-agent claim ADDR [agent] | claim-pid PID [WORKSPACE] | release ADDR | mark ADDR [x y]";
 
 struct Point {
   double x = 0;  // window-local logical px
@@ -46,6 +54,12 @@ struct Point {
 struct Mark {
   std::optional<Point> point;
   double at_ms = 0;
+};
+
+// A process the agent just started (claim-pid), and the workspace its next window goes to.
+struct PidMark {
+  double at_ms = 0;
+  std::optional<int> workspace;  // a numbered workspace id; none: the window stays where it opens
 };
 
 struct Claim {
@@ -78,16 +92,20 @@ class ClaimStore {
     return added;
   }
 
-  // Marks `pid` (again: from `now_ms`) until a window it opens takes the mark or kPidMarkMs pass.
-  void claimPid(int pid, double now_ms) { pid_marks_[pid] = now_ms; }
+  // Marks `pid` (again: from `now_ms`, with this workspace) until a window it opens takes the
+  // mark or kPidMarkMs pass.
+  void claimPid(int pid, double now_ms, std::optional<int> workspace = std::nullopt) {
+    pid_marks_[pid] = PidMark{now_ms, workspace};
+  }
 
-  // A window `pid` opened takes its mark: true once per mark, and only within kPidMarkMs of it.
-  bool takePidMark(int pid, double now_ms) {
+  // A window `pid` opened takes its mark: the mark once, and only within kPidMarkMs of it.
+  std::optional<PidMark> takePidMark(int pid, double now_ms) {
     const auto it = pid_marks_.find(pid);
-    if (it == pid_marks_.end()) return false;
-    const bool live = now_ms - it->second < kPidMarkMs;
+    if (it == pid_marks_.end()) return std::nullopt;
+    const PidMark mark = it->second;
     pid_marks_.erase(it);
-    return live;
+    if (now_ms - mark.at_ms >= kPidMarkMs) return std::nullopt;
+    return mark;
   }
 
   // When the agent last acted on `addr` (claim or mark), while it is claimed.
@@ -115,7 +133,7 @@ class ClaimStore {
         ++it;
       }
     }
-    std::erase_if(pid_marks_, [&](const auto& p) { return now_ms - p.second >= kPidMarkMs; });
+    std::erase_if(pid_marks_, [&](const auto& p) { return now_ms - p.second.at_ms >= kPidMarkMs; });
     return ended;
   }
 
@@ -143,11 +161,11 @@ class ClaimStore {
     return it == claims_.end() ? nullptr : &it->second;
   }
   const std::map<Address, Claim>& claims() const { return claims_; }
-  const std::map<int, double>& pidMarks() const { return pid_marks_; }
+  const std::map<int, PidMark>& pidMarks() const { return pid_marks_; }
 
  private:
   std::map<Address, Claim> claims_;
-  std::map<int, double> pid_marks_;
+  std::map<int, PidMark> pid_marks_;
 };
 
 // A mark's cursor is drawn until kMarkFadeMs after it.
@@ -174,6 +192,7 @@ struct Command {
   std::string agent;           // claim
   std::optional<Point> point;  // mark
   int pid = 0;                 // claim-pid
+  std::optional<int> workspace;  // claim-pid
 };
 
 namespace detail {
@@ -189,6 +208,13 @@ inline std::vector<std::string_view> words(std::string_view s) {
     if (i > start) out.push_back(s.substr(start, i - start));
   }
   return out;
+}
+
+inline std::optional<int> positiveInt(std::string_view s) {
+  int v = 0;
+  const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
+  if (ec != std::errc{} || ptr != s.data() + s.size() || v <= 0) return std::nullopt;
+  return v;
 }
 
 inline std::optional<double> number(std::string_view s) {
@@ -216,12 +242,15 @@ inline std::optional<Command> parseCommand(std::string_view args) {
   if (w.size() < 2) return std::nullopt;
   Command c;
   if (w[0] == "claim-pid") {
-    if (w.size() != 2) return std::nullopt;
-    int pid = 0;
-    const auto [ptr, ec] = std::from_chars(w[1].data(), w[1].data() + w[1].size(), pid);
-    if (ec != std::errc{} || ptr != w[1].data() + w[1].size() || pid <= 0) return std::nullopt;
+    if (w.size() > 3) return std::nullopt;
+    const auto pid = detail::positiveInt(w[1]);
+    if (!pid) return std::nullopt;
     c.verb = Verb::kClaimPid;
-    c.pid = pid;
+    c.pid = *pid;
+    if (w.size() == 3) {
+      c.workspace = detail::positiveInt(w[2]);
+      if (!c.workspace) return std::nullopt;
+    }
     return c;
   }
   const auto addr = parseAddress(w[1]);
@@ -253,5 +282,105 @@ inline std::optional<Command> parseCommand(std::string_view args) {
   }
   return std::nullopt;
 }
+
+// --- New windows that are the agent's (plan R44) ---
+
+// A claimed window and the process that owns it.
+struct ClaimedWindow {
+  Address address = 0;
+  int pid = 0;
+};
+
+// What tapestry does with a window as it opens.
+struct OpenDecision {
+  bool agents = false;               // the agent's window: it opens without taking focus
+  std::optional<Address> follow;     // it opens where this claimed window is
+  std::optional<int> workspace;      // or on this workspace (a pid mark's)
+};
+
+// A window opening from process `pid` (0 or less: unknown), with parent window `parent` (0: none;
+// across processes too, as xdg-foreign records a portal's file chooser), while the user's focused
+// window belongs to `focused_pid` (none: nothing focused). It is the agent's when the agent acted
+// within kOpenFollowsActionMs on its parent or on a claimed window of the same process (it then
+// opens where that window is: the parent first, else the one acted on last), or when its process
+// has a pid mark (taken here, whatever the outcome) - and the user isn't in that process's window.
+inline OpenDecision decideOpen(ClaimStore& store, int pid, Address parent,
+                               std::span<const ClaimedWindow> claimed, std::optional<int> focused_pid,
+                               double now_ms) {
+  const auto mark = pid > 0 ? store.takePidMark(pid, now_ms) : std::nullopt;
+  if (pid > 0 && focused_pid == pid) return {};
+  OpenDecision d;
+  if (parent && store.actedWithin(parent, kOpenFollowsActionMs, now_ms)) {
+    d.agents = true;
+    d.follow = parent;
+    return d;
+  }
+  if (pid > 0) {
+    std::optional<double> latest;
+    for (const auto& c : claimed) {
+      if (c.pid != pid || !store.actedWithin(c.address, kOpenFollowsActionMs, now_ms)) continue;
+      const double at = *store.lastActionAt(c.address);
+      if (!latest || at > *latest) {
+        latest = at;
+        d.follow = c.address;
+      }
+    }
+    if (d.follow) {
+      d.agents = true;
+      return d;
+    }
+  }
+  if (mark) {
+    d.agents = true;
+    d.workspace = mark->workspace;
+  }
+  return d;
+}
+
+// --- Arriving Map-only (plan R15, R44) ---
+
+// The clock marks are timed on: steady, in ms (MapSession::nowMs reads the same one).
+inline double steadyNowMs() {
+  return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
+// Layout targets marked to arrive Map-only: the canvas layout takes a target's mark when that
+// target next reaches it (newTarget or movedTarget) and hides it instead of tiling it. Marks are set
+// just before Hyprland hands the window to the layout, in the same call; one the layout never sees
+// (the window floated, joined a group, or swallowed another) lapses after kArriveHiddenMs, so it
+// can't hide that window later. `Ref` is a weak reference (lock() gives the target or null).
+template <class Ref>
+class ArriveHiddenMarks {
+ public:
+  template <class Ptr>
+  void mark(const Ptr& target, double now_ms) {
+    (void)take(target, now_ms);
+    marks_.push_back({Ref(target), now_ms});
+  }
+
+  // True once per mark on `target`, within kArriveHiddenMs of it. Drops dead and lapsed marks.
+  template <class Ptr>
+  bool take(const Ptr& target, double now_ms) {
+    bool found = false;
+    std::erase_if(marks_, [&](const Entry& e) {
+      const auto t = e.ref.lock();
+      if (!t || now_ms - e.at_ms >= kArriveHiddenMs) return true;
+      if (t != target) return false;
+      found = true;
+      return true;
+    });
+    return found;
+  }
+
+  bool empty() const { return marks_.empty(); }
+
+ private:
+  struct Entry {
+    Ref ref;
+    double at_ms = 0;
+  };
+  std::vector<Entry> marks_;
+};
 
 }  // namespace omarchy::canvas::agent

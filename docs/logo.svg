@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="640" viewBox="100 100 824 824" role="img" aria-labelledby="title">
+  <title id="title">Tapestry</title>
+  <defs>
+    <pattern id="dots" x="0" y="0" width="56" height="56" patternUnits="userSpaceOnUse">
+      <circle cx="28" cy="28" r="4" fill="#6e6964"/>
+    </pattern>
+    <radialGradient id="fade" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0.55" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000000"/>
+    </radialGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="184" fill="#000000"/>
+  <rect x="100" y="100" width="824" height="824" rx="184" fill="url(#dots)"/>
+  <rect x="100" y="100" width="824" height="824" rx="184" fill="url(#fade)"/>
+  <g fill="none" stroke="#fafafa" stroke-width="18" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M360.3 469.59 A236 130 0 1 1 663.7 469.59"/>
+    <path d="M360.3 560.41 A236 130 0 0 1 663.7 560.41"/>
+    <path d="M276 370 V660 A236 130 0 0 0 360.3 759.59 V469.59"/>
+    <path d="M748 370 V660 A236 130 0 0 1 663.7 759.59 V469.59"/>
+  </g>
+</svg>

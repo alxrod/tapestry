@@ -20,7 +20,7 @@ license=('MIT')
 depends=('bash' 'glibc' 'libgcc' 'libstdc++' 'cairo' 'pixman' 'hyprutils' 'jq' 'python' 'systemd')
 makedepends=('cmake' 'ninja' 'pkgconf' 'binutils' 'hyprland')
 # Kept unstripped, with line info: a crash address from coredumpctl plus the load address in
-# ~/.local/state/tapestry/loads.log names the line of plugin code (README). The debug
+# ~/.local/state/tapestry/loads.log names the line of plugin code (docs/reference.md). The debug
 # sections aren't loaded into memory.
 options=('!lto' '!debug' '!strip')
 # This checkout builds itself (source=() below). The AUR recipe in packaging/aur/omarchy-tapestry

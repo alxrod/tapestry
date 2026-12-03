@@ -972,6 +972,8 @@ void MapSession::onMapInputMutated(PHLMONITOR mon, WorkspaceCanvasState& state, 
       }
       return;
     }
+    // The Map closed with nothing picked: a dismiss, for the tour (the branch above returned).
+    if (was_open && !state.mapOpen()) postMapLeft(*ws_id, state, tour::Leave::kDismiss);
   }
   damageMapViewport(mon);
   mon->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_ANIMATION);

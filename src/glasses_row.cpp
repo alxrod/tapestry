@@ -13,6 +13,7 @@
 
 #include "canvas_algorithm.hpp"
 #include "session.hpp"
+#include "tour_events.hpp"
 #include "xreal.hpp"
 
 #include "hypr_compat.hpp"
@@ -23,6 +24,7 @@
 #include <hyprland/src/desktop/state/FocusState.hpp>
 #include <hyprland/src/devices/IPointer.hpp>
 #include <hyprland/src/event/EventBus.hpp>
+#include <hyprland/src/ipc/s2/S2.hpp>
 #include <hyprland/src/layout/algorithm/Algorithm.hpp>
 #include <hyprland/src/layout/space/Space.hpp>
 #include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
@@ -143,7 +145,14 @@ void onSwipeUpdate(IPointer::SSwipeUpdateEvent e, Event::SCallbackInfo& info) {
 // it finishes does nothing (tapestry.lua).
 void onSwipeEnd(IPointer::SSwipeEndEvent /*e*/, Event::SCallbackInfo& /*info*/) {
   if (g_swipe.tracking && g_swipe.axis == SwipeAxis::kSideways) {
-    if (auto* algo = swipeTarget()) algo->settleRow();
+    if (auto* algo = swipeTarget()) {
+      algo->settleRow();
+      // The onboarding tour's "scroll the row" step.
+      if (const auto ws = algo->rowWorkspace()) {
+        if (const auto id = ws->numberedID(); id && IPC::Socket2::sock())
+          IPC::Socket2::sock()->postEvent({"tapestry", tour::eventData("row-scroll", static_cast<std::int64_t>(*id))});
+      }
+    }
   }
   g_swipe = {};
 }

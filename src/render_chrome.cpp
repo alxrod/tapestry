@@ -569,17 +569,19 @@ void renderCardChromeOver(Render::CRenderContext& ctx, PHLMONITOR mon,
   if (!card.hits.content.contains(at)) return;
   const CBox card_clip = toMonitorPxBox(card.bounds, scale).intersection(clip_px);
   if (card_clip.empty()) return;
-  // Hyprland draws a border outside its box, the box's rounding inside it: a box of the ring's
-  // inner diameter, rounded to a circle, gives a ring kCursorStroke wide around kCursorRadius.
-  const double inner = agent::kCursorRadius - agent::kCursorStroke / 2.0;
-  const holodesk::canvas::Bounds ring{at.x - inner, at.y - inner, 2.0 * inner, 2.0 * inner};
-  const double outer = agent::kCursorRadius + agent::kCursorStroke / 2.0;
+  // Hyprland draws a border outside its box, the box's rounding inside it, and scales the
+  // border's width itself: a box of the ring's inner diameter, rounded to a circle, with the
+  // stroke in logical px (agent::cursorRing).
+  const auto geom = agent::cursorRing(scale);
+  const holodesk::canvas::Bounds ring{at.x - geom.inner, at.y - geom.inner, 2.0 * geom.inner,
+                                      2.0 * geom.inner};
+  const double outer = geom.inner + geom.stroke;
   CClippedBorderPassElement::SData cd;
   cd.logical_box = CBox{at.x - outer, at.y - outer, 2.0 * outer, 2.0 * outer};
   cd.pixel_box = toMonitorPxBox(ring, scale);
   cd.clip_px = card_clip;
   cd.grad = *agent_grad;
-  cd.border_size = std::max(1, static_cast<int>(std::llround(agent::kCursorStroke * scale)));
+  cd.border_size = static_cast<int>(agent::kCursorStroke);  // logical: Hyprland scales it
   cd.round = static_cast<int>(std::llround(cd.pixel_box.w / 2.0));
   cd.alpha = alpha * static_cast<float>(cursor_alpha);
   g_pHyprRenderer->addPassElement(ctx, makeUnique<CClippedBorderPassElement>(std::move(cd)));

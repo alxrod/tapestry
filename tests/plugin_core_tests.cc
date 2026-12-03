@@ -2406,6 +2406,19 @@ void TestAgentCursor() {
   fit = fitWindowInCard(content, 0, 0);
   CHECK(std::isfinite(fit.scale_x) && std::isfinite(fit.scale_y));
 
+  // The cursor ring as Hyprland draws it: whole device pixels of stroke, its middle at
+  // kCursorRadius, at any monitor scale.
+  for (const double scale : {1.0, 1.25, 2.0}) {
+    const auto ring = agent::cursorRing(scale);
+    const double device_stroke = ring.stroke * scale;
+    CHECK(near(device_stroke, std::round(agent::kCursorStroke * scale)));
+    CHECK(near(ring.inner + ring.stroke / 2.0, agent::kCursorRadius));
+    CHECK(ring.inner > 0);
+  }
+  CHECK(near(agent::cursorRing(1.0).stroke, 2.0) && near(agent::cursorRing(1.0).inner, 4.5));
+  CHECK(near(agent::cursorRing(1.25).stroke, 2.4) && near(agent::cursorRing(1.25).inner, 4.3));
+  CHECK(near(agent::cursorRing(2.0).stroke, 2.0) && near(agent::cursorRing(2.0).inner, 4.5));
+
   // The cursor is opaque at the mark and fades out over kMarkFadeMs, without a hard edge.
   agent::ClaimStore s;
   s.mark(0xa, agent::Point{10, 20}, 1000);

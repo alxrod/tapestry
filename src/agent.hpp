@@ -191,6 +191,21 @@ inline bool markShowing(const Claim& c, double now_ms) {
 inline constexpr double kCursorRadius = 5.5;
 inline constexpr double kCursorStroke = 2.0;
 
+// The cursor ring as Hyprland draws it at monitor `scale`, in logical px. Its renderBorder takes the
+// stroke in logical px and draws round(stroke * scale) device px of it, outward from the box (the
+// box's rounding is the inner edge), so the box is a circle of `inner` radius and the stroke's
+// middle stays at kCursorRadius whatever the rounding does to the stroke.
+struct CursorRing {
+  double inner = 0;   // radius of the box Hyprland draws the border around
+  double stroke = 0;  // the stroke Hyprland draws: whole device px, in logical px
+};
+
+inline CursorRing cursorRing(double scale) {
+  if (!(scale > 0)) scale = 1;
+  const double stroke = std::max(1.0, std::round(kCursorStroke * scale)) / scale;
+  return {kCursorRadius - stroke / 2.0, stroke};
+}
+
 // How opaque the cursor for `c`'s mark is at `now_ms`: 1 at the mark, easing out to 0 at
 // kMarkFadeMs (smoothstep, so it holds a moment and leaves without a hard edge); 0 with no mark,
 // no point, or once it has faded.

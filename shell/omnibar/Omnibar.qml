@@ -470,6 +470,16 @@ Stock.Menu {
     }
   }
 
+  // A row must be exactly as tall as stock's rowListHeight() counts it, or the list keeps
+  // slack and its rows jump between its two ends on every rebuild. Stock from 4.6.0rc3 decides
+  // by row (showsDetail(itemId, detail), which also shows a snapshot row's description);
+  // earlier builds took only the detail.
+  function rowShowsDetail(itemId, detail) {
+    if (typeof bar.showsDetail === "function") return bar.showsDetail(itemId, detail)
+    return !!detail && (!!bar.filterText || bar.dmenuActive)
+  }
+  function rowHeight(itemId, detail) { return bar.rowShowsDetail(itemId, detail) ? bar.detailRowHeight : bar.baseRowHeight }
+
   Component {
     id: rowDelegate
     Rectangle {
@@ -486,7 +496,7 @@ Stock.Menu {
       readonly property bool cur: bar.cursorActive && index === bar.selectedIndex
       readonly property var alt: bar.altHeld && kind === "action" ? bar.altVariantFor(itemId) : null
       width: ListView.view.width
-      height: bar.rowHeightForDetail(detail)
+      height: bar.rowHeight(itemId, detail)
       radius: Math.max(0, bar.radius - 4)
       opacity: disabled ? 0.4 : 1
       color: cur ? bar.selectedBackground : "transparent"
@@ -509,7 +519,7 @@ Stock.Menu {
       Column {
         x: 44; anchors.verticalCenter: parent.verticalCenter; width: parent.width - 60
         Text { textFormat: Text.PlainText; width: parent.width; elide: Text.ElideRight; text: row.alt ? bar.labelFor(row.alt) : row.label; color: row.cur ? bar.selectedText : bar.foreground; font.family: bar.fontFamily; font.pixelSize: bar.labelPx }
-        Text { textFormat: Text.PlainText; width: parent.width; elide: Text.ElideRight; text: row.detail; visible: (bar.filterText || row.kind === "dmenu") && row.detail.length > 0; color: bar.foreground; opacity: 0.55; font.family: bar.fontFamily; font.pixelSize: bar.detailPx }
+        Text { textFormat: Text.PlainText; width: parent.width; elide: Text.ElideRight; text: row.detail; visible: bar.rowShowsDetail(row.itemId, row.detail); color: bar.foreground; opacity: 0.55; font.family: bar.fontFamily; font.pixelSize: bar.detailPx }
       }
       Text { textFormat: Text.PlainText; anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter; text: (kind === "menu" || kind === "link") ? "›" : ""; color: bar.foreground; opacity: 0.4; font.pixelSize: bar.labelPx }
       MouseArea {

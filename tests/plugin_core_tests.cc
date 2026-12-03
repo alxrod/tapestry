@@ -1122,6 +1122,23 @@ void TestXrealEdgeFade() {
   CHECK(edgeFadeBlack(band - 1.0, band) < 0.01);
   for (int d = 1; d <= band; ++d) CHECK(edgeFadeBlack(d, band) < edgeFadeBlack(d - 1, band));
   CHECK(edgeFadeBlack(0.0, 0.0) == 0.0);
+
+  // Rounded corners: down the middle of the side it is the same fade; at the top and bottom it
+  // curves in, reaching the corner's radius along the edge, and the corner itself is black.
+  const double H = 1080;
+  const double r = edgeFadePixels(kEdgeFadeCorner, H);
+  CHECK(r >= band && r <= H / 2);  // round enough to show through the fade
+  for (const double d : {0.5, band / 4.0, band / 2.0, band - 1.0, band + r / 2})
+    CHECK(std::abs(edgeFadeBlackAt(d, H / 2, H, band, r) - edgeFadeBlack(d, band)) < 1e-12);
+  CHECK(edgeFadeBlackAt(band + r / 2, H / 2, H, band, r) == 0.0);
+  CHECK(edgeFadeBlackAt(band + r / 2, 0.5, H, band, r) > 0.0);
+  CHECK(edgeFadeBlackAt(band + r / 2, H - 0.5, H, band, r) > 0.0);
+  CHECK(edgeFadeBlackAt(band + r, 0.5, H, band, r) == 0.0);
+  CHECK(edgeFadeBlackAt(band / 2, 0.5, H, band, r) > edgeFadeBlack(band / 2, band));
+  CHECK(edgeFadeBlackAt(0.5, 0.5, H, band, r) > 0.999);
+  // Top and bottom alike, and square with no radius.
+  CHECK(std::abs(edgeFadeBlackAt(band, 10.5, H, band, r) - edgeFadeBlackAt(band, H - 10.5, H, band, r)) < 1e-12);
+  CHECK(edgeFadeBlackAt(band / 2, 0.5, H, band, 0) == edgeFadeBlack(band / 2, band));
 }
 
 void TestXrealSharesThePanelsWorkspaces() {

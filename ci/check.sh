@@ -51,6 +51,9 @@ node tests/omnibar_test.js
 echo "== host: omarchy-vm (sealed: fake coder, no AWS)"
 bash tests/omarchy_vm_test.sh | grep -E '^(FAIL|omarchy-vm:)'
 
+echo "== host: welcome tour logic"
+node tests/welcome_tour_test.mjs | tail -n 1
+
 [[ ${1:-} == "--host" ]] && exit 0
 
 failed=()

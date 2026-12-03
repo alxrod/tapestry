@@ -484,7 +484,7 @@ tapestry dev off                                             # back to the packa
 
 A checkout must have `bin/tapestry`, `lua/tapestry.lua` and `passkey-push/passkey-push`, and its
 `bin/tapestry` must have the `dev` command (so a branch from before it needs a rebase onto `main`),
-and Tapestry must be enabled. Three things are redirected, each a user-level override:
+and Tapestry must be enabled. Four things are redirected, each a user-level override:
 
 - **tapestry.lua.** The stub `enable` writes, `~/.local/state/omarchy/toggles/hypr/tapestry.lua`,
   loads the checkout's `lua/tapestry.lua` instead of `/usr/share/omarchy-tapestry/tapestry.lua`.
@@ -502,6 +502,14 @@ and Tapestry must be enabled. Three things are redirected, each a user-level ove
   with `<checkout>/passkey-push/passkey-push watch`; the rest of the packaged unit, its
   `EnvironmentFile` included, stays. The watcher restarts if it was running. Without the
   `passkey-push` package this part is skipped.
+- **The shell plugins.** The copies in `~/.config/omarchy/plugins/` (`tapestry.notifications`,
+  `tapestry.dock`, `tapestry.omnibar`, `tapestry.island`, `tapestry.glasses-time`, and
+  passkey-push's panel `alex.passkey-push` once paired) are copied from the checkout's `shell/`
+  (and `passkey-push/plugin/`) instead of `/usr/share`: by `dev` itself, and by everything that
+  copies them while dev mode is on (`enable`, `refresh`, and `bar`, which the plugin runs after
+  every load). Only plugins already installed are copied, and the shell reloads a plugin whose
+  files change. A checkout without one of them, or one deleted, leaves the packaged copy.
+  `tapestry dev off` copies the packaged ones back.
 
 The checkout is recorded in `~/.local/state/tapestry/dev`; `tapestry status` shows a
 `dev mode:` line while it is on, and says so if the checkout has been deleted. Turning it on,
@@ -514,8 +522,8 @@ upgrades leave it alone. `tapestry disable` turns dev mode off first: after it n
 checkout, and a later `enable` writes the packaged stub.
 
 **Not covered:** the compiled Hyprland plugin (`omarchy-tapestry.so`, which needs a package
-build), cable-uhid-bridge, and the shell plugins, XREAL helpers and passkey-push's panel and
-Chromium extension under `/usr/share` and `/usr/lib`. Those stay packaged.
+build), cable-uhid-bridge, and the XREAL helpers and passkey-push's Chromium extension under
+`/usr/share` and `/usr/lib`. Those stay packaged.
 
 **The first time.** A `/usr/bin/tapestry` from a release without dev mode has no `dev` command, so
 run the checkout's own: `<checkout>/bin/tapestry dev <checkout>`. In a terminal opened before that,

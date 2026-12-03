@@ -12,15 +12,17 @@
 #   tapestry bar laptop [parked]  As with the laptop showing: widgets back, your own theme
 #   tapestry theme-changed NAME  Omarchy's theme-set hook: on the glasses, a theme picked by hand
 #                            becomes the laptop's and Lupine comes back
-#   tapestry refresh         Bring the copied shell plugins up to date with the package
+#   tapestry refresh         Bring the copied shell plugins up to date with the package (in dev
+#                            mode, with the checkout's shell/)
 #   tapestry update          Install the latest release, or the plugin for a changed Hyprland
 #                            (--if-needed: quietly, only then; the post-update hook runs it)
 #   tapestry rebuild         The same as update (its old name)
 #   tapestry wear [on|off]   XREAL wear detection: the laptop takes over while the glasses are
 #                            off the head; prints the setting when given none
-#   tapestry dev CHECKOUT    Run tapestry.lua, the tapestry commands and passkey-push's watcher
-#                            from a git checkout, with no package and no sudo (the compiled
-#                            plugin stays packaged). The first time: CHECKOUT/bin/tapestry dev CHECKOUT
+#   tapestry dev CHECKOUT    Run tapestry.lua, the tapestry commands, the shell plugins and
+#                            passkey-push's watcher from a git checkout, with no package and no
+#                            sudo (the compiled plugin stays packaged). The first time:
+#                            CHECKOUT/bin/tapestry dev CHECKOUT
 #   tapestry dev off         Back to the packaged files (disable turns dev mode off too)
 #   tapestry dev             Say whether dev mode is on, and from which checkout
 #
@@ -296,16 +298,20 @@ HOOK
 }
 
 island_add() {
-  [[ -f $ISLAND_SRC/manifest.json ]] || return 0
+  local src
+  src=$(plugin_src "$ISLAND_SRC" shell/island)
+  [[ -f $src/manifest.json ]] || return 0
   mkdir -p "$ISLAND_DIR"
-  cp -f "$ISLAND_SRC/manifest.json" "$ISLAND_SRC/Island.qml" "$ISLAND_DIR/"
+  cp -f "$src/manifest.json" "$src/Island.qml" "$ISLAND_DIR/"
 }
 
 glasses_time_add() {
-  [[ -f $GLASSES_TIME_SRC/manifest.json ]] || return 0
+  local src
+  src=$(plugin_src "$GLASSES_TIME_SRC" shell/glasses-time)
+  [[ -f $src/manifest.json ]] || return 0
   mkdir -p "$GLASSES_TIME_DIR/i18n"
-  cp -f "$GLASSES_TIME_SRC/manifest.json" "$GLASSES_TIME_SRC/GlassesTime.qml" "$GLASSES_TIME_DIR/"
-  cp -f "$GLASSES_TIME_SRC/i18n/en.json" "$GLASSES_TIME_DIR/i18n/"
+  cp -f "$src/manifest.json" "$src/GlassesTime.qml" "$GLASSES_TIME_DIR/"
+  cp -f "$src/i18n/en.json" "$GLASSES_TIME_DIR/i18n/"
 }
 
 # A bar already gathered for the glasses gets its island ends now, not at the next plug.
@@ -320,14 +326,30 @@ require_installed() {
   fi
 }
 
+# Where a shell plugin is copied from: the packaged folder, or while dev mode is on, the
+# checkout's own (CHECKOUT/shell/<name>, or passkey-push/plugin) when it has one. A checkout
+# deleted in dev mode, or one without that plugin, leaves the packaged one.
+plugin_src() { # plugin_src PACKAGED CHECKOUT_DIR
+  local checkout
+  checkout=$(dev_checkout)
+  if [[ -n $checkout && -f $checkout/$2/manifest.json ]]; then
+    echo "$checkout/$2"
+  else
+    echo "$1"
+  fi
+}
+
 # Package upgrades never touch the copies in ~/.config/omarchy/plugins: bring any file that
-# differs from the packaged one up to date (only for plugins that are installed).
+# differs from the packaged one (in dev mode, the checkout's) up to date, only for plugins that
+# are installed. The shell reloads a plugin whose files change.
 refresh_copies() {
   local spec src id file dir
-  for spec in "$NOTIFICATIONS_SRC|$NOTIFICATIONS_ID|Service.qml" "$DOCK_SRC|$DOCK_ID|Dock.qml" \
-    "$OMNIBAR_SRC|$OMNIBAR_ID|${OMNIBAR_FILES[*]}" "$ISLAND_SRC|tapestry.island|Island.qml" \
-    "$GLASSES_TIME_SRC|tapestry.glasses-time|GlassesTime.qml i18n/en.json" \
-    "$PASSKEY_PLUGIN_SRC|alex.passkey-push|Card.qml Pairing.qml Panel.qml"; do
+  for spec in "$(plugin_src "$NOTIFICATIONS_SRC" shell/notifications)|$NOTIFICATIONS_ID|Service.qml" \
+    "$(plugin_src "$DOCK_SRC" shell/dock)|$DOCK_ID|Dock.qml" \
+    "$(plugin_src "$OMNIBAR_SRC" shell/omnibar)|$OMNIBAR_ID|${OMNIBAR_FILES[*]}" \
+    "$(plugin_src "$ISLAND_SRC" shell/island)|tapestry.island|Island.qml" \
+    "$(plugin_src "$GLASSES_TIME_SRC" shell/glasses-time)|tapestry.glasses-time|GlassesTime.qml i18n/en.json" \
+    "$(plugin_src "$PASSKEY_PLUGIN_SRC" passkey-push/plugin)|alex.passkey-push|Card.qml Pairing.qml Panel.qml"; do
     IFS='|' read -r src id file <<<"$spec"
     dir="$HOME/.config/omarchy/plugins/$id"
     [[ -d $dir && -f $src/manifest.json ]] || continue
@@ -495,9 +517,9 @@ cmd_enable() {
     mkdir -p "$(dirname "$GLASSES_FILE")"
     cp "$GLASSES_DEFAULTS" "$GLASSES_FILE"
   fi
-  clone_add "$NOTIFICATIONS_SRC" "$NOTIFICATIONS_ID" Service.qml
-  clone_add "$DOCK_SRC" "$DOCK_ID" Dock.qml
-  clone_add "$OMNIBAR_SRC" "$OMNIBAR_ID" "${OMNIBAR_FILES[@]}"
+  clone_add "$(plugin_src "$NOTIFICATIONS_SRC" shell/notifications)" "$NOTIFICATIONS_ID" Service.qml
+  clone_add "$(plugin_src "$DOCK_SRC" shell/dock)" "$DOCK_ID" Dock.qml
+  clone_add "$(plugin_src "$OMNIBAR_SRC" shell/omnibar)" "$OMNIBAR_ID" "${OMNIBAR_FILES[@]}"
   island_add
   glasses_time_add
   # The island's ends for a bar gathered for the glasses; the layout only. Which screen shows, and
@@ -792,8 +814,9 @@ cmd_wear() {
 
 # --- Dev mode -------------------------------------------------------------------------------
 #
-# `tapestry dev CHECKOUT` runs a git checkout's tapestry.lua, its bin/ commands and passkey-push's
-# watcher, so a branch is tested with no package and no sudo. Three user-level redirects:
+# `tapestry dev CHECKOUT` runs a git checkout's tapestry.lua, its bin/ commands, its shell plugins
+# and passkey-push's watcher, so a branch is tested with no package and no sudo. Four user-level
+# redirects:
 #   - the stub (write_stub) loads CHECKOUT/lua/tapestry.lua, and puts $DEV_BIN first on Hyprland's
 #     PATH with hl.env, which Hyprland applies on every config pass, reloads too;
 #   - $DEV_BIN holds links to CHECKOUT/bin/tapestry and tapestry-layout-toggle. The plugin runs
@@ -801,9 +824,12 @@ cmd_wear() {
 #     environment. Omarchy appends ~/.local/bin to PATH, after /usr/bin, so a link there would
 #     never be found before /usr/bin/tapestry;
 #   - a systemd drop-in gives passkey-push.service CHECKOUT/passkey-push/passkey-push as ExecStart,
-#     keeping the rest of the packaged unit (EnvironmentFile and Restart included).
-# Still packaged: the compiled plugin, cable-uhid-bridge, the shell plugins and the XREAL helpers
-# under /usr/share and /usr/lib. Processes started before dev mode (the Omarchy shell, open
+#     keeping the rest of the packaged unit (EnvironmentFile and Restart included);
+#   - the shell plugins installed in ~/.config/omarchy/plugins are copied from CHECKOUT/shell/ (and
+#     passkey-push's panel from CHECKOUT/passkey-push/plugin), by dev itself and by everything that
+#     copies them (plugin_src: enable, refresh, bar). `dev off` copies the packaged ones back.
+# Still packaged: the compiled plugin, cable-uhid-bridge, passkey-push's Chromium extension and
+# the XREAL helpers under /usr/share and /usr/lib. Processes started before dev mode (the Omarchy shell, open
 # terminals) keep their PATH, and so /usr/bin/tapestry, until they restart.
 #
 # `tapestry dev off` runs through the link into the checkout's own bin/tapestry, so a checkout
@@ -915,6 +941,7 @@ dev_on() {
     ln -sfn "$checkout/bin/$name" "$DEV_BIN/$name"
   done
   write_stub
+  refresh_copies
 
   local passkey
   if passkey_unit_installed; then
@@ -944,8 +971,9 @@ dev_on() {
   fi
   echo "  tapestry.lua        $checkout/lua/tapestry.lua"
   echo "  tapestry commands   $checkout/bin/ (for Hyprland: the plugin, key binds, and terminals opened from now on)"
+  echo "  shell plugins       $checkout/shell/, copied over the installed ones (the shell reloads them)"
   echo "  passkey-push        $passkey"
-  echo "  still packaged      the Hyprland plugin (.so), cable-uhid-bridge, the shell plugins and XREAL helpers"
+  echo "  still packaged      the Hyprland plugin (.so), cable-uhid-bridge and the XREAL helpers"
   echo "Back to the packaged files: tapestry dev off (or $checkout/bin/tapestry dev off)"
 }
 
@@ -959,8 +987,10 @@ dev_off() {
   dev_teardown
   # What enable writes, when tapestry is enabled.
   if [[ -f $STUB ]]; then write_stub; fi
+  # The packaged shell plugins back over the checkout's copies.
+  refresh_copies
   reload
-  echo "Dev mode off${checkout:+ (was $checkout)}: tapestry.lua, the tapestry commands and passkey-push run from the package again."
+  echo "Dev mode off${checkout:+ (was $checkout)}: tapestry.lua, the tapestry commands, the shell plugins and passkey-push run from the package again."
 }
 
 dev_show() {

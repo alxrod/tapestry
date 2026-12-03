@@ -203,7 +203,10 @@ ntfy topic, enables the `cable-uhid-bridge` and `passkey-push` user services, an
 Restart Chromium afterwards. With Omarchy, it also copies the "Connect your phone" panel into
 `~/.config/omarchy/plugins/alex.passkey-push` and enables it, and adds a Passkeys row to the
 Omarchy menu. It then connects a phone, in that panel or in the terminal
-(`pair --terminal`). To share one phone subscription between laptops, pair the others with
+(`pair --terminal`). Once the phone taps the test notification, `~/.config/passkey-push/connected`
+lists the app it came through (`ntfy` or `bark`); a new ntfy topic takes `ntfy` off the list, and
+`unpair` removes the file, with `--keep-settings` too, since the watcher is off. The welcome
+window's passkey row reads it. To share one phone subscription between laptops, pair the others with
 `NTFY_TOPIC=<the first laptop's topic> passkey-push pair`. Remove the package only after
 `passkey-push unpair` for each user.
 

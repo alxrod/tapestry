@@ -367,6 +367,62 @@ class Connection {
   bool veil_panel_ = false;
 };
 
+// The panel taking over from parked glasses lights under the veil, so its first frames are black,
+// and it has to show what Hyprland draws after that. Once it didn't (2026-12-03, the glasses
+// unplugged while parked): Hyprland lit the panel, the veil lifted, and nothing more reached the
+// screen until a suspend and resume set its mode again, so it stayed black. So the panel is
+// watched until a frame reaches it: after its veil lifts, when parked glasses are unplugged, and
+// after the reload that follows. With none in kPanelFrameMs it is woken (turned off and on, which
+// sets its mode again, as a resume does) and watched once more; after that, the watch gives up.
+inline constexpr int64_t kPanelFrameMs = 1000;
+
+class PanelWatch {
+ public:
+  enum class Verdict { kWait, kWake, kGiveUp };
+
+  void arm(int64_t now_ms) {
+    since_ms_ = now_ms;
+    woken_ = false;
+  }
+
+  // Back on after being woken: watched again from now.
+  void restart(int64_t now_ms) {
+    if (since_ms_) since_ms_ = now_ms;
+  }
+
+  // A frame reached the panel: how long after the watch began, if one was running. It ends there.
+  std::optional<int64_t> presented(int64_t now_ms) {
+    if (!since_ms_) return std::nullopt;
+    const int64_t took = now_ms - *since_ms_;
+    since_ms_.reset();
+    return took;
+  }
+
+  // No frame yet: wait until the deadline, then wake it once, then give up.
+  Verdict tick(int64_t now_ms) {
+    if (!since_ms_ || now_ms < *since_ms_ + kPanelFrameMs) return Verdict::kWait;
+    if (!woken_) {
+      woken_ = true;
+      since_ms_ = now_ms;
+      return Verdict::kWake;
+    }
+    since_ms_.reset();
+    return Verdict::kGiveUp;
+  }
+
+  void cancel() { since_ms_.reset(); }
+  bool watching() const { return since_ms_.has_value(); }
+  bool woken() const { return woken_; }
+  std::optional<int64_t> deadline() const {
+    if (!since_ms_) return std::nullopt;
+    return *since_ms_ + kPanelFrameMs;
+  }
+
+ private:
+  std::optional<int64_t> since_ms_;
+  bool woken_ = false;
+};
+
 // Omarchy's saved monitor settings (~/.local/state/omarchy/monitors/settings): one line per
 // monitor, mode, position, scale, [transform,] identity, tab-separated. True when the line for
 // `identity` carries a scale.

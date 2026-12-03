@@ -1527,7 +1527,7 @@ void MapSession::leaveMapWithOnly(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCa
   if (diff.arrangement) st.markArranged(*diff.arrangement);
   applyWorkingSetDiff(ws_id, mon, diff);
   restoreFullscreen(ws_id, diff.selected);
-  postMapLeft(ws_id, st, how);
+  if (!st.mapOpen()) postMapLeft(ws_id, st, how);
 }
 
 bool MapSession::bringAppWindow(std::span<const std::string> app_ids, PHLMONITOR mon) {

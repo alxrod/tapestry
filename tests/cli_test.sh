@@ -94,8 +94,8 @@ EOF
 for cmd in omarchy-restart-hyprctl omarchy-notification-send; do
   printf '#!/usr/bin/env bash\necho "%s $*" >>"$CALLS"\n' "$cmd" >"$stubs/$cmd"
 done
-# omarchy-shell: logged; `shell summon` and `shell ping` answer ok like the real one, unless
-# $SHELL_DOWN.
+# omarchy-shell: logged (rescanPlugins and the rest answer nothing); `shell summon` and
+# `shell ping` answer ok like the real one, unless $SHELL_DOWN.
 cat >"$stubs/omarchy-shell" <<'EOF'
 #!/usr/bin/env bash
 echo "omarchy-shell $*" >>"$CALLS"
@@ -1006,6 +1006,8 @@ check "an older enable is set up for the upgrade test" '[[ ! -e $welcome_dir ]] 
 : >"$log"
 "$cli" refresh
 check "refresh installs the welcome plugin for an enabled user" '[[ -f $welcome_dir/Welcome.qml ]] && grep -qx "omarchy plugin enable tapestry.welcome" "$log"'
+check "  asking the shell to rescan before enabling it" \
+  '(( $(grep -nx "omarchy-shell -q shell rescanPlugins" "$log" | head -1 | cut -d: -f1) < $(grep -nx "omarchy plugin enable tapestry.welcome" "$log" | head -1 | cut -d: -f1) ))'
 check "refresh adds Tapestry > Help" '[[ $(grep -c "\"tapestry.help\":" "$menu") == 1 && $(grep -c "\"tapestry\":" "$menu") == 1 ]]'
 cp "$menu" "$tmp/menu-upgraded"
 : >"$log"

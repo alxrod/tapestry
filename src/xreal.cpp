@@ -116,11 +116,14 @@ struct XrealConfig {
   SP<Config::Values::CBoolValue> veil;
   SP<Config::Values::CBoolValue> wearSwitch;
   SP<Config::Values::CFloatValue> edgeFade;
+  SP<Config::Values::CFloatValue> edgeFadeCorner;
 };
 
-// The edge fade's two strips (left, right), built at the width they are drawn at.
+// The edge fade's two strips (left, right), built at the size they are drawn at.
 struct EdgeFadeStrips {
   int band = 0;
+  int corner = 0;
+  int height = 0;
   std::array<SP<Render::ITexture>, 2> tex;
 };
 
@@ -763,20 +766,25 @@ void onPanelWatchTick() {
 
 // --- The edge fade: the glasses' screen going to black at its left and right edges ----------
 
-// A strip of black `band` pixels wide, all of it at the screen's edge and none at its inner side:
-// one pixel tall, stretched down the edge. `left`: the edge is on its left.
-SP<Render::ITexture> edgeFadeStrip(int band, bool left) {
-  cairo_surface_t* surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, band, 1);
+// One side's black, `band` wide down the middle of the edge and `band` + `corner` wide at the top
+// and bottom, where it rounds the clear middle's corners. `left`: the edge is on its left.
+SP<Render::ITexture> edgeFadeStrip(int band, int corner, int height, bool left) {
+  const int w = band + corner;
+  cairo_surface_t* surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, height);
   if (!surf || cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS) {
     if (surf) cairo_surface_destroy(surf);
     return nullptr;
   }
   cairo_surface_flush(surf);
-  auto* row = reinterpret_cast<uint32_t*>(cairo_image_surface_get_data(surf));
-  for (int i = 0; i < band; ++i) {
-    const double d = (left ? i : band - 1 - i) + 0.5;  // the pixel's center, in from the edge
-    const auto a = static_cast<uint32_t>(std::lround(xreal::edgeFadeBlack(d, band) * 255.0));
-    row[i] = a << 24;  // black, premultiplied
+  auto* data = cairo_image_surface_get_data(surf);
+  const int stride = cairo_image_surface_get_stride(surf);
+  for (int j = 0; j < height; ++j) {
+    auto* row = reinterpret_cast<uint32_t*>(data + j * stride);
+    for (int i = 0; i < w; ++i) {
+      const double x = (left ? i : w - 1 - i) + 0.5;  // the pixel's center, in from the edge
+      const double black = xreal::edgeFadeBlackAt(x, j + 0.5, height, band, corner);
+      row[i] = static_cast<uint32_t>(std::lround(black * 255.0)) << 24;  // black, premultiplied
+    }
   }
   cairo_surface_mark_dirty(surf);
   auto tex = g_pHyprRenderer->createTexture(surf);
@@ -784,15 +792,25 @@ SP<Render::ITexture> edgeFadeStrip(int band, bool left) {
   return tex;
 }
 
-// Over everything on the glasses, last in the frame: black strips down the left and right edges.
+// Over everything on the glasses, last in the frame: black down the left and right edges.
 void renderEdgeFade(Render::CRenderContext& ctx, const PHLMONITOR& mon) {
   const double w = mon->m_pixelSize.x;
-  const double h = mon->m_pixelSize.y;
+  const int h = static_cast<int>(std::lround(mon->m_pixelSize.y));
   const int band = xreal::edgeFadePixels(g_xreal.cfg.edgeFade ? g_xreal.cfg.edgeFade->value() : 0.0, h);
-  if (band <= 0 || 2 * band > w) return;
+  const int corner =
+      band > 0 ? xreal::edgeFadePixels(g_xreal.cfg.edgeFadeCorner ? g_xreal.cfg.edgeFadeCorner->value() : 0.0, h)
+               : 0;
+  const int side = band + std::min(corner, h / 2);
+  if (band <= 0 || h <= 0 || 2 * side > w) return;
   auto& strips = g_xreal.edgeFade;
-  if (strips.band != band) strips = {.band = band, .tex = {edgeFadeStrip(band, true), edgeFadeStrip(band, false)}};
-  const std::array<CBox, 2> boxes = {CBox{0, 0, double(band), h}, CBox{w - band, 0, double(band), h}};
+  if (strips.band != band || strips.corner != corner || strips.height != h) {
+    strips = {.band = band,
+              .corner = corner,
+              .height = h,
+              .tex = {edgeFadeStrip(band, side - band, h, true), edgeFadeStrip(band, side - band, h, false)}};
+  }
+  const std::array<CBox, 2> boxes = {CBox{0, 0, double(side), double(h)},
+                                     CBox{w - side, 0, double(side), double(h)}};
   for (size_t i = 0; i < boxes.size(); ++i) {
     if (!strips.tex[i]) continue;
     CTexPassElement::SRenderData td;
@@ -1266,7 +1284,12 @@ void installXreal(HANDLE handle) {
       "plugin:tapestry:xreal_edge_fade",
       "Fade XREAL glasses' screen to black at its left and right edges over this share of its height (0: off)",
       xreal::kEdgeFade, Config::Values::SFloatValueOptions{.min = 0.0, .max = 0.25});
+  g_xreal.cfg.edgeFadeCorner = makeShared<Config::Values::CFloatValue>(
+      "plugin:tapestry:xreal_edge_fade_corner",
+      "Round the corners of the XREAL glasses' edge fade by this share of the screen's height (0: square)",
+      xreal::kEdgeFadeCorner, Config::Values::SFloatValueOptions{.min = 0.0, .max = 0.5});
   HyprlandAPI::addConfigValueV2(handle, g_xreal.cfg.edgeFade);
+  HyprlandAPI::addConfigValueV2(handle, g_xreal.cfg.edgeFadeCorner);
   HyprlandAPI::addLuaFunction(handle, "tapestry", "xreal_transition", luaXrealTransition);
   HyprlandAPI::addLuaFunction(handle, "tapestry", "xreal_monitor_rules", luaXrealMonitorRules);
 

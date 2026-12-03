@@ -184,6 +184,17 @@ menu_remove() {
   rm -f "$tmp"
 }
 
+# Wear detection was on by default, with a flag to turn it off; now off is the default. An upgrade
+# that doesn't run enable (the post-update hook, yay, install.sh --update) still gets the old flag
+# deleted and the old menu rows replaced. The file is only rewritten while old rows are in it.
+wear_default_upgrade() {
+  rm -f "$WEAR_OFF_OLD"
+  if [[ -f $MENU_FILE ]] && grep -qF 'tapestry: added by' "$MENU_FILE" &&
+    grep -qF wear-switch-off "$MENU_FILE"; then
+    menu_add
+  fi
+}
+
 menu_add() {
   mkdir -p "$(dirname "$MENU_FILE")"
   if [[ ! -s $MENU_FILE ]]; then
@@ -346,6 +357,7 @@ plugin_src() { # plugin_src PACKAGED CHECKOUT_DIR
 # are installed. The shell reloads a plugin whose files change.
 refresh_copies() {
   local spec src id file dir
+  wear_default_upgrade
   for spec in "$(plugin_src "$NOTIFICATIONS_SRC" shell/notifications)|$NOTIFICATIONS_ID|Service.qml" \
     "$(plugin_src "$DOCK_SRC" shell/dock)|$DOCK_ID|Dock.qml" \
     "$(plugin_src "$OMNIBAR_SRC" shell/omnibar)|$OMNIBAR_ID|${OMNIBAR_FILES[*]}" \
@@ -514,8 +526,7 @@ migrate_from_canvas() {
 cmd_enable() {
   require_installed
   migrate_from_canvas
-  # Wear detection was on by default, with a flag to turn it off; now off is the default.
-  rm -f "$WEAR_OFF_OLD"
+  wear_default_upgrade
   write_stub
   # The user's own copy to edit; one already there is theirs and stays as it is.
   if [[ -f $GLASSES_DEFAULTS && ! -e $GLASSES_FILE ]]; then
@@ -805,7 +816,10 @@ wear_state() {
 cmd_wear() {
   case ${1:-} in
     "") wear_state; return ;;
-    on) mkdir -p "$(dirname "$WEAR_ON")" && : >"$WEAR_ON" ;;
+    on)
+      mkdir -p "$(dirname "$WEAR_ON")" || exit 1
+      : >"$WEAR_ON" || exit 1
+      ;;
     off) rm -f "$WEAR_ON" ;;
     *) usage 1 ;;
   esac

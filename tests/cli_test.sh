@@ -271,6 +271,17 @@ old_off="$HOME/.local/state/tapestry/wear-switch-off"
 : >"$old_off"
 "$cli" enable >/dev/null
 check "enable deletes the old off flag" '[[ ! -e $old_off && $("$cli" wear) == off ]]'
+# An upgrade that never runs enable (the post-update hook, the plugin's bar calls) still moves over.
+sed -i -e 's/! -f ~\/.local\/state\/tapestry\/wear-switch-on/-f ~\/.local\/state\/tapestry\/wear-switch-off/' \
+  -e 's/&& -f ~\/.local\/state\/tapestry\/wear-switch-on/\&\& ! -f ~\/.local\/state\/tapestry\/wear-switch-off/' "$menu"
+: >"$old_off"
+check "the old-style rows are set up for the refresh test" 'grep -q "wear-switch-off" "$menu"'
+"$cli" refresh >/dev/null
+check "refresh deletes the old off flag" '[[ ! -e $old_off ]]'
+check "refresh replaces the old wear rows" '! grep -q "wear-switch-off" "$menu" && grep -q "\"trigger.toggle.xreal-wear-on\".*! -f ~/.local/state/tapestry/wear-switch-on" "$menu"'
+cp "$menu" "$tmp/menu-after-refresh"
+"$cli" refresh >/dev/null
+check "a second refresh leaves the menu file alone" 'cmp -s "$menu" "$tmp/menu-after-refresh"'
 
 # status names the features the loaded plugin switched off because Hyprland hooks didn't install,
 # from the file the plugin writes at load; nothing extra when every hook installed.

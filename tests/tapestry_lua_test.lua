@@ -227,9 +227,9 @@ do
       if o and o.xreal_wear_switch ~= nil then return o.xreal_wear_switch end
     end
   end
-  check("wear detection left alone without the flag", wear_switch(run_pass({ loaded = true })) == nil)
+  check("wear detection is off without the flag", wear_switch(run_pass({ loaded = true })) == false)
   assert(io.open(state .. "/tapestry/wear-switch-off", "w")):close()
-  check("the old off flag means nothing now", wear_switch(run_pass({ loaded = true })) == nil)
+  check("the old off flag means nothing now", wear_switch(run_pass({ loaded = true })) == false)
   assert(io.open(state .. "/tapestry/wear-switch-on", "w")):close()
   check("the flag turns wear detection on", wear_switch(run_pass({ loaded = true })) == true)
   check("pass 1 leaves wear detection alone", wear_switch(run_pass({ loaded = false })) == nil)

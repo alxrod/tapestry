@@ -172,12 +172,12 @@ local function exists(path)
   return true
 end
 
--- XREAL wear detection, off unless `tapestry wear on` (Trigger > Toggle in the Omarchy menu, or
--- the welcome window's switch) left its flag. Left alone without it, so xreal_wear_switch set by
--- hand still counts.
-if exists(xdg_dir("XDG_STATE_HOME", ".local/state") .. "/tapestry/wear-switch-on") then
-  hl.config({ plugin = { tapestry = { xreal_wear_switch = true } } })
-end
+-- XREAL wear detection: the flag decides, both ways. Set it with `tapestry wear on|off` (Trigger >
+-- Toggle in the Omarchy menu), not by hand; an older plugin binary registered it on by default, and
+-- this keeps that from leaving it on while `tapestry wear` says off.
+hl.config({ plugin = { tapestry = {
+  xreal_wear_switch = exists(xdg_dir("XDG_STATE_HOME", ".local/state") .. "/tapestry/wear-switch-on"),
+} } })
 
 -- passkey-push on the glasses. cable-uhid-bridge shows a QR code window (app id cable-uhid-bridge)
 -- for a passkey sign-in, and passkey-push sends the same link to the phone. On the glasses the QR

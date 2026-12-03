@@ -164,10 +164,9 @@ user over, and does nothing more once that is done:
 
 - removes the old toggles stub, the old post-update hook and the old menu row;
 - saves workspaces and the default that were canvas as tapestry;
-- moves `~/.local/state/omarchy-canvas` (your laptop theme and the
-  logs; wear detection is off by default now, so an old "off" flag is deleted) to
-  `~/.local/state/tapestry`, and `~/.config/hypr/canvas-glasses.lua` to
-  `tapestry-glasses.lua` unless you already have one;
+- moves `~/.local/state/omarchy-canvas` (your laptop theme and the logs; wear
+  detection is off by default now, so an old "off" flag is deleted) to `~/.local/state/tapestry`,
+  and `~/.config/hypr/canvas-glasses.lua` to `tapestry-glasses.lua` unless you already have one;
 - disables and deletes the `omarchy-canvas.*` shell plugins, and renames their bar entries in
   `~/.config/omarchy/shell.json` to `tapestry.*`, keeping the bar as it was.
 
@@ -295,7 +294,7 @@ where they were measured on a One Pro.
   (`hyprctl tapestry-xreal-hold`), since the watcher is often still busy with the plug itself. If the
   panel lights anyway, it goes back off when the glasses return, as long as Omarchy's "laptop
   display off" toggle is still on. A logind lid-switch inhibitor covers the same gap.
-- **Off the head, the laptop takes over**: `/usr/lib/omarchy-tapestry/xreal-wear`, started by the
+- **Off the head, the laptop takes over** (with wear detection on, below): `/usr/lib/omarchy-tapestry/xreal-wear`, started by the
   plugin while One-family glasses are in, reads the glasses' wear sensor (on their control port) and
   motion sensor (TCP 52998, which streams with their display off), and tells the plugin
   `hyprctl tapestry-xreal-worn on|off`. The sensor's "taken off" counts after a second, "put on" at
@@ -312,10 +311,11 @@ where they were measured on a One Pro.
   every 10 s that the plugin shows what it decided. Each second it saw is in
   `~/.local/state/tapestry/xreal-wear.log`.
 - **Wear detection on or off**: off by default. Trigger > Toggle > Wear Detection On in the Omarchy
-  menu, `tapestry wear on`, or the switch in the welcome window turns it on: the laptop takes over
-  while the glasses are off the head. Wear Detection Off (`tapestry wear off`) turns it off again.
-  The setting is kept across reloads and logins (a flag, `~/.local/state/tapestry/wear-switch-on`,
-  that `tapestry.lua` turns into `xreal_wear_switch = true`). Worn time is still counted either way.
+  menu or `tapestry wear on` turns it on: the laptop takes over while the glasses are off the
+  head. Wear Detection Off (`tapestry wear off`) turns it off again. The flag decides, not a hand-set
+  option: it is `~/.local/state/tapestry/wear-switch-on`, kept across reloads and logins, and
+  `tapestry.lua` turns it into `xreal_wear_switch` on every reload. Worn time is still counted
+  either way.
 - **Scale**: 125% in ultrawide, unless you saved a scale for the glasses in Omarchy's monitor panel.
 - **Same workspaces as the laptop**: Omarchy gives each monitor its own block of ten workspace
   numbers. The plugin gives the glasses the panel's block in Omarchy's monitor state, so the
@@ -336,7 +336,6 @@ hl.config({ plugin = { tapestry = {
   xreal_ultrawide_scale = 1.25,    -- 0 leaves the scale to Omarchy
   xreal_share_workspaces = true,   -- the glasses use the laptop panel's workspaces
   xreal_veil = true,               -- keep the glasses black from the plug until ultrawide is ready
-  xreal_wear_switch = false,       -- the laptop panel while the glasses are off the head
   xreal_edge_fade = 0.15,          -- fade the glasses' left and right edges to black over this share of the height (0: off)
 } } })
 ```

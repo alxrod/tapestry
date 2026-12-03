@@ -818,7 +818,8 @@ void TestXrealGlassesAreRecognised() {
   CHECK(builtInConnector("eDP-1") && !builtInConnector("DP-3") && !builtInConnector("HDMI-A-1"));
 }
 
-// Wear detection is off by default; the tests that park the glasses turn it on.
+// Wear detection is off by default; the tests that park the glasses when they come off the head
+// turn it on.
 omarchy::canvas::xreal::Settings wearOn() {
   omarchy::canvas::xreal::Settings s;
   s.wear_switch = true;
@@ -827,7 +828,7 @@ omarchy::canvas::xreal::Settings wearOn() {
 
 void TestXrealConnection() {
   using namespace omarchy::canvas::xreal;
-  const Settings on = wearOn();
+  const Settings on;
   Arrival regular;
   regular.kind = Kind::kUltrawideGlasses;
   regular.panel_enabled = true;
@@ -917,7 +918,7 @@ void TestXrealConnection() {
 
 void TestXrealVeil() {
   using namespace omarchy::canvas::xreal;
-  const Settings on = wearOn();
+  const Settings on;
   Arrival regular;
   regular.kind = Kind::kUltrawideGlasses;
   regular.panel_enabled = true;

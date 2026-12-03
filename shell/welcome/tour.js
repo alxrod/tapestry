@@ -25,31 +25,31 @@ var STEPS = [
   { id: "intro", map: false, button: "Next", target: [],
     text: "These are three practice windows in Working mode: a row of windows you scroll sideways.",
     alt: "" },
-  { id: "scroll", map: false, target: [1, 2, 3],
+  { id: "scroll", map: false, button: "", target: [1, 2, 3],
     text: "Swipe three fingers sideways to scroll the row.",
     alt: "Or move between the windows with SUPER+arrow keys." },
-  { id: "open", map: true, target: [],
+  { id: "open", map: true, button: "", target: [],
     text: "Swipe three fingers up to open the Map: every window on this workspace as a card.",
     alt: "Or press SUPER+E." },
-  { id: "pan", map: true, target: [],
+  { id: "pan", map: true, button: "", target: [],
     text: "Pan the Map: move three fingers in any direction.",
     alt: "Or use the mouse wheel." },
-  { id: "move", map: true, target: [2],
+  { id: "move", map: true, button: "", target: [2],
     text: "Drag card 2 somewhere new by its title.",
     alt: "" },
-  { id: "pick", map: true, target: [1],
+  { id: "pick", map: true, button: "", target: [1],
     text: "Click card 1. You leave the Map with only window 1.",
     alt: "" },
-  { id: "reopen", map: true, target: [],
+  { id: "reopen", map: true, button: "", target: [],
     text: "Open the Map again.",
     alt: "Three fingers up, or SUPER+E." },
-  { id: "shift", map: true, target: [1, 3],
+  { id: "shift", map: true, button: "", target: [1, 3],
     text: "Hold Shift, click cards 1 and 3, then let go of Shift. Both come back as a row.",
     alt: "Click a picked card again to take it back out." },
-  { id: "marquee", map: true, target: [1, 2, 3],
+  { id: "marquee", map: true, button: "", target: [1, 2, 3],
     text: "Open the Map, then drag a box on the empty ground across two or more cards. Letting go takes them all.",
     alt: "Start the drag on the dotted ground, not on a card." },
-  { id: "dismiss", map: true, target: [],
+  { id: "dismiss", map: true, button: "", target: [],
     text: "Open the Map, then swipe three fingers down. You leave without changing what's open.",
     alt: "Or press Esc or SUPER+E." },
   { id: "done", map: false, button: "Close practice windows", target: [],
@@ -59,11 +59,12 @@ var STEPS = [
 
 function copy(s) { return JSON.parse(JSON.stringify(s)) }
 
-// A tour over the practice windows ({1: address, 2: ..., 3: ...}).
-function start(practice, mapAvailable) {
+// A tour over the practice windows ({1: address, 2: ..., 3: ...}) on workspace ws (0 or
+// undefined: events from any workspace count).
+function start(practice, mapAvailable, ws) {
   var p = {}
   for (var n in practice) p[n] = addr(practice[n])
-  return { index: 0, practice: p, focus: "", skipMap: !mapAvailable, hint: "" }
+  return { index: 0, practice: p, ws: Number(ws) || 0, skipMap: !mapAvailable, hint: "" }
 }
 
 function current(s) { return STEPS[s.index] }
@@ -85,15 +86,24 @@ function numberOf(s, a) {
   return 0
 }
 
+// A phrase for the windows an event took: "window 2", "windows 1 and 3", "window 1 and another
+// window", "windows 1, 3 and 2 other windows", "another window". "" for none.
 function names(s, windows) {
-  var out = []
+  var nums = []
+  var others = 0
   for (var i = 0; i < windows.length; i++) {
     var n = numberOf(s, windows[i])
-    out.push(n ? String(n) : "another window")
+    if (n) nums.push(String(n)); else others++
   }
-  out.sort()
-  if (out.length <= 1) return out.join("")
-  return out.slice(0, -1).join(", ") + " and " + out[out.length - 1]
+  nums.sort()
+  var parts = nums.slice()
+  if (others === 1) parts.push("another window")
+  else if (others > 1) parts.push(others + " other windows")
+  if (parts.length === 0) return ""
+  var list = parts.length === 1 ? parts[0]
+    : parts.slice(0, -1).join(", ") + " and " + parts[parts.length - 1]
+  if (nums.length === 0) return list
+  return (windows.length === 1 ? "window " : "windows ") + list
 }
 
 function sameSet(s, windows, numbers) {
@@ -126,38 +136,42 @@ function hintFor(s, ev) {
     return "That was " + (n ? "card " + n : "another card") + ". Drag card 2."
   }
   if (ev.kind !== "map-close") return ""
+  if (step === "pan" || step === "move")
+    return "The Map closed. Open it again: three fingers up, or SUPER+E."
+  if (step !== "dismiss") {
+    if (ev.how === "dismiss") return "You left the Map without picking anything. Open the Map and try again."
+    if (ev.how === "launch") return "That opened an app. Open the Map and try again."
+  }
   var took = names(s, ev.windows)
+  var phrase = took === "" ? "That didn't take any windows." : "That took " + took + "."
   switch (step) {
   case "pick":
-    return "That took " + (ev.windows.length === 1 ? "window " : "windows ") + took
-      + ". Open the Map and click only card 1."
+    return phrase + " Open the Map and click only card 1."
   case "shift":
     if (ev.how !== "shift-pick")
       return "Hold Shift while you click the cards, and let go of it at the end. Open the Map and try again."
-    return "That took windows " + took + ". Open the Map, hold Shift and click cards 1 and 3."
+    return phrase + " Open the Map, hold Shift and click cards 1 and 3."
   case "marquee":
     if (ev.how === "shift-pick") return "Without Shift this time: open the Map and drag on the empty ground."
     if (ev.how === "marquee") return "The box took only one window. Open the Map and drag across two or more cards."
     return "That was a click on a card, or a box around only one card. Open the Map and drag across two or more cards from the dotted ground."
   case "dismiss":
+    if (ev.how === "launch") return "That opened an app. Open the Map again and swipe three fingers down."
     return "That picked windows. Open the Map again and swipe three fingers down."
   }
   return ""
 }
 
-// The tour after an event: {kind: "focus", window} for a focus change, or a parsed tapestry event.
+var KINDS = ["map-open", "map-close", "map-pan", "card-moved", "row-scroll"]
+
+// The tour after a parsed tapestry event. Anything else (focus changes, other workspaces) leaves
+// the tour, and its hint, as it was.
 function advance(s, ev) {
+  if (KINDS.indexOf(ev.kind) === -1) return s
+  if (s.ws && ev.ws !== s.ws) return s
+  if (finishes(s, ev)) return next(s)
   var t = copy(s)
-  t.hint = ""
-  if (ev.kind === "focus") {
-    var before = t.focus
-    t.focus = addr(ev.window)
-    if (current(t).id === "scroll" && before !== "" && t.focus !== before
-        && numberOf(t, before) && numberOf(t, t.focus))
-      return next(t)
-    return t
-  }
-  if (finishes(t, ev)) return next(t)
-  t.hint = hintFor(t, ev)
+  var hint = hintFor(t, ev)
+  if (hint !== "") t.hint = hint
   return t
 }

@@ -755,7 +755,8 @@ check "enable installs the welcome plugin" '[[ -f $welcome_dir/Welcome.qml && -f
 check "enable enables it" 'grep -qx "omarchy plugin enable tapestry.welcome" "$log"'
 welcome_seen="$HOME/.local/state/tapestry/welcome-seen"
 welcome_off="$HOME/.local/state/tapestry/welcome-off"
-rm -f "$welcome_seen" "$welcome_off"
+# Workspace 3 has no saved layout of its own (the toggle tests above left it a tapestry).
+rm -f "$welcome_seen" "$welcome_off" "$modes/3.lua"
 busy='{"id":3,"windows":2,"tiledLayout":"tapestry"}'
 empty='{"id":3,"windows":0,"tiledLayout":"tapestry"}'
 tiled='{"id":3,"windows":0,"tiledLayout":"dwindle"}'
@@ -778,10 +779,29 @@ check "welcome opens it anyway" '[[ $(summons) == 3 ]]'
 check "welcome on clears Don't show again" '[[ ! -e $welcome_off ]]'
 check "welcome fails without the shell" '! SHELL_DOWN=1 "$cli" welcome 2>/dev/null'
 rm -f "$welcome_seen"
+: >"$log"
+HYPR_ACTIVE=$busy SHELL_DOWN=1 "$cli" welcome --auto && auto_rc=0 || auto_rc=$?
+check "auto: quiet when the shell is down, and not counted as seen" '[[ $auto_rc == 0 && ! -e $welcome_seen ]]'
+"$cli" welcome off
+HYPR_ACTIVE=$busy "$cli" welcome --auto
+check "auto: the first time even with Don't show again set" '[[ $(summons) == 2 && -f $welcome_seen ]]'
+"$cli" welcome on
+# Hyprland may still report the old layout right after a change (or dwindle before the plugin
+# loads): the saved layout the toggle writes first counts too.
+rm -f "$welcome_seen"
+printf 'o.workspace_mode({ workspace = "3", mode = "tapestry" })\n' >"$modes/3.lua"
+: >"$log"
+HYPR_ACTIVE='{"id":3,"windows":2,"tiledLayout":"dwindle"}' "$cli" welcome --auto
+check "auto: a saved tapestry counts while Hyprland still says dwindle" '[[ $(summons) == 1 ]]'
+HYPR_ACTIVE='{"id":3,"windows":0,"tiledLayout":"dwindle"}' "$cli" welcome --auto
+check "auto: and an empty one, from Hyprland's window count" '[[ $(summons) == 2 ]]'
+rm -f "$modes/3.lua"
+rm -f "$welcome_seen"
 printf 'o.workspace_mode({ workspace = "3", mode = "floating" })\n' >"$modes/3.lua"
 : >"$log"
 HYPR_ACTIVE=$busy "$toggle"
 check "SUPER+L onto tapestry opens it the first time" '[[ $(summons) == 1 ]]'
+rm -f "$welcome_seen"
 HYPR_ACTIVE=$busy "$toggle"
 check "SUPER+L off tapestry doesn't" '[[ $(summons) == 1 ]]'
 rm -f "$modes/3.lua"
@@ -801,7 +821,8 @@ rm -f "$modes/default.lua" "$modes/3.lua"
 state_of() { "$cli" onboarding --json | jq -r --arg id "$1" '.rows[] | select(.id == $id) | .state'; }
 fix_of() { "$cli" onboarding --json | jq -c --arg id "$1" '.rows[] | select(.id == $id) | .fix.argv'; }
 check "onboarding: the rows, in order" '[[ $("$cli" onboarding --json | jq -r "[.rows[].id] | join(\" \")") == "enabled hyprland shell map default wear passkey" ]]'
-check "onboarding: not loaded, Turn on" '[[ $(state_of enabled) == todo && $(fix_of enabled) == "[\"tapestry\",\"enable\"]" ]]'
+check "onboarding: not loaded, Turn on" '[[ $(state_of enabled) == todo && $(fix_of enabled) == "[\"tapestry\",\"enable\",\"--reopen-welcome\"]" ]]'
+check "onboarding: Turn on runs detached" '[[ $("$cli" onboarding --json | jq -r ".rows[] | select(.id == \"enabled\") | .fix | \"\\(.label) \\(.detached)\"") == "Turn on true" ]]'
 export HYPR_PLUGINS=$loaded_list
 check "onboarding: loaded, done" '[[ $(state_of enabled) == done ]]'
 unset HYPR_PLUGINS
@@ -812,7 +833,8 @@ echo bbb >"$FAKE_BUILD_ID"
 check "onboarding: Hyprland changed, Update in a terminal" '[[ $(state_of hyprland) == todo && $(fix_of hyprland) == "[\"omarchy-launch-floating-terminal-with-presentation\",\"tapestry update\"]" ]]'
 check "onboarding: Update runs detached" '[[ $("$cli" onboarding --json | jq -r ".rows[] | select(.id == \"hyprland\") | .fix.detached") == true ]]'
 : >"$FAKE_BUILD_ID"
-check "onboarding: no build ID, unavailable" '[[ $(state_of hyprland) == unavailable ]]'
+check "onboarding: no build ID, unavailable" '[[ $(state_of hyprland) == unavailable ]] && "$cli" onboarding --json | jq -e ".rows[] | select(.id == \"hyprland\") | .detail | test(\"build ID\")" >/dev/null'
+check "onboarding: no plugin installed, says so" 'OMARCHY_CANVAS_PLUGIN="$tmp/missing.so" "$cli" onboarding --json | jq -e ".rows[] | select(.id == \"hyprland\") | .state == \"unavailable\" and .detail == \"The tapestry plugin isn\u0027t installed\"" >/dev/null'
 echo aaa >"$FAKE_BUILD_ID"
 : >"$OMARCHY_CANVAS_PLUGIN"
 check "onboarding: shell copies current" '[[ $(state_of shell) == done ]]'
@@ -822,6 +844,13 @@ check "onboarding: Refresh runs detached" '[[ $("$cli" onboarding --json | jq -r
 check "onboarding: checking changes nothing" '[[ $(<"$welcome_dir/Welcome.qml") == stale ]]'
 "$cli" refresh
 check "refresh brings the welcome copy up to date" 'cmp -s "$welcome_dir/Welcome.qml" "$OMARCHY_CANVAS_WELCOME/Welcome.qml"'
+: >"$log"
+"$cli" refresh --restart-shell && restart_rc=0 || restart_rc=$?
+check "refresh --restart-shell restarts the shell, then reopens the window" \
+  '[[ $restart_rc == 0 ]] && (( $(grep -n "^omarchy restart shell$" "$log" | head -1 | cut -d: -f1) < $(grep -n "omarchy-shell shell summon tapestry.welcome" "$log" | head -1 | cut -d: -f1) ))'
+start=$SECONDS
+SHELL_DOWN=1 OMARCHY_CANVAS_WELCOME_TRIES=1 "$cli" refresh --restart-shell 2>/dev/null && restart_rc=0 || restart_rc=$?
+check "refresh --restart-shell fails when the shell doesn't come back" '[[ $restart_rc != 0 ]] && (( SECONDS - start < 3 ))'
 check "onboarding: Map needs the plugin loaded" '[[ $(state_of map) == todo ]]'
 export HYPR_PLUGINS=$loaded_list
 check "onboarding: Map available" '[[ $(state_of map) == done ]]'
@@ -854,10 +883,44 @@ unset OMARCHY_CANVAS_PASSKEY_PUSH
 check "onboarding: show_when_empty follows Don't show again" '[[ $("$cli" onboarding --json | jq -r .show_when_empty) == true ]] && "$cli" welcome off && [[ $("$cli" onboarding --json | jq -r .show_when_empty) == false ]] && "$cli" welcome on'
 check "onboarding needs --json" '! "$cli" onboarding >/dev/null 2>&1'
 
+# enable rewrites no plugin file that is already current: the shell reloads every plugin when one
+# is written, which would close the welcome window that ran Turn on.
+old=946684800
+for f in "$welcome_dir/Welcome.qml" "$dock/Dock.qml" "$omnibar/i18n/en.json" "$island/Island.qml" "$glasses_time/GlassesTime.qml"; do touch -d "@$old" "$f"; done
+: >"$log"
+"$cli" enable --reopen-welcome >/dev/null
+check "enable leaves current plugin files alone" \
+  '[[ $(stat -c %Y "$welcome_dir/Welcome.qml" "$dock/Dock.qml" "$omnibar/i18n/en.json" "$island/Island.qml" "$glasses_time/GlassesTime.qml" | sort -u) == "$old" ]]'
+check "enable --reopen-welcome opens the window again" '[[ $(summons) == 1 ]]'
+check "enable rejects other arguments" '! "$cli" enable --bogus >/dev/null 2>&1'
+
+# An upgrade (the post-update hook runs refresh) brings the welcome plugin and Tapestry > Help to
+# a user who enabled before they existed, once.
+"$cli" enable >/dev/null
+rm -rf "$welcome_dir"
+grep -vF -e '"tapestry":' -e '"tapestry.help":' "$menu" >"$tmp/m" && cat "$tmp/m" >"$menu"
+check "an older enable is set up for the upgrade test" '[[ ! -e $welcome_dir ]] && ! grep -qF "\"tapestry.help\"" "$menu"'
+: >"$log"
+"$cli" refresh
+check "refresh installs the welcome plugin for an enabled user" '[[ -f $welcome_dir/Welcome.qml ]] && grep -qx "omarchy plugin enable tapestry.welcome" "$log"'
+check "refresh adds Tapestry > Help" '[[ $(grep -c "\"tapestry.help\":" "$menu") == 1 && $(grep -c "\"tapestry\":" "$menu") == 1 ]]'
+cp "$menu" "$tmp/menu-upgraded"
+: >"$log"
+"$cli" refresh
+check "a second refresh changes nothing" 'cmp -s "$menu" "$tmp/menu-upgraded" && ! grep -q "omarchy plugin enable tapestry.welcome" "$log"'
+rm -rf "$welcome_dir"
+: >"$log"
+"$cli" bar laptop
+check "bar (every screen change) doesn't install it" '[[ ! -e $welcome_dir ]] && ! grep -q "omarchy plugin enable" "$log"'
+"$cli" disable >/dev/null
+"$cli" refresh
+check "refresh installs nothing while tapestry is disabled" '[[ ! -e $welcome_dir ]] && ! grep -qF "\"tapestry.help\"" "$menu"'
+"$cli" enable >/dev/null
+
 # The Tapestry menu rows are found by their own ids: a user's row that mentions tapestry stays.
 "$cli" disable >/dev/null
 check "disable removes the welcome plugin" '[[ ! -e $welcome_dir ]] && grep -qx "omarchy plugin disable tapestry.welcome" "$log"'
-check "disable removes the Tapestry menu rows" '! grep -qF "\"tapestry.help\"" "$menu" && ! grep -qF "\"tapestry\":" "$menu"'
+check "disable removes the Tapestry menu rows" '[[ -f $menu ]] && ! grep -qF "\"tapestry.help\"" "$menu" && ! grep -qF "\"tapestry\":" "$menu"'
 cp "$menu" "$tmp/menu.before-mine"
 sed -i '0,/{/s//{\n  "mine": {"icon":"z","label":"tapestry","action":"tapestry welcome"},/' "$menu"
 cp "$menu" "$tmp/menu.mine"

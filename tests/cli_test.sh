@@ -70,6 +70,8 @@ for f in Watcher.qml Welcome.qml Checklist.qml Coach.qml Practice.qml tour.js; d
 echo '{"id":"tapestry.welcome"}' >"$tmp/welcome/manifest.json"
 export OMARCHY_CANVAS_WELCOME="$tmp/welcome"
 welcome_dir="$HOME/.config/omarchy/plugins/tapestry.welcome"
+# enable --reopen-welcome waits this long for the shell's plugin reload after copying files.
+export OMARCHY_CANVAS_WELCOME_SETTLE=0
 theme_name="$HOME/.local/state/omarchy/current/theme.name"
 mkdir -p "$(dirname "$theme_name")"
 echo tokyo-night >"$theme_name"
@@ -972,6 +974,28 @@ cp "$menu" "$tmp/menu-upgraded"
 : >"$log"
 "$cli" refresh
 check "a second refresh changes nothing" 'cmp -s "$menu" "$tmp/menu-upgraded" && ! grep -q "omarchy plugin enable tapestry.welcome" "$log"'
+# sleep, logged and instant, for the next checks.
+printf '#!/usr/bin/env bash\necho "sleep $*" >>"$CALLS"\n' >"$stubs/sleep"
+chmod +x "$stubs/sleep"
+# A welcome plugin the shell couldn't enable (not running during the update) is taken out again,
+# so the next refresh tries again.
+rm -rf "$welcome_dir"
+OMARCHY_PLUGIN_FAILS=1 "$cli" refresh 2>/dev/null && refresh_rc=0 || refresh_rc=$?
+check "refresh takes out a welcome plugin the shell couldn't enable" '[[ $refresh_rc == 0 && ! -e $welcome_dir ]]'
+: >"$log"
+"$cli" refresh
+check "  and the next refresh installs it" '[[ -f $welcome_dir/Welcome.qml ]] && grep -qx "omarchy plugin enable tapestry.welcome" "$log"'
+# New plugin files make the shell reload every plugin, closing the window: the reopen waits for
+# that reload first, and only then.
+echo stale >"$dock/Dock.qml"
+: >"$log"
+OMARCHY_CANVAS_WELCOME_SETTLE=0.01 "$cli" enable --reopen-welcome >/dev/null
+check "enable --reopen-welcome waits for the reload after copying" \
+  '(( $(grep -nx "sleep 0.01" "$log" | head -1 | cut -d: -f1) < $(grep -n "omarchy-shell shell summon tapestry.welcome" "$log" | head -1 | cut -d: -f1) ))'
+: >"$log"
+OMARCHY_CANVAS_WELCOME_SETTLE=0.01 "$cli" enable --reopen-welcome >/dev/null
+check "  and doesn't wait when nothing was copied" '! grep -qx "sleep 0.01" "$log" && [[ $(summons) == 1 ]]'
+rm -f "$stubs/sleep"
 rm -rf "$welcome_dir"
 : >"$log"
 "$cli" bar laptop

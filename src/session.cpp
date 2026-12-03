@@ -755,6 +755,9 @@ bool MapSession::openMap(PHLMONITOR mon) {
 
   setMapTitleReserve(workingAreaLocal(mon), st->engine().policy());
   st->engine().SetViewport(workingAreaLocal(mon), now);
+  // SUPER+F ends with the Map: a full-width window goes back to its width before, before the Map
+  // reads the windows' sizes (and is frozen), so its card is that size.
+  if (auto* algo = canvasAlgorithmFor(mon->m_activeWorkspace)) algo->endFullWidth();
   publishNativeSizes(ws_id, *st, now);
   // Every card at its window's size, whatever resized it since (a repair, an earlier fit
   // canvas-core refused): the Map shows each window as Working mode left it.

@@ -108,10 +108,30 @@ void unsetOverrides(const PHLWINDOW& w) {
   rules.inactiveBorderColor().unset(PRIORITY_LAYOUT);
 }
 
+// Hyprland suspends a window it hides (CWindow::setHidden calls setSuspended, Window.cpp:619), and
+// GTK4 stops a suspended toplevel's frame clock: a portal's chooser hidden as it opens (an agent
+// dialog of a Map-only window) never draws at all. Its screenshot is blank, its Map card empty, and
+// deskpilot's hit test refuses points past its first buffer. A claimed window is the agent's to
+// see and drive, so while it is hidden on a tapestry (the only place tapestry hides windows) it
+// stays awake. CWindow::setSuspended does nothing when the state is already right, so this is
+// cheap to repeat.
+void wake(const PHLWINDOW& w) {
+  if (!w || !w->mapped() || !w->isHidden() || !w->m_workspace) return;
+  const auto id = w->m_workspace->numberedID();
+  if (!id || !g_session.isCanvasWorkspace(*id)) return;
+  w->setSuspended(false);
+}
+
+// The claim ended: a window still hidden goes idle again, as Hyprland left it.
+void sleepIfHidden(const PHLWINDOW& w) {
+  if (w && w->mapped() && w->isHidden()) w->setSuspended(true);
+}
+
 // A claim on `w` was dropped: tapestry's slot always goes, and a mapped window draws without it.
 void unring(const PHLWINDOW& w) {
   if (!w || !w->m_ruleApplicator) return;
   unsetOverrides(w);
+  sleepIfHidden(w);
   if (!w->mapped()) return;
   w->presentation().refreshValues();
   damageMap(w);
@@ -236,6 +256,17 @@ const agent::Claim* agentClaimOn(const PHLWINDOW& w) {
   return w ? g_agent.store.find(windowAddress(w)) : nullptr;
 }
 
+void keepClaimedAwake(const PHLWINDOW& w) {
+  if (agentClaimOn(w)) wake(w);
+}
+
+void keepClaimedWindowsAwake() {
+  if (g_agent.store.claims().empty() || !Desktop::windowState()) return;
+  for (const auto& w : Desktop::windowState()->windows()) {
+    if (w && w->isHidden() && agentClaimOn(w)) wake(w);
+  }
+}
+
 void installAgentClaims() {
   g_agent.store = {};
   // A closed window's claim ends with it, so a new window at the same address starts unclaimed,
@@ -243,6 +274,7 @@ void installAgentClaims() {
   g_agent.listeners.push_back(Event::bus()->m_events.window.close.listen([](PHLWINDOW w) {
     if (!w || !g_agent.store.release(windowAddress(w))) return;
     unsetOverrides(w);  // it is going away: nothing to draw again
+    sleepIfHidden(w);
     scheduleExpiry();
   }));
 }

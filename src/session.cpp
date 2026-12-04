@@ -344,6 +344,7 @@ void MapSession::pruneDeadWindows(WorkspaceId ws_id, WorkspaceCanvasState& state
 void MapSession::hideWindow(PHLWINDOW w) {
   if (auto* algo = canvasAlgorithmForWindow(w); algo && w->layoutTarget()) {
     algo->hide(w->layoutTarget());
+    keepClaimedAwake(w);
   }
 }
 
@@ -792,6 +793,7 @@ void MapSession::applyWorkingSetDiff(WorkspaceId /*ws_id*/, PHLMONITOR mon,
   refreshMonitor(mon);
   // An agent's dialogs come and go with the windows they belong to.
   syncAgentDialogs();
+  keepClaimedWindowsAwake();  // the arrangement hid the rest
   if (g_pInputManager) g_pInputManager->simulateMouseMovement();
 }
 
@@ -1267,6 +1269,8 @@ void MapSession::onWindowOpen(PHLWINDOW w) {
   // A static `size` window rule shows the window again after the layout hid it (CWindow::mapWindow
   // calls setHidden(false) for it); hide it the way the layout does.
   if (map_only && !w->isHidden()) w->setHidden(true);
+  // An agent's window hidden as it arrived draws all the same (keepClaimedAwake).
+  if (map_only) keepClaimedAwake(w);
   st.admitWindow(wid, /*tiled=*/!map_only, now,
                  map_only ? mapCardSizeFor(*ws_id, w) : std::nullopt);
   if (st.mapOpen()) {
@@ -1576,8 +1580,10 @@ void MapSession::onRenderStage(Event::SRenderStageEvent event) {
   if (event.stage == RENDER_PRE) {
     pruneNonCanvasWorkspaces();
     // Whatever path showed or hid a dialog's window (a focus, the stack's next card, a layout
-    // change), the dialog follows it by this frame.
+    // change), the dialog follows it by this frame; and whatever hid a claimed window, it stays
+    // awake.
     syncAgentDialogs();
+    keepClaimedWindowsAwake();
     // Before taking a reference into frames_: ending a hold erases this monitor's frame.
     const bool holding = !isMapOpenOn(mon) && closeHoldActive(mon);
     auto& frame = frames_[mon.get()];

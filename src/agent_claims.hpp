@@ -43,6 +43,13 @@ void claimOpeningWindow(const PHLWINDOW& w, std::string_view agent, double acted
 // `w`'s claim, or nullptr when no agent holds it.
 const agent::Claim* agentClaimOn(const PHLWINDOW& w);
 
+// A claimed window hidden on a tapestry (Map-only, or an agent dialog hidden with its window) is
+// kept awake, not suspended as Hyprland leaves a hidden window, so it goes on drawing for the agent
+// (agent_claims.cpp). Call after hiding `w`; the second form checks every claimed window, once per
+// frame, for the paths that hide windows on their own.
+void keepClaimedAwake(const PHLWINDOW& w);
+void keepClaimedWindowsAwake();
+
 void installAgentClaims();
 // Ends every claim, so a plugin reload never leaves agent-coloured borders.
 void removeAgentClaims();

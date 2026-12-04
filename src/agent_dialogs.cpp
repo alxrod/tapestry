@@ -124,6 +124,7 @@ void MapSession::syncAgentDialogs() {
       // of the focus, so a focused dialog would keep taking keys while hidden.
       const bool focused = Desktop::focusState() && Desktop::focusState()->window() == dialog;
       dialog->setHidden(true);
+      keepClaimedAwake(dialog);  // a chooser hidden as it opens must still draw for the agent
       entry.hidden_by_tapestry = true;
       if (focused) dropAgentDialogFocus(dialog, anchor);
     } else if (!hide && entry.hidden_by_tapestry) {

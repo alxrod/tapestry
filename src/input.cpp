@@ -83,17 +83,6 @@ bool shiftHeld() noexcept {
   return g_pInputManager && (g_pInputManager->getModsFromAllKBs() & Input::HL_MODIFIER_SHIFT);
 }
 
-// The window whose card (title bar included) is topmost under `p`, if any.
-WindowId cardWindowAt(WorkspaceCanvasState& st, holodesk::canvas::Point p, double now) {
-  const auto view = st.engine().Project(now);
-  for (auto it = view.cards.rbegin(); it != view.cards.rend(); ++it) {
-    if (it->retiring || !it->window) continue;
-    if (it->bounds.contains(p) || it->hits.title.contains(p) || it->stack_cue.footprint.contains(p))
-      return it->window;
-  }
-  return 0;
-}
-
 bool shellAt(Vector2D pos, PHLMONITOR mon) noexcept {
   if (!mon || !Desktop::viewState()) return false;
   Vector2D local;
@@ -220,7 +209,7 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
   // marquee, whose windows join the pick on release.
   if (btn == 1 && pressed && shiftOnly() &&
       st->engine().gesture().kind == holodesk::canvas::GestureKind::kIdle) {
-    if (const WindowId win = cardWindowAt(*st, local, now)) {
+    if (const WindowId win = st->windowAt(local, now)) {
       st->togglePick(win);
       g_pick_press = true;
       g_clicks.reset();
@@ -461,7 +450,16 @@ void onKeyboardKey(IKeyboard::SKeyEvent event, Event::SCallbackInfo& info) {
 
   if (super_held && !other_mods && !shift_held &&
       (event.keycode == KEY_W || event.keycode == KEY_Q)) {
-    g_session.performAction("close", mon);
+    // Close the card under the pointer. Over the ground, the bar, a dialog above the Map or
+    // another monitor, close nothing, and still swallow the key so Hyprland doesn't close the
+    // focused window instead.
+    const Vector2D pos = g_pInputManager->getMouseCoordsInternal();
+    PHLMONITOR pointer_mon;
+    if (!shouldYieldPointer(pos, pointer_mon) && pointer_mon == mon) {
+      const double now = g_session.nowMs();
+      if (st->closeWindowAt(toMonitorLocal(pos, mon), now))
+        g_session.onMapInputMutated(mon, *st, now);
+    }
     info.cancelled = true;
     return;
   }

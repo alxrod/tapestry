@@ -402,6 +402,47 @@ void TestShiftPickTilesApartCards() {
   CHECK(ws->mapOpen());
 }
 
+// SUPER+Q / SUPER+W in the Map close the card under the pointer, title bar included, and
+// nothing over the bare ground or with the Map closed.
+void TestCloseKeyClosesHoveredCard() {
+  WorkspaceCanvasManager mgr;
+  auto* ws = &mgr.ensureState(1, {0, 32, 1920, 1048});
+  for (WindowId w : {5001, 5002, 5003}) CHECK(ws->admitWindow(w, /*tiled=*/true, 10));
+  ws->setMapOpen(true);
+  const auto view = ws->engine().Project(100);
+  std::vector<PresentedCard> cards(view.cards.begin(), view.cards.end());
+  CHECK(cards.size() == 3);
+  if (cards.size() != 3) return;
+  std::sort(cards.begin(), cards.end(),
+            [](const auto& a, const auto& b) { return a.bounds.x < b.bounds.x; });
+  const auto& left = cards[0];
+  const auto& middle = cards[1];
+  const auto centre = [](const Bounds& b) { return Point{b.x + b.width / 2, b.y + b.height / 2}; };
+
+  // Over the bare ground: in the gap just right of the left card, and far off every card.
+  const Point gap{left.bounds.right() + 6, left.bounds.y + left.bounds.height / 2};
+  CHECK(ws->windowAt(gap, 110) == 0);
+  CHECK(!ws->closeWindowAt(gap, 110));
+  CHECK(!ws->closeWindowAt({-5000, -5000}, 110));
+  CHECK(ws->takeCloseEffects().empty());
+
+  // Over the middle card, not the active one: that window is asked to close, and only it.
+  CHECK(ws->windowAt(centre(middle.bounds), 120) == middle.window);
+  CHECK(ws->closeWindowAt(centre(middle.bounds), 120));
+  CHECK(ws->takeCloseEffects() == std::vector<WindowId>({middle.window}));
+  CHECK(ws->mapOpen());
+
+  // Over a card's title bar counts too.
+  CHECK(left.hits.title.width > 0 && left.hits.title.height > 0);
+  CHECK(ws->closeWindowAt(centre(left.hits.title), 130));
+  CHECK(ws->takeCloseEffects() == std::vector<WindowId>({left.window}));
+
+  // With the Map closed, nothing.
+  ws->setMapOpen(false);
+  CHECK(!ws->closeWindowAt(centre(middle.bounds), 140));
+  CHECK(ws->takeCloseEffects().empty());
+}
+
 // A marquee drawn with Shift held adds what it touches to the pick and stays in the Map.
 void TestShiftMarqueeAddsToPick() {
   WorkspaceCanvasManager mgr;
@@ -2040,6 +2081,7 @@ int main() {
   TestMarqueeKeepsMapArrangement();
   TestShiftPickTilesApartCards();
   TestShiftMarqueeAddsToPick();
+  TestCloseKeyClosesHoveredCard();
   TestArrangementFromTile();
   TestDotGroundWorldLockAndUvSign();
   TestChromeLayoutAndControlHits();

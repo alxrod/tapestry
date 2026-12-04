@@ -14,6 +14,8 @@ checks. Contributors and agents working on the code: see [AGENTS.md](../AGENTS.m
   never overlap and stay at least 24 px apart on screen at any zoom. The selected cards have
   Omarchy's window border; the rest a 1 px hairline. Leave
   it with a three-finger swipe straight down, `SUPER+E`, Esc, or by picking a card.
+  `SUPER+Q` or `SUPER+W` closes the window whose card is under the pointer (its title bar
+  counts); with the pointer over the bare ground, the bar or a dialog, they close nothing.
   To take windows that aren't next to each other, hold Shift and click each card (click again
   to take one back out; a Shift marquee adds what it touches): the picked cards get the border,
   the rest dim, and letting go of Shift leaves the Map with just those, laid out the way their

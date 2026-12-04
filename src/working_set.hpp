@@ -216,6 +216,28 @@ class WorkspaceCanvasState {
     return true;
   }
 
+  // The window whose card (title bar and stack badge included) is topmost under `p`, in
+  // monitor-local coordinates, or 0 over the bare ground.
+  WindowId windowAt(holodesk::canvas::Point p, double now) {
+    const auto view = engine_.Project(now);
+    for (auto it = view.cards.rbegin(); it != view.cards.rend(); ++it) {
+      if (it->retiring || !it->window) continue;
+      if (it->bounds.contains(p) || it->hits.title.contains(p) ||
+          it->stack_cue.footprint.contains(p))
+        return it->window;
+    }
+    return 0;
+  }
+
+  // SUPER+Q / SUPER+W in the Map: ask the window whose card is under the pointer to close (the
+  // effect takeCloseEffects() hands out). Over the bare ground it closes nothing. Returns
+  // whether a close was asked for.
+  bool closeWindowAt(holodesk::canvas::Point p, double now) {
+    if (!map_open_) return false;
+    const WindowId win = windowAt(p, now);
+    return win && engine_.PerformForWindow(win, holodesk::canvas::Action::kClose, now);
+  }
+
   // Turn the pick into the Map's selection, as if it had been marqueed: one window focuses it,
   // several tile together, laid out the way their cards sit relative to each other. The next
   // consumeMapSelectionIfReady() then leaves the Map with them. The pick is used up either way;

@@ -173,19 +173,32 @@ class MapSession {
   };
   std::vector<AgentOpen> agent_opens_;
   // Dialogs an agent's app opened floating (plan R48), a file chooser say, each following the
-  // window it belongs to, its anchor. While the anchor is Map-only on the dialog's workspace the
-  // dialog is hidden too and drawn on the anchor's card; it shows again with the anchor. Tracked,
-  // claimed or not, until either closes or the user tiles the dialog.
+  // window it belongs to, its anchor. While the anchor is on the dialog's workspace and in the Map
+  // (Map-only, or any card while a Map is open there) the dialog is hidden too and drawn on the
+  // anchor's card; it shows again with the anchor, centred on its tile. Tracked, claimed or not,
+  // until either closes or the user tiles the dialog.
   struct AgentDialog {
     PHLWINDOWREF dialog;
     PHLWINDOWREF anchor;
     bool hidden_by_tapestry = false;  // to show again; never one something else hid
+    // The anchor's tile (position, size) the dialog was last centred on (placeAgentDialog): it
+    // moves again only when the tile does, so a dialog the user drags stays where they put it.
+    std::optional<std::pair<Vector2D, Vector2D>> placed_for;
   };
   std::vector<AgentDialog> agent_dialogs_;
   PHLWINDOW agentDialogAnchor(PHLWINDOW w, const AgentOpen& open) const;
   // Hide each tracked dialog whose anchor is Map-only, show the ones tapestry hid whose anchor
   // isn't, and stop tracking closed ones. Cheap enough to run every frame (the list is tiny).
   void syncAgentDialogs();
+  // Whether `dialog` belongs on `anchor`'s card now: both on one workspace, and the anchor
+  // Map-only there or a card of a Map open there.
+  bool agentDialogOnCard(const PHLWINDOW& dialog, const PHLWINDOW& anchor) const;
+  // Centre a shown dialog on its anchor's tile (where the layout is taking it), inside the
+  // monitor's working area, when that tile isn't the one it was last centred on.
+  void placeAgentDialog(AgentDialog& entry, const PHLWINDOW& dialog, const PHLWINDOW& anchor);
+  // The dialog that had keyboard focus as the Map opened on each workspace, for closeMap to give
+  // it back when it shows again.
+  std::map<WorkspaceId, PHLWINDOWREF> map_dialog_focus_;
   // Show `entry`'s dialog again if tapestry hid it, and clear the flag. `closing`: the dialog is
   // unmapping, so only its hidden flag is cleared.
   void showAgentDialog(AgentDialog& entry, bool closing);

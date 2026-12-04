@@ -526,11 +526,20 @@ The agent's windows stay in the Map and off the user's focus:
   carries the agent action the window came from rather than counting as a new one, so windows
   opening one after another don't keep each other matching past those 8 s.
 - **A dialog the agent's app opens** (a file chooser, or any window that opens floating) stays
-  with the window it belongs to (its parent, else the window it followed): hidden while that window
-  is Map-only on the dialog's own workspace, drawn on its card in the Map (at the window's scale,
-  centred, with the agent ring), and shown when you bring the window into your working set
-  (focusing the dialog does that too). It hides again when the window goes back to the Map, and
-  shows as usual while the window is in your working set, on another workspace or off a tapestry.
+  with the window it belongs to (its parent, else the window it followed), on that window's
+  workspace:
+  - While the window is Map-only, the dialog is hidden too and drawn on the window's card in the
+    Map (at the window's scale, centred, with the agent ring). Leaving the Map with other windows
+    sends a window that was in your working set back to the Map, and its dialog with it.
+  - While the window is in your working set, the dialog shows centred on its tile, inside the
+    screen's working area, and moves with the tile when the tile moves or resizes (a dialog you
+    drag stays put until then). Bringing the window in (picking its card, or focusing the dialog)
+    shows the dialog there.
+  - While a Map is open on that workspace, the dialog is on its window's card even when the window
+    is in your working set, and keys and clicks go to the Map, never to the hidden dialog. If it had
+    the keyboard as the Map opened, closing the Map with its window still in your working set gives
+    the keyboard back to it.
+  - On another workspace or off a tapestry, the dialog shows as usual.
 - **Claimed windows stay off the user's focus.** When Hyprland picks a window for the user (the
   next window after one closes, a new window's focus), it never keeps a claimed one: focus goes
   back to the user's last window. For 1.5 s after a window opens as the agent's, a pointer or

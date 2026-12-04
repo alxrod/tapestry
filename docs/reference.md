@@ -40,6 +40,11 @@ checks. Contributors and agents working on the code: see [AGENTS.md](../AGENTS.m
   whose results can be ranked by a Jev server; anywhere else it opens Omarchy's own menu,
   unchanged. `enable` installs `tapestry.omnibar`, which replaces the built-in menu and
   holds both; `disable` gives Omarchy's back. See `shell/omnibar/CLAUDE.md`.
+- **Welcome window**: a setup checklist (each missing step with its own fix button, the wear
+  detection switch, connecting a phone for passkeys) and a guided tour of the Map and Working
+  mode on three practice windows. It opens the first time you're on a tapestry, then on an empty
+  one until you tick "Don't show again", and always from Omarchy menu > Tapestry > Help or
+  `tapestry welcome`. See [Welcome window](#welcome-window).
 
 - **XREAL glasses**: plugging in XREAL glasses makes them the only display. The laptop panel turns
   off, and One, One Pro and 1S glasses switch to their 32:9 ultrawide mode (3840x1080 at 125%).
@@ -193,7 +198,10 @@ ntfy topic, enables the `cable-uhid-bridge` and `passkey-push` user services, an
 Restart Chromium afterwards. With Omarchy, it also copies the "Connect your phone" panel into
 `~/.config/omarchy/plugins/alex.passkey-push` and enables it, and adds a Passkeys row to the
 Omarchy menu. It then connects a phone, in that panel or in the terminal
-(`pair --terminal`). To share one phone subscription between laptops, pair the others with
+(`pair --terminal`). Once the phone taps the test notification, `~/.config/passkey-push/connected`
+lists the app it came through (`ntfy` or `bark`); a new ntfy topic takes `ntfy` off the list, and
+`unpair` removes the file, with `--keep-settings` too, since the watcher is off. The welcome
+window's passkey row reads it. To share one phone subscription between laptops, pair the others with
 `NTFY_TOPIC=<the first laptop's topic> passkey-push pair`. Remove the package only after
 `passkey-push unpair` for each user.
 
@@ -540,6 +548,52 @@ run the checkout's own: `<checkout>/bin/tapestry dev <checkout>`. In a terminal 
 `<checkout>/bin/tapestry dev off` (any checkout with the command works, even after the dev
 checkout is deleted).
 
+## Welcome window
+
+The `tapestry.welcome` shell plugin (`shell/welcome/`) shows a setup checklist, the wear detection
+switch, passkey-push pairing, and a guided tour of the Map and Working mode on three practice
+windows. `tapestry enable` installs it with the Omarchy menu entry Tapestry > Help; `tapestry
+refresh`, which the post-update hook runs, adds both for a user who enabled tapestry before they
+existed, once the Omarchy shell is running to enable the plugin. The plugin has a service (it
+watches Hyprland's events) and a panel (the window, the practice windows and a full-monitor coach
+overlay). The step logic is `tour.js`, tested under node by `tests/welcome_tour_test.mjs`.
+
+**When it opens.** `tapestry welcome --auto` decides, and it is quiet when it doesn't open. The
+first time (no `~/.local/state/tapestry/welcome-seen`) it opens on any tapestry, after `SUPER+L`
+or `tapestry default tapestry` makes one, and writes `welcome-seen`. After that it opens only
+when the focused workspace is an empty tapestry, and only while
+`~/.local/state/tapestry/welcome-off` doesn't exist. The plugin's watcher runs `--auto` when the
+focused workspace becomes empty, and `--auto` checks that it's a tapestry; closing the welcome
+window or a practice window doesn't count. `tapestry welcome` opens it whatever the flags say, and
+so does Omarchy menu > Tapestry > Help. `tapestry welcome off` and `tapestry welcome on` write and
+remove `welcome-off`, which is the window's "Don't show again" checkbox. An open window is left
+alone.
+
+**The checklist.** `tapestry onboarding --json` prints `{"rows": [...]}`, in display order, and is
+the only source of row state and fix commands; the window renders it and runs a fix's `argv`
+(`detached` when the command may restart the shell or open a terminal), then asks again. A row has
+a `state` (`done`, `todo`, `optional` or `unavailable`), a `detail`, and a `fix` when one exists.
+The wear detection row is a setting: it has a `toggle` with the `tapestry wear on` and
+`tapestry wear off` commands in place of a state. The top level also carries `show_when_empty`,
+the checkbox's state, and `tapestry_here`, whether the focused workspace is a tapestry (decided as
+`welcome --auto` decides it): Take the tour waits for one, and the window asks again when the
+focused workspace changes. Existing users get the plugin through `tapestry refresh`;
+`tapestry enable --reopen-welcome` is what the Turn on button runs, and it reopens the window
+afterwards.
+
+**The tour's events.** The plugin posts the Map's state changes to Hyprland's event socket, so the
+tour never polls: `tapestry>>map-open,WS`; `tapestry>>map-close,WS,HOW,ADDR...`, where HOW is
+`pick`, `shift-pick`, `marquee`, `dismiss` or `launch` and the addresses are the resulting working
+set; `tapestry>>map-pan,WS` at the end of a pan gesture, and at most twice a second while a mouse
+wheel turns (a wheel has no end); `tapestry>>card-moved,WS,ADDR` at the release of a card drag
+that changed its bounds; and `tapestry>>row-scroll,WS` when a row swipe settles, and when keyboard
+focus (`SUPER+arrows`) scrolls the row to the focused window. WS is the workspace id and
+addresses are hex without `0x`, as in Hyprland's own events. `hyprctl tapestry-cards` (no `-j`;
+it always answers JSON) answers `{"monitor","map_open","cards":[...]}` for the focused monitor,
+each card `{"address","x","y","w","h","selected"}` in monitor-local logical coordinates; the list
+is empty when the Map is closed. The coach overlay reads it after each event, and again 450 ms
+later once the Map's motion has settled.
+
 ## Layout
 
 | Path | What |
@@ -550,6 +604,7 @@ checkout is deleted).
 | `shell/notifications/` | The notifications shell plugin: Omarchy's own, top-center in glasses mode |
 | `shell/dock/` | The dock shell plugin: Omarchy's own, never shown on a tapestry |
 | `shell/omnibar/` | The menu shell plugin: the omnibar on tapestries, Omarchy's own menu elsewhere; also its Jev server (`server/`, not packaged) and plan |
+| `shell/welcome/` | The welcome window shell plugin: setup checklist, practice windows and the guided tour (`tour.js`) |
 | `config/tapestry-glasses.lua` | Defaults for Working mode on XREAL glasses, copied to `~/.config/hypr/` |
 | `bin/` | `tapestry` and the four-way `tapestry-layout-toggle` |
 | `libexec/` | `xreal-ultrawide`, the one-shot that switches XREAL glasses to ultrawide |
@@ -562,7 +617,7 @@ checkout is deleted).
 ## Checks
 
 ```sh
-ci/check.sh           # host CTest + CLI tests, then container: compile, CTest, symbol check, Lua, makepkg
+ci/check.sh           # host CTest + CLI tests (the tour test needs node), then container: compile, CTest, symbol check, Lua, makepkg
 ci/check.sh --host    # host only
 bash tests/passkey_push/run.sh   # passkey-push, sealed (Linux; the container runs it too)
 bash tests/install_test.sh       # install.sh and tapestry update, sealed: fake pacman, sudo and makepkg, release on loopback (Linux)

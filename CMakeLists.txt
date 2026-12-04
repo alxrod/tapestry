@@ -126,6 +126,10 @@ if(OMARCHY_CANVAS_BUILD_PLUGIN)
           shell/omnibar/BarWidget.qml shell/omnibar/glow-bridge.py
           DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-tapestry/omnibar")
   install(FILES shell/omnibar/i18n/en.json DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-tapestry/omnibar/i18n")
+  install(FILES shell/welcome/manifest.json shell/welcome/Watcher.qml shell/welcome/Welcome.qml
+          shell/welcome/Checklist.qml shell/welcome/Coach.qml shell/welcome/Practice.qml
+          shell/welcome/tour.js
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-tapestry/welcome")
   install(PROGRAMS bin/tapestry bin/tapestry-layout-toggle
     DESTINATION "${CMAKE_INSTALL_BINDIR}")
   # Started by the plugin when XREAL One-family glasses arrive in their regular mode.

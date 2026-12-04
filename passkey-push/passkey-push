@@ -186,7 +186,7 @@ bark_key_bits() {
 # from a version number.
 # Remove bark_can_encrypt, BARK_UNAVAILABLE_REASON and the panel's barkUnavailable once
 # Omarchy stable ships OpenSSL 4, and set the package's depends to 'openssl>=4'.
-BARK_UNAVAILABLE_REASON="Bark needs OpenSSL 4 (update Omarchy). Until then, notifications go through ntfy only."
+BARK_UNAVAILABLE_REASON="Bark needs OpenSSL 4, which comes with Omarchy 4.6. Until then, notifications go through ntfy only."
 bark_skeyuri=""
 bark_can_encrypt() {
   local help

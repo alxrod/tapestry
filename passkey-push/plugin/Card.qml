@@ -424,6 +424,7 @@ BorderSurface {
         || card.phase === "no-tap" || card.phase === "error" || card.phase === "broken"
       radius: Style.cornerRadius
 
+      // Color.warning is missing on Omarchy 4.5 (stable): urgent stands in. Delete the fallback once stable ships 4.6.
       readonly property color tone: card.phase === "connected" ? Commons.Color.accent
         : card.phase === "no-tap" ? (Commons.Color.warning ?? Commons.Color.urgent)
         : (card.phase === "error" || card.phase === "broken") ? Commons.Color.urgent

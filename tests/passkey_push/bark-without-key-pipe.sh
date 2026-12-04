@@ -43,7 +43,7 @@ run() { # run ENV... -- ARGS...: the script with only ENV set up, output in $wor
   status=$?
   cat "$work/out" >>"$work/all-output"
 }
-reason="Bark needs OpenSSL 4 (update Omarchy). Until then, notifications go through ntfy only."
+reason="Bark needs OpenSSL 4, which comes with Omarchy 4.6. Until then, notifications go through ntfy only."
 
 # Pushes: ntfy gets it, Bark says why it didn't --------------------------------------------------
 before_bark=$(lines "$work/bark/pushes")

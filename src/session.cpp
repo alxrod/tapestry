@@ -119,6 +119,10 @@ bool MapSession::isHiddenByCanvas(PHLWINDOW w) const noexcept {
   return algo && w->layoutTarget() && algo->isHiddenByCanvas(w->layoutTarget());
 }
 
+bool MapSession::onTapestry(const PHLWINDOW& w) const noexcept {
+  return canvasAlgorithmForWindow(w) != nullptr;
+}
+
 bool MapSession::isCanvasWorkspace(WorkspaceId ws_id) const noexcept {
   return canvasAlgorithmFor(findNumberedWorkspace(ws_id)) != nullptr;
 }

@@ -25,12 +25,16 @@
 #include "json_escape.hpp"
 #include "session.hpp"
 
+#include <hyprland/src/config/ConfigValue.hpp>
 #include <hyprland/src/config/shared/complex/ComplexDataTypes.hpp>
 #include <hyprland/src/desktop/rule/windowRule/WindowRuleApplicator.hpp>
 #include <hyprland/src/desktop/state/WindowState.hpp>
+#include <hyprland/src/desktop/view/Popup.hpp>
+#include <hyprland/src/desktop/view/WLSurface.hpp>
 #include <hyprland/src/desktop/view/window/Window.hpp>
 #include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
 #include <hyprland/src/event/EventBus.hpp>
+#include <hyprland/src/protocols/core/Compositor.hpp>
 #include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
 #include <hyprland/src/managers/eventLoop/EventLoopTimer.hpp>
 #include <hyprland/src/render/Renderer.hpp>
@@ -62,6 +66,7 @@ using Desktop::Types::PRIORITY_LAYOUT;
 struct AgentClaims {
   agent::ClaimStore store;
   SP<CEventLoopTimer> expiryTimer;
+  SP<CEventLoopTimer> frameTimer;  // frame callbacks for hidden claimed windows (sendHiddenFrames)
   std::vector<CHyprSignalListener> listeners;
 };
 
@@ -117,14 +122,70 @@ void unsetOverrides(const PHLWINDOW& w) {
 // GTK4 stops a suspended toplevel's frame clock: a portal's chooser hidden as it opens (an agent
 // dialog of a Map-only window) never draws at all. Its screenshot is blank, its Map card empty, and
 // deskpilot's hit test refuses points past its first buffer. A claimed window is the agent's to
-// see and drive, so while it is hidden on a tapestry (the only place tapestry hides windows) it
-// stays awake. CWindow::setSuspended does nothing when the state is already right, so this is
-// cheap to repeat.
+// see and drive, so while it is hidden on a tapestry, whatever hid it, it stays awake (and gets
+// frame callbacks, sendHiddenFrames). CWindow::setSuspended does nothing when the state is already
+// right, so this is cheap to repeat.
+bool hiddenOnTapestry(const PHLWINDOW& w) {
+  return w && w->mapped() && w->isHidden() && g_session.onTapestry(w);
+}
+
 void wake(const PHLWINDOW& w) {
-  if (!w || !w->mapped() || !w->isHidden() || !w->m_workspace) return;
-  const auto id = w->m_workspace->numberedID();
-  if (!id || !g_session.isCanvasWorkspace(*id)) return;
-  w->setSuspended(false);
+  if (hiddenOnTapestry(w)) w->setSuspended(false);
+}
+
+// Awake isn't enough: a hidden window gets no frame callbacks. Hyprland's unfocused-render timer
+// (Renderer.cpp:188-220, which ring() enrolls a claimed window in) only releases its queued state
+// and sends presentation feedback, never frame(), and the Map draws a hidden card without them.
+// GTK waits for one before it commits its configured size or redraws, so the chooser stays at its
+// first buffer (deskpilot refuses clicks past it) and a hidden window's screenshot stays stale. So
+// each claimed window hidden on a tapestry gets frame callbacks, its subsurfaces and popups too, at
+// misc:render_unfocused_fps.
+void sendFrames(const SP<CWLSurfaceResource>& root, const Time::steady_tp& now) {
+  if (!root) return;
+  root->breadthfirst(
+      [&](SP<CWLSurfaceResource> surf, const Vector2D&, void*) {
+        if (surf && surf->good()) surf->frame(now);
+      },
+      nullptr);
+}
+
+void sendHiddenFrames() {
+  if (g_agent.store.claims().empty() || !Desktop::windowState()) return;
+  const auto now = Time::steadyNow();
+  for (const auto& w : Desktop::windowState()->windows()) {
+    if (!hiddenOnTapestry(w) || !agentClaimOn(w) || !w->wlSurface()) continue;
+    sendFrames(w->wlSurface()->resource(), now);
+    if (const auto& popups = w->popupHead()) {
+      popups->breadthfirst(
+          [&](SP<Desktop::View::CPopup> popup, void*) {
+            if (popup && popup->mapped() && popup->wlSurface()) sendFrames(popup->wlSurface()->resource(), now);
+          },
+          nullptr);
+    }
+  }
+}
+
+// Ticking only while there are claims.
+void scheduleFrames() {
+  if (!g_pEventLoopManager) return;
+  if (g_agent.store.claims().empty()) {
+    if (g_agent.frameTimer) g_agent.frameTimer->updateTimeout(std::nullopt);
+    return;
+  }
+  static auto PFPS = CConfigValue<Config::INTEGER>("misc:render_unfocused_fps");
+  const auto every = std::chrono::milliseconds(1000 / std::max<int64_t>(1, *PFPS));
+  if (!g_agent.frameTimer) {
+    g_agent.frameTimer = makeShared<CEventLoopTimer>(
+        every,
+        [](SP<CEventLoopTimer>, void*) {
+          sendHiddenFrames();
+          scheduleFrames();
+        },
+        nullptr);
+    g_pEventLoopManager->addTimer(g_agent.frameTimer);
+  } else if (!g_agent.frameTimer->armed()) {
+    g_agent.frameTimer->updateTimeout(every);
+  }
 }
 
 // The claim ended: a window still hidden goes idle again, as Hyprland left it.
@@ -161,8 +222,10 @@ void expireNow() {
   scheduleExpiry();
 }
 
-// One timer, set for the next claim to run out of idle time.
+// One timer, set for the next claim to run out of idle time. Every change to the claims comes
+// through here, so it also starts or stops the frame timer.
 void scheduleExpiry() {
+  scheduleFrames();
   if (!g_pEventLoopManager) return;
   const auto next = g_agent.store.nextExpiry();
   if (!next) {
@@ -288,6 +351,8 @@ void removeAgentClaims() {
   g_agent.listeners.clear();
   if (g_agent.expiryTimer && g_pEventLoopManager) g_pEventLoopManager->removeTimer(g_agent.expiryTimer);
   g_agent.expiryTimer.reset();
+  if (g_agent.frameTimer && g_pEventLoopManager) g_pEventLoopManager->removeTimer(g_agent.frameTimer);
+  g_agent.frameTimer.reset();
   for (const auto addr : g_agent.store.releaseAll()) unring(windowAtAddress(addr));
 }
 

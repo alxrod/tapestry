@@ -56,6 +56,8 @@ class MapSession {
 
   // A workspace is a canvas workspace exactly when its tiled layout is `canvas`.
   bool isCanvasWorkspace(WorkspaceId ws_id) const noexcept;
+  // `w` is on a tapestry workspace (its own workspace's layout, no workspace lookup).
+  bool onTapestry(const PHLWINDOW& w) const noexcept;
   bool isHiddenByCanvas(PHLWINDOW w) const noexcept;
 
   // Map controls (called by dispatch.cpp / input.cpp).

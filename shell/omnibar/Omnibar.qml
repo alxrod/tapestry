@@ -59,12 +59,17 @@ Stock.Menu {
     font.family: bar.fontFamily
     font.pixelSize: bar.labelPx
   }
-  // Omarchy 4.6 hands its rows over in displayRows just before showing them. 4.5.0 (stable) has
+  // Omarchy 4.6 hands its rows over in displayRows just before showing them. 4.5 (stable) has
   // no displayRows: it appends the rows to its model and then bumps layoutSerial, so there the
-  // model is reshaped in place at that point. Delete the 4.5.0 halves (marked "4.5.0" below)
-  // when stable reaches Omarchy 4.6.
-  readonly property bool hasDisplayRows: bar.displayRows !== undefined
-  function reshape(rows) {             // rows: the array about to be shown; changed in place
+  // model is reshaped in place at that point. Every 4.5 path is marked "4.5 (stable)".
+  // When stable reaches Omarchy 4.6, delete them: hasDisplayRows, onLayoutSerialChanged and
+  // ignoreUnknownSignals, reshape()'s return value, the 1000 half of tierScale, the
+  // altVariantFor and altHeld guards, and shownRows()'s model copy (keep shownRows() as a one-line
+  // alias for bar.displayRows, or replace its calls with bar.displayRows).
+  readonly property bool hasDisplayRows: bar.displayRows !== undefined   // false on 4.5 (stable)
+  // rows: the array about to be shown; changed in place. Returns false when shape() failed and
+  // rows were left alone (read only on 4.5 (stable)).
+  function reshape(rows) {
     var ctx = { mode: bar.mode, menu: bar.activeMenu, filter: bar.filterText.trim() }
     var out = bar.collapsed ? [] : bar.shape(bar.agentRows(rows.slice(), ctx), ctx)
     if (!Array.isArray(out)) { console.warn("omnibar: shape() must return an array"); return false }
@@ -75,18 +80,18 @@ Stock.Menu {
   }
   Connections {
     target: bar
-    ignoreUnknownSignals: true         // 4.5.0: no displayRowsChanged
+    ignoreUnknownSignals: true         // 4.5 (stable): no displayRowsChanged
     function onDisplayRowsChanged() { bar.reshape(bar.displayRows) }
-    function onLayoutSerialChanged() { // 4.5.0 only: each bump follows a full rebuild of the model
+    function onLayoutSerialChanged() { // 4.5 (stable) only: each bump follows a full rebuild of the model
       var model = bar.hasDisplayRows || !bar.ui.list ? null : bar.ui.list.model
       if (!model) return
       var rows = bar.shownRows()
       if (!bar.reshape(rows)) return
       model.clear()
-      for (var i = 0; i < rows.length; i++) model.append(rows[i])
+      if (rows.length) model.append(rows)   // in one call: visibleRowsHeight re-runs per append
     }
   }
-  // The rows on show: displayRows on 4.6; on 4.5.0, plain copies of the model's rows.
+  // The rows on show: displayRows on 4.6; on 4.5 (stable), plain copies of the model's rows.
   function shownRows() {
     if (bar.hasDisplayRows) return bar.displayRows
     var model = bar.ui.list ? bar.ui.list.model : null, rows = []
@@ -155,9 +160,10 @@ Stock.Menu {
     function put(r) { if (!used[r.itemId]) { used[r.itemId] = true; out.push(r) } }
     function putPick(k) { put(rows.find(function(r) { return r.itemId === k.id }) || bar.displayRow(bar.item(k.id), bar.pathFor(k.id), 0, "")) }
     // Stock tiers (MenuModel.searchScore): exact label, app-name word, or label prefix, all
-    // below tier 20. 4.6 scores tier * 10000000 + ...; 4.5.0 scores tier * 1000 + depth * 25 +
-    // order (delete the 4.5.0 scale when stable reaches Omarchy 4.6).
-    var tierScale = bar.hasDisplayRows ? 10000000 : 1000
+    // below tier 20. 4.6 scores tier * 10000000 + ...; 4.5 (stable) scores tier * 1000 +
+    // depth * 25 + order. This tells them apart by displayRows, which arrived in 4.6 together
+    // with the 10000000 scale.
+    var tierScale = bar.hasDisplayRows ? 10000000 : 1000   // 1000: 4.5 (stable)
     function strongRow(r) { return r.score < 20 * tierScale }
     rows.filter(strongRow).forEach(put)
     if (a && a.dest === "act" && picks.length) putPick(picks[0])
@@ -257,7 +263,7 @@ Stock.Menu {
     if (!bar.opened || bar.mode !== "menu" || bar.filterText.trim() !== text) return
     var keep = bar.cursorActive && bar.selectedIndex > 0 ? bar.shownRows()[bar.selectedIndex].itemId : ""
     bar.rebuildDisplay()
-    if (keep) {
+    if (keep) {                        // the rows after the rebuild
       var i = bar.shownRows().findIndex(function(r) { return r.itemId === keep })
       if (i >= 0) bar.selectedIndex = i
     }
@@ -265,9 +271,10 @@ Stock.Menu {
   }
   function runEnter(deferred) {
     bar.enterPending = false; enterWait.stop()
-    if (!bar.opened || bar.mode !== "menu" || !bar.shownRows().length) return
+    var rows = bar.shownRows()
+    if (!bar.opened || bar.mode !== "menu" || !rows.length) return
     var i = bar.cursorActive ? bar.selectedIndex : 0
-    if (bar.risky(bar.shownRows()[i].itemId)) bar.startCountdown(i)
+    if (bar.risky(rows[i].itemId)) bar.startCountdown(i)
     else bar.activateIndex(i)
   }
   function onEnter(e) {               // from the key handler; true when handled here
@@ -280,9 +287,10 @@ Stock.Menu {
       enterWait.restart()
       return true
     }
-    if (bar.agentOn({ mode: bar.mode, menu: bar.activeMenu, filter: text }) && bar.shownRows().length) {
+    var rows = bar.agentOn({ mode: bar.mode, menu: bar.activeMenu, filter: text }) ? bar.shownRows() : []
+    if (rows.length) {
       var i = bar.cursorActive ? bar.selectedIndex : 0
-      if (bar.risky(bar.shownRows()[i].itemId)) { bar.startCountdown(i); return true }
+      if (bar.risky(rows[i].itemId)) { bar.startCountdown(i); return true }
     }
     return false
   }
@@ -437,7 +445,7 @@ Stock.Menu {
     var column = card && child(card.children, "spacing"), header = column && column.children[0]
     var input = header && child(header.children, "keyHandler"), list = column && child(column.children[1].children, "positionViewAtIndex")
     var api = ["activateIndex", "selectFromPointer", "labelFor", "rowHeightForDetail", "select", "rebuildDisplay", "rowListHeight", "dmenuRowListHeight"]
-      .concat(bar.hasDisplayRows ? ["altVariantFor"] : [])   // 4.5.0 has no Alt variants
+      .concat(bar.hasDisplayRows ? ["altVariantFor"] : [])   // 4.5 (stable) has no Alt variants
       .every(function(f) { return typeof bar[f] === "function" })
     if (!list || !input || !api) { console.warn("omnibar: stock menu changed; showing the stock look"); return }
     bar.cardWidth = Qt.binding(function() { return Math.min(bar.widthSpec <= 1 ? Math.round(panel.width * bar.widthSpec) : bar.widthSpec, panel.width - Style.gapsOut * 2) })
@@ -530,7 +538,7 @@ Stock.Menu {
       required property string detail
       required property bool disabled
       readonly property bool cur: bar.cursorActive && index === bar.selectedIndex
-      readonly property var alt: bar.altHeld && kind === "action" ? bar.altVariantFor(itemId) : null   // 4.5.0: altHeld is undefined, so never called
+      readonly property var alt: bar.altHeld && kind === "action" ? bar.altVariantFor(itemId) : null   // 4.5 (stable): altHeld is undefined, so never called
       width: ListView.view.width
       height: bar.rowHeight(itemId, detail)
       radius: Math.max(0, bar.radius - 4)
@@ -566,7 +574,7 @@ Stock.Menu {
         onPositionChanged: function(m) { bar.selectFromPointer(row.index, row, m) }
         onClicked: function(m) {
           if (row.disabled) return
-          if (bar.altHeld !== undefined) bar.altHeld = (m.modifiers & Qt.AltModifier) !== 0   // 4.5.0 has no Alt variants
+          if (bar.altHeld !== undefined) bar.altHeld = (m.modifiers & Qt.AltModifier) !== 0   // 4.5 (stable) has no Alt variants
           bar.cursorActive = true; bar.selectedIndex = row.index
           bar.activateIndex(row.index, ma.mapToItem(null, m.x, m.y))
         }

@@ -238,13 +238,14 @@ end
 -- Hyprland allows one gesture per finger count and direction, so Omarchy's are unset first.
 -- Users who turned Omarchy's default gestures off keep their own.
 if _G.omarchy_default_gestures ~= false and hl.gesture then
-  -- Omarchy 4.5.0 (stable) has no default gestures, and unsetting one that isn't there is a
+  -- Omarchy 4.5 (stable) has no default gestures, and unsetting one that isn't there is a
   -- config error: unset only what Omarchy's gestures.lua (4.6 on) set. Drop the file check
   -- when stable reaches Omarchy 4.6.
-  local omarchy_gestures = io.open((os.getenv("OMARCHY_PATH") or "/usr/share/omarchy") .. "/default/hypr/gestures.lua")
-  if omarchy_gestures then omarchy_gestures:close() end
+  local gestures_file = io.open((os.getenv("OMARCHY_PATH") or "/usr/share/omarchy") .. "/default/hypr/gestures.lua")
+  if gestures_file then gestures_file:close() end
+  local omarchy_sets_gestures = gestures_file ~= nil
   local function unset(direction)
-    if omarchy_gestures then hl.gesture({ fingers = 3, direction = direction, action = "unset" }) end
+    if omarchy_sets_gestures then hl.gesture({ fingers = 3, direction = direction, action = "unset" }) end
   end
   local function canvas_state()
     local canvas = hl.plugin and hl.plugin.tapestry

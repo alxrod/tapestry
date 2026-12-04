@@ -112,6 +112,7 @@ class MapSession {
   void onWindowMoveToWorkspace(PHLWINDOW w, PHLWORKSPACE ws);
   void onWindowFloating(PHLWINDOW w);
   void onWindowActive(PHLWINDOW w, Desktop::eFocusReason reason);
+  bool keepFocusFromAgent(PHLWINDOW w, Desktop::eFocusReason reason);
   void onWorkspaceActive(PHLWORKSPACE ws);
   void onWindowFullscreen(PHLWINDOW w);
   void onMonitorRemoved(PHLMONITOR mon);
@@ -157,9 +158,7 @@ class MapSession {
   // Windows opening that are an agent's (onWindowOpenEarly), until their open event (onWindowOpen).
   struct AgentOpen {
     PHLWINDOWREF window;
-    std::string agent;      // claimed for this agent (agent::OpenDecision::agent)
-    double acted_ms = 0;    // with this last action (agent::OpenDecision::acted_ms)
-    PHLWORKSPACE created;   // a workspace made for it, to ready() once the window is on it
+    PHLWORKSPACE created;  // a workspace made for it, to ready() once the window is on it
   };
   std::vector<AgentOpen> agent_opens_;
   // Canvas layout rules for workspaces Omarchy renumbered onto a number without a layout.
@@ -209,6 +208,9 @@ class MapSession {
   std::optional<double> closeFadeOpacity(PHLMONITOR mon, WorkspaceId ws_id);
   void drawCloseFade(Render::CRenderContext& ctx, PHLMONITOR mon);
   uint64_t pending_focus_fix_seq_ = 0;
+  uint64_t pending_agent_focus_seq_ = 0;
+  // Windows tapestry gave WINDOW_STATE_NO_INITIAL_FOCUS (an agent's), to take it back on unmap.
+  std::vector<PHLWINDOWREF> agent_no_initial_focus_;
 
   // Resolved via HyprlandAPI::findFunctionsByName (0 hooks) for polite X11 WM_DELETE_WINDOW close.
   void* xwm_window_for_xid_ = nullptr;

@@ -68,6 +68,8 @@ struct Claim {
   double claimed_ms = 0;
   double last_action_ms = 0;
   std::optional<Mark> mark;
+  // When the window opened as the agent's (plan R44), for a claim made as it opened.
+  std::optional<double> opened_ms;
 };
 
 class ClaimStore {
@@ -89,6 +91,11 @@ class ClaimStore {
 
   // True when `addr` was claimed.
   bool release(Address addr) { return claims_.erase(addr) != 0; }
+
+  // The claimed window `addr` just opened as the agent's (refuseAgentFocus).
+  void markOpened(Address addr, double now_ms) {
+    if (const auto it = claims_.find(addr); it != claims_.end()) it->second.opened_ms = now_ms;
+  }
 
   // An action at `point` (or with no point): claims the window first when it isn't claimed, and
   // restarts the claim's idle time. True when this mark claimed it.
@@ -352,6 +359,32 @@ inline OpenDecision decideOpen(ClaimStore& store, int pid, Address parent,
     d.acted_ms = mark->at_ms;
   }
   return d;
+}
+
+// --- Keeping the user's focus (plan R44) ---
+
+// Why a window took keyboard focus, as far as an agent's window cares (the plugin sorts
+// Hyprland's focus reasons into these).
+enum class FocusCause {
+  kUserChoice,   // a keybind, a focus dispatch, cycling, a workspace switch: the user asked
+  kPointer,      // the pointer: hover, a click, or Hyprland re-picking the window under it
+  kStateChange,  // an app's activation request, a layout or desktop change, or no reason given
+  kFallback,     // Hyprland choosing for the user: a new window's focus, the next window after one
+                 // closed
+};
+
+// For this long after a window opens as the agent's, only the user's own choice may focus it.
+inline constexpr double kOpenFocusGraceMs = 1500.0;
+
+// A window the agent holds (`claim`) just took focus for `cause`: whether to give focus back to
+// the user's window. Never on the user's own choice. Always when Hyprland chose it for the user,
+// so a claimed window stays out of the focus fallback when a window closes. Anything else only
+// while the window has just opened as the agent's: the pointer happening to rest where it maps,
+// or a state change right after the map.
+inline bool refuseAgentFocus(FocusCause cause, const Claim& claim, double now_ms) {
+  if (cause == FocusCause::kUserChoice) return false;
+  if (cause == FocusCause::kFallback) return true;
+  return claim.opened_ms && now_ms - *claim.opened_ms < kOpenFocusGraceMs;
 }
 
 // --- Arriving Map-only (plan R15, R44) ---

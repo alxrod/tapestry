@@ -218,6 +218,7 @@ void claimOpeningWindow(const PHLWINDOW& w, std::string_view agent, double acted
   const double now = g_session.nowMs();
   expireClaims(now);
   claimWindow(w, agent, now, acted_ms);
+  g_agent.store.markOpened(windowAddress(w), now);
   scheduleExpiry();
 }
 

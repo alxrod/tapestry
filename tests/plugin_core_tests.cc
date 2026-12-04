@@ -2260,6 +2260,36 @@ void TestAgentWindowsOpen() {
   CHECK(b.lastActionAt(0x30) == 30500.0);
 }
 
+void TestAgentWindowsKeepFocus() {
+  using namespace omarchy::canvas::agent;
+  ClaimStore s;
+  // A window the agent claimed by hand, and one claimed as it opened at 1000.
+  s.claim(0xa, "claude", 500);
+  s.claim(0xb, "claude", 1000, 900);
+  s.markOpened(0xb, 1000);
+  CHECK(!s.find(0xa)->opened_ms && s.find(0xb)->opened_ms == 1000.0);
+  s.markOpened(0xc, 1000);  // not claimed: nothing to mark
+  CHECK(!s.find(0xc));
+  const Claim& held = *s.find(0xa);
+  const Claim& opened = *s.find(0xb);
+
+  // The user's own choice always focuses it.
+  CHECK(!refuseAgentFocus(FocusCause::kUserChoice, opened, 1001));
+  CHECK(!refuseAgentFocus(FocusCause::kUserChoice, held, 1001));
+  // Hyprland choosing for the user (initial focus, the next window after a close) never does.
+  CHECK(refuseAgentFocus(FocusCause::kFallback, opened, 1001));
+  CHECK(refuseAgentFocus(FocusCause::kFallback, held, 99000));
+  // The pointer or a state change right after it opened (the cursor resting where it maps)
+  // doesn't either...
+  CHECK(refuseAgentFocus(FocusCause::kPointer, opened, 1000 + kOpenFocusGraceMs - 1));
+  CHECK(refuseAgentFocus(FocusCause::kStateChange, opened, 1000 + kOpenFocusGraceMs - 1));
+  // ...but after that the user moving onto it or clicking it does, and a window claimed by hand
+  // follows the pointer as any window.
+  CHECK(!refuseAgentFocus(FocusCause::kPointer, opened, 1000 + kOpenFocusGraceMs));
+  CHECK(!refuseAgentFocus(FocusCause::kStateChange, opened, 1000 + kOpenFocusGraceMs));
+  CHECK(!refuseAgentFocus(FocusCause::kPointer, held, 1001));
+}
+
 void TestArriveHiddenMarks() {
   using namespace omarchy::canvas::agent;
   ArriveHiddenMarks<std::weak_ptr<int>> marks;
@@ -2298,6 +2328,7 @@ int main() {
   TestAgentCommandParsing();
   TestAgentClaims();
   TestAgentWindowsOpen();
+  TestAgentWindowsKeepFocus();
   TestArriveHiddenMarks();
   TestHookStatus();
   TestBarStateFollowsTheGlasses();

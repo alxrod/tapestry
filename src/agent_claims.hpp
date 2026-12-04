@@ -35,8 +35,9 @@ agent::OpenDecision agentOpenDecision(int pid, agent::Address parent, agent::Add
 
 // Claims a window an agent's app just opened (an agentOpenDecision match), as `claim` would, for
 // `agent`, with its last action at `acted_ms` (the action it came from, so claiming it doesn't
-// count as a new one). Called on window.open: the window is mapped and has its rule applicator,
-// and nothing can activate it yet.
+// count as a new one), and marked as just opened (agent::refuseAgentFocus). Called on
+// window.openEarly: the window is mapped and has its rule applicator, and nothing can activate it
+// yet.
 void claimOpeningWindow(const PHLWINDOW& w, std::string_view agent, double acted_ms);
 
 void installAgentClaims();

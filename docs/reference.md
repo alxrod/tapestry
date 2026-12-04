@@ -514,6 +514,12 @@ The agent's windows stay in the Map and off the user's focus:
   its app can't take focus by activating it, and the claim ends like any other. That claim
   carries the agent action the window came from rather than counting as a new one, so windows
   opening one after another don't keep each other matching past those 8 s.
+- **Claimed windows stay off the user's focus.** When Hyprland picks a window for the user (the
+  next window after one closes, a new window's focus), it never keeps a claimed one: focus goes
+  back to the user's last window. For 1.5 s after a window opens as the agent's, a pointer or
+  activation focus is given back too (a file chooser mapping under the resting cursor). The
+  user's own choice (a keybind, a focus dispatch, a workspace switch) always focuses it, and so,
+  after those 1.5 s, does the user moving the pointer onto it or clicking it.
 
 Only `tapestry-agent` commands set any of this up, so an agent that never claims a window changes
 nothing. Known limits:

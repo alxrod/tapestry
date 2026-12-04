@@ -29,9 +29,9 @@
 #   tapestry agent home      For a coding agent: the tapestry workspace it was started from.
 #                            Every agent verb exits 4 when the agent wasn't started from a
 #                            tapestry, and 5 when it must run outside the agent's sandbox
-#   tapestry agent claim ADDR [NAME] | claim --pid PID | release ADDR
-#                            Show a window as the agent's (or the next window PID opens, on the
-#                            home workspace), or stop
+#   tapestry agent claim ADDR [NAME] | claim --home ADDR [NAME] | claim --pid PID | release ADDR
+#                            Show a window as the agent's (--home: and move it to the home
+#                            workspace, silently; --pid: the next window PID opens, there), or stop
 #   tapestry agent click ADDR X Y [--button left|right|middle]
 #   tapestry agent type ADDR TEXT | type ADDR --key COMBO
 #                            Click, type or press keys in a window through deskpilot, leaving your
@@ -76,12 +76,12 @@ GLASSES_TIME_SRC=${OMARCHY_CANVAS_GLASSES_TIME:-/usr/share/omarchy-tapestry/glas
 PASSKEY_PLUGIN_SRC=${OMARCHY_CANVAS_PASSKEY_PLUGIN:-/usr/share/passkey-push/plugin}
 GLASSES_TIME_DIR="$HOME/.config/omarchy/plugins/tapestry.glasses-time"
 # The skill that teaches coding agents `tapestry agent`, linked (not copied: a package upgrade
-# updates it in place) into each agent's skills folder by enable and refresh. In dev mode the links
-# point at the checkout's. Not under a default/agents/skills path: Omarchy's skill linker removes
-# links into those.
+# updates it in place) into the skills folder of each agent whose own folder is there, by enable
+# and refresh. In dev mode the links point at the checkout's. Not under a default/agents/skills
+# path: Omarchy's skill linker removes links into those.
 SKILL_SRC=${OMARCHY_CANVAS_SKILL:-/usr/share/omarchy-tapestry/skills/tapestry-agent}
 SKILL_CHECKOUT_DIR=agents/skills/tapestry-agent
-SKILL_LINKS=("$HOME/.claude/skills/tapestry-agent" "$HOME/.codex/skills/tapestry-agent" "$HOME/.agents/skills/tapestry-agent")
+SKILL_AGENT_DIRS=("$HOME/.claude" "$HOME/.codex" "$HOME/.agents")
 STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
 STUB="$STATE_HOME/omarchy/toggles/hypr/tapestry.lua"
 # Run by `omarchy update` after system packages (before AUR updates): refreshes the copied shell
@@ -391,7 +391,10 @@ skill_src() {
   fi
 }
 
-# A link tapestry made: to the packaged skill, or to a checkout's (dev mode, now or before).
+# A link tapestry made: to the packaged skill, or to a checkout's (dev mode, now or before). Any
+# path ending in agents/skills/tapestry-agent counts, so a link left by dev mode with a checkout
+# since moved or deleted is still replaced (and removed by disable); a link of the user's own to a
+# folder by that exact name would be taken for one of ours.
 skill_link_ours() {
   [[ -L $1 ]] || return 1
   local target
@@ -399,27 +402,35 @@ skill_link_ours() {
   [[ $target == "$SKILL_SRC" || $target == */"$SKILL_CHECKOUT_DIR" ]]
 }
 
-# Links the skill into each agent's skills folder, replacing a link of ours that points elsewhere.
-# Anything else already there is the user's and stays (said so with --say, from enable).
+# Links the skill into the skills folder of each agent whose own folder (~/.claude, ~/.codex,
+# ~/.agents) is there, replacing a link of ours that points elsewhere; an agent installed later gets
+# it at the next refresh. Anything else already there is the user's and stays (said so with --say,
+# from enable). Never fatal: a link that can't be made is a note on stderr.
 skill_link() {
-  local src link
+  local src dir link
   src=$(skill_src)
   [[ -f $src/SKILL.md ]] || return 0
-  for link in "${SKILL_LINKS[@]}"; do
+  for dir in "${SKILL_AGENT_DIRS[@]}"; do
+    [[ -d $dir ]] || continue
+    link=$dir/skills/tapestry-agent
     if [[ -e $link || -L $link ]] && ! skill_link_ours "$link"; then
       [[ ${1:-} != --say ]] || echo "tapestry: $link isn't a link tapestry made, so it was left in place" >&2
       continue
     fi
     [[ $(readlink "$link" 2>/dev/null) != "$src" ]] || continue
-    mkdir -p "${link%/*}"
-    ln -sfn "$src" "$link"
+    if ! { mkdir -p "$dir/skills" && ln -sfn "$src" "$link"; } 2>/dev/null; then
+      echo "tapestry: couldn't link the agent skill at $link" >&2
+    fi
   done
 }
 
 skill_unlink() {
-  local link
-  for link in "${SKILL_LINKS[@]}"; do
-    if skill_link_ours "$link"; then rm -f "$link"; fi
+  local dir link
+  for dir in "${SKILL_AGENT_DIRS[@]}"; do
+    link=$dir/skills/tapestry-agent
+    if skill_link_ours "$link" && ! rm -f "$link" 2>/dev/null; then
+      echo "tapestry: couldn't remove the agent skill's link at $link" >&2
+    fi
   done
 }
 
@@ -884,7 +895,7 @@ cmd_wear() {
 # --- Dev mode -------------------------------------------------------------------------------
 #
 # `tapestry dev CHECKOUT` runs a git checkout's tapestry.lua, its bin/ commands, its shell plugins
-# and passkey-push's watcher, so a branch is tested with no package and no sudo. Four user-level
+# and passkey-push's watcher, so a branch is tested with no package and no sudo. Five user-level
 # redirects:
 #   - the stub (write_stub) loads CHECKOUT/lua/tapestry.lua, and puts $DEV_BIN first on Hyprland's
 #     PATH with hl.env, which Hyprland applies on every config pass, reloads too;
@@ -897,8 +908,8 @@ cmd_wear() {
 #   - the shell plugins installed in ~/.config/omarchy/plugins are copied from CHECKOUT/shell/ (and
 #     passkey-push's panel from CHECKOUT/passkey-push/plugin), by dev itself and by everything that
 #     copies them (plugin_src: enable, refresh, bar). `dev off` copies the packaged ones back.
-#     The agent skill's links point at CHECKOUT/agents/skills/tapestry-agent the same way
-#     (skill_src: enable, refresh), and back at the packaged skill after `dev off`.
+#   - the agent skill's links (skill_link) point at CHECKOUT/agents/skills/tapestry-agent, by dev
+#     itself, enable and refresh (skill_src), and back at the packaged skill after `dev off`.
 # Still packaged: the compiled plugin, cable-uhid-bridge, passkey-push's Chromium extension and
 # the XREAL helpers under /usr/share and /usr/lib. Processes started before dev mode (the Omarchy shell, open
 # terminals) keep their PATH, and so /usr/bin/tapestry, until they restart.
@@ -1605,6 +1616,42 @@ agent_type() {
   agent_mark "$AGENT_TARGET_ADDR" || true
 }
 
+# The Hyprland workspace selector for the home: its id, or for a named workspace (a negative id),
+# name:NAME. Quoted into a Lua string, so a name with a quote, a backslash or a control character
+# is refused rather than escaped.
+agent_home_selector() {
+  if agent_number "$AGENT_HOME"; then
+    echo "$AGENT_HOME"
+    return
+  fi
+  local name
+  name=$(jq -r --argjson id "$AGENT_HOME" 'first(.[] | select(.id == $id) | .name) // empty' <<<"$AGENT_WORKSPACES")
+  [[ -n $name && $name != *[\"\\]* && $name != *[[:cntrl:]]* ]] ||
+    agent_fail 1 "can't name workspace $AGENT_HOME to Hyprland"
+  echo "name:$name"
+}
+
+# claim --home ADDR [NAME]: claim the window, then move it to the home workspace without following
+# it (a window hypruse launched in the background, on one of its own workspaces). The move is
+# Hyprland's own, the Lua dispatch hypruse sends for a silent move: `follow = false` has to be
+# there, as a literal false, or Hyprland takes the user's view along. A window already home stays.
+agent_claim_home() {
+  local addr
+  addr=$(tr 'A-F' 'a-f' <<<"$1")
+  [[ $addr == 0x* ]] || addr=0x$addr
+  [[ $addr =~ ^0x[0-9a-f]+$ ]] || agent_fail 1 "$1 isn't a window address (hyprctl clients: 0x...)"
+  local ws
+  ws=$(jq -r --arg a "$addr" 'first(.[] | select(.address == $a and .mapped) | .workspace.id) // empty' <<<"$AGENT_CLIENTS")
+  [[ -n $ws ]] || agent_fail 1 "no window $addr"
+  shift
+  agent_plugin claim "$addr" "$@" || exit 1
+  [[ $ws != "$AGENT_HOME" ]] || return 0
+  local selector reply
+  selector=$(agent_home_selector) || exit 1
+  reply=$(hyprctl -- dispatch "hl.dsp.window.move({ workspace = \"$selector\", window = \"address:$addr\", follow = false })" 2>&1) || true
+  [[ $reply == ok ]] || agent_fail 1 "claimed $addr, but couldn't move it to workspace $AGENT_HOME: ${reply:-no answer}"
+}
+
 cmd_agent() {
   local verb=${1:-}
   shift || true
@@ -1619,7 +1666,11 @@ cmd_agent() {
       echo "$AGENT_HOME"
       ;;
     claim)
-      if [[ ${1:-} == --pid ]]; then
+      if [[ ${1:-} == --home ]]; then
+        (($# == 2 || $# == 3)) || usage 1
+        shift
+        agent_claim_home "$@"
+      elif [[ ${1:-} == --pid ]]; then
         (($# == 2)) && [[ $2 =~ ^[1-9][0-9]*$ ]] || usage 1
         # The workspace its window opens on: the agent's home.
         agent_plugin claim-pid "$2" "$AGENT_HOME" || exit 1

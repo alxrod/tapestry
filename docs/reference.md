@@ -647,6 +647,16 @@ tapestry agent type ADDR TEXT                # each character on your own keymap
 tapestry agent type ADDR --key COMBO         # ctrl+shift+t, Return, alt+F4 (deskpilot's chords)
 ```
 
+**The skill.** `tapestry enable` links the `tapestry-agent` skill
+(`/usr/share/omarchy-tapestry/skills/tapestry-agent`, from `agents/skills/tapestry-agent` in the
+repo) into `~/.claude/skills`, `~/.codex/skills` and `~/.agents/skills`, so Claude Code, Codex and
+other agents load it for computer use. It teaches the steps: check `tapestry agent home` first
+(and use hypruse as usual on exit 4), look with hypruse, claim a window the app already has or
+launch one in the background and move it home, then click and type only through `tapestry agent`.
+`tapestry refresh` (the post-update hook) puts back a missing link and follows dev mode to the
+checkout's copy; an entry there that isn't tapestry's link is left alone. `tapestry disable`
+removes only tapestry's links.
+
 `ADDR` is a window's address from `hyprctl clients`; `X Y` are logical pixels from the window's
 top-left corner. `click` and `type` mark the window (its ring) before and after the action, send
 it in deskpilot's hidden mode, and refuse an XWayland window, which only the X server's own input

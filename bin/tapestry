@@ -3,7 +3,8 @@
 # tapestry: turn the tapestry layout on or off for the current user.
 #
 #   tapestry enable          Load the tapestry plugin, bind SUPER+E / SUPER+L, add the menu row
-#                            and the shell plugins (dock, notifications, menu, island)
+#                            and the shell plugins (dock, notifications, menu, island); link the
+#                            agent skill into Claude Code's, Codex's and ~/.agents' skills
 #   tapestry disable         Undo enable: tapestries tile, Omarchy's plugins come back
 #   tapestry status          Show what is installed, enabled, and loaded
 #   tapestry default MODE    Default layout for workspaces without their own (adds "tapestry")
@@ -13,7 +14,7 @@
 #   tapestry theme-changed NAME  Omarchy's theme-set hook: on the glasses, a theme picked by hand
 #                            becomes the laptop's and Lupine comes back
 #   tapestry refresh         Bring the copied shell plugins up to date with the package (in dev
-#                            mode, with the checkout's shell/)
+#                            mode, with the checkout's shell/), and the agent skill's links
 #   tapestry update          Install the latest release, or the plugin for a changed Hyprland
 #                            (--if-needed: quietly, only then; the post-update hook runs it)
 #   tapestry rebuild         The same as update (its old name)
@@ -74,6 +75,13 @@ GLASSES_TIME_SRC=${OMARCHY_CANVAS_GLASSES_TIME:-/usr/share/omarchy-tapestry/glas
 # passkey-push's pairing panel, copied in by `passkey-push pair`; refresh keeps that copy current.
 PASSKEY_PLUGIN_SRC=${OMARCHY_CANVAS_PASSKEY_PLUGIN:-/usr/share/passkey-push/plugin}
 GLASSES_TIME_DIR="$HOME/.config/omarchy/plugins/tapestry.glasses-time"
+# The skill that teaches coding agents `tapestry agent`, linked (not copied: a package upgrade
+# updates it in place) into each agent's skills folder by enable and refresh. In dev mode the links
+# point at the checkout's. Not under a default/agents/skills path: Omarchy's skill linker removes
+# links into those.
+SKILL_SRC=${OMARCHY_CANVAS_SKILL:-/usr/share/omarchy-tapestry/skills/tapestry-agent}
+SKILL_CHECKOUT_DIR=agents/skills/tapestry-agent
+SKILL_LINKS=("$HOME/.claude/skills/tapestry-agent" "$HOME/.codex/skills/tapestry-agent" "$HOME/.agents/skills/tapestry-agent")
 STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
 STUB="$STATE_HOME/omarchy/toggles/hypr/tapestry.lua"
 # Run by `omarchy update` after system packages (before AUR updates): refreshes the copied shell
@@ -372,6 +380,55 @@ refresh_copies() {
   done
 }
 
+# The agent skill: the packaged folder, or while dev mode is on, the checkout's when it has one.
+skill_src() {
+  local checkout
+  checkout=$(dev_checkout)
+  if [[ -n $checkout && -f $checkout/$SKILL_CHECKOUT_DIR/SKILL.md ]]; then
+    echo "$checkout/$SKILL_CHECKOUT_DIR"
+  else
+    echo "$SKILL_SRC"
+  fi
+}
+
+# A link tapestry made: to the packaged skill, or to a checkout's (dev mode, now or before).
+skill_link_ours() {
+  [[ -L $1 ]] || return 1
+  local target
+  target=$(readlink "$1")
+  [[ $target == "$SKILL_SRC" || $target == */"$SKILL_CHECKOUT_DIR" ]]
+}
+
+# Links the skill into each agent's skills folder, replacing a link of ours that points elsewhere.
+# Anything else already there is the user's and stays (said so with --say, from enable).
+skill_link() {
+  local src link
+  src=$(skill_src)
+  [[ -f $src/SKILL.md ]] || return 0
+  for link in "${SKILL_LINKS[@]}"; do
+    if [[ -e $link || -L $link ]] && ! skill_link_ours "$link"; then
+      [[ ${1:-} != --say ]] || echo "tapestry: $link isn't a link tapestry made, so it was left in place" >&2
+      continue
+    fi
+    [[ $(readlink "$link" 2>/dev/null) != "$src" ]] || continue
+    mkdir -p "${link%/*}"
+    ln -sfn "$src" "$link"
+  done
+}
+
+skill_unlink() {
+  local link
+  for link in "${SKILL_LINKS[@]}"; do
+    if skill_link_ours "$link"; then rm -f "$link"; fi
+  done
+}
+
+# Refresh: the copies, and the skill's links while tapestry is enabled.
+cmd_refresh() {
+  refresh_copies
+  if [[ -f $STUB ]]; then skill_link; fi
+}
+
 # prebuilt or source (install.sh), aur (yay lists it as foreign) or manual (built by hand).
 install_source() {
   local recorded
@@ -532,6 +589,7 @@ cmd_enable() {
   clone_add "$(plugin_src "$OMNIBAR_SRC" shell/omnibar)" "$OMNIBAR_ID" "${OMNIBAR_FILES[@]}"
   island_add
   glasses_time_add
+  skill_link --say
   # The island's ends for a bar gathered for the glasses; the layout only. Which screen shows, and
   # so the theme, is the plugin's to say (it runs `bar` after every load): a bar still gathered
   # may be on its way back to the laptop's.
@@ -576,6 +634,7 @@ cmd_disable() {
   clone_remove "$NOTIFICATIONS_ID"
   clone_remove "$DOCK_ID"
   clone_remove "$OMNIBAR_ID"
+  skill_unlink
   menu_remove
   theme_remove
   rm -f "$THEME_BEFORE" "$SCREEN"
@@ -838,6 +897,8 @@ cmd_wear() {
 #   - the shell plugins installed in ~/.config/omarchy/plugins are copied from CHECKOUT/shell/ (and
 #     passkey-push's panel from CHECKOUT/passkey-push/plugin), by dev itself and by everything that
 #     copies them (plugin_src: enable, refresh, bar). `dev off` copies the packaged ones back.
+#     The agent skill's links point at CHECKOUT/agents/skills/tapestry-agent the same way
+#     (skill_src: enable, refresh), and back at the packaged skill after `dev off`.
 # Still packaged: the compiled plugin, cable-uhid-bridge, passkey-push's Chromium extension and
 # the XREAL helpers under /usr/share and /usr/lib. Processes started before dev mode (the Omarchy shell, open
 # terminals) keep their PATH, and so /usr/bin/tapestry, until they restart.
@@ -951,7 +1012,7 @@ dev_on() {
     ln -sfn "$checkout/bin/$name" "$DEV_BIN/$name"
   done
   write_stub
-  refresh_copies
+  cmd_refresh
 
   local passkey
   if passkey_unit_installed; then
@@ -997,8 +1058,8 @@ dev_off() {
   dev_teardown
   # What enable writes, when tapestry is enabled.
   if [[ -f $STUB ]]; then write_stub; fi
-  # The packaged shell plugins back over the checkout's copies.
-  refresh_copies
+  # The packaged shell plugins (and skill) back over the checkout's.
+  cmd_refresh
   reload
   echo "Dev mode off${checkout:+ (was $checkout)}: tapestry.lua, the tapestry commands, the shell plugins and passkey-push run from the package again."
 }
@@ -1578,7 +1639,7 @@ cmd_agent() {
 
 case ${1:-} in
   enable) cmd_enable ;;
-  refresh) refresh_copies ;;
+  refresh) cmd_refresh ;;
   update | rebuild) shift; cmd_update "$@" ;;
   disable) cmd_disable ;;
   status) cmd_status ;;

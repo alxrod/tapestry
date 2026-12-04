@@ -5,6 +5,7 @@
 
 #include "canvas_algorithm.hpp"
 
+#include "hypr_compat.hpp"
 #include <hyprland/src/config/ConfigValue.hpp>
 #include <hyprland/src/config/values/types/IntValue.hpp>
 #include <hyprland/src/desktop/rule/windowRule/WindowRuleApplicator.hpp>
@@ -34,8 +35,8 @@ Config::INTEGER configured() {
 
 bool onCanvas(const PHLWINDOW& w) {
   const auto ws = w->m_workspace;
-  if (!ws || ws->type() == Workspace::eWorkspaceType::SPECIAL) return false;
-  const auto space = ws->space();
+  if (!ws || hc::isSpecial(ws)) return false;
+  const auto space = hc::space(ws);
   if (!space || !space->algorithm()) return false;
   return dynamic_cast<CCanvasAlgorithm*>(space->algorithm()->tiledAlgo().get()) != nullptr;
 }

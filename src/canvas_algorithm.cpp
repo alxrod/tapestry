@@ -4,6 +4,7 @@
 #include "aspect_lock.hpp"
 #include "glasses_row.hpp"
 
+#include "hypr_compat.hpp"
 #include <hyprland/src/layout/algorithm/Algorithm.hpp>
 #include <hyprland/src/layout/space/Space.hpp>
 #include <hyprland/src/managers/fullscreen/FullscreenController.hpp>

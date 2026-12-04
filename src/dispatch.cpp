@@ -5,6 +5,7 @@
 #include "glasses_row.hpp"
 #include "session.hpp"
 
+#include "hypr_compat.hpp"
 #include <hyprland/src/config/ConfigManager.hpp>
 #include <hyprland/src/config/lua/bindings/LuaBindingsInternal.hpp>
 #include <hyprland/src/config/values/types/ColorValue.hpp>
@@ -31,7 +32,7 @@ struct ConfigHandles {
 };
 
 ConfigHandles g_cfg;
-std::vector<SP<IPC::Socket1::SCommand>> g_s1_cmds;
+std::vector<hc::CommandHandle> g_s1_cmds;
 CHyprSignalListener g_reload_listener;
 
 // Convert Hyprland's 0xAARRGGBB color int to 0xRRGGBBAA for internal RGBA helpers.

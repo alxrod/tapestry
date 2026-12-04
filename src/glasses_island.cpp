@@ -3,6 +3,8 @@
 
 #include "glasses_island.hpp"
 
+#include <hyprland/src/protocols/LayerShell.hpp>
+
 #include "island.hpp"
 #include "render_chrome.hpp"
 #include "runtime.hpp"
@@ -41,7 +43,7 @@ struct {
 } g_cfg;
 
 bool g_installed = false;
-SP<IPC::Socket1::SCommand> g_command;
+hc::CommandHandle g_command;
 // The island's ends per monitor, as the bar widgets last reported them.
 std::map<std::string, Edges> g_edges;
 // Where the island was last drawn per monitor, monitor-local physical pixels, for damage.
@@ -129,7 +131,14 @@ void drawGlassesIsland(Render::CRenderContext& ctx, const PHLLS& layer, const PH
 
   // A bar along the top or bottom; on a side the widgets aren't in a row to wrap.
   const auto logical = mon->logicalBox();
-  const auto& geo = layer->m_geometry;
+  auto geo = layer->m_geometry;
+  // Omarchy 4.5.0's bar surface covers the whole screen and shows the bar in the strip its
+  // exclusive zone reserves (4.6's surface is that strip): take the strip from the zone.
+  if (const auto ls = layer->m_layerSurface.lock(); ls && ls->m_current.exclusive > 0 && geo.h > ls->m_current.exclusive) {
+    const double zone = ls->m_current.exclusive;
+    const bool bottom = ls->m_current.exclusiveEdge == ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM;
+    geo = CBox{geo.x, bottom ? geo.y + geo.h - zone : geo.y, geo.w, zone};
+  }
   if (geo.w < logical.w * 0.5 || geo.h <= 0 || geo.h >= geo.w) return;
   const holodesk::canvas::Bounds strip{geo.x - logical.x, geo.y - logical.y, geo.w, geo.h};
   const auto cut = island::cutStrip(strip, *it->second.start, *it->second.end);

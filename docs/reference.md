@@ -535,9 +535,9 @@ The agent's windows stay in the Map and off the user's focus:
     Focusing the dialog brings the window into your working set, and the dialog with it.
   - While the window is in your working set, the dialog shows centred on its tile, inside the
     screen's working area, and moves with the tile when the tile moves or resizes (a dialog you
-    drag stays put until then). While less than half of the tile is on screen (scrolled out of
-    view in a row), the dialog is hidden; it comes back, centred again, when the tile does.
-    Focusing it focuses the tile, which scrolls the row to it (when the row follows focus).
+    drag stays put until then). Once less than 40% of the tile is on screen (scrolled out of view
+    in a row), the dialog is hidden; it comes back, centred again, once 60% is. Focusing it
+    scrolls the row to the tile and shows it there, with the keyboard.
   - While a Map is open on that workspace, the dialog is on its window's card even when the window
     is in your working set, and keys and clicks go to the Map. Focusing the dialog closes the Map.
     If it had the keyboard as the Map opened, closing the Map with its window still in your

@@ -185,6 +185,8 @@ class MapSession {
     // The anchor's tile (position, size) the dialog was last centred on (placeAgentDialog): it
     // moves again only when the tile does, so a dialog the user drags stays where they put it.
     std::optional<std::pair<Vector2D, Vector2D>> placed_for;
+    // Its anchor's tile is scrolled out of view (tileShareInView, with hysteresis), so it is hidden.
+    bool out_of_view = false;
   };
   std::vector<AgentDialog> agent_dialogs_;
   PHLWINDOW agentDialogAnchor(PHLWINDOW w, const AgentOpen& open) const;
@@ -194,9 +196,6 @@ class MapSession {
   // Whether `dialog` belongs on `anchor`'s card now: both on one workspace, and the anchor
   // Map-only there or a card of a Map open there.
   bool agentDialogOnCard(const PHLWINDOW& dialog, const PHLWINDOW& anchor) const;
-  // Whether `anchor` is a tile of the working set beside `dialog` with less than half of its tile
-  // (where the layout is taking it) on its monitor: scrolled out of view in the row.
-  bool agentDialogTileOffScreen(const PHLWINDOW& dialog, const PHLWINDOW& anchor) const;
   // Centre a shown dialog on its anchor's tile (where the layout is taking it), inside the
   // monitor's working area, when that tile isn't the one it was last centred on.
   void placeAgentDialog(AgentDialog& entry, const PHLWINDOW& dialog, const PHLWINDOW& anchor);

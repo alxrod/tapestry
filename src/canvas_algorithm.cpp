@@ -591,6 +591,16 @@ bool CCanvasAlgorithm::rowScrollable() const {
   return !row::centeredAlone(widths, rowOnGlasses(rowWorkspace())) && row::scrollable(widths, area->w);
 }
 
+bool CCanvasAlgorithm::revealInRow(const SP<Layout::ITarget>& target) {
+  const auto area = rowArea();
+  const auto at = locate(m_columns, target);
+  if (!m_row || !area || !at) return false;
+  m_keepPlacement = false;
+  m_offset = row::revealOffset(rowWidths(area->w), at->column, m_offset, area->w);
+  rowRecalculate();
+  return true;
+}
+
 void CCanvasAlgorithm::scrollRowBy(double px) {
   const auto area = rowArea();
   if (!m_row || !area) return;

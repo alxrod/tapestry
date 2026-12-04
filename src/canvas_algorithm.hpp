@@ -172,6 +172,9 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
   void beginRowScroll() { m_scrollFrom = m_offset; }
   // Scroll by `px` (positive moves the row left), following the fingers without animation.
   void scrollRowBy(double px);
+  // Scroll the row so `target`'s column is in view (as focusing it would), without focusing it.
+  // False when it isn't in the row (dwindle keeps every tile on screen).
+  bool revealInRow(const SP<Layout::ITarget>& target);
   // On lifting the fingers: settle on the next stop (row::snapStops: on the glasses a window
   // centered or halfway between two, on the laptop windows against its edges), if the settings say so.
   void settleRow();

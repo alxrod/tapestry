@@ -57,7 +57,7 @@ CFunctionHook* g_setWindowPositionHook = nullptr;
 CFunctionHook* g_renderLayerHook = nullptr;
 
 
-#if TAPESTRY_HYPRLAND_MINOR >= 57
+#if OMARCHY_CANVAS_HYPRLAND_MINOR >= 57
 using RenderWindowFn = void (*)(Render::IHyprRenderer*, Render::CRenderContext&, PHLWINDOW,
                                 PHLMONITOR, const Render::SWindowRenderPresentation&,
                                 const Time::steady_tp&, bool, Render::eRenderPassMode, bool, bool);
@@ -70,7 +70,7 @@ using DamageSurfaceFn = void (*)(Render::IHyprRenderer*, SP<CWLSurfaceResource>,
 using DamageWindowFn = void (*)(Render::IHyprRenderer*, PHLWINDOW, bool);
 using RecheckSolitaryFn = void (*)(Monitor::CMonitor*);
 using SetWindowPositionFn = void (*)(Layout::CWindowTarget*, const Layout::STargetBox&, uint8_t);
-#if TAPESTRY_HYPRLAND_MINOR >= 57
+#if OMARCHY_CANVAS_HYPRLAND_MINOR >= 57
 using RenderLayerFn = void (*)(Render::IHyprRenderer*, Render::CRenderContext&, PHLLS, PHLMONITOR,
                                const Time::steady_tp&, bool, bool, bool);
 #else
@@ -82,7 +82,7 @@ bool shouldSuppressForMap(PHLWINDOW w, PHLMONITOR mon, bool standalone) noexcept
   return g_session.mapDrawsWindow(w, mon);
 }
 
-#if TAPESTRY_HYPRLAND_MINOR >= 57
+#if OMARCHY_CANVAS_HYPRLAND_MINOR >= 57
 void hookRenderWindow(Render::IHyprRenderer* self, Render::CRenderContext& ctx, PHLWINDOW w,
                       PHLMONITOR mon, const Render::SWindowRenderPresentation& presentation,
                       const Time::steady_tp& now, bool decorate, Render::eRenderPassMode mode,
@@ -131,7 +131,7 @@ void hookDamageWindow(Render::IHyprRenderer* self, PHLWINDOW w, bool force) noex
 // sets off moves the vector under the iterator, which then reads freed memory. That is how
 // unplugging XREAL glasses with the laptop panel off crashed Hyprland as the panel came back
 // (Monitor::onConnect -> arrangeLayersForMonitor -> here). The copy keeps every workspace alive
-// until the walk ends; otherwise this does exactly what Hyprland 0.57.2's does.
+// until the walk ends; otherwise this does exactly what Hyprland 0.56's and 0.57's do.
 void hookInvalidateMonitorGeometries(Layout::CLayoutManager* /*self*/, PHLMONITOR mon) noexcept {
   if (!State::workspaceState()) return;
   for (const auto& ws : State::workspaceState()->workspacesCopy()) {
@@ -162,7 +162,7 @@ void hookSetWindowPosition(Layout::CWindowTarget* self, const Layout::STargetBox
 }
 
 // The bar island on XREAL glasses goes right over the bar, under anything drawn after it.
-#if TAPESTRY_HYPRLAND_MINOR >= 57
+#if OMARCHY_CANVAS_HYPRLAND_MINOR >= 57
 void hookRenderLayer(Render::IHyprRenderer* self, Render::CRenderContext& ctx, PHLLS layer,
                      PHLMONITOR mon, const Time::steady_tp& now, bool popups, bool lockscreen,
                      bool workspaceScene) noexcept {

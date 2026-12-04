@@ -3,8 +3,6 @@
 
 #include "glasses_island.hpp"
 
-#include <hyprland/src/protocols/LayerShell.hpp>
-
 #include "island.hpp"
 #include "render_chrome.hpp"
 #include "runtime.hpp"
@@ -13,11 +11,13 @@
 
 #include <hyprland/src/config/values/types/BoolValue.hpp>
 #include <hyprland/src/ipc/s1/S1.hpp>
+#include <hyprland/src/protocols/LayerShell.hpp>
 #include <hyprland/src/render/Renderer.hpp>
 #include <hyprland/src/state/MonitorState.hpp>
 
 #include <format>
 #include <chrono>
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <string>
@@ -99,6 +99,30 @@ std::string onCommand(const IPC::Socket1::SRequest& req) {
   return "ok";
 }
 
+// The edge a layer surface's exclusive zone reserves, chosen the way Hyprland's applyExclusive
+// does: the first of top, bottom, left, right that the surface names as its exclusive edge or is
+// anchored to alone or with both neighbours. Nothing when its zone reserves no edge.
+constexpr uint32_t kTop = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP, kBottom = ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM,
+                   kLeft = ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT, kRight = ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
+
+std::optional<uint32_t> reservedEdge(const CLayerShellResource::SState& st) {
+  if (st.exclusive <= 0) return std::nullopt;
+  const struct {
+    uint32_t edge, triplet;
+    double margin;
+  } edges[] = {{kTop, kLeft | kRight | kTop, st.margin.top},
+               {kBottom, kLeft | kRight | kBottom, st.margin.bottom},
+               {kLeft, kLeft | kTop | kBottom, st.margin.left},
+               {kRight, kRight | kTop | kBottom, st.margin.right}};
+  for (const auto& e : edges) {
+    if ((static_cast<uint32_t>(st.exclusiveEdge) == e.edge || st.anchor == e.edge || st.anchor == e.triplet) &&
+        st.exclusive + e.margin > 0) {
+      return e.edge;
+    }
+  }
+  return std::nullopt;
+}
+
 }  // namespace
 
 void damageIslandStrip(const PHLMONITOR& mon) {
@@ -133,11 +157,17 @@ void drawGlassesIsland(Render::CRenderContext& ctx, const PHLLS& layer, const PH
   const auto logical = mon->logicalBox();
   auto geo = layer->m_geometry;
   // Omarchy 4.5.0's bar surface covers the whole screen and shows the bar in the strip its
-  // exclusive zone reserves (4.6's surface is that strip): take the strip from the zone.
-  if (const auto ls = layer->m_layerSurface.lock(); ls && ls->m_current.exclusive > 0 && geo.h > ls->m_current.exclusive) {
-    const double zone = ls->m_current.exclusive;
-    const bool bottom = ls->m_current.exclusiveEdge == ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM;
-    geo = CBox{geo.x, bottom ? geo.y + geo.h - zone : geo.y, geo.w, zone};
+  // exclusive zone reserves: take the strip from the zone. 4.6's surface is that strip, so a
+  // surface no taller than its zone, or one not covering the screen, is left as it is.
+  if (const auto ls = layer->m_layerSurface.lock(); ls && ls->m_current.exclusive > 0) {
+    const auto& st = ls->m_current;
+    const bool full_screen = st.anchor == (kTop | kBottom | kLeft | kRight) || geo.h >= logical.h * 0.5;
+    if (full_screen && geo.h > st.exclusive) {
+      const auto edge = reservedEdge(st);
+      if (edge != kTop && edge != kBottom) return;  // a side bar, or no edge reserved: no island
+      const double zone = st.exclusive;
+      geo = CBox{geo.x, edge == kBottom ? geo.y + geo.h - zone : geo.y, geo.w, zone};
+    }
   }
   if (geo.w < logical.w * 0.5 || geo.h <= 0 || geo.h >= geo.w) return;
   const holodesk::canvas::Bounds strip{geo.x - logical.x, geo.y - logical.y, geo.w, geo.h};

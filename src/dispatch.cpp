@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Hyprland v0.57.1/v0.57.2 Lua API, Socket1 hyprctl commands, and config values (R9'').
+// Hyprland 0.56 and 0.57 Lua API, Socket1 hyprctl commands, and config values (R9'').
 
 #include "dispatch.hpp"
 #include "glasses_row.hpp"

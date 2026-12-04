@@ -46,13 +46,13 @@ if(OMARCHY_CANVAS_BUILD_PLUGIN)
   find_package(PkgConfig REQUIRED)
   pkg_check_modules(HYPRLAND REQUIRED IMPORTED_TARGET hyprland>=0.56.0)
   string(REGEX MATCH "^0\\.([0-9]+)" _hl_minor "${HYPRLAND_VERSION}")
-  set(TAPESTRY_HYPRLAND_MINOR "${CMAKE_MATCH_1}")
+  set(OMARCHY_CANVAS_HYPRLAND_MINOR "${CMAKE_MATCH_1}")
   # One source tree for both: 0.56 is Omarchy's stable channel, 0.57 its rc and edge channels.
   # hypr_compat.hpp picks each API's shape by this minor.
-  if(NOT TAPESTRY_HYPRLAND_MINOR OR TAPESTRY_HYPRLAND_MINOR LESS 56)
+  if(NOT OMARCHY_CANVAS_HYPRLAND_MINOR OR OMARCHY_CANVAS_HYPRLAND_MINOR LESS 56)
     message(FATAL_ERROR "tapestry needs Hyprland 0.56 or newer (found '${HYPRLAND_VERSION}')")
   endif()
-  message(STATUS "Hyprland ${HYPRLAND_VERSION}: TAPESTRY_HYPRLAND_MINOR=${TAPESTRY_HYPRLAND_MINOR}")
+  message(STATUS "Hyprland ${HYPRLAND_VERSION}: OMARCHY_CANVAS_HYPRLAND_MINOR=${OMARCHY_CANVAS_HYPRLAND_MINOR}")
   pkg_check_modules(CAIRO REQUIRED IMPORTED_TARGET cairo)  # dotted-ground tile
   pkg_check_modules(PIXMAN REQUIRED IMPORTED_TARGET pixman-1)
 
@@ -94,9 +94,9 @@ if(OMARCHY_CANVAS_BUILD_PLUGIN)
     CXX_STANDARD_REQUIRED ON
   )
   target_include_directories(omarchy-canvas PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-  if(TAPESTRY_HYPRLAND_MINOR LESS 57)
+  if(OMARCHY_CANVAS_HYPRLAND_MINOR LESS 57)
     # Hyprland 0.56 (Omarchy stable): headers at the paths 0.57 moved them to.
-    target_include_directories(omarchy-canvas BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/compat056")
+    target_include_directories(omarchy-canvas BEFORE PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/shim-hyprland-0.56")
   endif()
   target_link_libraries(omarchy-canvas PRIVATE
     omarchy_canvas_core
@@ -106,7 +106,7 @@ if(OMARCHY_CANVAS_BUILD_PLUGIN)
   )
   target_compile_definitions(omarchy-canvas PRIVATE
     OMARCHY_CANVAS_HYPRLAND_BUILD_ID="${OMARCHY_CANVAS_HYPRLAND_BUILD_ID}"
-    TAPESTRY_HYPRLAND_MINOR=${TAPESTRY_HYPRLAND_MINOR}
+    OMARCHY_CANVAS_HYPRLAND_MINOR=${OMARCHY_CANVAS_HYPRLAND_MINOR}
   )
   if(CMAKE_CXX_COMPILER_ID MATCHES "GNU")
     # Required so dlclose() unloads omarchy-tapestry.so cleanly on plugin disable/uninstall.

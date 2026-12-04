@@ -3,6 +3,10 @@
 // On 0.57 every wrapper is the native call. Delete the 0.56 halves when stable leaves 0.56.
 #pragma once
 
+#ifndef OMARCHY_CANVAS_HYPRLAND_MINOR
+#error "CMake sets OMARCHY_CANVAS_HYPRLAND_MINOR"
+#endif
+
 #include <hyprland/src/desktop/view/window/Window.hpp>
 #include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
 #include <hyprland/src/workspace/HLWorkspace.hpp>
@@ -14,7 +18,8 @@
 #include <hyprland/src/debug/log/Logger.hpp>
 #include <hyprland/src/plugins/PluginAPI.hpp>
 #include <hyprland/src/managers/input/InputManager.hpp>
-#if TAPESTRY_HYPRLAND_MINOR < 57
+#if OMARCHY_CANVAS_HYPRLAND_MINOR < 57
+#include <hyprland/src/protocols/XDGDialog.hpp>
 #include <hyprland/src/protocols/XDGShell.hpp>
 #include <hyprland/src/xwayland/XSurface.hpp>
 #endif
@@ -24,11 +29,7 @@
 #include <optional>
 #include <string>
 
-#ifndef TAPESTRY_HYPRLAND_MINOR
-#error "CMake sets TAPESTRY_HYPRLAND_MINOR"
-#endif
-
-#if TAPESTRY_HYPRLAND_MINOR >= 57
+#if OMARCHY_CANVAS_HYPRLAND_MINOR >= 57
 #define HC_PASS_ARGS Render::CRenderContext& ctx
 #define HC_PASS_BIND_CTX
 #else
@@ -46,7 +47,7 @@ namespace Input {
 
 namespace hc {
 
-#if TAPESTRY_HYPRLAND_MINOR >= 57
+#if OMARCHY_CANVAS_HYPRLAND_MINOR >= 57
 using Workspace = ::Workspace::CHLWorkspace;
 using CommandHandle = SP<IPC::Socket1::SCommand>;
 inline bool mapped(const PHLWINDOW& w) { return w->mapped(); }
@@ -93,7 +94,16 @@ inline Vector2D geometrySize(const PHLWINDOW& w) {
   return !w->m_isX11 && w->m_xdgSurface ? w->m_xdgSurface->m_current.geometry.size() : Vector2D{};
 }
 inline double surfaceScale(const PHLWINDOW& w) { return w->m_X11SurfaceScaledBy; }
-inline bool unmanagedLike(const PHLWINDOW& w) { return w->isX11OverrideRedirect() || w->isModal() || w->parent(); }
+// 0.57's backend traits, from the same fields: override-redirect, modal (an X11 hint or an
+// xdg-dialog), transient (an X11 hint or an xdg parent).
+inline bool unmanagedLike(const PHLWINDOW& w) {
+  if (w->m_isX11) {
+    const auto x = w->m_xwaylandSurface.lock();
+    return x && (x->m_overrideRedirect || x->m_modal || x->m_transient);
+  }
+  const auto tl = w->m_xdgSurface ? w->m_xdgSurface->m_toplevel.lock() : nullptr;
+  return tl && ((tl->m_dialog && tl->m_dialog->modal) || tl->m_parent);
+}
 inline void close(const PHLWINDOW& w) { w->sendClose(); }
 inline uint32_t x11ID(const PHLWINDOW& w) { return w->m_xwaylandSurface ? w->m_xwaylandSurface->m_xID : 0; }
 inline std::string title(const PHLWINDOW& w) { return w->m_title; }
@@ -107,13 +117,18 @@ template <class WS> std::optional<uint32_t> numberedID(const WS& ws) {
 }
 template <class WS> auto space(const WS& ws) { return ws->m_space; }
 template <class WS> bool isSpecial(const WS& ws) { return ws->m_isSpecialWorkspace; }
-template <class WS> void changeID(const WS& ws, uint32_t id) { ws->changeID(id); }
+template <class WS> void changeID(const WS& ws, uint32_t id) {
+  if (!id || !numberedID(ws)) return;  // as 0.57's changeID: no 0, and only a numbered workspace
+  ws->changeID(id);
+}
 inline void addPass(Render::CRenderContext&, UP<IPassElement>&& e) { g_pHyprRenderer->addPassElement(std::move(e)); }
 inline auto& mainPass() { return g_pHyprRenderer->m_renderPass; }
 template <class... A> void renderTexture(Render::CRenderContext&, A&&... a) { Render::GL::g_pHyprOpenGL->renderTexture(std::forward<A>(a)...); }
 template <class... A> void renderBorder(Render::CRenderContext&, A&&... a) { Render::GL::g_pHyprOpenGL->renderBorder(std::forward<A>(a)...); }
-// 0.56 passes only the stage; RENDER_PRE and RENDER_POST come outside begin()/end(), so the
-// monitor is taken from render.pre, which fires just before them in renderMonitor.
+// 0.56's render.stage carries only the stage. RENDER_PRE and RENDER_POST come outside
+// begin()/end(), so they get no context. The monitor is the one render.pre last named, which is
+// right for the stages renderMonitor emits; stages from a snapshot or screenshare render carry the
+// last monitor renderMonitor drew instead. The render.pre listener lives until the .so unloads.
 struct RenderStageEvent {
   eRenderStage stage;
   PHLMONITOR monitor;

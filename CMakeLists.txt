@@ -66,6 +66,7 @@ if(OMARCHY_CANVAS_BUILD_PLUGIN)
   add_library(omarchy-canvas SHARED
     src/runtime.cpp
     src/session.cpp
+    src/agent_dialogs.cpp
     src/dispatch.cpp
     src/input.cpp
     src/render_native.cpp

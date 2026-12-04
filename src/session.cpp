@@ -1491,23 +1491,32 @@ void MapSession::moveFocusOffHidden(WorkspaceId ws_id) {
     auto focused = Desktop::focusState()->window();
     // Map-only, or a dialog tapestry hid (on its window's card).
     if (!focused || !(isHiddenByCanvas(focused) || mapCardWindowFor(focused) != focused)) return;
-    // Not a hidden dialog's own window, and one in view before any other: focusing a tile scrolled
-    // out of view scrolls the row to it.
+    // Never a hidden dialog's own window: the dialog went out of view or onto a card with it.
     const auto card_window = mapCardWindowFor(focused);
-    // In view as a dialog's tile counts (kDialogShowFromShare), so focus never lands on a tile
-    // whose own dialog would stay hidden. Focused in place: a swipe that hid the dialog goes on
-    // undisturbed.
-    for (const bool in_view_only : {true, false}) {
-      for (WindowId wid : state->activeWindows()) {
-        auto tiled = findWindowById(wid);
-        if (!tiled || tiled == card_window || !tiled->mapped() || isHiddenByCanvas(tiled)) continue;
-        if (in_view_only && tileShareInView(tiled).value_or(1.0) < kDialogShowFromShare) continue;
+    // First a tile in view as a dialog's tile counts (kDialogShowFromShare), so focus never lands
+    // on a tile whose own dialog would stay hidden, focused in place: a swipe that hid the dialog
+    // goes on undisturbed. Else the tile most in view, focused as usual, so the row reveals it.
+    PHLWINDOW most_in_view;
+    double most_share = -1.0;
+    for (WindowId wid : state->activeWindows()) {
+      auto tiled = findWindowById(wid);
+      if (!tiled || tiled == card_window || !tiled->mapped() || isHiddenByCanvas(tiled)) continue;
+      const double share = tileShareInView(tiled).value_or(1.0);
+      if (share >= kDialogShowFromShare) {
         if (auto* algo = canvasAlgorithmForWindow(tiled))
           algo->focusInPlace(tiled, Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE);
         else
           Desktop::focusState()->fullWindowFocus(tiled, Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE);
         return;
       }
+      if (share > most_share) {
+        most_share = share;
+        most_in_view = tiled;
+      }
+    }
+    if (most_in_view) {
+      Desktop::focusState()->fullWindowFocus(most_in_view, Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE);
+      return;
     }
     // Nothing tiled is left: the Map is where the rest of the windows are.
     auto mon = focused->m_monitor.lock();

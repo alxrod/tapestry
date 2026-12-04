@@ -19,17 +19,14 @@ function parseTapestry(data) {
   return ev
 }
 
-// map: needs the Map. target: practice windows the coach points at. button: a step finished by
-// a button, not a gesture.
+// The tour starts in the Map and ends in Working mode. map: needs the Map. target: practice
+// windows the coach points at. button: a step finished by a button, not a gesture.
 var STEPS = [
-  { id: "intro", map: false, button: "Next", target: [],
-    text: "These are three practice windows in Working mode: a row of windows you scroll sideways.",
+  { id: "intro", map: true, button: "Next", target: [],
+    text: "Tapestry has two modes. The Map shows every window on this workspace as a card, and you pick the ones to work with. Working mode lays those out as a row. The tour starts in the Map.",
     alt: "" },
-  { id: "scroll", map: false, button: "", target: [1, 2, 3],
-    text: "Swipe three fingers sideways to scroll the row.",
-    alt: "Or move between the windows with SUPER+arrow keys." },
   { id: "open", map: true, button: "", target: [],
-    text: "Swipe three fingers up to open the Map: every window on this workspace as a card.",
+    text: "Swipe three fingers up to open the Map: the three practice windows become cards.",
     alt: "Or press SUPER+E." },
   { id: "pan", map: true, button: "", target: [],
     text: "Pan the Map: move three fingers in any direction.",
@@ -47,11 +44,17 @@ var STEPS = [
     text: "Hold Shift, click cards 1 and 3, then let go of Shift. Both come back as a row.",
     alt: "Click a picked card again to take it back out." },
   { id: "marquee", map: true, button: "", target: [1, 2, 3],
-    text: "Open the Map, then drag a box on the empty ground across two or more cards. Letting go takes them all.",
+    text: "Open the Map, then drag a box on the empty ground across all three cards. Letting go takes them all.",
     alt: "Start the drag on the dotted ground, not on a card." },
   { id: "dismiss", map: true, button: "", target: [],
     text: "Open the Map, then swipe three fingers down. You leave without changing what's open.",
     alt: "Or press Esc or SUPER+E." },
+  { id: "working", map: false, button: "Next", target: [],
+    text: "This is Working mode: your windows side by side as a row of columns. When they don't all fit, the row scrolls sideways.",
+    alt: "" },
+  { id: "scroll", map: false, button: "", target: [1, 2, 3],
+    text: "Swipe three fingers sideways to scroll the row.",
+    alt: "Or move between the windows with SUPER+arrow keys." },
   { id: "done", map: false, button: "Close practice windows", target: [],
     text: "That's the tour. Also worth knowing: SUPER+F makes a window full width, SUPER+J stacks two in a column, SUPER+Z undoes a Map change, and Tab shows the next window in a stack.",
     alt: "" }
@@ -64,7 +67,9 @@ function copy(s) { return JSON.parse(JSON.stringify(s)) }
 function start(practice, mapAvailable, ws) {
   var p = {}
   for (var n in practice) p[n] = addr(practice[n])
-  return { index: 0, practice: p, ws: Number(ws) || 0, skipMap: !mapAvailable, hint: "" }
+  var t = { index: 0, practice: p, ws: Number(ws) || 0, skipMap: !mapAvailable, hint: "" }
+  while (t.skipMap && STEPS[t.index].map) t.index++
+  return t
 }
 
 function current(s) { return STEPS[s.index] }
@@ -113,6 +118,13 @@ function sameSet(s, windows, numbers) {
   return true
 }
 
+// The windows include these practice windows (and maybe others).
+function hasAll(s, windows, numbers) {
+  for (var i = 0; i < numbers.length; i++)
+    if (windows.indexOf(s.practice[numbers[i]]) === -1) return false
+  return true
+}
+
 function finishes(s, ev) {
   switch (current(s).id) {
   case "scroll": return ev.kind === "row-scroll"
@@ -121,7 +133,7 @@ function finishes(s, ev) {
   case "move": return ev.kind === "card-moved" && ev.window === s.practice[2]
   case "pick": return ev.kind === "map-close" && ev.how === "pick" && sameSet(s, ev.windows, [1])
   case "shift": return ev.kind === "map-close" && ev.how === "shift-pick" && sameSet(s, ev.windows, [1, 3])
-  case "marquee": return ev.kind === "map-close" && ev.how === "marquee" && ev.windows.length >= 2
+  case "marquee": return ev.kind === "map-close" && ev.how === "marquee" && hasAll(s, ev.windows, [1, 2, 3])
   case "dismiss": return ev.kind === "map-close" && ev.how === "dismiss"
   }
   return false
@@ -153,8 +165,8 @@ function hintFor(s, ev) {
     return phrase + " Open the Map, hold Shift and click cards 1 and 3."
   case "marquee":
     if (ev.how === "shift-pick") return "Without Shift this time: open the Map and drag on the empty ground."
-    if (ev.how === "marquee") return "The box took only one window. Open the Map and drag across two or more cards."
-    return "That was a click on a card, or a box around only one card. Open the Map and drag across two or more cards from the dotted ground."
+    if (ev.how === "marquee") return phrase + " Open the Map and drag across all three cards."
+    return "That was a click on a card, or a box around only one card. Open the Map and drag across all three cards from the dotted ground."
   case "dismiss":
     if (ev.how === "launch") return "That opened an app. Open the Map again and swipe three fingers down."
     return "That picked windows. Open the Map again and swipe three fingers down."

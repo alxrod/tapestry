@@ -591,6 +591,26 @@ bool CCanvasAlgorithm::rowScrollable() const {
   return !row::centeredAlone(widths, rowOnGlasses(rowWorkspace())) && row::scrollable(widths, area->w);
 }
 
+bool CCanvasAlgorithm::revealInRow(const SP<Layout::ITarget>& target) {
+  const auto area = rowArea();
+  const auto at = locate(m_columns, target);
+  if (!m_row || !area || !at) return false;
+  m_keepPlacement = false;
+  m_offset = row::revealOffset(rowWidths(area->w), at->column, m_offset, area->w);
+  rowRecalculate();
+  return true;
+}
+
+void CCanvasAlgorithm::focusInPlace(const PHLWINDOW& w, Desktop::eFocusReason reason) {
+  if (!Desktop::focusState()) return;
+  // rowRecalculate, which the focus runs (glasses_row.cpp), skips the reveal and clears this. Not
+  // run (the row doesn't follow focus): what was there before comes back.
+  const bool kept = m_keepPlacement;
+  m_keepPlacement = true;
+  Desktop::focusState()->fullWindowFocus(w, reason);
+  if (m_keepPlacement) m_keepPlacement = kept;
+}
+
 void CCanvasAlgorithm::scrollRowBy(double px) {
   const auto area = rowArea();
   if (!m_row || !area) return;

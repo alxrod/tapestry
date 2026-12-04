@@ -2440,6 +2440,105 @@ void TestAgentCursor() {
   CHECK(agent::markCursorAlpha(*s.find(0xb), 9500) == 0.0);
 }
 
+// A dialog an agent's app opens, drawn on its Map-only window's card (plan R48).
+void TestAgentDialogOnCard() {
+  using omarchy::canvas::CardFit;
+  using omarchy::canvas::dialogBoxOnCard;
+  const auto near = [](double a, double b) { return std::abs(a - b) < 1e-9; };
+  const auto inside = [](const holodesk::canvas::Bounds& box, const holodesk::canvas::Bounds& in) {
+    return box.width >= 0 && box.height >= 0 && box.x >= in.x - 1e-9 && box.y >= in.y - 1e-9 &&
+           box.right() <= in.right() + 1e-9 && box.bottom() <= in.bottom() + 1e-9;
+  };
+
+  // At the window's own scale on the card, centred on its content.
+  const holodesk::canvas::Bounds content{100, 50, 400, 300};
+  auto box = dialogBoxOnCard(content, CardFit{0.25, 0.25}, 800, 600);
+  CHECK(near(box.width, 200) && near(box.height, 150));
+  CHECK(near(box.x, 200) && near(box.y, 125));
+
+  // Larger than the content less 12 px a side: shrunk uniformly to fit, still centred.
+  box = dialogBoxOnCard(content, CardFit{0.25, 0.25}, 2000, 800);
+  CHECK(near(box.width, 376) && near(box.height, 150.4));
+  CHECK(near(box.x, 112) && near(box.y, 50 + (300 - 150.4) / 2));
+  CHECK(near(box.width / box.height, 2000.0 / 800.0));
+
+  // A tiny card keeps a smaller margin, never a negative one.
+  const holodesk::canvas::Bounds tiny{0, 0, 40, 24};
+  box = dialogBoxOnCard(tiny, CardFit{0.25, 0.25}, 800, 600);
+  CHECK(near(box.width, 24) && near(box.height, 18));
+  CHECK(near(box.x, 8) && near(box.y, 3));
+
+  // A window stretched to its card (fitWindowInCard): the dialog takes the same stretch.
+  box = dialogBoxOnCard(content, CardFit{0.25, 0.3}, 400, 400);
+  CHECK(near(box.width, 100) && near(box.height, 120));
+  CHECK(near(box.x, 250) && near(box.y, 140));
+
+  // Drawn into its box the way any window is drawn into a card (fitWindowInCard), the dialog gets
+  // the window's own fit times one uniform factor (1, or the shrink): its proportions are kept.
+  using omarchy::canvas::fitWindowInCard;
+  for (const auto& fit : {CardFit{0.25, 0.25}, CardFit{0.25, 0.27}, CardFit{1.3, 1.2}}) {
+    for (const auto& [w, h] : {std::pair{800.0, 600.0}, std::pair{2000.0, 800.0}, std::pair{300.0, 2400.0}}) {
+      const auto drawn = fitWindowInCard(dialogBoxOnCard(content, fit, w, h), w, h);
+      const double k = drawn.scale_x / fit.scale_x;
+      CHECK(k > 0 && k <= 1 + 1e-9);
+      CHECK(near(drawn.scale_y / fit.scale_y, k));
+    }
+  }
+
+  // Whatever the sizes, even NaN, the box lies inside the content and is centred on it.
+  const double nan = std::nan("");
+  for (const auto& in : {content, tiny, holodesk::canvas::Bounds{5, 5, 0, 0},
+                         holodesk::canvas::Bounds{0, 0, 3, 1000}}) {
+    for (const auto& [w, h] : {std::pair{0.0, 0.0}, std::pair{1.0, 1.0}, std::pair{5000.0, 10.0},
+                               std::pair{10.0, 5000.0}, std::pair{-20.0, 300.0},
+                               std::pair{nan, 300.0}, std::pair{400.0, nan}}) {
+      for (const double s : {0.0, 0.1, 1.0, 3.0, nan}) {
+        const auto b = dialogBoxOnCard(in, CardFit{s, s * 1.1}, w, h);
+        CHECK(inside(b, in));
+        CHECK(near(b.x + b.width / 2, in.x + in.width / 2));
+        CHECK(near(b.y + b.height / 2, in.y + in.height / 2));
+      }
+    }
+  }
+}
+
+// Whether an agent dialog's window is in view, and where the dialog sits on its tile (plan R48).
+void TestAgentDialogOnTile() {
+  using holodesk::canvas::Bounds;
+  using omarchy::canvas::centredInArea;
+  using omarchy::canvas::kDialogHideBelowShare;
+  using omarchy::canvas::kDialogShowFromShare;
+  using omarchy::canvas::nextOutOfView;
+  using omarchy::canvas::tileShare;
+  const auto near = [](double a, double b) { return std::abs(a - b) < 1e-9; };
+  const Bounds screen{0, 0, 1280, 800};
+
+  // The share of the smaller of tile and screen: a tile wider than the screen covering it is all
+  // in view; one scrolled off the right edge (the live test's x=1282) none of it.
+  CHECK(near(*tileShare({-500, 0, 3000, 800}, screen), 1.0));
+  CHECK(near(*tileShare({647, 38, 621, 750}, screen), 1.0));
+  CHECK(near(*tileShare({1282, 38, 621, 750}, screen), 0.0));
+  CHECK(near(*tileShare({1280 - 310.5, 38, 621, 750}, screen), 0.5));
+  CHECK(!tileShare({0, 0, 0, 0}, screen).has_value());
+
+  // Hidden below 40%, shown from 60%, as it was in between (a swipe resting near half).
+  CHECK(!nextOutOfView(false, std::nullopt) && !nextOutOfView(true, std::nullopt));
+  CHECK(nextOutOfView(false, 0.39) && nextOutOfView(true, 0.39));
+  CHECK(!nextOutOfView(false, kDialogHideBelowShare) && nextOutOfView(true, kDialogHideBelowShare));
+  CHECK(!nextOutOfView(false, 0.5) && nextOutOfView(true, 0.5));
+  CHECK(!nextOutOfView(false, kDialogShowFromShare) && !nextOutOfView(true, kDialogShowFromShare));
+
+  // Centred on the tile (the live test: probe tile [647,38] 621x750, chooser 875x600, work area
+  // below a 38 px bar), kept inside the work area; one larger than it keeps its top left there.
+  const Bounds area{0, 38, 1280, 762};
+  auto at = centredInArea({647, 38, 621, 750}, 875, 600, area);
+  CHECK(near(at.x, 405) && near(at.y, 113));
+  at = centredInArea({100, 100, 400, 400}, 200, 100, area);
+  CHECK(near(at.x, 200) && near(at.y, 250));
+  at = centredInArea({0, 38, 1280, 762}, 2000, 900, area);
+  CHECK(near(at.x, 0) && near(at.y, 38));
+}
+
 int main() {
   TestAgentCommandParsing();
   TestAgentClaims();
@@ -2447,6 +2546,8 @@ int main() {
   TestAgentWindowsKeepFocus();
   TestArriveHiddenMarks();
   TestAgentCursor();
+  TestAgentDialogOnCard();
+  TestAgentDialogOnTile();
   TestHookStatus();
   TestBarStateFollowsTheGlasses();
   TestGlassesScaleRule();

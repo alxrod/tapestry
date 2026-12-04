@@ -1567,6 +1567,12 @@ agent_mark() { # agent_mark ARGS...: the ring's mark; a mark claims the window t
   agent_plugin mark "$@"
 }
 
+# The mark after an action: the action is done, so this never fails it. A click on Cancel or
+# Close can close the window first; that's the click working, so it says nothing then either.
+agent_mark_after() {
+  agent_plugin --or "no such window" mark "$@" || true
+}
+
 agent_click() {
   local addr=${1:-} x=${2:-} y=${3:-} button=left
   if (($# == 5)) && [[ $4 == --button ]]; then
@@ -1593,7 +1599,7 @@ agent_click() {
   agent_mark "$AGENT_TARGET_ADDR" "$x" "$y" || exit 1
   if agent_target_shown; then dp_call cursor "$gx" "$gy"; fi
   dp_call path "$AGENT_TARGET_ADDR" hidden "m$gx,$gy" "d$AGENT_CLICK_HOVER_MS" "p$code" "r$code"
-  agent_mark "$AGENT_TARGET_ADDR" "$x" "$y" || true
+  agent_mark_after "$AGENT_TARGET_ADDR" "$x" "$y"
 }
 
 agent_type() {
@@ -1615,7 +1621,7 @@ agent_type() {
   deskpilot_ready
   agent_mark "$AGENT_TARGET_ADDR" || exit 1
   dp_keys "$AGENT_TARGET_ADDR" "${words[@]}"
-  agent_mark "$AGENT_TARGET_ADDR" || true
+  agent_mark_after "$AGENT_TARGET_ADDR"
 }
 
 # claim --home ADDR [NAME]: claim the window, then move it to the home workspace without following

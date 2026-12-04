@@ -13,6 +13,10 @@
 
 namespace omarchy::canvas {
 
+// `w`'s logical size as the Map measures it: its window geometry (without client-side shadow
+// margins), else its surface; nullopt when it has no live surface.
+std::optional<Vector2D> windowLogicalSize(PHLWINDOW w);
+
 // How `w` is scaled into the card's `content` box (chrome_layout.hpp's fitWindowInCard, on the
 // window's geometry size); nullopt when it has no live surface.
 std::optional<CardFit> cardFitForWindow(PHLWINDOW w, const holodesk::canvas::Bounds& content);
@@ -20,6 +24,6 @@ std::optional<CardFit> cardFitForWindow(PHLWINDOW w, const holodesk::canvas::Bou
 void renderNativeCardSurface(Render::CRenderContext& ctx, PHLMONITOR mon, PHLWINDOW w,
                              const holodesk::canvas::PresentedCard& card,
                              const holodesk::canvas::Bounds& draw_box_local,
-                             bool send_frame_callbacks);
+                             bool send_frame_callbacks, bool title_bar = true);
 
 }  // namespace omarchy::canvas

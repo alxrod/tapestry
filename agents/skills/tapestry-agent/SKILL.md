@@ -123,7 +123,10 @@ their cursor. Verify each action with `ui` or a fresh screenshot.
   your home: tell the user.
 - **New windows** the app opens from your clicks (dialogs, file choosers)
   land Map-only and are claimed for you, unless the user is in that app:
-  find them with `desktop` and carry on.
+  find them with `desktop` and carry on. A dialog of a Map-only window is
+  hidden with it (`hidden` in `desktop`), and so are your app's dialogs on
+  their window's workspace while the user has its Map open or that
+  window's tile is scrolled out of view: act on them the same way.
 - **Menus** work. Some apps close a menu as soon as they lose focus (a page's
   dropdown in Chrome): there, prefer the keyboard (`--key Down`, `--key Return`,
   or type the option's text).

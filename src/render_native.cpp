@@ -16,23 +16,28 @@
 
 namespace omarchy::canvas {
 
-std::optional<CardFit> cardFitForWindow(PHLWINDOW w, const holodesk::canvas::Bounds& content) {
+std::optional<Vector2D> windowLogicalSize(PHLWINDOW w) {
   if (!w || !w->wlSurface()) return std::nullopt;
   const auto root = w->wlSurface()->resource();
   if (!root || !root->good()) return std::nullopt;
   const double unit_scale = w->backend().isX11() ? w->backend().surfaceScale() : 1.0;
-  // Fit the window geometry (the app's own content box, without client-side shadow margins).
+  // The window geometry (the app's own content box, without client-side shadow margins).
   const Vector2D geom_size =
       w->backend().isX11() ? Vector2D{} : w->backend().geometry().box.size();
-  const double root_w = geom_size.x >= 1 ? geom_size.x : root->m_current.size.x / unit_scale;
-  const double root_h = geom_size.y >= 1 ? geom_size.y : root->m_current.size.y / unit_scale;
-  return fitWindowInCard(content, root_w, root_h);
+  return Vector2D{geom_size.x >= 1 ? geom_size.x : root->m_current.size.x / unit_scale,
+                  geom_size.y >= 1 ? geom_size.y : root->m_current.size.y / unit_scale};
+}
+
+std::optional<CardFit> cardFitForWindow(PHLWINDOW w, const holodesk::canvas::Bounds& content) {
+  const auto size = windowLogicalSize(w);
+  if (!size) return std::nullopt;
+  return fitWindowInCard(content, size->x, size->y);
 }
 
 void renderNativeCardSurface(Render::CRenderContext& ctx, PHLMONITOR mon, PHLWINDOW w,
                              const holodesk::canvas::PresentedCard& card,
                              const holodesk::canvas::Bounds& draw_box_local,
-                             bool send_frame_callbacks) {
+                             bool send_frame_callbacks, bool title_bar) {
   if (!mon || !w || !w->wlSurface()) return;
   const auto root = w->wlSurface()->resource();
   if (!root || !root->good() || !root->m_current.texture) return;
@@ -70,8 +75,9 @@ void renderNativeCardSurface(Render::CRenderContext& ctx, PHLMONITOR mon, PHLWIN
   // the top two as well cut a notch into the window under the bar. Hyprland rounds all four corners
   // or none, so the main surface goes in two strips that don't overlap (a translucent card would
   // show the seam twice): the top square, and the bottom `round_px` rounded.
+  // With no bar on it (a dialog drawn on its window's card), all four corners are rounded.
   CBox square_clip = clip_px, round_clip{};
-  if (round_px > 0 && clip_px.h > round_px) {
+  if (title_bar && round_px > 0 && clip_px.h > round_px) {
     square_clip.h = clip_px.h - round_px;
     round_clip = {clip_px.x, clip_px.y + square_clip.h, clip_px.w, static_cast<double>(round_px)};
   }
@@ -116,7 +122,7 @@ void renderNativeCardSurface(Render::CRenderContext& ctx, PHLMONITOR mon, PHLWIN
         };
         if (surf != root || round_px <= 0) {
           emit(clip_px, 0, false);
-        } else if (round_clip.empty()) {  // a card no taller than its corners
+        } else if (round_clip.empty()) {  // no bar, or a card no taller than its corners
           emit(clip_px, round_px, true);
         } else {
           emit(square_clip, round_px, false);

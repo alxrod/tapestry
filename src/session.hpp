@@ -106,11 +106,13 @@ class MapSession {
   static holodesk::canvas::Bounds workingAreaGlobal(PHLMONITOR mon) noexcept;
 
  private:
+  void onWindowOpenEarly(PHLWINDOW w);
   void onWindowOpen(PHLWINDOW w);
   void onWindowClose(PHLWINDOW w);
   void onWindowMoveToWorkspace(PHLWINDOW w, PHLWORKSPACE ws);
   void onWindowFloating(PHLWINDOW w);
   void onWindowActive(PHLWINDOW w, Desktop::eFocusReason reason);
+  bool keepFocusFromAgent(PHLWINDOW w, Desktop::eFocusReason reason);
   void onWorkspaceActive(PHLWORKSPACE ws);
   void onWindowFullscreen(PHLWINDOW w);
   void onMonitorRemoved(PHLMONITOR mon);
@@ -135,6 +137,8 @@ class MapSession {
   void publishNativeSizes(WorkspaceId ws_id, WorkspaceCanvasState& state, double now);
   // Lay the working set's cards out the way dwindle tiles them (see arrangeMapLikeTiles).
   void arrangeWorkingSet(WorkspaceId ws_id, WorkspaceCanvasState& state, double now, bool force);
+  // The card a Map-only window gets on that workspace's Map, in world units (its window's size).
+  std::optional<std::pair<double, double>> mapCardSizeFor(WorkspaceId ws_id, PHLWINDOW w) const;
   struct PublishedSizes {
     uint32_t configuration = 0;
     std::map<WindowId, std::pair<double, double>> sizes;
@@ -153,6 +157,12 @@ class MapSession {
   std::map<Monitor::CMonitor*, MonitorMapFrame> frames_;
   std::map<Workspace::CHLWorkspace*, std::pair<WorkspaceId, CHyprSignalListener>> ws_id_listeners_;
   std::vector<CHyprSignalListener> listeners_;
+  // Windows opening that are an agent's (onWindowOpenEarly), until their open event (onWindowOpen).
+  struct AgentOpen {
+    PHLWINDOWREF window;
+    PHLWORKSPACE created;  // a workspace made for it, to ready() once the window is on it
+  };
+  std::vector<AgentOpen> agent_opens_;
   // Canvas layout rules for workspaces Omarchy renumbered onto a number without a layout.
   struct CarriedLayout {
     WP<Workspace::CHLWorkspace> workspace;
@@ -200,6 +210,9 @@ class MapSession {
   std::optional<double> closeFadeOpacity(PHLMONITOR mon, WorkspaceId ws_id);
   void drawCloseFade(Render::CRenderContext& ctx, PHLMONITOR mon);
   uint64_t pending_focus_fix_seq_ = 0;
+  uint64_t pending_agent_focus_seq_ = 0;
+  // Windows tapestry gave WINDOW_STATE_NO_INITIAL_FOCUS (an agent's), to take it back on unmap.
+  std::vector<PHLWINDOWREF> agent_no_initial_focus_;
 
   // Resolved via HyprlandAPI::findFunctionsByName (0 hooks) for polite X11 WM_DELETE_WINDOW close.
   void* xwm_window_for_xid_ = nullptr;

@@ -8,6 +8,17 @@ local function check(name, ok)
   if not ok then failures = failures + 1 end
 end
 
+-- Omarchy trees for $OMARCHY_PATH: 4.6 on ships default gestures (default/hypr/gestures.lua);
+-- 4.5.0 (stable) has none. Passes run against the 4.6 tree unless they name another.
+local function omarchy_tree(with_gestures)
+  local dir = os.tmpname()
+  os.remove(dir)
+  assert(os.execute("mkdir -p '" .. dir .. "/default/hypr'"))
+  if with_gestures then assert(io.open(dir .. "/default/hypr/gestures.lua", "w")):close() end
+  return dir
+end
+local omarchy_with_gestures, omarchy_without_gestures = omarchy_tree(true), omarchy_tree(false)
+
 local function run_pass(opts)
   local calls = { loads = {}, binds = {}, rebinds = {}, configs = {}, gestures = {}, dispatched = {}, maps = {},
                   monitors = {}, window_rules = {} }
@@ -47,7 +58,13 @@ local function run_pass(opts)
   _G.omarchy_default_gestures = opts.default_gestures
   package.loaded["hypr.tapestry-glasses"] = nil
   package.preload["hypr.tapestry-glasses"] = opts.glasses and function() return opts.glasses end or nil
+  local getenv = os.getenv
+  os.getenv = function(name)
+    if name == "OMARCHY_PATH" then return opts.omarchy_path or omarchy_with_gestures end
+    return getenv(name)
+  end
   dofile(script)
+  os.getenv = getenv
   return calls
 end
 
@@ -128,6 +145,12 @@ if left and right then
 end
 local no_gestures = run_pass({ loaded = true, default_gestures = false })
 check("no gestures when default gestures are off", #no_gestures.gestures == 0)
+-- Omarchy 4.5.0 has no default gestures to unset (unsetting a missing one is a config error).
+local stable = run_pass({ loaded = true, omarchy_path = omarchy_without_gestures })
+check("nothing is unset without Omarchy's default gestures",
+  not (unset(stable, "up") or unset(stable, "down") or unset(stable, "left") or unset(stable, "right")))
+check("every swipe is still rebound without Omarchy's default gestures",
+  gesture(stable, "up") and gesture(stable, "down") and gesture(stable, "left") and gesture(stable, "right") and true or false)
 
 -- Users who turned Omarchy's default bindings off keep their own.
 local opted_out = run_pass({ loaded = true, default_bindings = false })
@@ -303,4 +326,5 @@ local row_f = row.rebinds["SUPER + F"]
 if type(row_f) == "function" then row_f() end
 check("SUPER+F in a canvas row only toggles full width", type(row_f) == "function" and #row.dispatched == 0)
 
+os.execute("rm -rf '" .. omarchy_with_gestures .. "' '" .. omarchy_without_gestures .. "'")
 os.exit(failures == 0 and 0 or 1)

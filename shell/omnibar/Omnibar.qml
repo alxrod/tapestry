@@ -59,13 +59,43 @@ Stock.Menu {
     font.family: bar.fontFamily
     font.pixelSize: bar.labelPx
   }
-  onDisplayRowsChanged: {
-    var rows = bar.displayRows, ctx = { mode: bar.mode, menu: bar.activeMenu, filter: bar.filterText.trim() }
+  // Omarchy 4.6 hands its rows over in displayRows just before showing them. 4.5.0 (stable) has
+  // no displayRows: it appends the rows to its model and then bumps layoutSerial, so there the
+  // model is reshaped in place at that point. Delete the 4.5.0 halves (marked "4.5.0" below)
+  // when stable reaches Omarchy 4.6.
+  readonly property bool hasDisplayRows: bar.displayRows !== undefined
+  function reshape(rows) {             // rows: the array about to be shown; changed in place
+    var ctx = { mode: bar.mode, menu: bar.activeMenu, filter: bar.filterText.trim() }
     var out = bar.collapsed ? [] : bar.shape(bar.agentRows(rows.slice(), ctx), ctx)
-    if (!Array.isArray(out)) { console.warn("omnibar: shape() must return an array"); return }
+    if (!Array.isArray(out)) { console.warn("omnibar: shape() must return an array"); return false }
     rows.length = 0
     for (var i = 0; i < out.length; i++) rows.push(out[i])
     if (bar.mode === "select" && bar.followUp) Qt.callLater(bar.followPick)
+    return true
+  }
+  Connections {
+    target: bar
+    ignoreUnknownSignals: true         // 4.5.0: no displayRowsChanged
+    function onDisplayRowsChanged() { bar.reshape(bar.displayRows) }
+    function onLayoutSerialChanged() { // 4.5.0 only: each bump follows a full rebuild of the model
+      var model = bar.hasDisplayRows || !bar.ui.list ? null : bar.ui.list.model
+      if (!model) return
+      var rows = bar.shownRows()
+      if (!bar.reshape(rows)) return
+      model.clear()
+      for (var i = 0; i < rows.length; i++) model.append(rows[i])
+    }
+  }
+  // The rows on show: displayRows on 4.6; on 4.5.0, plain copies of the model's rows.
+  function shownRows() {
+    if (bar.hasDisplayRows) return bar.displayRows
+    var model = bar.ui.list ? bar.ui.list.model : null, rows = []
+    for (var i = 0; model && i < model.count; i++) {
+      var r = model.get(i), copy = {}
+      for (var k in r) if (typeof r[k] !== "function" && k !== "objectName") copy[k] = r[k]
+      rows.push(copy)
+    }
+    return rows
   }
 
   // ---- agent: Jev suggestions and routing -----------------------------
@@ -222,19 +252,19 @@ Stock.Menu {
   function jevAnswered(text, dest, picks) {
     bar.jevAnswer = { text: text, dest: dest, picks: picks }
     if (!bar.opened || bar.mode !== "menu" || bar.filterText.trim() !== text) return
-    var keep = bar.cursorActive && bar.selectedIndex > 0 ? bar.displayRows[bar.selectedIndex].itemId : ""
+    var keep = bar.cursorActive && bar.selectedIndex > 0 ? bar.shownRows()[bar.selectedIndex].itemId : ""
     bar.rebuildDisplay()
     if (keep) {
-      var i = bar.displayRows.findIndex(function(r) { return r.itemId === keep })
+      var i = bar.shownRows().findIndex(function(r) { return r.itemId === keep })
       if (i >= 0) bar.selectedIndex = i
     }
     if (bar.enterPending) bar.runEnter(true)
   }
   function runEnter(deferred) {
     bar.enterPending = false; enterWait.stop()
-    if (!bar.opened || bar.mode !== "menu" || !bar.displayRows.length) return
+    if (!bar.opened || bar.mode !== "menu" || !bar.shownRows().length) return
     var i = bar.cursorActive ? bar.selectedIndex : 0
-    if (bar.risky(bar.displayRows[i].itemId)) bar.startCountdown(i)
+    if (bar.risky(bar.shownRows()[i].itemId)) bar.startCountdown(i)
     else bar.activateIndex(i)
   }
   function onEnter(e) {               // from the key handler; true when handled here
@@ -247,9 +277,9 @@ Stock.Menu {
       enterWait.restart()
       return true
     }
-    if (bar.agentOn({ mode: bar.mode, menu: bar.activeMenu, filter: text }) && bar.displayRows.length) {
+    if (bar.agentOn({ mode: bar.mode, menu: bar.activeMenu, filter: text }) && bar.shownRows().length) {
       var i = bar.cursorActive ? bar.selectedIndex : 0
-      if (bar.risky(bar.displayRows[i].itemId)) { bar.startCountdown(i); return true }
+      if (bar.risky(bar.shownRows()[i].itemId)) { bar.startCountdown(i); return true }
     }
     return false
   }
@@ -258,8 +288,9 @@ Stock.Menu {
     bar.followUp = null
     if (!f || Date.now() - f.at > 5000 || bar.mode !== "select" || bar.dmenuMultiple) return
     var words = " " + f.text.toLowerCase().split(/[\s,.;:!?()"']+/).join(" ") + " "
-    for (var i = 0; i < bar.displayRows.length; i++) {
-      var label = String(bar.displayRows[i].label || "").toLowerCase().trim()
+    var rows = bar.shownRows()
+    for (var i = 0; i < rows.length; i++) {
+      var label = String(rows[i].label || "").toLowerCase().trim()
       if (!label || words.indexOf(" " + label + " ") < 0) continue
       if (f.risky) bar.startCountdown(i)
       else bar.activateIndex(i)
@@ -274,7 +305,7 @@ Stock.Menu {
   property var countdown: null         // { itemId, label, endsAt }
   property real countdownLeft: 0
   function startCountdown(i) {
-    var r = bar.displayRows[i]
+    var r = bar.shownRows()[i]
     bar.selectedIndex = i; bar.cursorActive = true
     bar.countdown = { itemId: r.itemId, label: r.label, endsAt: Date.now() + bar.countdownMs }
     bar.countdownLeft = bar.countdownMs
@@ -285,7 +316,7 @@ Stock.Menu {
     var c = bar.countdown
     bar.cancelCountdown()
     if (!c || !bar.opened) return
-    var i = bar.displayRows.findIndex(function(r) { return r.itemId === c.itemId })
+    var i = bar.shownRows().findIndex(function(r) { return r.itemId === c.itemId })
     if (i >= 0) bar.activateIndex(i)
   }
   Timer { id: countdownTick; interval: 50; repeat: true; onTriggered: {
@@ -361,7 +392,7 @@ Stock.Menu {
       bar.cancelCountdown()
       bar.dropJev()
       if (bar.mode === "menu" && bar.applySerial === bar.requestSerial && bar.lastFilter) {   // a row ran, not a cancel
-        var r = bar.displayRows[bar.cursorActive ? bar.selectedIndex : 0]
+        var r = bar.shownRows()[bar.cursorActive ? bar.selectedIndex : 0]
         bar.followUp = { text: bar.lastFilter, risky: bar.risky(r && r.itemId), at: Date.now() }
       }
       bar.lastFilter = ""
@@ -402,7 +433,9 @@ Stock.Menu {
     var panel = child(bar.data, "effectiveCardTop"), card = panel && child(panel.contentItem.children, "contentTopInset")
     var column = card && child(card.children, "spacing"), header = column && column.children[0]
     var input = header && child(header.children, "keyHandler"), list = column && child(column.children[1].children, "positionViewAtIndex")
-    var api = ["activateIndex", "selectFromPointer", "altVariantFor", "labelFor", "rowHeightForDetail", "select", "rebuildDisplay", "rowListHeight", "dmenuRowListHeight"].every(function(f) { return typeof bar[f] === "function" })
+    var api = ["activateIndex", "selectFromPointer", "labelFor", "rowHeightForDetail", "select", "rebuildDisplay", "rowListHeight", "dmenuRowListHeight"]
+      .concat(bar.hasDisplayRows ? ["altVariantFor"] : [])   // 4.5.0 has no Alt variants
+      .every(function(f) { return typeof bar[f] === "function" })
     if (!list || !input || !api) { console.warn("omnibar: stock menu changed; showing the stock look"); return }
     bar.cardWidth = Qt.binding(function() { return Math.min(bar.widthSpec <= 1 ? Math.round(panel.width * bar.widthSpec) : bar.widthSpec, panel.width - Style.gapsOut * 2) })
     card.anchors.horizontalCenter = undefined
@@ -494,7 +527,7 @@ Stock.Menu {
       required property string detail
       required property bool disabled
       readonly property bool cur: bar.cursorActive && index === bar.selectedIndex
-      readonly property var alt: bar.altHeld && kind === "action" ? bar.altVariantFor(itemId) : null
+      readonly property var alt: bar.altHeld && kind === "action" ? bar.altVariantFor(itemId) : null   // 4.5.0: altHeld is undefined, so never called
       width: ListView.view.width
       height: bar.rowHeight(itemId, detail)
       radius: Math.max(0, bar.radius - 4)
@@ -530,7 +563,7 @@ Stock.Menu {
         onPositionChanged: function(m) { bar.selectFromPointer(row.index, row, m) }
         onClicked: function(m) {
           if (row.disabled) return
-          bar.altHeld = (m.modifiers & Qt.AltModifier) !== 0
+          if (bar.altHeld !== undefined) bar.altHeld = (m.modifiers & Qt.AltModifier) !== 0   // 4.5.0 has no Alt variants
           bar.cursorActive = true; bar.selectedIndex = row.index
           bar.activateIndex(row.index, ma.mapToItem(null, m.x, m.y))
         }

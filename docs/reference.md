@@ -466,6 +466,7 @@ for every window while the plugin is still running, so unloading the plugin touc
 A coding agent that works in an app window claims it, and the window gets the agent ring: a mint
 (`#7CF0B0`) border, focused or not. While it is claimed the window doesn't take focus when its app
 activates it, and keeps drawing while it is hidden, so the agent's work never pulls the user away.
+These are the plugin's requests; an agent uses them through `tapestry agent` (see [Agents](#agents)).
 
 ```sh
 hyprctl tapestry-agent claim 0x55d0c3a1b2c0 claude   # address as `hyprctl clients` prints it
@@ -501,7 +502,7 @@ under `agent_claims`, with each one's age and time since its last action.
 The agent's windows stay in the Map and off the user's focus:
 
 - **A claimed window brought onto a tapestry from a workspace no monitor shows** (where agent
-  tools open apps, `movetoworkspacesilent` from workspace 99, say) arrives Map-only: its card
+  tools open apps, brought home with `tapestry agent claim --home`, say) arrives Map-only: its card
   joins the Map, the working set doesn't change, and a Map open there stays open. A window the
   user moves from a workspace on screen tiles as usual, claimed or not.
 - **Where its card goes.** A window that arrives Map-only (either way here) gets its card beside
@@ -639,7 +640,8 @@ A coding agent started from a tapestry workspace (Claude Code or Codex in a term
 thread) can act on the app windows there through the `tapestry agent` verbs. Input goes through
 [deskpilot](https://github.com/agent-labs-dev/deskpilot)'s Hyprland plugin straight to the target
 window's own pointer and keyboard, so your cursor and focus never move; the tapestry plugin rings
-the windows the agent is working in.
+the windows the agent is working in (see [Windows an agent is using](#windows-an-agent-is-using)
+for the ring, claims and where the agent's windows go).
 
 ```sh
 tapestry agent home                          # the tapestry workspace the agent was started from

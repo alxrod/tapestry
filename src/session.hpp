@@ -218,6 +218,9 @@ class MapSession {
     WorkspaceId workspace = 0;
     double deadline_ms = 0;
     MonitorMapFrame frame;
+    // Dialogs hidden with their windows when it began (plan R48): one shown as its window is
+    // picked waits with it, not appearing over the held Map before that window's tile.
+    std::vector<PHLWINDOWREF> waiting_dialogs;
   };
   std::map<Monitor::CMonitor*, CloseHold> close_holds_;
   void beginCloseHold(PHLMONITOR mon, WorkspaceId ws_id);

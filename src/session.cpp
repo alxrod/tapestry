@@ -452,7 +452,9 @@ void MapSession::syncAgentDialogs() {
       dialog->setHidden(true);
       entry.hidden_by_tapestry = true;
       if (focused) {
-        if (const auto ws = manager_.workspaceOwningWindow(stableWindowId(anchor))) moveFocusOffHidden(*ws);
+        auto ws = manager_.workspaceOwningWindow(stableWindowId(anchor));
+        if (!ws && anchor->m_workspace) ws = anchor->m_workspace->numberedID();
+        if (ws) moveFocusOffHidden(*ws);
       }
     } else if (!hide && entry.hidden_by_tapestry) {
       showAgentDialog(entry, /*closing=*/false);
@@ -661,6 +663,10 @@ void MapSession::beginCloseHold(PHLMONITOR mon, WorkspaceId ws_id) {
   hold.workspace = ws_id;
   hold.deadline_ms = nowMs() + 200.0;
   hold.frame = it->second;
+  // Before the pick shows any (applyWorkingSetDiff); a dialog shown all along keeps showing.
+  for (const auto& entry : agent_dialogs_) {
+    if (entry.hidden_by_tapestry) hold.waiting_dialogs.push_back(entry.dialog);
+  }
   close_holds_[mon.get()] = std::move(hold);
   beginCloseFade(mon, ws_id, it->second);
 }
@@ -814,14 +820,9 @@ bool MapSession::mapDrawsWindow(PHLWINDOW w, PHLMONITOR mon) const noexcept {
   const auto it = close_holds_.find(mon.get());
   if (it == close_holds_.end()) return false;
   const auto* st = manager_.findState(it->second.workspace);
-  if (!st) return false;
-  if (st->ownsWindow(stableWindowId(w))) return true;
-  // A dialog of a window there (plan R48) waits with it: shown as its window was picked, it would
-  // otherwise appear over the held Map before that window's tile does.
-  return std::ranges::any_of(agent_dialogs_, [&](const AgentDialog& d) {
-    const auto anchor = d.anchor.lock();
-    return anchor && d.dialog.lock() == w && st->ownsWindow(stableWindowId(anchor));
-  });
+  if (st && st->ownsWindow(stableWindowId(w))) return true;
+  return std::ranges::any_of(it->second.waiting_dialogs,
+                             [&](const PHLWINDOWREF& d) { return d.lock() == w; });
 }
 
 // A canvas workspace in working mode keeps the Map's dotted ground behind its tiles instead of

@@ -58,6 +58,13 @@ check() {
 
 package_omarchy-tapestry() {
   depends+=('hyprland' 'passkey-push')
+  # Only `tapestry agent click` and `type` need these; without uv they say which to install.
+  optdepends=('uv: tapestry agent click/type: per-user deskpilot install and its plugin build'
+              'git: tapestry agent click/type: per-user deskpilot install and its plugin build'
+              'gcc: tapestry agent click/type: per-user deskpilot install and its plugin build'
+              'make: tapestry agent click/type: per-user deskpilot install and its plugin build'
+              'pkgconf: tapestry agent click/type: per-user deskpilot install and its plugin build'
+              'hypruse: tapestry agent: agents look and launch with hypruse')
   # The package's old name: both installed would load two plugins and bind SUPER+E twice.
   # `tapestry enable` moves an omarchy-canvas user's settings and state over.
   conflicts=('omarchy-canvas')

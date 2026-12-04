@@ -726,7 +726,7 @@ check "enable after disable writes the packaged stub" 'cmp -s "$stub" "$tmp/stub
 #   600 kitty: window 0xe1 on 3 <- 601 zsh <- 602 tmux client, and <- 603
 #   700 tmux server (detached: parent 50) <- 701 zsh <- 702 codex <- 703
 #   800 T3 launcher and 801 T3 server, connected both ways; 801 <- 802 codex <- 803
-#   900 a detached nothing <- 901
+#   900 a detached nothing <- 901; 350 an app on the scratchpad (special, -98) <- 351
 #   450 quickshell (detached, connected to Hyprland) <- 451 <- 452; 40 Hyprland <- 461
 unset T3CODE_HOME TAPESTRY_AGENT_WORKSPACE MY_AGENT_HOST
 fix="$tmp/agent"
@@ -747,6 +747,8 @@ mkproc 101 100 zsh
 mkproc 102 101 claude
 mkproc 103 102 bash
 mkproc 300 50 t3code
+mkproc 350 50 scratch
+mkproc 351 350 bash
 mkproc 400 50 host
 mkproc 500 50 steam
 mkproc 600 50 kitty
@@ -781,11 +783,12 @@ clients() { # clients [GHOSTTY_ON_3_FOCUS]
   client 0xc1 400 3 7 org.example.Host; echo ,
   client 0xd1 500 3 8 steam true; echo ,
   client 0xe1 600 3 3 kitty; echo ,
+  client 0x51 350 -98 9 scratch; echo ,
   echo '{"address":"0xf1","mapped":false,"hidden":false,"at":[0,0],"size":[1,1],"workspace":{"id":3,"name":"3"},"class":"kitty","pid":603,"xwayland":false,"focusHistoryID":0}'
   echo ']'
 }
 clients >"$fix/clients.json"
-tapestries='[{"id":3,"tiledLayout":"tapestry"},{"id":5,"tiledLayout":"tapestry"},{"id":7,"tiledLayout":"dwindle"}]'
+tapestries='[{"id":3,"tiledLayout":"tapestry"},{"id":5,"tiledLayout":"tapestry"},{"id":7,"tiledLayout":"dwindle"},{"id":-98,"name":"special:scratchpad","tiledLayout":"tapestry"}]'
 echo "$tapestries" >"$fix/workspaces.json"
 echo '[{"id":0,"activeWorkspace":{"id":3},"specialWorkspace":{"id":0}}]' >"$fix/monitors.json"
 cat >"$fix/ss.txt" <<'SS'
@@ -896,6 +899,8 @@ MY_AGENT_HOST=1 OMARCHY_CANVAS_AGENT_PID=803 agent_rc home
 check "agent home: a row of ~/.config/tapestry/agent-hosts" '[[ $rc == 0 && $out == 3 ]]'
 MY_AGENT_HOST='' T3CODE_HOME=$tmp/t3 OMARCHY_CANVAS_AGENT_PID=803 agent_rc home
 check "  set, even empty, it comes before the built-in rows" '[[ $rc == 0 && $out == 3 ]]'
+OMARCHY_CANVAS_AGENT_PID=351 agent_rc home
+check "agent home: a special workspace with the tapestry layout (the scratchpad) isn't a tapestry: exit 4" '[[ $rc == 4 && $err == *"workspace -98"* && -z $out ]]'
 OMARCHY_CANVAS_AGENT_PID=901 agent_rc home
 check "agent home: no window and no host: exit 4" '[[ $rc == 4 && $err == *"not started from a tapestry"* ]]'
 HYPR_DOWN=1 OMARCHY_CANVAS_AGENT_PID=603 agent_rc home

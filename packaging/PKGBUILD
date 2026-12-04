@@ -63,7 +63,8 @@ package_omarchy-tapestry() {
               'git: tapestry agent click/type: per-user deskpilot install and its plugin build'
               'gcc: tapestry agent click/type: per-user deskpilot install and its plugin build'
               'make: tapestry agent click/type: per-user deskpilot install and its plugin build'
-              'pkgconf: tapestry agent click/type: per-user deskpilot install and its plugin build')
+              'pkgconf: tapestry agent click/type: per-user deskpilot install and its plugin build'
+              'hypruse: tapestry agent: agents look and launch with hypruse')
   # The package's old name: both installed would load two plugins and bind SUPER+E twice.
   # `tapestry enable` moves an omarchy-canvas user's settings and state over.
   conflicts=('omarchy-canvas')

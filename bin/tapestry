@@ -1234,8 +1234,10 @@ agent_pick() {
     | first | select(. != null) | \"\(.address) \(.workspace.id) \(.pid)\"" <<<"$AGENT_CLIENTS"
 }
 
+# A numbered workspace (as cmd_default counts them) with the tapestry layout: a special or named one
+# (negative id, the scratchpad) may take the default layout too, but the plugin never places there.
 agent_is_tapestry() {
-  jq -e --argjson id "$1" 'any(.[]; .id == $id and .tiledLayout == "tapestry")' >/dev/null 2>&1 <<<"$AGENT_WORKSPACES"
+  jq -e --argjson id "$1" 'any(.[]; .id == $id and .id >= 1 and .tiledLayout == "tapestry")' >/dev/null 2>&1 <<<"$AGENT_WORKSPACES"
 }
 
 # The cache file for the terminal session whose walked process PID sits just below the window's

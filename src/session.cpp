@@ -430,6 +430,16 @@ Vector2D appliedLogicalSize(const PHLWINDOW& w) noexcept {
 
 }  // namespace
 
+// The card `w` gets on `ws_id`'s Map, in world units: its window's size at the scale that Map's
+// cards have now (publishNativeSizes), so a Map-only card is placed at the size it will have.
+std::optional<std::pair<double, double>> MapSession::mapCardSizeFor(WorkspaceId ws_id, PHLWINDOW w) const {
+  const auto size = appliedLogicalSize(w);
+  if (size.x < 1 || size.y < 1) return std::nullopt;
+  const auto it = published_sizes_.find(ws_id);
+  const double scale = it != published_sizes_.end() ? it->second.scale : kNativeLogicalToWorld;
+  return std::pair{std::round(size.x) * scale, std::round(size.y) * scale};
+}
+
 void MapSession::arrangeWorkingSet(WorkspaceId ws_id, WorkspaceCanvasState& state, double now, bool force) {
   std::vector<std::pair<WindowId, holodesk::canvas::Bounds>> tiles;
   for (WindowId wid : state.activeWindows()) {
@@ -1223,7 +1233,8 @@ void MapSession::onWindowOpen(PHLWINDOW w) {
   // A static `size` window rule shows the window again after the layout hid it (CWindow::mapWindow
   // calls setHidden(false) for it); hide it the way the layout does.
   if (map_only && !w->isHidden()) w->setHidden(true);
-  st.admitWindow(wid, /*tiled=*/!map_only, now);
+  st.admitWindow(wid, /*tiled=*/!map_only, now,
+                 map_only ? mapCardSizeFor(*ws_id, w) : std::nullopt);
   if (st.mapOpen()) {
     // An app launched from the Map is where the user is going: show it, on its own, not
     // joined to the windows that were picked before the Map opened. An agent's window, hidden or
@@ -1316,7 +1327,8 @@ void MapSession::onWindowMoveToWorkspace(PHLWINDOW w, PHLWORKSPACE dst_ws) {
   windows_by_id_[wid] = w;
   auto& st = manager_.ensureState(*dst_nid, workingAreaLocal(w->m_monitor.lock()));
   attachWorkspaceIdListener(dst_ws);
-  st.admitWindow(wid, /*tiled=*/!map_only, now);
+  st.admitWindow(wid, /*tiled=*/!map_only, now,
+                 map_only ? mapCardSizeFor(*dst_nid, w) : std::nullopt);
   // Its card shows in a Map open there, and the Map stays open.
   if (map_only && st.mapOpen()) {
     if (const auto mon = dst_ws->m_monitor.lock()) damageMapViewport(mon);

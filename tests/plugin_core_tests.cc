@@ -164,6 +164,59 @@ void TestMapOpensOnWorkingSet() {
   CHECK(!ws.centerOnWorkingSet(40));
 }
 
+void TestMapOnlyCardsLandBesideTheWorkingSet() {
+  using holodesk::canvas::Bounds;
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  for (WindowId w : {2001, 2002}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
+  const auto card_of = [&](WindowId w) {
+    const auto* card = holodesk::canvas::WindowCard(ws.engine().layout(), w);
+    return card ? card->bounds : Bounds{};
+  };
+  const auto view = ws.engine().viewport();
+  const double view_w = view.width / holodesk::canvas::MapScale(view);
+  const double gap = ws.engine().policy().map_gap;
+
+  // Scrolled far away in the Map before (the camera a new window would be placed by).
+  auto far = ws.engine().layout();
+  far.camera_x += 20000;
+  CHECK(ws.engine().ObserveLayout(far, 20, holodesk::canvas::MotionReason::kTile));
+  ws.engine().AdvanceCamera(10000);
+
+  // A window arriving Map-only, at its own card size, lands beside the working set, inside the
+  // view the Map opens on, clear of every card, and stays out of the working set.
+  CHECK(ws.admitWindow(3001, /*tiled=*/false, 30, std::pair{900.0, 600.0}));
+  CHECK(ws.isHiddenWindow(3001) && ws.activeWindows().size() == 2);
+  const Bounds a = card_of(2001), b = card_of(2002), m = card_of(3001);
+  CHECK(m.width == 900.0 && m.height == 600.0);
+  const double open_x = (a.x + a.width / 2 + b.x + b.width / 2) / 2 - view_w / 2;
+  CHECK(m.x >= open_x - 1e-6 && m.right() <= open_x + view_w + 1e-6);
+  CHECK(!holodesk::canvas::Intersects(m, a, gap - 1e-6) && !holodesk::canvas::Intersects(m, b, gap - 1e-6));
+  CHECK(ws.centerOnWorkingSet(40));  // opening the Map shows it with the working set
+  ws.engine().AdvanceCamera(20000);
+  const double cam = ws.engine().layout().camera_x;
+  CHECK(m.x >= cam - 1e-6 && m.right() <= cam + view_w + 1e-6);
+  // The next one takes the next free spot, clear of the first.
+  CHECK(ws.admitWindow(3002, /*tiled=*/false, 50, std::pair{900.0, 600.0}));
+  CHECK(!holodesk::canvas::Intersects(card_of(3002), card_of(3001), gap - 1e-6));
+}
+
+void TestMapOnlyCardBounds() {
+  using holodesk::canvas::Bounds;
+  holodesk::canvas::Layout l;
+  l.cards = {{1, {0, 0, 1000, 800}, {11}}, {2, {1100, 0, 1000, 800}, {12}}, {3, {2200, 0, 500, 800}, {13}}};
+  // The working set is cards 1 and 2; card 3 is a Map-only card right of them, in the way.
+  const std::vector<Bounds> working{l.cards[0].bounds, l.cards[1].bounds};
+  // A wide view: the nearest free spot to the slot right of card 2, past card 3 or below.
+  const auto r = mapOnlyCardBounds(l, working, 6000, 400, 300, 100);
+  for (const auto& c : l.cards) CHECK(!holodesk::canvas::Intersects(r, c.bounds, 100 - 1e-6));
+  CHECK(r.width == 400 && r.height == 300);
+  // A view only as wide as the working set: no room in it, so just right of it, past card 3.
+  const auto tight = mapOnlyCardBounds(l, working, 2100, 400, 3000, 100);
+  CHECK(tight.x == 2800 && tight.y == 0);
+  CHECK(tight.height == holodesk::canvas::kBandHeight);  // never taller than the band
+}
+
 void TestWorkingSetLifecycle() {
   WorkspaceCanvasManager mgr;
   auto* ws1 = &mgr.ensureState(1, {0, 32, 1920, 1048});
@@ -2370,6 +2423,8 @@ int main() {
   TestArrangementFromTile();
   TestDotGroundWorldLockAndUvSign();
   TestChromeLayoutAndControlHits();
+  TestMapOnlyCardBounds();
+  TestMapOnlyCardsLandBesideTheWorkingSet();
   TestWorkingSetLifecycle();
   TestElfBuildIdParser();
   TestMapDragKeepsTheGap();

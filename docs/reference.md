@@ -499,6 +499,11 @@ The agent's windows stay in the Map and off the user's focus:
   tools open apps, `movetoworkspacesilent` from workspace 99, say) arrives Map-only: its card
   joins the Map, the working set doesn't change, and a Map open there stays open. A window the
   user moves from a workspace on screen tiles as usual, claimed or not.
+- **Where its card goes.** A window that arrives Map-only (either way here) gets its card beside
+  the working set, in the part of the Map that opening it shows (the free spot nearest the right
+  of the working set's cards, else just right of them), wherever the Map was scrolled before. Its
+  card has its window's size, like every card: a window tiled alone on the agent's workspace keeps
+  that full-screen size, so its card is wider than half-screen tiles' cards.
 - **A window an agent's app opens** is the agent's when its process owns a claimed window the
   agent acted on (`claim` or `mark`) in the last 8 s, when its parent window is one (a portal's
   file chooser counts: Hyprland records the parent across processes), or when its process holds a

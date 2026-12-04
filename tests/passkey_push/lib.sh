@@ -5,9 +5,11 @@
 #     or the shell: systemctl, journalctl, omarchy, omarchy-shell, notify-send, hyprctl, the
 #     terminal launcher, sudo and pacman. Each records its call in $FAKE_CALLS. Tests replace
 #     some with fakes that answer.
-#   - curl, openssl, od and tr are recorders that pass through to the real tool, so tests can
-#     check no topic or key is ever in a command line. curl reaches only 127.0.0.1 (the fake
-#     ntfy and Bark servers): anything else goes to a proxy on a closed loopback port.
+#   - curl, openssl, od and tr are recorders that pass through to the real tool (openssl through
+#     a wrapper that can play an OpenSSL with or without enc -skeyuri: see FAKE_OPENSSL below),
+#     so tests can check no topic or key is ever in a command line. curl reaches only
+#     127.0.0.1 (the fake ntfy and Bark servers): anything else goes to a proxy on a closed
+#     loopback port.
 #   - PASSKEY_PUSH_SHARE is $share, a copy of what the package installs to /usr/share/passkey-push
 #     (plugin/, chromium-extension/), which tests may change.
 # Defines $here, $repo, $src (passkey-push/ in the repo), $script, $work, $share, $pids (killed
@@ -55,11 +57,63 @@ fake() { # fake NAME [BODY]: a command that records its call in $FAKE_CALLS, the
 sealed_commands=(systemctl journalctl omarchy omarchy-shell notify-send hyprctl sudo pacman
   omarchy-launch-floating-terminal-with-presentation)
 for cmd in "${sealed_commands[@]}"; do fake "$cmd"; done
-for tool in curl openssl od tr; do
+for tool in curl od tr; do
   real=$(command -v "$tool") || { echo "$tool is needed to run the tests"; exit 1; }
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "%s $*" >>"%s"\nexec %q "$@"\n' "$tool" "$work/argv" "$real" >"$work/bin/$tool"
   chmod +x "$work/bin/$tool"
 done
+
+# openssl, recorded like the others, in a mode that says what its enc knows (FAKE_OPENSSL):
+#   with     enc takes -skeyuri, as OpenSSL 4's does. A real one is passed through; on a host
+#            whose openssl (3.x) lacks it, the wrapper answers `enc -help` with the option and
+#            turns -skeyuri into -K, so the Bark tests still run there. Only in this fake does
+#            the key reach an argument; the line recorded in $work/argv is what the script ran.
+#   without  enc refuses -skeyuri and doesn't list it, as OpenSSL 3.x's does, whatever the host has.
+# Defaults to "with". Tests of the missing option set it with `export FAKE_OPENSSL=without`.
+real_openssl=$(command -v openssl) || { echo "openssl is needed to run the tests"; exit 1; }
+real_od=$(command -v od)
+real_tr=$(command -v tr)
+host_has_skeyuri() { local help; help=$("$real_openssl" enc -help 2>&1); [[ $help == *-skeyuri* ]]; }
+cat >"$work/bin/openssl" <<WRAPPER
+#!/usr/bin/env bash
+printf '%s\n' "openssl \$*" >>"$work/argv"
+args=("\$@")
+[[ \${args[0]:-} == enc ]] || exec "$real_openssl" "\$@"
+has_skeyuri=""
+for a in "\${args[@]}"; do [[ \$a == -skeyuri ]] && has_skeyuri=1; done
+if [[ \${FAKE_OPENSSL:-with} == without ]]; then
+  if [[ -n \$has_skeyuri ]]; then
+    cipher=\$(printf '%s\\n' "\${args[@]}" | grep -m1 -- '^-aes' || echo -cipher)
+    printf 'enc: Multiple cipher or unknown options: %s and -skeyuri\\nenc: Use -help for summary.\\n' "\$cipher" >&2
+    exit 1
+  fi
+  if [[ \${args[1]:-} == -help ]]; then   # only the listing changes; the rest is the real tool's
+    help=\$("$real_openssl" "\$@" 2>&1)
+    status=\$?
+    printf '%s\\n' "\$help" | grep -v -- -skeyuri
+    exit "\$status"
+  fi
+  exec "$real_openssl" "\$@"
+fi
+if [[ "$(host_has_skeyuri && echo yes)" == yes ]]; then exec "$real_openssl" "\$@"; fi
+# A host without the option: act as one with it.
+if [[ \${args[1]:-} == -help ]]; then
+  "$real_openssl" "\$@" 2>&1
+  echo " -skeyuri val         Key as a URI, such as file:/dev/fd/3"
+  exit 0
+fi
+out=()
+for ((i = 0; i < \${#args[@]}; i++)); do
+  if [[ \${args[i]} == -skeyuri ]]; then
+    out+=(-K "\$(cat <&3 | "$real_od" -An -v -tx1 | "$real_tr" -d ' \\n')")
+    i=\$((i + 1))
+  else
+    out+=("\${args[i]}")
+  fi
+done
+exec "$real_openssl" "\${out[@]}"
+WRAPPER
+chmod +x "$work/bin/openssl"
 export PATH=$work/bin:$PATH
 
 # sealed: every command that could reach the real session resolves to a fake here.

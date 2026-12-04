@@ -15,6 +15,7 @@ BorderSurface {
   property string topic: ""
   property string server: ""
   property bool barkSetUp: false
+  property string barkUnavailable: "" // why Bark can't be used on this system, when it can't
   property string encryptionKey: ""
   property string algorithm: "AES256"
   property string mode: "CBC"
@@ -51,13 +52,13 @@ BorderSurface {
   // close once connected.
   function primary() {
     if (phase === "connected") closeRequested()
-    else if (phase === "choose") choose(highlighted === 0 ? "bark" : "ntfy")
+    else if (phase === "choose") choose(highlighted === 0 && barkUnavailable === "" ? "bark" : "ntfy")
     else if (phase === "bark-key") keySubmitted(keyField.text)
     else if (phase === "idle" || phase === "no-tap" || phase === "error") sendRequested()
   }
 
   function choose(which) {
-    if (phase !== "choose" || (which === "ntfy" && !ntfyAvailable)) return
+    if (phase !== "choose" || (which === "ntfy" && !ntfyAvailable) || (which === "bark" && barkUnavailable !== "")) return
     chooseRequested(which)
   }
 
@@ -67,14 +68,14 @@ BorderSurface {
     if (key === Qt.Key_1 || key === Qt.Key_B) { choose("bark"); return true }
     if (key === Qt.Key_2 || key === Qt.Key_N) { choose("ntfy"); return true }
     if (key === Qt.Key_Up || key === Qt.Key_Down || key === Qt.Key_Tab || key === Qt.Key_Backtab) {
-      highlighted = highlighted === 0 && ntfyAvailable ? 1 : 0
+      highlighted = highlighted === 0 && ntfyAvailable ? 1 : barkUnavailable === "" ? 0 : 1
       return true
     }
     return false
   }
 
   onPhaseChanged: {
-    if (phase === "choose") highlighted = 0
+    if (phase === "choose") highlighted = barkUnavailable === "" ? 0 : 1
     if (phase === "bark-key") Qt.callLater(function() { keyField.forceActiveFocus() })
     else if (phase !== "checking") keyField.focus = false
   }
@@ -270,12 +271,12 @@ BorderSurface {
         font.bold: true
       }
 
-      HeroButton {
+      Button {
         id: closeButton
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
-        glyph: "\u{F0156}"
-        tooltip: "Close (Esc)"
+        iconText: "\u{F0156}"
+        tooltipText: "Close (Esc)"
         onClicked: card.closeRequested()
       }
     }
@@ -288,12 +289,19 @@ BorderSurface {
     }
 
     // Choice of app ----------------------------------------------------------------------------
+    Hint {
+      visible: card.phase === "choose" && card.barkUnavailable !== "" && !card.ntfyAvailable
+      text: "Neither app can be used here: Bark needs OpenSSL 4, and no ntfy topic is set up. Run passkey-push pair in a terminal to make one."
+    }
+
     Choice {
       visible: card.choosing
       index: 0
       name: "Bark"
-      note: card.barkSetUp ? "set up" : ""
-      detail: "iPhone only. Delivered straight through Apple, so it’s fastest when the phone is locked."
+      note: card.barkUnavailable !== "" ? "needs OpenSSL 4" : card.barkSetUp ? "set up" : ""
+      available: card.barkUnavailable === ""
+      detail: card.barkUnavailable !== "" ? card.barkUnavailable
+        : "iPhone only. Delivered straight through Apple, so it’s fastest when the phone is locked."
       onPicked: card.choose("bark")
     }
 
@@ -416,8 +424,9 @@ BorderSurface {
         || card.phase === "no-tap" || card.phase === "error" || card.phase === "broken"
       radius: Style.cornerRadius
 
+      // Color.warning is missing on Omarchy 4.5 (stable): urgent stands in. Delete the fallback once stable ships 4.6.
       readonly property color tone: card.phase === "connected" ? Commons.Color.accent
-        : card.phase === "no-tap" ? Commons.Color.warning
+        : card.phase === "no-tap" ? (Commons.Color.warning ?? Commons.Color.urgent)
         : (card.phase === "error" || card.phase === "broken") ? Commons.Color.urgent
         : card.text
 

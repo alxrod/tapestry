@@ -22,6 +22,7 @@ QtObject {
   property string topic: ""
   property string server: ""
   property bool barkSetUp: false     // the env file already has Bark settings
+  property string barkUnavailable: "" // why Bark can't be used here (OpenSSL 3), or ""
   property string encryptionKey: ""  // to type into Bark's Encryption Settings
   property string algorithm: ""
   property string mode: ""
@@ -37,6 +38,7 @@ QtObject {
     topic = ""
     server = ""
     barkSetUp = false
+    barkUnavailable = ""
     encryptionKey = ""
     algorithm = ""
     mode = ""
@@ -98,6 +100,7 @@ QtObject {
       pairing.topic = String(event.topic || "")
       pairing.server = String(event.server || "")
       pairing.barkSetUp = event.bark === "set-up"
+      pairing.barkUnavailable = String(event.barkUnavailable || "")
       pairing.phase = "choose"
       break
     case "bark-ready":

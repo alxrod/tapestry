@@ -85,6 +85,8 @@ void damageMap(const PHLWINDOW& w) {
   if (const auto mon = g_session.mapMonitorForWindow(w)) g_session.damageMapViewport(mon);
 }
 
+void wake(const PHLWINDOW& w);
+
 void ring(const PHLWINDOW& w) {
   if (!w || !w->m_ruleApplicator) return;
   auto& rules = *w->m_ruleApplicator;
@@ -94,6 +96,9 @@ void ring(const PHLWINDOW& w) {
   rules.inactiveBorderColor().set(ringGradient(), PRIORITY_LAYOUT);
   // A rule or set_prop can't enroll a hidden window in the unfocused-render timer; this does.
   if (g_pHyprRenderer) g_pHyprRenderer->addWindowToRenderUnfocused(w);
+  // Awake from the claim on, not from the next frame: a claim that lapsed put it back to sleep,
+  // and on a still screen the next frame may be a while.
+  wake(w);
   w->presentation().refreshValues();
   damageMap(w);
 }

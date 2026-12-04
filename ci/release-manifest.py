@@ -14,7 +14,7 @@ package is kept and the entry lists both channels.
 
 manifest.json (format 1):
   {"format": 1, "name": "tapestry", "tag": "v0.3.0", "version": "0.3.0-1",
-   "min_hyprland": "0.57.1", "created": "<UTC ISO 8601>", "updated": "<UTC ISO 8601>",
+   "min_hyprland": "0.56.0", "created": "<UTC ISO 8601>", "updated": "<UTC ISO 8601>",
    "packages": [
      {"name": "omarchy-tapestry", "version": "0.3.0-1", "arch": "x86_64",
       "file": "omarchy-tapestry-0.3.0-1-x86_64-hypr0123456789ab.pkg.tar.zst",

@@ -49,8 +49,9 @@ checks. Contributors and agents working on the code: see [AGENTS.md](../AGENTS.m
 
 ## Requirements
 
-Omarchy on the **rc** or **edge** channel, which ship Hyprland 0.57.2. Omarchy stable currently
-ships Hyprland 0.56.2, whose internal plugin API differs; switch with `omarchy-channel-set rc`.
+Omarchy on any channel, with Hyprland 0.56.0 or newer (`pacman -Q hyprland`): stable ships
+0.56.2, rc and edge 0.57.2. The plugin is built from one source tree for both; each release has a
+package for each channel's Hyprland build. On an older Hyprland, update Omarchy (`omarchy update`).
 
 ## ARM (aarch64)
 
@@ -82,7 +83,7 @@ function up (a Hyprland it wasn't built for still fails to load), but installs n
 
 ## Install
 
-On Omarchy (rc or edge channel), as your own user:
+On Omarchy (any channel), as your own user:
 
 ```sh
 curl -fsSL https://github.com/alxrod/tapestry/releases/latest/download/install.sh | bash
@@ -108,7 +109,7 @@ Hyprland update, before the release catches up), it builds the release from sour
 clones the tag into `~/.cache/tapestry/src`, installs what the build needs with one `pacman -S`,
 builds with `makepkg` and installs with one `pacman -U`. That takes a few minutes.
 `bash install.sh --source` always builds. It refuses, saying why, anything that isn't Omarchy, or a
-Hyprland older than 0.57.1 (Omarchy stable today).
+Hyprland older than 0.56.0.
 
 The packages aren't signed. What you get is checked against the sha256 sums in the release's
 `manifest.json` (also in `SHA256SUMS`), downloaded over HTTPS from the same GitHub release.
@@ -139,22 +140,30 @@ built by hand gets a message saying to rebuild it.
 ### Releases
 
 A tag `v<pkgver>` runs `.github/workflows/release.yml`: for x86_64 and aarch64 (GitHub's
-`ubuntu-24.04-arm` runner), and for the rc and edge channels, it builds the packages in a container
-that mirrors an Omarchy install on that channel (`ci/build-release.sh`), then publishes them as a
-GitHub release with `manifest.json`, `SHA256SUMS` and `install.sh`. `passkey-push` (any CPU) is
-built once, `cable-uhid-bridge` once per CPU. The plugin's file name carries the Hyprland build
-it loads into: `omarchy-tapestry-<ver>-<rel>-<arch>-hypr<12 hex>.pkg.tar.zst`.
+`ubuntu-24.04-arm` runner), and for the stable, rc and edge channels, it builds the packages in a
+container that mirrors an Omarchy install on that channel (`ci/build-release.sh`), then publishes
+them as a GitHub release with `manifest.json`, `SHA256SUMS` and `install.sh`. `passkey-push` (any
+CPU) is built once, `cable-uhid-bridge` once per CPU. The bridge is built on stable,
+until stable serves OpenSSL 4: built against OpenSSL 3 it needs only `libssl.so.3` and
+`libcrypto.so.3`, which every channel has (stable's `openssl`, Arch's `openssl-3` on rc and edge),
+and it depends on `libssl.so=3-64` and `libcrypto.so=3-64` to say so. Built on rc it would need
+OpenSSL 4, which stable doesn't have. `ci/build-release.sh` fails the build if the bridge asks for
+an OpenSSL symbol newer than rc's `openssl-3` (3.5). The plugin's file name carries the Hyprland
+build it loads into: `omarchy-tapestry-<ver>-<rel>-<arch>-hypr<12 hex>.pkg.tar.zst`.
 
-Every 6 hours `.github/workflows/hyprland-watch.yml` reads which Hyprland each channel serves
-(`ci/hyprland-watch.sh`, from the repository databases). One the latest release has no plugin for
+Every 6 hours `.github/workflows/hyprland-watch.yml` reads which Hyprland each channel (stable, rc,
+edge) serves (`ci/hyprland-watch.sh`, from the repository databases), skipping a channel whose
+Hyprland is older than the release's `min_hyprland`. One the latest release has no plugin for
 gets one, built from that release's tag and added to it; the older entries stay, so machines that
 haven't updated yet still find theirs.
 
 To build a release's packages yourself (Docker; an arm64 host builds aarch64 natively):
 
 ```sh
-ci/build-release.sh --bridge --passkey rc x86_64 out/x86_64-rc
-ci/build-release.sh --bridge rc aarch64 out/aarch64-rc
+ci/build-release.sh --bridge stable x86_64 out/x86_64-stable
+ci/build-release.sh --bridge stable aarch64 out/aarch64-stable
+ci/build-release.sh --passkey rc x86_64 out/x86_64-rc
+ci/build-release.sh rc aarch64 out/aarch64-rc
 python3 ci/release-manifest.py --out out/release --tag v0.1.0 --version 0.1.0-1 out/*/fragment-*.json
 ```
 
@@ -179,6 +188,7 @@ ships as its own package, `passkey-push`, which `omarchy-tapestry` depends on an
 PKGBUILD builds. When a site asks for a passkey, [cable-uhid-bridge](https://github.com/baseman70/cable-uhid-bridge)
 (a virtual USB security key) makes the phone's `FIDO:/` link, and `passkey-push` sends it to your
 phone through [ntfy](https://ntfy.sh), [Bark](https://github.com/Finb/Bark) (iPhone), or both.
+On Omarchy stable it sends through ntfy only: Bark is off until stable serves OpenSSL 4 (Omarchy 4.6).
 
 Installing it sets nothing up. Each user who wants it runs:
 
@@ -556,13 +566,13 @@ checkout is deleted).
 | `passkey-push/` | The `passkey-push` package: the script, its user service, launcher entry, Chromium extension and pairing panel |
 | `packaging/` | The split PKGBUILD (`omarchy-tapestry`, `passkey-push`) and their install scripts |
 | `install.sh` | The installer and updater: prebuilt packages from the latest release, or a source build |
-| `ci/` | `check.sh` runs every check; Linux checks run in a linux/amd64 Arch container with Omarchy's Hyprland. `build-release.sh` builds release packages (`build.Dockerfile` x86_64, `build-aarch64.Dockerfile` aarch64), `release-manifest.py` merges them into `manifest.json`, `hyprland-watch.sh` finds Hyprland builds the release lacks |
+| `ci/` | `check.sh` runs every check; Linux checks run in a linux/amd64 Arch container with Omarchy's Hyprland, once for stable and once for rc. `build-release.sh` builds release packages (`build.Dockerfile` x86_64, `build-aarch64.Dockerfile` aarch64), `release-manifest.py` merges them into `manifest.json`, `hyprland-watch.sh` finds Hyprland builds the release lacks |
 | `.github/workflows/` | `release.yml` (tags) and `hyprland-watch.yml` (every 6 hours) |
 
 ## Checks
 
 ```sh
-ci/check.sh           # host CTest + CLI tests, then container: compile, CTest, symbol check, Lua, makepkg
+ci/check.sh           # host CTest + CLI tests, then per channel (stable, rc) in a container: compile, CTest, symbol check, Lua, makepkg
 ci/check.sh --host    # host only
 bash tests/passkey_push/run.sh   # passkey-push, sealed (Linux; the container runs it too)
 bash tests/install_test.sh       # install.sh and tapestry update, sealed: fake pacman, sudo and makepkg, release on loopback (Linux)

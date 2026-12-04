@@ -3,13 +3,19 @@
 # for x86_64 and aarch64; passkey-push (part of omarchy-tapestry) depends on it.
 pkgname=cable-uhid-bridge
 pkgver=0.1.1
-pkgrel=1
+pkgrel=2
 pkgdesc="Linux virtual USB FIDO2 token bridge for mobile passkeys via caBLE v2 (QR code)"
 arch=('x86_64' 'aarch64')
 url="https://github.com/baseman70/cable-uhid-bridge"
 license=('MIT OR Apache-2.0')
 # libxkbcommon and wayland are loaded at runtime for the QR window; bluez is reached over D-Bus.
-depends=('dbus' 'libxkbcommon' 'wayland' 'openssl' 'glibc' 'bluez')
+# libssl.so=3-64 and libcrypto.so=3-64, until stable serves OpenSSL 4: the release builds the
+# bridge on Omarchy stable, against OpenSSL 3, so it needs libssl.so.3 and libcrypto.so.3. Stable's
+# openssl provides them; on rc and edge (OpenSSL 4) Arch's openssl-3 does. Drop both when stable
+# moves to OpenSSL 4 (Omarchy 4.6.0) and the release builds the bridge there. (install.sh and
+# ci/build-release.sh keep a `.so=` dependency's version when installing build dependencies; that
+# is general and stays.)
+depends=('dbus' 'libxkbcommon' 'wayland' 'openssl' 'libssl.so=3-64' 'libcrypto.so=3-64' 'glibc' 'bluez')
 makedepends=('rust' 'clang' 'pkgconf')
 options=('!lto')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")

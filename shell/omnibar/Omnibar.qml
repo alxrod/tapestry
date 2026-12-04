@@ -154,8 +154,11 @@ Stock.Menu {
     var out = [], used = {}
     function put(r) { if (!used[r.itemId]) { used[r.itemId] = true; out.push(r) } }
     function putPick(k) { put(rows.find(function(r) { return r.itemId === k.id }) || bar.displayRow(bar.item(k.id), bar.pathFor(k.id), 0, "")) }
-    // Stock tiers (MenuModel.searchScore): exact label, app-name word, or label prefix.
-    function strongRow(r) { return r.score < 20 * 10000000 }
+    // Stock tiers (MenuModel.searchScore): exact label, app-name word, or label prefix, all
+    // below tier 20. 4.6 scores tier * 10000000 + ...; 4.5.0 scores tier * 1000 + depth * 25 +
+    // order (delete the 4.5.0 scale when stable reaches Omarchy 4.6).
+    var tierScale = bar.hasDisplayRows ? 10000000 : 1000
+    function strongRow(r) { return r.score < 20 * tierScale }
     rows.filter(strongRow).forEach(put)
     if (a && a.dest === "act" && picks.length) putPick(picks[0])
     picks.filter(function(k) { return k.p >= bar.strongPick }).forEach(putPick)

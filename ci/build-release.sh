@@ -3,10 +3,11 @@
 #
 #   ci/build-release.sh [--bridge] [--passkey] [--tarball FILE] <channel> <arch> <outdir>
 #
-#   channel   rc or edge (stable works too, once it ships a Hyprland the plugin supports)
+#   channel   stable, rc or edge
 #   arch      x86_64 or aarch64
 #   outdir    gets the packages and fragment-<channel>-<arch>.json
-#   --bridge  also build cable-uhid-bridge (it doesn't depend on Hyprland: once per CPU)
+#   --bridge  also build cable-uhid-bridge (it doesn't depend on Hyprland: once per CPU; the
+#             release builds it on stable, against OpenSSL 3, which every channel has)
 #   --passkey also keep passkey-push (arch any: once per release)
 #   --tarball build this source tarball (git archive or GitHub's tag tarball) instead of the checkout
 #
@@ -31,7 +32,7 @@ while [[ ${1:-} == --* ]]; do
   esac
   shift
 done
-(($# == 3)) || { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+(($# == 3)) || { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 channel=$1 arch=$2 outdir=$3
 case $channel in stable | rc | edge) ;; *) echo "build-release.sh: unknown channel $channel" >&2; exit 2 ;; esac
 case $arch in
@@ -137,7 +138,7 @@ if ((bridge)); then
   echo "== cable-uhid-bridge"
   bdir=$src/packaging/aur/cable-uhid-bridge
   mapfile -t deps < <(su builder -c "cd '$bdir' && makepkg --printsrcinfo" |
-    sed -n 's/^[[:space:]]*\(make\|check\)\{0,1\}depends = //p' | sed 's/[<>=].*//' | sort -u)
+    sed -n 's/^[[:space:]]*\(make\|check\)\{0,1\}depends = //p' | sed '/\.so=/!s/[<>=].*//' | sort -u)
   pacman -S --needed --noconfirm "${deps[@]}" >/dev/null
   su builder -c "cd '$bdir' && makepkg -f --noconfirm" >"$outdir/makepkg-bridge-$arch.log" 2>&1 || {
     tail -n 60 "$outdir/makepkg-bridge-$arch.log"

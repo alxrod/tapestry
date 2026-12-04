@@ -3,8 +3,16 @@
 # (Omarchy's default/pacman/pacman-<channel>.conf), with [omarchy] ahead of [core] as on a real
 # install. Signatures are required. ci/build-aarch64.Dockerfile is the aarch64 one.
 #
-# Channels today: stable ships Hyprland 0.56.2 (too old for this plugin); rc and edge ship
-# 0.57.2. Build with --build-arg OMARCHY_CHANNEL=edge to check edge.
+# Channels today: stable ships Hyprland 0.56.2 and OpenSSL 3.6; rc and edge ship Hyprland 0.57.2
+# and OpenSSL 4. The plugin builds on all three. Build with --build-arg OMARCHY_CHANNEL=stable
+# (or edge) to check another channel; the default is rc.
+#
+# A channel whose snapshot predates the base image goes back in time with -Suu. Stable's predates
+# Arch's split of OpenSSL 3 into openssl-3 (python needs it next to OpenSSL 4): the base image has
+# openssl-3, stable's openssl 3.6 ships the same libcrypto.so.3 and libssl.so.3, and the downgrade
+# stops on the conflict. A real stable install has no openssl-3, so the image drops it first, when
+# the channel doesn't serve it; stable's python needs only openssl. Remove this once stable serves
+# OpenSSL 4 (Omarchy 4.6.0).
 FROM archlinux:base-devel
 
 ARG OMARCHY_CHANNEL=rc
@@ -27,7 +35,11 @@ RUN set -eu; \
     pacman-key --populate archlinux; \
     pacman-key --recv-keys "${OMARCHY_KEY}" --keyserver hkps://keys.openpgp.org; \
     pacman-key --lsign-key "${OMARCHY_KEY}"; \
-    pacman -Syyuu --noconfirm --needed \
+    pacman -Syy; \
+    if pacman -Q openssl-3 >/dev/null 2>&1 && ! pacman -Si openssl-3 >/dev/null 2>&1; then \
+      pacman -Rdd --noconfirm openssl-3; \
+    fi; \
+    pacman -Suu --noconfirm --needed \
       cmake ninja pkgconf binutils git lua jq python shellcheck namcap \
       hyprland cairo pixman pango libdrm libinput wayland wayland-protocols libxkbcommon; \
     pacman -Scc --noconfirm; \

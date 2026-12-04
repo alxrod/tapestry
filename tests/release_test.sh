@@ -56,11 +56,11 @@ echo '#!/usr/bin/env bash' >"$work/install.sh"
 
 # ---- a new release
 rc=0
-python3 "$merge" --out "$work/release" --tag v0.3.0 --version 0.3.0-1 --min-hyprland 0.57.1 \
+python3 "$merge" --out "$work/release" --tag v0.3.0 --version 0.3.0-1 --min-hyprland 0.56.0 \
   --asset "$work/install.sh" "$work"/dist/*/fragment-*.json >"$work/out" 2>&1 || rc=$?
 m=$work/release/manifest.json
 check "merge: succeeds" '[[ $rc == 0 ]]'
-check "merge: format 1, tag, version, min_hyprland, times" 'jq -e ".format == 1 and .tag == \"v0.3.0\" and .version == \"0.3.0-1\" and .min_hyprland == \"0.57.1\" and (.created | test(\"Z$\")) and (.updated | test(\"Z$\"))" "$m" >/dev/null'
+check "merge: format 1, tag, version, min_hyprland, times" 'jq -e ".format == 1 and .tag == \"v0.3.0\" and .version == \"0.3.0-1\" and .min_hyprland == \"0.56.0\" and (.created | test(\"Z$\")) and (.updated | test(\"Z$\"))" "$m" >/dev/null'
 check "merge: one entry per file" '[[ $(jq ".packages | length" "$m") == 5 ]]'
 check "merge: two channels with the same Hyprland build share one plugin entry" '[[ $(jq -c "[.packages[] | select(.name == \"omarchy-tapestry\" and .arch == \"x86_64\") | .channels]" "$m") == "[[\"edge\",\"rc\"]]" ]]'
 check "merge: the plugin entry has what install.sh and hyprland-watch read" 'jq -e "[.packages[] | select(.name == \"omarchy-tapestry\")] | all(.version and .arch and .file and (.sha256 | length == 64) and .size and .hyprland_build_id and .hyprland_version and .hyprland_pkg_sha256)" "$m" >/dev/null'
@@ -108,6 +108,9 @@ db "$srv/pkgs/rc/x86_64/omarchy.db" zstd aether 1-1 "$sha_y" hyprland 0.57.2-12 
 db "$srv/pkgs/edge/x86_64/omarchy.db" zstd hyprland 0.57.2-12 "$sha_x"
 db "$srv/pkgs/rc/aarch64/omarchy.db" zstd aether 1-1 "$sha_x"
 db "$srv/mirror/rc/aarch64/extra.db" gzip hyprland 0.57.2-11 "$sha_y"
+# stable x86_64: Hyprland 0.56.2, the minimum's minor. "old": a Hyprland older than the minimum.
+db "$srv/pkgs/stable/x86_64/omarchy.db" zstd hyprland 0.56.2-4 "$sha_z"
+db "$srv/pkgs/old/x86_64/omarchy.db" zstd hyprland 0.55.1-1 "$sha_y"
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 python3 -m http.server --bind 127.0.0.1 --directory "$srv" "$port" >"$work/server.log" 2>&1 &
 server_pid=$!
@@ -126,7 +129,13 @@ check "watch: says why edge x86_64 isn't built again" 'grep -q "edge x86_64: .* 
 check "watch: the release covers x86_64 (same package sha256); aarch64's mirror Hyprland isn't" \
   '[[ $(watch_run "rc edge" "x86_64 aarch64" "$m") == "[{\"channel\":\"rc\",\"arch\":\"aarch64\",\"runner\":\"ubuntu-24.04-arm\",\"hyprland\":\"0.57.2-11\"}]" ]]'
 check "watch: after that build is added, nothing to do" '[[ $(watch_run "rc" "aarch64" "$m2") == "[]" ]]'
-check "watch: an unreachable channel is skipped, not fatal" '[[ $(watch_run "stable" "x86_64" "$m") == "[]" ]] && grep -q "skipped" "$work/watch.err"'
+check "watch: an unreachable channel is skipped, not fatal" '[[ $(watch_run "nowhere" "x86_64" "$m") == "[]" ]] && grep -q "nowhere x86_64: .*skipped" "$work/watch.err"'
+check "watch: stable is a default channel, and its Hyprland 0.56.2 is new enough to build for" \
+  '[[ $(watch_run "" "x86_64" "$m") == "[{\"channel\":\"stable\",\"arch\":\"x86_64\",\"runner\":\"ubuntu-latest\",\"hyprland\":\"0.56.2-4\"}]" ]] && grep -q "rc x86_64: .* covered" "$work/watch.err"'
+check "watch: a channel older than min_hyprland is skipped, the others still checked" \
+  '[[ $(watch_run "old rc" "x86_64 aarch64" "$m") == "[{\"channel\":\"rc\",\"arch\":\"aarch64\",\"runner\":\"ubuntu-24.04-arm\",\"hyprland\":\"0.57.2-11\"}]" ]] && grep -q "old x86_64: hyprland 0.55.1-1 is older than 0.56.0; skipped" "$work/watch.err"'
+check "watch: a manifest without min_hyprland skips nothing" \
+  '[[ $(watch_run "old" "x86_64" "$empty") == "[{\"channel\":\"old\",\"arch\":\"x86_64\",\"runner\":\"ubuntu-latest\",\"hyprland\":\"0.55.1-1\"}]" ]]'
 
 echo "$count checks, $([[ $fail == 0 ]] && echo "all passed" || echo "some FAILED")"
 exit "$fail"

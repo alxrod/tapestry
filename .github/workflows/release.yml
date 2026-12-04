@@ -1,5 +1,7 @@
 # A tag v<pkgver> builds the release install.sh downloads: omarchy-tapestry for each CPU and the
-# Hyprland build each channel serves, passkey-push once (any CPU), cable-uhid-bridge once per CPU.
+# Hyprland build each channel serves (stable, rc, edge), passkey-push once (any CPU),
+# cable-uhid-bridge once per CPU. The bridge is built on stable, against OpenSSL 3: every channel
+# has libssl.so.3 (stable's openssl, Arch's openssl-3 on rc and edge), and only rc and edge have 4.
 # Then it creates the GitHub release with the packages, manifest.json, SHA256SUMS and install.sh.
 # Only the repo and GITHUB_TOKEN: no other secrets. hyprland-watch.yml adds builds for Hyprland
 # updates later.
@@ -25,18 +27,22 @@ jobs:
       fail-fast: false
       matrix:
         arch: [x86_64, aarch64]
-        channel: [rc, edge]
+        channel: [stable, rc, edge]
         include:
           - arch: x86_64
             runner: ubuntu-latest
           - arch: aarch64
             runner: ubuntu-24.04-arm
+          # The bridge on stable (OpenSSL 3) until stable moves to OpenSSL 4; then back to rc.
+          - arch: x86_64
+            channel: stable
+            extra: --bridge
+          - arch: aarch64
+            channel: stable
+            extra: --bridge
           - arch: x86_64
             channel: rc
-            extra: --bridge --passkey
-          - arch: aarch64
-            channel: rc
-            extra: --bridge
+            extra: --passkey
     steps:
       - uses: actions/checkout@v4
       - name: The tag is the PKGBUILD's version
@@ -99,7 +105,7 @@ jobs:
         run: |
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --draft --verify-tag --title "Tapestry $TAG" --notes "$(cat <<NOTES
-          Install or update on Omarchy (rc or edge):
+          Install or update on Omarchy (any channel):
 
           \`\`\`
           curl -fsSL https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/install.sh | bash

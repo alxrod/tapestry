@@ -11,12 +11,16 @@
 # covers it when it has an omarchy-tapestry entry for that CPU with the same hyprland_pkg_sha256.
 # Two channels serving the same package are built once.
 #
-# CHANNELS (default "rc edge") and ARCHES ("x86_64 aarch64") narrow it; OMARCHY_PKGS_URL and
+# A channel serving a Hyprland older than the manifest's min_hyprland is skipped: the release
+# doesn't support it, so its build would fail.
+#
+# CHANNELS (default "stable rc edge") and ARCHES ("x86_64 aarch64") narrow it; OMARCHY_PKGS_URL and
 # OMARCHY_MIRROR_URL (<url>/<channel>/<arch>/<repo>.db) point it at a copy, for tests.
 set -euo pipefail
 
 manifest=${1:?usage: ci/hyprland-watch.sh MANIFEST}
 pkgs_url=${OMARCHY_PKGS_URL:-https://pkgs.omarchy.org}
+min=$(jq -r '.min_hyprland // empty' "$manifest")
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
@@ -54,7 +58,7 @@ seen=" "
 for arch in ${ARCHES:-x86_64 aarch64}; do
   runner=ubuntu-latest
   [[ $arch == aarch64 ]] && runner=ubuntu-24.04-arm
-  for channel in ${CHANNELS:-rc edge}; do
+  for channel in ${CHANNELS:-stable rc edge}; do
     served=$(db_hyprland "$pkgs_url/$channel/$arch/omarchy.db")
     [[ -n $served ]] || served=$(db_hyprland "$(mirror_db "$channel" "$arch" extra)")
     if [[ -z $served ]]; then
@@ -62,6 +66,11 @@ for arch in ${ARCHES:-x86_64 aarch64}; do
       continue
     fi
     read -r version sha <<<"$served"
+    have=${version%-*} have=${have#*:}
+    if [[ -n $min && $(printf '%s\n' "$min" "$have" | sort -V | head -n1) != "$min" ]]; then
+      echo "$channel $arch: hyprland $version is older than $min; skipped" >&2
+      continue
+    fi
     if jq -e --arg arch "$arch" --arg sha "$sha" --arg version "$version" '
         any(.packages[]?; .name == "omarchy-tapestry" and .arch == $arch and
           (if (.hyprland_pkg_sha256 // "") != "" then .hyprland_pkg_sha256 == $sha

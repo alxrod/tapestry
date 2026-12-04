@@ -70,6 +70,8 @@ jobs:
 
   publish:
     needs: [check, build]
+    # One channel's failed build doesn't hold back the others' packages; the run still fails.
+    if: ${{ !cancelled() && needs.check.result == 'success' && needs.check.outputs.matrix != '[]' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

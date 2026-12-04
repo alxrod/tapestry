@@ -37,7 +37,7 @@ ROOT=${TAPESTRY_ROOT:-}
 HYPRLAND_BIN=$ROOT/usr/bin/Hyprland
 PLUGIN=$ROOT/usr/lib/omarchy-tapestry/omarchy-tapestry.so
 # The oldest Hyprland the plugin builds against (CMakeLists.txt); a manifest may raise it.
-MIN_HYPRLAND=0.57.1
+MIN_HYPRLAND=0.56.0
 MANIFEST_FORMAT=1
 STATE_DIR=${XDG_STATE_HOME:-$HOME/.local/state}/tapestry
 # How this machine got Tapestry, for `tapestry update`: prebuilt or source. (No file: the AUR,
@@ -116,7 +116,7 @@ check_hyprland_version() {
     need=$(jq -r --arg d "$MIN_HYPRLAND" '.min_hyprland // $d' "$MANIFEST")
   fi
   if [[ $(version_cmp "$have" "$need") == -1 ]]; then
-    die "Hyprland $have is older than the $need Tapestry needs. Omarchy's stable channel ships it; switch to rc with 'omarchy-channel-set rc', update, and run this again"
+    die "Hyprland $have is older than the $need Tapestry needs; update Omarchy with 'omarchy-update' and run this again"
   fi
 }
 
@@ -233,11 +233,12 @@ install_prebuilt() {
   write_install_source prebuilt
 }
 
-# makepkg --printsrcinfo's dependencies that come from the repositories.
+# makepkg --printsrcinfo's dependencies that come from the repositories, without versions except
+# a soname's (libssl.so=3-64: openssl-3 on rc, not the OpenSSL 4 that plain libssl.so would pick).
 srcinfo_deps() { # DIR
   (cd "$1" && makepkg --printsrcinfo) |
     sed -n 's/^[[:space:]]*\(make\|check\)\{0,1\}depends = //p' |
-    sed 's/[<>=].*//' | grep -vxE 'omarchy-tapestry|passkey-push|cable-uhid-bridge' || true
+    sed '/\.so=/!s/[<>=].*//' | grep -vxE 'omarchy-tapestry|passkey-push|cable-uhid-bridge' || true
 }
 
 # Keeps sudo's timestamp fresh through a long build, so it asks once.

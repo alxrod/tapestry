@@ -17,6 +17,7 @@
 #include <hyprland/src/render/Context.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -171,22 +172,30 @@ class MapSession {
     PHLWINDOWREF followed;
   };
   std::vector<AgentOpen> agent_opens_;
-  // Dialogs an agent's app opened (plan R48): windows the canvas can't tile (a file chooser),
-  // each following the window it belongs to, its anchor. While the anchor is Map-only the dialog
-  // is hidden too and drawn on the anchor's card; it shows again with the anchor. Tracked until
-  // either closes, claimed or not.
+  // Dialogs an agent's app opened floating (plan R48), a file chooser say, each following the
+  // window it belongs to, its anchor. While the anchor is Map-only on the dialog's workspace the
+  // dialog is hidden too and drawn on the anchor's card; it shows again with the anchor. Tracked,
+  // claimed or not, until either closes or the user tiles the dialog.
   struct AgentDialog {
     PHLWINDOWREF dialog;
     PHLWINDOWREF anchor;
-    bool hid = false;  // hidden by tapestry, to show again (never one something else hid)
+    bool hidden_by_tapestry = false;  // to show again; never one something else hid
   };
   std::vector<AgentDialog> agent_dialogs_;
   PHLWINDOW agentDialogAnchor(PHLWINDOW w, const AgentOpen& open) const;
   // Hide each tracked dialog whose anchor is Map-only, show the ones tapestry hid whose anchor
   // isn't, and stop tracking closed ones. Cheap enough to run every frame (the list is tiny).
   void syncAgentDialogs();
-  // Stop tracking `entry`'s dialog, showing it again if tapestry hid it.
-  void releaseAgentDialog(const AgentDialog& entry, bool closing);
+  // Show `entry`'s dialog again if tapestry hid it, and clear the flag. `closing`: the dialog is
+  // unmapping, so only its hidden flag is cleared.
+  void showAgentDialog(AgentDialog& entry, bool closing);
+  // Stop tracking the dialogs `forget` picks, each shown first if tapestry hid it. `closing`: a
+  // window unmapping now (its own entry only clears the flag).
+  void forgetAgentDialogs(const std::function<bool(const AgentDialog&)>& forget,
+                          const PHLWINDOW& closing = nullptr);
+  // Focus on a Map-only window, or a dialog hidden with one, moves (later, outside Hyprland's
+  // focus change) to the first shown tiled window on `ws_id`, else to the Map there, else nowhere.
+  void moveFocusOffHidden(WorkspaceId ws_id);
   // The Map draws each dialog tapestry hid for `anchor` on `card`, the anchor's card.
   void drawAgentDialogs(Render::CRenderContext& ctx, PHLMONITOR mon,
                         const holodesk::canvas::PresentedCard& card, PHLWINDOW anchor,

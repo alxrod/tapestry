@@ -2473,13 +2473,30 @@ void TestAgentDialogOnCard() {
   CHECK(near(box.width, 100) && near(box.height, 120));
   CHECK(near(box.x, 250) && near(box.y, 140));
 
-  // Whatever the sizes, the box lies inside the content.
+  // Drawn into its box the way any window is drawn into a card (fitWindowInCard), the dialog gets
+  // the window's own fit times one uniform factor (1, or the shrink): its proportions are kept.
+  using omarchy::canvas::fitWindowInCard;
+  for (const auto& fit : {CardFit{0.25, 0.25}, CardFit{0.25, 0.27}, CardFit{1.3, 1.2}}) {
+    for (const auto& [w, h] : {std::pair{800.0, 600.0}, std::pair{2000.0, 800.0}, std::pair{300.0, 2400.0}}) {
+      const auto drawn = fitWindowInCard(dialogBoxOnCard(content, fit, w, h), w, h);
+      const double k = drawn.scale_x / fit.scale_x;
+      CHECK(k > 0 && k <= 1 + 1e-9);
+      CHECK(near(drawn.scale_y / fit.scale_y, k));
+    }
+  }
+
+  // Whatever the sizes, even NaN, the box lies inside the content and is centred on it.
+  const double nan = std::nan("");
   for (const auto& in : {content, tiny, holodesk::canvas::Bounds{5, 5, 0, 0},
                          holodesk::canvas::Bounds{0, 0, 3, 1000}}) {
     for (const auto& [w, h] : {std::pair{0.0, 0.0}, std::pair{1.0, 1.0}, std::pair{5000.0, 10.0},
-                               std::pair{10.0, 5000.0}, std::pair{-20.0, 300.0}}) {
-      for (const double s : {0.0, 0.1, 1.0, 3.0}) {
-        CHECK(inside(dialogBoxOnCard(in, CardFit{s, s * 1.1}, w, h), in));
+                               std::pair{10.0, 5000.0}, std::pair{-20.0, 300.0},
+                               std::pair{nan, 300.0}, std::pair{400.0, nan}}) {
+      for (const double s : {0.0, 0.1, 1.0, 3.0, nan}) {
+        const auto b = dialogBoxOnCard(in, CardFit{s, s * 1.1}, w, h);
+        CHECK(inside(b, in));
+        CHECK(near(b.x + b.width / 2, in.x + in.width / 2));
+        CHECK(near(b.y + b.height / 2, in.y + in.height / 2));
       }
     }
   }

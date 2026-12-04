@@ -175,7 +175,8 @@ class MapSession {
   // Dialogs an agent's app opened floating (plan R48), a file chooser say, each following the
   // window it belongs to, its anchor. While the anchor is on the dialog's workspace and in the Map
   // (Map-only, or any card while a Map is open there) the dialog is hidden too and drawn on the
-  // anchor's card; it shows again with the anchor, centred on its tile. Tracked, claimed or not,
+  // anchor's card; it shows again with the anchor, centred on its tile. While that tile is
+  // scrolled out of view the dialog is hidden as well (drawn nowhere). Tracked, claimed or not,
   // until either closes or the user tiles the dialog.
   struct AgentDialog {
     PHLWINDOWREF dialog;
@@ -193,6 +194,9 @@ class MapSession {
   // Whether `dialog` belongs on `anchor`'s card now: both on one workspace, and the anchor
   // Map-only there or a card of a Map open there.
   bool agentDialogOnCard(const PHLWINDOW& dialog, const PHLWINDOW& anchor) const;
+  // Whether `anchor` is a tile of the working set beside `dialog` with less than half of its tile
+  // (where the layout is taking it) on its monitor: scrolled out of view in the row.
+  bool agentDialogTileOffScreen(const PHLWINDOW& dialog, const PHLWINDOW& anchor) const;
   // Centre a shown dialog on its anchor's tile (where the layout is taking it), inside the
   // monitor's working area, when that tile isn't the one it was last centred on.
   void placeAgentDialog(AgentDialog& entry, const PHLWINDOW& dialog, const PHLWINDOW& anchor);
@@ -209,6 +213,15 @@ class MapSession {
   // Focus on a Map-only window, or a dialog hidden with one, moves (later, outside Hyprland's
   // focus change) to the first shown tiled window on `ws_id`, else to the Map there, else nowhere.
   void moveFocusOffHidden(WorkspaceId ws_id);
+  // Focus landed on `dialog`, hidden by tapestry while `anchor` is in the working set (on its card
+  // in an open Map, or its tile out of view). Hyprland's own refocusing drops it
+  // (dropAgentDialogFocus); the user's choice brings the dialog back on screen: the Map closes,
+  // or the tile is focused (later) so the row scrolls it into view, and the dialog keeps focus.
+  void focusHiddenDialog(const PHLWINDOW& dialog, const PHLWINDOW& anchor, Desktop::eFocusReason reason);
+  // Keyboard focus off a dialog tapestry hid, so no key reaches a window the user can't see: onto
+  // nothing while it is on the card of an open Map (as openMap leaves it), else moveFocusOffHidden.
+  void dropAgentDialogFocus(const PHLWINDOW& dialog, const PHLWINDOW& anchor);
+  uint64_t pending_dialog_focus_seq_ = 0;
   // The Map draws each dialog tapestry hid for `anchor` on `card`, the anchor's card.
   void drawAgentDialogs(Render::CRenderContext& ctx, PHLMONITOR mon,
                         const holodesk::canvas::PresentedCard& card, PHLWINDOW anchor,

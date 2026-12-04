@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <optional>
 
 namespace omarchy::canvas {
 
@@ -129,6 +130,42 @@ inline holodesk::canvas::Bounds dialogBoxOnCard(const holodesk::canvas::Bounds& 
   w *= shrink;
   h *= shrink;
   return {content.x + (cw - w) / 2.0, content.y + (ch - h) / 2.0, w, h};
+}
+
+// How much of a tile lies on `screen`, as a share of the smaller of the tile and the screen, so a
+// tile wider than the screen counts as all in view when it covers it. None for an empty tile.
+inline std::optional<double> tileShare(const holodesk::canvas::Bounds& tile,
+                                       const holodesk::canvas::Bounds& screen) noexcept {
+  const double whole = std::min(tile.width * tile.height, screen.width * screen.height);
+  if (!(whole >= 1.0)) return std::nullopt;
+  const double w = std::min(tile.right(), screen.right()) - std::max(tile.x, screen.x);
+  const double h = std::min(tile.bottom(), screen.bottom()) - std::max(tile.y, screen.y);
+  return std::max(0.0, w) * std::max(0.0, h) / whole;
+}
+
+// An agent dialog hides while its window's tile is scrolled out of view (plan R48): once less than
+// this share of the tile is on screen...
+inline constexpr double kDialogHideBelowShare = 0.4;
+// ...and shows again once this much is. Between the two it stays as it was, so a swipe resting
+// near half doesn't hide and show it every frame.
+inline constexpr double kDialogShowFromShare = 0.6;
+
+// Whether the dialog is out of view now, from whether it was and the tile's share on screen (none:
+// not a tile in view or out of it, so never out of view).
+inline bool nextOutOfView(bool was_out, std::optional<double> share) noexcept {
+  if (!share) return false;
+  if (*share < kDialogHideBelowShare) return true;
+  if (*share >= kDialogShowFromShare) return false;
+  return was_out;
+}
+
+// The top left that centres a `w` x `h` window on `tile`, kept inside `area`; one larger than the
+// area keeps its top left there.
+inline holodesk::canvas::Point centredInArea(const holodesk::canvas::Bounds& tile, double w,
+                                             double h, const holodesk::canvas::Bounds& area) noexcept {
+  const auto keep = [](double at, double lo, double hi) { return std::max(lo, std::min(at, hi)); };
+  return {keep(tile.x + (tile.width - w) / 2.0, area.x, area.right() - w),
+          keep(tile.y + (tile.height - h) / 2.0, area.y, area.bottom() - h)};
 }
 
 // Quantize renderText maxWidth to 16 px physical buckets so resizing/zooming doesn't

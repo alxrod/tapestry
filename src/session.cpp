@@ -108,13 +108,10 @@ std::optional<double> tileShareInView(const PHLWINDOW& w) noexcept {
   if (!w || w->isHidden() || w->isFloating() || !canvasAlgorithmForWindow(w)) return std::nullopt;
   const auto mon = w->m_monitor.lock();
   if (!mon) return std::nullopt;
-  const CBox tile{w->position(Desktop::View::IGeometric::GEOMETRIC_GOAL),
-                  w->size(Desktop::View::IGeometric::GEOMETRIC_GOAL)};
+  const auto pos = w->position(Desktop::View::IGeometric::GEOMETRIC_GOAL);
+  const auto size = w->size(Desktop::View::IGeometric::GEOMETRIC_GOAL);
   const auto screen = mon->logicalBox();
-  const double whole = std::min(tile.w * tile.h, screen.w * screen.h);
-  if (!(whole >= 1.0)) return std::nullopt;
-  const auto on = tile.intersection(screen);
-  return std::max(0.0, on.w) * std::max(0.0, on.h) / whole;
+  return tileShare({pos.x, pos.y, size.x, size.y}, {screen.x, screen.y, screen.w, screen.h});
 }
 
 // Some monitor shows `ws` (as its workspace, or its special workspace).
@@ -418,12 +415,26 @@ PHLWINDOW MapSession::agentDialogAnchor(PHLWINDOW w, const AgentOpen& open) cons
     }
   }
   if (!anchor || !canvasTileable(anchor)) {
-    const auto tracked = std::ranges::find_if(agent_dialogs_, [&](const AgentDialog& d) {
-      return anchor && d.dialog.lock() == anchor;
-    });
-    anchor = tracked != agent_dialogs_.end() ? tracked->anchor.lock() : open.followed.lock();
+    const auto* tracked = findAgentDialog(anchor);
+    anchor = tracked ? tracked->anchor.lock() : open.followed.lock();
   }
   return anchor && anchor != w && anchor->mapped() ? anchor : nullptr;
+}
+
+MapSession::AgentDialog* MapSession::findAgentDialog(const PHLWINDOW& dialog) {
+  if (!dialog) return nullptr;
+  const auto it = std::ranges::find_if(agent_dialogs_, [&](const AgentDialog& d) { return d.dialog.lock() == dialog; });
+  return it == agent_dialogs_.end() ? nullptr : &*it;
+}
+
+const MapSession::AgentDialog* MapSession::findAgentDialog(const PHLWINDOW& dialog) const {
+  return const_cast<MapSession*>(this)->findAgentDialog(dialog);
+}
+
+std::optional<WorkspaceId> MapSession::workspaceNumberOf(const PHLWINDOW& w) const {
+  if (!w) return std::nullopt;
+  if (const auto owning = manager_.workspaceOwningWindow(stableWindowId(w))) return owning;
+  return w->m_workspace ? w->m_workspace->numberedID() : std::nullopt;
 }
 
 void MapSession::showAgentDialog(AgentDialog& entry, bool closing) {
@@ -463,16 +474,9 @@ void MapSession::syncAgentDialogs() {
     const auto anchor = entry.anchor.lock();
     const bool on_card = agentDialogOnCard(dialog, anchor);
     // Its window's tile out of view: shown, it would stay pinned over the windows that are in view.
-    // Out below 40% on screen, back from 60%, and as it was in between, so a swipe resting near half
-    // doesn't hide and show it every frame.
     const auto share =
         on_card || dialog->m_workspace != anchor->m_workspace ? std::nullopt : tileShareInView(anchor);
-    if (!share)
-      entry.out_of_view = false;
-    else if (*share < 0.4)
-      entry.out_of_view = true;
-    else if (*share >= 0.6)
-      entry.out_of_view = false;
+    entry.out_of_view = nextOutOfView(entry.out_of_view, share);
     const bool hide = on_card || entry.out_of_view;
     // Map-only or out of view, the anchor's tile is gone: it is placed afresh when it comes back.
     if (isHiddenByCanvas(anchor) || entry.out_of_view) entry.placed_for.reset();
@@ -505,11 +509,10 @@ bool MapSession::agentDialogOnCard(const PHLWINDOW& dialog, const PHLWINDOW& anc
   if (isHiddenByCanvas(anchor)) return true;
   // A Map open there draws every window as a card, the anchor too: the dialog goes onto it rather
   // than floating over the Map where Hyprland would draw it.
-  const auto id = anchor->m_workspace ? anchor->m_workspace->numberedID() : std::nullopt;
+  const auto id = workspaceNumberOf(anchor);
   const auto* st = id ? manager_.findState(*id) : nullptr;
   return st && st->mapOpen() && st->ownsWindow(stableWindowId(anchor));
 }
-
 
 void MapSession::placeAgentDialog(AgentDialog& entry, const PHLWINDOW& dialog,
                                   const PHLWINDOW& anchor) {
@@ -519,6 +522,9 @@ void MapSession::placeAgentDialog(AgentDialog& entry, const PHLWINDOW& dialog,
   const auto target = dialog->layoutTarget();
   if (!target || !target->floating() || !target->space()) return;
   if (Fullscreen::controller() && Fullscreen::controller()->isFullscreen(dialog)) return;
+  // Not under the user's drag; placed_for stays as it was, so a tile that moved meanwhile places it
+  // when the drag ends.
+  if (g_layoutManager->dragController() && g_layoutManager->dragController()->target() == target) return;
   // The goal, not the animated box: where the layout is taking the tile.
   const auto tile_pos = anchor->position(Desktop::View::IGeometric::GEOMETRIC_GOAL);
   const auto tile_size = anchor->size(Desktop::View::IGeometric::GEOMETRIC_GOAL);
@@ -527,14 +533,12 @@ void MapSession::placeAgentDialog(AgentDialog& entry, const PHLWINDOW& dialog,
     return;
   entry.placed_for = {tile_pos, tile_size};
   const auto box = target->position();
-  const auto area = workingAreaGlobal(anchor->m_monitor.lock());
-  // Kept inside the working area; one larger than it keeps its top left there.
-  const double x = std::max(area.x, std::min(tile_pos.x + (tile_size.x - box.w) / 2.0, area.right() - box.w));
-  const double y = std::max(area.y, std::min(tile_pos.y + (tile_size.y - box.h) / 2.0, area.bottom() - box.h));
+  const auto at = centredInArea({tile_pos.x, tile_pos.y, tile_size.x, tile_size.y}, box.w, box.h,
+                                workingAreaGlobal(anchor->m_monitor.lock()));
   // The floating layout's own move (what `hl.dsp.window.move` does): the client and the floating
   // algorithm's remembered box follow. misc:float_force_onscreen (off by default) may nudge it
   // further in by its border; placed_for keys on the tile, so that never moves it again.
-  g_layoutManager->moveTarget(Vector2D{x, y} - box.pos(), target);
+  g_layoutManager->moveTarget(Vector2D{at.x, at.y} - box.pos(), target);
 }
 
 // Drawn over the anchor's card like a window on its own card: at the anchor's scale, centred
@@ -548,9 +552,7 @@ void MapSession::drawAgentDialogs(Render::CRenderContext& ctx, PHLMONITOR mon,
   // The close hold's frozen Map keeps a dialog it holds back on its card until Hyprland draws it.
   const auto hold = close_holds_.find(mon.get());
   const auto waiting = [&](const PHLWINDOW& dialog) {
-    return hold != close_holds_.end() &&
-           std::ranges::any_of(hold->second.waiting_dialogs,
-                               [&](const PHLWINDOWREF& d) { return d.lock() == dialog; });
+    return hold != close_holds_.end() && hold->second.waits(dialog);
   };
   for (const auto& entry : agent_dialogs_) {
     if (entry.anchor.lock() != anchor) continue;
@@ -568,7 +570,6 @@ void MapSession::drawAgentDialogs(Render::CRenderContext& ctx, PHLMONITOR mon,
     renderCardChromeOver(ctx, mon, over, dialog, /*highlight=*/false, draw_box, theme);
   }
 }
-
 
 namespace {
 
@@ -901,8 +902,7 @@ bool MapSession::mapDrawsWindow(PHLWINDOW w, PHLMONITOR mon) const noexcept {
   if (it == close_holds_.end()) return false;
   const auto* st = manager_.findState(it->second.workspace);
   if (st && st->ownsWindow(stableWindowId(w))) return true;
-  return std::ranges::any_of(it->second.waiting_dialogs,
-                             [&](const PHLWINDOWREF& d) { return d.lock() == w; });
+  return it->second.waits(w);
 }
 
 // A canvas workspace in working mode keeps the Map's dotted ground behind its tiles instead of
@@ -1088,11 +1088,8 @@ bool MapSession::openMap(PHLMONITOR mon) {
   map_dialog_focus_.erase(ws_id);
   if (Desktop::focusState()) {
     auto focused = Desktop::focusState()->window();
-    const auto tracked = std::ranges::find_if(agent_dialogs_, [&](const AgentDialog& d) {
-      return focused && d.dialog.lock() == focused;
-    });
-    const bool dialog_on_card =
-        tracked != agent_dialogs_.end() && agentDialogOnCard(focused, tracked->anchor.lock());
+    const auto* tracked = findAgentDialog(focused);
+    const bool dialog_on_card = tracked && agentDialogOnCard(focused, tracked->anchor.lock());
     if (dialog_on_card) map_dialog_focus_[ws_id] = focused;
     if (!focused || isCanvasEligibleWindow(focused) || dialog_on_card) {
       Desktop::focusState()->fullWindowFocus(nullptr, Desktop::FOCUS_REASON_NEW_WINDOW);
@@ -1223,6 +1220,7 @@ void MapSession::onMapInputMutated(PHLMONITOR mon, WorkspaceCanvasState& state, 
     // Picked in the Map: the Map already shows this arrangement.
     if (diff.selection_committed && diff.arrangement) state.markArranged(*diff.arrangement);
     if (diff.selection_committed) {
+      map_dialog_focus_.erase(*ws_id);  // focus goes to the pick
       applyWorkingSetDiff(*ws_id, mon, diff);
       // Picking only the window that was fullscreen returns to it fullscreen; any other
       // pick is a new arrangement.
@@ -1461,14 +1459,15 @@ void MapSession::onWindowOpen(PHLWINDOW w) {
     w->m_state |= Desktop::View::WINDOW_STATE_NO_INITIAL_FOCUS;
     if (agent->created) agent->created->ready();
     // A dialog can't be Map-only itself, so it follows the window it belongs to (plan R48): hidden
-    // now if that window is Map-only. Floating is only final here, after the window rules. Only a
+    // now if it belongs on that window's card or the window's tile is out of view, else centred on
+    // the tile (syncAgentDialogs). Floating is only final here, after the window rules. Only a
     // floating one: hiding a window that holds a tile would leave a gap in the working set.
     if (w->isFloating()) {
       if (const auto anchor = agentDialogAnchor(w, *agent)) {
         forgetAgentDialogs([&](const AgentDialog& d) { return d.dialog.lock() == w; });
-        agent_dialogs_.push_back(
-            {.dialog = w, .anchor = anchor, .hidden_by_tapestry = false, .placed_for = std::nullopt,
-         .out_of_view = false});
+        auto& entry = agent_dialogs_.emplace_back();
+        entry.dialog = w;
+        entry.anchor = anchor;
         syncAgentDialogs();
       }
     }
@@ -1720,9 +1719,7 @@ void MapSession::dropAgentDialogFocus(const PHLWINDOW& dialog, const PHLWINDOW& 
     });
     return;
   }
-  auto ws = manager_.workspaceOwningWindow(stableWindowId(anchor));
-  if (!ws && anchor->m_workspace) ws = anchor->m_workspace->numberedID();
-  if (ws) moveFocusOffHidden(*ws);
+  if (const auto ws = workspaceNumberOf(anchor)) moveFocusOffHidden(*ws);
 }
 
 void MapSession::focusHiddenDialog(const PHLWINDOW& dialog, const PHLWINDOW& anchor,
@@ -1735,32 +1732,23 @@ void MapSession::focusHiddenDialog(const PHLWINDOW& dialog, const PHLWINDOW& anc
     // On its card in an open Map: the user wants the dialog, so the Map closes and it shows again
     // with its window, keeping the focus (closeMap only refocuses when nothing has it).
     const auto mon = anchor->m_monitor.lock();
-    const auto ws = anchor->m_workspace ? anchor->m_workspace->numberedID() : std::nullopt;
+    const auto ws = workspaceNumberOf(anchor);
     if (!mon || !ws || !isMapOpenOn(mon) || activeNumberedWorkspaceId(mon) != ws || !closeMap(mon)) {
       dropAgentDialogFocus(dialog, anchor);  // a Map not on screen to close
       return;
     }
   }
   if (!dialog->isHidden()) return;  // back on screen
-  // Its tile is out of view: the row scrolls it in, and the dialog shows there with the focus.
-  // Scrolled directly, not by focusing the tile: with general:modal_parent_blocking Hyprland
-  // refuses focus to a window with a modal dialog, which a portal's chooser usually is.
-  if (!g_pEventLoopManager || pending_dialog_focus_seq_ != 0) {
-    dropAgentDialogFocus(dialog, anchor);
-    return;
-  }
-  const PHLWINDOWREF dialog_ref = dialog, anchor_ref = anchor;
-  // Not from inside Hyprland's focus change.
-  pending_dialog_focus_seq_ = g_pEventLoopManager->doLater([this, dialog_ref, anchor_ref]() {
-    pending_dialog_focus_seq_ = 0;
-    const auto dialog = dialog_ref.lock(), anchor = anchor_ref.lock();
-    if (!dialog || !anchor || !Desktop::focusState() || Desktop::focusState()->window() != dialog) return;
-    if (auto* algo = canvasAlgorithmForWindow(anchor); algo && anchor->layoutTarget())
-      algo->revealInRow(anchor->layoutTarget());
-    syncAgentDialogs();
-    // Still hidden (not in a row, or no room to show it): the keys go elsewhere.
-    if (dialog->isHidden()) dropAgentDialogFocus(dialog, anchor);
-  });
+  // Its tile is out of view (perhaps only now, as the Map closed): the row scrolls it in at once,
+  // before anything moves the focus off the dialog, and the dialog shows there with the focus. The
+  // row scrolls directly, not by focusing the tile: with general:modal_parent_blocking Hyprland
+  // refuses focus to a window with a modal dialog, which a portal's chooser usually is. The row
+  // lays itself out from inside a focus change anyway (glasses_row.cpp).
+  if (auto* algo = canvasAlgorithmForWindow(anchor); algo && anchor->layoutTarget())
+    algo->revealInRow(anchor->layoutTarget());
+  syncAgentDialogs();
+  // Still hidden (not in a row, or no room to show it): the keys go elsewhere.
+  if (dialog->isHidden()) dropAgentDialogFocus(dialog, anchor);
 }
 
 void MapSession::moveFocusOffHidden(WorkspaceId ws_id) {
@@ -1776,12 +1764,18 @@ void MapSession::moveFocusOffHidden(WorkspaceId ws_id) {
     // Not a hidden dialog's own window, and one in view before any other: focusing a tile scrolled
     // out of view scrolls the row to it.
     const auto card_window = mapCardWindowFor(focused);
+    // In view as a dialog's tile counts (kDialogShowFromShare), so focus never lands on a tile
+    // whose own dialog would stay hidden. Focused in place: a swipe that hid the dialog goes on
+    // undisturbed.
     for (const bool in_view_only : {true, false}) {
       for (WindowId wid : state->activeWindows()) {
         auto tiled = findWindowById(wid);
         if (!tiled || tiled == card_window || !tiled->mapped() || isHiddenByCanvas(tiled)) continue;
-        if (in_view_only && tileShareInView(tiled).value_or(1.0) < 0.5) continue;
-        Desktop::focusState()->fullWindowFocus(tiled, Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE);
+        if (in_view_only && tileShareInView(tiled).value_or(1.0) < kDialogShowFromShare) continue;
+        if (auto* algo = canvasAlgorithmForWindow(tiled))
+          algo->focusInPlace(tiled, Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE);
+        else
+          Desktop::focusState()->fullWindowFocus(tiled, Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE);
         return;
       }
     }

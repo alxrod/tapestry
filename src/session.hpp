@@ -16,6 +16,7 @@
 #include <hyprland/src/managers/fullscreen/FullscreenTypes.hpp>
 #include <hyprland/src/render/Context.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -77,8 +78,8 @@ class MapSession {
   bool isCanvasEligibleWindow(PHLWINDOW w) const noexcept;
   // The monitor whose open Map draws `w`: on its own card, or a dialog on its anchor's card.
   PHLMONITOR mapMonitorForWindow(PHLWINDOW w) const noexcept;
-  // The window whose card the Map draws `w` on: `w`'s anchor for a dialog tapestry hid with it
-  // (plan R48), else `w`.
+  // The window `w` stands for: for an agent dialog tapestry hid (plan R48), its anchor, whose card
+  // the Map draws it on and whose keys and damage it takes (on a card or out of view); else `w`.
   PHLWINDOW mapCardWindowFor(PHLWINDOW w) const noexcept;
   PHLWINDOW findWindowById(WindowId id) const noexcept;
   WorkspaceCanvasState* activeMapStateForMonitor(PHLMONITOR mon) noexcept;
@@ -185,19 +186,26 @@ class MapSession {
     // The anchor's tile (position, size) the dialog was last centred on (placeAgentDialog): it
     // moves again only when the tile does, so a dialog the user drags stays where they put it.
     std::optional<std::pair<Vector2D, Vector2D>> placed_for;
-    // Its anchor's tile is scrolled out of view (tileShareInView, with hysteresis), so it is hidden.
+    // Its anchor's tile is scrolled out of view (nextOutOfView), so it is hidden.
     bool out_of_view = false;
   };
   std::vector<AgentDialog> agent_dialogs_;
+  AgentDialog* findAgentDialog(const PHLWINDOW& dialog);
+  const AgentDialog* findAgentDialog(const PHLWINDOW& dialog) const;
+  // The workspace number `w` belongs to here: the canvas state owning it, else its workspace's.
+  std::optional<WorkspaceId> workspaceNumberOf(const PHLWINDOW& w) const;
   PHLWINDOW agentDialogAnchor(PHLWINDOW w, const AgentOpen& open) const;
-  // Hide each tracked dialog whose anchor is Map-only, show the ones tapestry hid whose anchor
-  // isn't, and stop tracking closed ones. Cheap enough to run every frame (the list is tiny).
+  // Bring every tracked dialog in line with its anchor: hidden while it belongs on the anchor's
+  // card (agentDialogOnCard) or the anchor's tile is out of view, shown otherwise and centred on
+  // the tile (placeAgentDialog); closed ones stop being tracked. Cheap enough to run every frame
+  // (the list is tiny).
   void syncAgentDialogs();
   // Whether `dialog` belongs on `anchor`'s card now: both on one workspace, and the anchor
   // Map-only there or a card of a Map open there.
   bool agentDialogOnCard(const PHLWINDOW& dialog, const PHLWINDOW& anchor) const;
   // Centre a shown dialog on its anchor's tile (where the layout is taking it), inside the
-  // monitor's working area, when that tile isn't the one it was last centred on.
+  // monitor's working area, when that tile isn't the one it was last centred on. Only for a tile
+  // of the working set on a tapestry, on the dialog's workspace, and never while the user drags it.
   void placeAgentDialog(AgentDialog& entry, const PHLWINDOW& dialog, const PHLWINDOW& anchor);
   // The dialog that had keyboard focus as the Map opened on each workspace, for closeMap to give
   // it back when it shows again.
@@ -209,13 +217,14 @@ class MapSession {
   // window unmapping now (its own entry only clears the flag).
   void forgetAgentDialogs(const std::function<bool(const AgentDialog&)>& forget,
                           const PHLWINDOW& closing = nullptr);
-  // Focus on a Map-only window, or a dialog hidden with one, moves (later, outside Hyprland's
-  // focus change) to the first shown tiled window on `ws_id`, else to the Map there, else nowhere.
+  // Focus on a Map-only window, or an agent dialog tapestry hid, moves (later, outside Hyprland's
+  // focus change) to a shown tile on `ws_id`, one in view first and never the dialog's own window,
+  // without scrolling the row; else to the Map there, else nowhere.
   void moveFocusOffHidden(WorkspaceId ws_id);
   // Focus landed on `dialog`, hidden by tapestry while `anchor` is in the working set (on its card
   // in an open Map, or its tile out of view). Hyprland's own refocusing drops it
-  // (dropAgentDialogFocus); the user's choice brings the dialog back on screen: the Map closes,
-  // or the tile is focused (later) so the row scrolls it into view, and the dialog keeps focus.
+  // (dropAgentDialogFocus); the user's choice brings the dialog back on screen, keeping focus: the
+  // Map closes, and the row scrolls to the tile (revealInRow).
   void focusHiddenDialog(const PHLWINDOW& dialog, const PHLWINDOW& anchor, Desktop::eFocusReason reason);
   // Keyboard focus off a dialog tapestry hid, so no key reaches a window the user can't see: onto
   // nothing while it is on the card of an open Map (as openMap leaves it), else moveFocusOffHidden.
@@ -246,6 +255,9 @@ class MapSession {
     // Dialogs hidden with their windows when it began (plan R48): one shown as its window is
     // picked waits with it, not appearing over the held Map before that window's tile.
     std::vector<PHLWINDOWREF> waiting_dialogs;
+    bool waits(const PHLWINDOW& w) const {
+      return w && std::ranges::any_of(waiting_dialogs, [&](const PHLWINDOWREF& d) { return d.lock() == w; });
+    }
   };
   std::map<Monitor::CMonitor*, CloseHold> close_holds_;
   void beginCloseHold(PHLMONITOR mon, WorkspaceId ws_id);

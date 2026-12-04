@@ -2502,6 +2502,43 @@ void TestAgentDialogOnCard() {
   }
 }
 
+// Whether an agent dialog's window is in view, and where the dialog sits on its tile (plan R48).
+void TestAgentDialogOnTile() {
+  using holodesk::canvas::Bounds;
+  using omarchy::canvas::centredInArea;
+  using omarchy::canvas::kDialogHideBelowShare;
+  using omarchy::canvas::kDialogShowFromShare;
+  using omarchy::canvas::nextOutOfView;
+  using omarchy::canvas::tileShare;
+  const auto near = [](double a, double b) { return std::abs(a - b) < 1e-9; };
+  const Bounds screen{0, 0, 1280, 800};
+
+  // The share of the smaller of tile and screen: a tile wider than the screen covering it is all
+  // in view; one scrolled off the right edge (the live test's x=1282) none of it.
+  CHECK(near(*tileShare({-500, 0, 3000, 800}, screen), 1.0));
+  CHECK(near(*tileShare({647, 38, 621, 750}, screen), 1.0));
+  CHECK(near(*tileShare({1282, 38, 621, 750}, screen), 0.0));
+  CHECK(near(*tileShare({1280 - 310.5, 38, 621, 750}, screen), 0.5));
+  CHECK(!tileShare({0, 0, 0, 0}, screen).has_value());
+
+  // Hidden below 40%, shown from 60%, as it was in between (a swipe resting near half).
+  CHECK(!nextOutOfView(false, std::nullopt) && !nextOutOfView(true, std::nullopt));
+  CHECK(nextOutOfView(false, 0.39) && nextOutOfView(true, 0.39));
+  CHECK(!nextOutOfView(false, kDialogHideBelowShare) && nextOutOfView(true, kDialogHideBelowShare));
+  CHECK(!nextOutOfView(false, 0.5) && nextOutOfView(true, 0.5));
+  CHECK(!nextOutOfView(false, kDialogShowFromShare) && !nextOutOfView(true, kDialogShowFromShare));
+
+  // Centred on the tile (the live test: probe tile [647,38] 621x750, chooser 875x600, work area
+  // below a 38 px bar), kept inside the work area; one larger than it keeps its top left there.
+  const Bounds area{0, 38, 1280, 762};
+  auto at = centredInArea({647, 38, 621, 750}, 875, 600, area);
+  CHECK(near(at.x, 405) && near(at.y, 113));
+  at = centredInArea({100, 100, 400, 400}, 200, 100, area);
+  CHECK(near(at.x, 200) && near(at.y, 250));
+  at = centredInArea({0, 38, 1280, 762}, 2000, 900, area);
+  CHECK(near(at.x, 0) && near(at.y, 38));
+}
+
 int main() {
   TestAgentCommandParsing();
   TestAgentClaims();
@@ -2510,6 +2547,7 @@ int main() {
   TestArriveHiddenMarks();
   TestAgentCursor();
   TestAgentDialogOnCard();
+  TestAgentDialogOnTile();
   TestHookStatus();
   TestBarStateFollowsTheGlasses();
   TestGlassesScaleRule();

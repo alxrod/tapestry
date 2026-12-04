@@ -43,7 +43,7 @@ run() { # run ENV... -- ARGS...: the script with only ENV set up, output in $wor
   status=$?
   cat "$work/out" >>"$work/all-output"
 }
-reason="Bark needs OpenSSL 4 (update Omarchy)"
+reason="Bark needs OpenSSL 4 (update Omarchy). Until then, notifications go through ntfy only."
 
 # Pushes: ntfy gets it, Bark says why it didn't ------------------------------------------------
 before_bark=$(lines "$work/bark/pushes")
@@ -52,7 +52,7 @@ run "${ntfy_env[@]}" "${bark_env[@]}" BARK_ENCRYPTION_KEY=$encryption_key -- wat
 check "both: ntfy still got it" eq "$(lines "$work/ntfy/published")" "$((before_ntfy + 1))"
 check "both: says it was sent via ntfy" has "sent link for example.com via ntfy" "$work/out"
 check "both: says why Bark was skipped" has "Bark failed: $reason" "$work/out"
-check "both: says pushes go through ntfy only" has "pushes go through ntfy only" "$work/out"
+check "both: says pushes go through ntfy only" has "notifications go through ntfy only" "$work/out"
 check "both: nothing to Bark" eq "$(lines "$work/bark/pushes")" "$before_bark"
 check "both: the probe saw openssl enc" has "openssl enc -help" "$work/argv"
 
@@ -64,7 +64,7 @@ check "Bark only: nothing to Bark" eq "$(lines "$work/bark/pushes")" "$before_ba
 # A Bark setup with no encryption key is no way around it: no cleartext push either --------------
 before_ntfy=$(lines "$work/ntfy/published")
 run "${ntfy_env[@]}" "${bark_env[@]}" -- watch
-check "no encryption key: says Bark is off at startup" has "Bark off (needs OpenSSL 4: update Omarchy)" "$work/out"
+check "no encryption key: says Bark is off at startup" has "passkey-push: $reason" "$work/out"
 check "no encryption key: doesn't say it pushes to Bark" lacks "Bark at http" "$work/out"
 check "no encryption key: ntfy still got it" eq "$(lines "$work/ntfy/published")" "$((before_ntfy + 1))"
 check "no encryption key: says why Bark was skipped" has "Bark failed: $reason" "$work/out"
@@ -92,8 +92,7 @@ read -r -t 15 -u "$events_out" line; echo "$line" >>"$work/events.log"
 printf 'bark-key %s\n' "$device_key" >&"$events_in"
 read -r -t 15 -u "$events_out" line; echo "$line" >>"$work/events.log"
 check "events: ready says Bark is unavailable, and why" has "\"barkUnavailable\":\"$reason" "$work/events.log"
-check "events: Bark is refused" has '"state":"invalid-key"' "$work/events.log"
-check "events: says Bark needs OpenSSL 4" has "$reason" "$work/events.log"
+check "events: Bark is refused, with the reason" eq "$(tail -n 1 "$work/events.log" | python3 -c 'import json,sys; r=json.load(sys.stdin); print(r["state"], r["message"])')" "invalid-key $reason"
 check "events: no encryption key shown" lacks bark-ready "$work/events.log"
 cat "$work/events.log" >>"$work/all-output"
 exec {events_in}>&-
@@ -108,10 +107,30 @@ chmod 600 "$env_file"
 check "terminal: a tap connects through ntfy" eq "$?" 0
 cat "$work/term.out" >>"$work/all-output"
 check "terminal: says Bark needs OpenSSL 4" has "$reason" "$work/term.out"
-check "terminal: says it uses ntfy only" has "pushes go through ntfy only" "$work/term.out"
+check "terminal: says it uses ntfy only" has "notifications go through ntfy only" "$work/term.out"
 check "terminal: doesn't point at Bark" lacks "choose Bark" "$work/term.out"
 check "terminal: doesn't offer Bark" lacks "1. Bark" "$work/term.out"
 check "terminal: goes on with ntfy" has "enter this topic exactly" "$work/term.out"
+
+# With only Bark set up there is no ntfy topic to pair, and nothing points at Bark ----------------
+rm -f "$env_file"
+env "${bark_env[@]}" "$script" pair --terminal </dev/null >"$work/term.out" 2>&1
+check "terminal, Bark only: fails" eq "$?" 1
+cat "$work/term.out" >>"$work/all-output"
+check "terminal, Bark only: says there's no ntfy topic" has "No ntfy topic is set up" "$work/term.out"
+check "terminal, Bark only: doesn't point at Bark" lacks "choose Bark" "$work/term.out"
+: >"$work/events.log"
+coproc PAIRING { exec env "${bark_env[@]}" "$script" pair --events 2>"$work/events.err"; }
+events_pid=$PAIRING_PID events_out=${PAIRING[0]} events_in=${PAIRING[1]}
+read -r -t 15 -u "$events_out" line; echo "$line" >>"$work/events.log"
+printf 'send\n' >&"$events_in"
+read -r -t 15 -u "$events_out" line; echo "$line" >>"$work/events.log"
+check "events, Bark only: ready, unavailable" has "\"barkUnavailable\":\"$reason" "$work/events.log"
+check "events, Bark only: sending says there's no topic" has "Run passkey-push pair to make one." "$work/events.log"
+check "events, Bark only: doesn't point at Bark" lacks "or use Bark" "$work/events.log"
+cat "$work/events.log" >>"$work/all-output"
+exec {events_in}>&-
+wait "$events_pid" 2>/dev/null
 
 # No key was ever in a command line, and -K never ran -----------------------------------------------
 check "recorded the command lines" has "openssl" "$work/argv"
@@ -122,4 +141,4 @@ for secret in "$topic" "$device_key" "$encryption_key"; do
   [[ $secret == "$topic" ]] || check "no output has ${secret:0:6}…" lacks "$secret" "$work/all-output"
 done
 
-finish bark-openssl3
+finish bark-without-key-pipe

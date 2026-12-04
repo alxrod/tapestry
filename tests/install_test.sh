@@ -77,7 +77,7 @@ esac'
 fake git '
 dir=${!#}
 mkdir -p "$dir/packaging/aur/cable-uhid-bridge"
-printf "pkgbase = omarchy-tapestry\n\tmakedepends = cmake\n\tmakedepends = hyprland\n\tdepends = cairo\n\tdepends = openssl>=3.6\npkgname = omarchy-tapestry\n\tdepends = passkey-push\npkgname = passkey-push\n\tdepends = cable-uhid-bridge\n" >"$dir/packaging/.srcinfo"
+printf "pkgbase = omarchy-tapestry\n\tmakedepends = cmake\n\tmakedepends = hyprland\n\tdepends = cairo\n\tdepends = openssl\npkgname = omarchy-tapestry\n\tdepends = passkey-push\npkgname = passkey-push\n\tdepends = cable-uhid-bridge\n" >"$dir/packaging/.srcinfo"
 printf "omarchy-tapestry-0.3.0-1-x86_64.pkg.tar.zst omarchy-tapestry 0.3.0-1\npasskey-push-0.3.0-1-any.pkg.tar.zst passkey-push 0.3.0-1\n" >"$dir/packaging/.fakepkgs"
 printf "pkgbase = cable-uhid-bridge\n\tmakedepends = rust\n\tdepends = bluez\n" >"$dir/packaging/aur/cable-uhid-bridge/.srcinfo"
 printf "cable-uhid-bridge-0.1.1-1-x86_64.pkg.tar.zst cable-uhid-bridge 0.1.1-1\n" >"$dir/packaging/aur/cable-uhid-bridge/.fakepkgs"'

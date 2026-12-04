@@ -289,6 +289,11 @@ BorderSurface {
     }
 
     // Choice of app ----------------------------------------------------------------------------
+    Hint {
+      visible: card.phase === "choose" && card.barkUnavailable !== "" && !card.ntfyAvailable
+      text: card.barkUnavailable + " No ntfy topic is set up either, so there is nothing to connect: run passkey-push pair in a terminal to make one."
+    }
+
     Choice {
       visible: card.choosing
       index: 0

@@ -7,10 +7,17 @@
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 1
 
+# Which -skeyuri the Bark tests run against: the host's own, or lib.sh's emulation of it.
+if [[ $(openssl enc -help 2>&1) == *-skeyuri* ]]; then
+  echo "openssl enc -skeyuri: real"
+else
+  echo "openssl enc -skeyuri: emulated (this host's openssl lacks it; Bark tests run through lib.sh's fake)"
+fi
+
 status=0
 total_passed=0
 total_failed=0
-for test in watch glasses pair pair-bark bark-openssl3 setup; do
+for test in watch glasses pair pair-bark bark-without-key-pipe setup; do
   out=$(bash "$test.sh" 2>&1)
   ((status |= $?))
   grep -v '^(skipped' <<<"$out" | grep -v ': [0-9]* passed, [0-9]* failed$' || true

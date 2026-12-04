@@ -124,7 +124,7 @@ bark_push() {
   local payload request bits iv ciphertext response status
   bark_error="" bark_status=""
   if ! bark_can_encrypt; then
-    bark_status=openssl bark_error=$BARK_NEEDS_OPENSSL_4
+    bark_status=openssl bark_error=$BARK_UNAVAILABLE_REASON
     return 1
   fi
   if [[ ! ${BARK_KEY:-} =~ $BARK_KEY_RE ]]; then
@@ -142,7 +142,7 @@ bark_push() {
     # Bark uses the IV's characters as its bytes: 16 base64 characters, 96 random bits.
     iv=$(openssl rand -base64 12 2>/dev/null)
     if [[ ${#iv} -ne 16 ]] || ! ciphertext=$(bark_encrypt "$bits" "$payload" "$iv"); then
-      bark_status=config bark_error="Couldn't encrypt the notification (openssl enc failed)."
+      bark_status=openssl bark_error="Couldn't encrypt the notification (openssl enc failed)."
       return 1
     fi
     # Everything is inside the ciphertext; the visible body only shows if the phone
@@ -178,12 +178,15 @@ bark_key_bits() {
   esac
 }
 
-# bark_can_encrypt: Bark is only used when openssl's enc reads a key from a pipe (-skeyuri). OpenSSL 4 does;
-# OpenSSL 3.x, including 3.6, rejects the option, and the only other way to give enc a
-# key is its arguments, where any process can read it. Without -skeyuri passkey-push
-# doesn't use Bark at all, encrypted or not, and pushes through ntfy only. Probed once, from what enc says of
-# itself rather than from a version number.
-BARK_NEEDS_OPENSSL_4="Bark needs OpenSSL 4 (update Omarchy): this system's openssl enc has no -skeyuri, so pushes go through ntfy only."
+# bark_can_encrypt: Bark is only used when openssl's enc can read a key from a pipe
+# (-skeyuri). OpenSSL 4 can; OpenSSL 3.x, including 3.6, rejects the option, and the
+# only other way to give enc a key is its arguments, where any process can read it.
+# Without -skeyuri passkey-push doesn't use Bark at all, encrypted or not, and pushes
+# through ntfy only. Probed once per process, from what enc says of itself rather than
+# from a version number.
+# Remove bark_can_encrypt, BARK_UNAVAILABLE_REASON and the panel's barkUnavailable once
+# Omarchy stable ships OpenSSL 4, and set the package's depends to 'openssl>=4'.
+BARK_UNAVAILABLE_REASON="Bark needs OpenSSL 4 (update Omarchy). Until then, notifications go through ntfy only."
 bark_skeyuri=""
 bark_can_encrypt() {
   local help
@@ -211,6 +214,7 @@ app_name() { case $1 in bark) echo Bark ;; *) echo "$1" ;; esac; }
 # push_all <url> <title> <body>: push through every app that is set up, at the same
 # time. Prints one line per app: "<app>\tok" or "<app>\t<why it failed>".
 push_all() {
+  [[ -z ${BARK_KEY:-} ]] || bark_can_encrypt || :   # probe here, so the pushes below share the answer
   {
     if [[ -n ${NTFY_TOPIC:-} ]]; then
       if ntfy_push "$@"; then printf 'ntfy\tok\n'; else printf 'ntfy\tpublishing to %s failed.\n' "$NTFY_SERVER"; fi &
@@ -420,7 +424,7 @@ pair_terminal() {
   local choice
   trap stop_listening EXIT
   if ! bark_can_encrypt; then
-    printf '\nConnect your phone to passkey-push\n\n  %s\n\n' "$BARK_NEEDS_OPENSSL_4"
+    printf '\nConnect your phone to passkey-push\n\n  %s\n\n' "$BARK_UNAVAILABLE_REASON"
     pair_terminal_ntfy
     return
   fi
@@ -602,14 +606,14 @@ pair_events() {
   fi
   # barkUnavailable (the reason) is only there when Bark can't be used, so the panel can say so first.
   local -a unavailable=()
-  bark_can_encrypt || unavailable=(barkUnavailable "$BARK_NEEDS_OPENSSL_4")
+  bark_can_encrypt || unavailable=(barkUnavailable "$BARK_UNAVAILABLE_REASON")
   say_state ready topic "${NTFY_TOPIC:-}" server "$NTFY_SERVER" bark "$([[ -z ${BARK_KEY:-} ]] || echo set-up)" "${unavailable[@]}"
   while IFS= read -r command; do
     case $command in
       send) pair_events_ntfy ;;
       "bark-key "*)
         if ! bark_can_encrypt; then
-          say_state invalid-key message "$BARK_NEEDS_OPENSSL_4"
+          say_state invalid-key message "$BARK_UNAVAILABLE_REASON"
         elif take_bark_key "${command#bark-key }"; then
           say_state bark-ready encryptionKey "$pair_encryption_key" \
             algorithm "$(bark_algorithm "$pair_encryption_key")" mode CBC
@@ -928,13 +932,14 @@ watch_bridge() {
   need_app
   [[ -z ${NTFY_TOPIC:-} ]] || apps="ntfy at $NTFY_SERVER"
   if [[ -n ${BARK_KEY:-} ]]; then
-    if ! bark_can_encrypt; then
-      apps+="${apps:+ and }Bark off (needs OpenSSL 4: update Omarchy)"
-    else
+    if bark_can_encrypt; then
       apps+="${apps:+ and }Bark at $BARK_SERVER"
       [[ -n ${BARK_ENCRYPTION_KEY:-} ]] && apps+=" (encrypted)" || apps+=" (not encrypted)"
+    else
+      warn "$BARK_UNAVAILABLE_REASON"
     fi
   fi
+  [[ -n $apps ]] || apps="no app (run passkey-push pair to set up ntfy)"
   echo "passkey-push: watching $BRIDGE_UNIT, pushing to $apps"
   # tapestry.lua hides the QR window on the glasses only for a user who has set passkey-push up.
   # A watcher pairing just started tells it so now, not at Hyprland's next config reload.

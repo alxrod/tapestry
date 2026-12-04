@@ -7,8 +7,9 @@
 #     some with fakes that answer.
 #   - curl, openssl, od and tr are recorders that pass through to the real tool (openssl through
 #     a wrapper that can play an OpenSSL with or without enc -skeyuri: see FAKE_OPENSSL below),
-#     so tests can check no topic or key is ever in a command line. curl reaches only 127.0.0.1 (the fake
-#     ntfy and Bark servers): anything else goes to a proxy on a closed loopback port.
+#     so tests can check no topic or key is ever in a command line. curl reaches only
+#     127.0.0.1 (the fake ntfy and Bark servers): anything else goes to a proxy on a closed
+#     loopback port.
 #   - PASSKEY_PUSH_SHARE is $share, a copy of what the package installs to /usr/share/passkey-push
 #     (plugin/, chromium-extension/), which tests may change.
 # Defines $here, $repo, $src (passkey-push/ in the repo), $script, $work, $share, $pids (killed
@@ -72,7 +73,7 @@ done
 real_openssl=$(command -v openssl) || { echo "openssl is needed to run the tests"; exit 1; }
 real_od=$(command -v od)
 real_tr=$(command -v tr)
-host_has_skeyuri() { "$real_openssl" enc -help 2>&1 | grep -q -- -skeyuri; }
+host_has_skeyuri() { local help; help=$("$real_openssl" enc -help 2>&1); [[ $help == *-skeyuri* ]]; }
 cat >"$work/bin/openssl" <<WRAPPER
 #!/usr/bin/env bash
 printf '%s\n' "openssl \$*" >>"$work/argv"
@@ -82,11 +83,17 @@ has_skeyuri=""
 for a in "\${args[@]}"; do [[ \$a == -skeyuri ]] && has_skeyuri=1; done
 if [[ \${FAKE_OPENSSL:-with} == without ]]; then
   if [[ -n \$has_skeyuri ]]; then
-    echo "enc: Multiple cipher or unknown options: -aes-256-cbc and -skeyuri" >&2
+    cipher=\$(printf '%s\\n' "\${args[@]}" | grep -m1 -- '^-aes' || echo -cipher)
+    printf 'enc: Multiple cipher or unknown options: %s and -skeyuri\\nenc: Use -help for summary.\\n' "\$cipher" >&2
     exit 1
   fi
-  "$real_openssl" "\$@" 2>&1 | grep -v -- -skeyuri
-  exit "\${PIPESTATUS[0]}"
+  if [[ \${args[1]:-} == -help ]]; then   # only the listing changes; the rest is the real tool's
+    help=\$("$real_openssl" "\$@" 2>&1)
+    status=\$?
+    printf '%s\\n' "\$help" | grep -v -- -skeyuri
+    exit "\$status"
+  fi
+  exec "$real_openssl" "\$@"
 fi
 if [[ "$(host_has_skeyuri && echo yes)" == yes ]]; then exec "$real_openssl" "\$@"; fi
 # A host without the option: act as one with it.

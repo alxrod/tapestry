@@ -123,6 +123,10 @@ bark_status=""
 bark_push() {
   local payload request bits iv ciphertext response status
   bark_error="" bark_status=""
+  if ! bark_can_encrypt; then
+    bark_status=openssl bark_error=$BARK_NEEDS_OPENSSL_4
+    return 1
+  fi
   if [[ ! ${BARK_KEY:-} =~ $BARK_KEY_RE ]]; then
     bark_status=config bark_error="BARK_KEY isn't a Bark device key."
     return 1
@@ -131,10 +135,6 @@ bark_push() {
   # would fail when tapped.
   payload="{\"title\":$(json_string "$2"),\"body\":$(json_string "$3"),\"url\":$(json_string "$1"),\"level\":\"timeSensitive\",\"group\":\"passkey-push\",\"isArchive\":\"0\"}"
   if [[ -n ${BARK_ENCRYPTION_KEY:-} ]]; then
-    if ! bark_can_encrypt; then
-      bark_status=openssl bark_error=$BARK_NEEDS_OPENSSL_4
-      return 1
-    fi
     if ! bits=$(bark_key_bits); then
       bark_status=config bark_error="BARK_ENCRYPTION_KEY must be 16, 24 or 32 letters, digits or symbols."
       return 1
@@ -178,10 +178,10 @@ bark_key_bits() {
   esac
 }
 
-# bark_can_encrypt: openssl's enc reads a key from a pipe (-skeyuri). OpenSSL 4 does;
+# bark_can_encrypt: Bark is only used when openssl's enc reads a key from a pipe (-skeyuri). OpenSSL 4 does;
 # OpenSSL 3.x, including 3.6, rejects the option, and the only other way to give enc a
 # key is its arguments, where any process can read it. Without -skeyuri passkey-push
-# doesn't use Bark and pushes through ntfy only. Probed once, from what enc says of
+# doesn't use Bark at all, encrypted or not, and pushes through ntfy only. Probed once, from what enc says of
 # itself rather than from a version number.
 BARK_NEEDS_OPENSSL_4="Bark needs OpenSSL 4 (update Omarchy): this system's openssl enc has no -skeyuri, so pushes go through ntfy only."
 bark_skeyuri=""
@@ -444,9 +444,10 @@ EOF
 }
 
 pair_terminal_ntfy() {
-  local server_note=""
+  local server_note="" bark_hint=", or choose Bark"
+  bark_can_encrypt || bark_hint=""
   if [[ -z ${NTFY_TOPIC:-} ]]; then
-    echo "  No ntfy topic is set up. Run passkey-push pair without NTFY_TOPIC or BARK_KEY set to use the one in $CONFIG, or choose Bark." >&2
+    echo "  No ntfy topic is set up. Run passkey-push pair without NTFY_TOPIC or BARK_KEY set to use the one in $CONFIG${bark_hint}." >&2
     return 1
   fi
   [[ $NTFY_SERVER == https://ntfy.sh ]] ||
@@ -599,7 +600,10 @@ pair_events() {
     say_state error message "The topic in $CONFIG has characters ntfy doesn't allow. Remove its NTFY_TOPIC line and run passkey-push pair for a new one."
     return 1
   fi
-  say_state ready topic "${NTFY_TOPIC:-}" server "$NTFY_SERVER" bark "$([[ -z ${BARK_KEY:-} ]] || echo set-up)"
+  # barkUnavailable (the reason) is only there when Bark can't be used, so the panel can say so first.
+  local -a unavailable=()
+  bark_can_encrypt || unavailable=(barkUnavailable "$BARK_NEEDS_OPENSSL_4")
+  say_state ready topic "${NTFY_TOPIC:-}" server "$NTFY_SERVER" bark "$([[ -z ${BARK_KEY:-} ]] || echo set-up)" "${unavailable[@]}"
   while IFS= read -r command; do
     case $command in
       send) pair_events_ntfy ;;
@@ -620,7 +624,11 @@ pair_events() {
 
 pair_events_ntfy() {
   if [[ -z ${NTFY_TOPIC:-} ]]; then
-    say_state error message "No ntfy topic is set up. Run passkey-push pair to make one, or use Bark."
+    if bark_can_encrypt; then
+      say_state error message "No ntfy topic is set up. Run passkey-push pair to make one, or use Bark."
+    else
+      say_state error message "No ntfy topic is set up. Run passkey-push pair to make one."
+    fi
     return
   fi
   say_state sending
@@ -920,8 +928,12 @@ watch_bridge() {
   need_app
   [[ -z ${NTFY_TOPIC:-} ]] || apps="ntfy at $NTFY_SERVER"
   if [[ -n ${BARK_KEY:-} ]]; then
-    apps+="${apps:+ and }Bark at $BARK_SERVER"
-    [[ -n ${BARK_ENCRYPTION_KEY:-} ]] && apps+=" (encrypted)" || apps+=" (not encrypted)"
+    if ! bark_can_encrypt; then
+      apps+="${apps:+ and }Bark off (needs OpenSSL 4: update Omarchy)"
+    else
+      apps+="${apps:+ and }Bark at $BARK_SERVER"
+      [[ -n ${BARK_ENCRYPTION_KEY:-} ]] && apps+=" (encrypted)" || apps+=" (not encrypted)"
+    fi
   fi
   echo "passkey-push: watching $BRIDGE_UNIT, pushing to $apps"
   # tapestry.lua hides the QR window on the glasses only for a user who has set passkey-push up.

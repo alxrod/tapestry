@@ -5,8 +5,9 @@
 #     or the shell: systemctl, journalctl, omarchy, omarchy-shell, notify-send, hyprctl, the
 #     terminal launcher, sudo and pacman. Each records its call in $FAKE_CALLS. Tests replace
 #     some with fakes that answer.
-#   - curl, openssl, od and tr are recorders that pass through to the real tool, so tests can
-#     check no topic or key is ever in a command line. curl reaches only 127.0.0.1 (the fake
+#   - curl, openssl, od and tr are recorders that pass through to the real tool (openssl through
+#     a wrapper that can play an OpenSSL with or without enc -skeyuri: see FAKE_OPENSSL below),
+#     so tests can check no topic or key is ever in a command line. curl reaches only 127.0.0.1 (the fake
 #     ntfy and Bark servers): anything else goes to a proxy on a closed loopback port.
 #   - PASSKEY_PUSH_SHARE is $share, a copy of what the package installs to /usr/share/passkey-push
 #     (plugin/, chromium-extension/), which tests may change.

@@ -61,6 +61,20 @@ check "Bark only: no app got the link" has "no app got the link for example.com"
 check "Bark only: says why" has "Bark failed: $reason" "$work/out"
 check "Bark only: nothing to Bark" eq "$(lines "$work/bark/pushes")" "$before_bark"
 
+# A Bark setup with no encryption key is no way around it: no cleartext push either --------------
+before_ntfy=$(lines "$work/ntfy/published")
+run "${ntfy_env[@]}" "${bark_env[@]}" -- watch
+check "no encryption key: says Bark is off at startup" has "Bark off (needs OpenSSL 4: update Omarchy)" "$work/out"
+check "no encryption key: doesn't say it pushes to Bark" lacks "Bark at http" "$work/out"
+check "no encryption key: ntfy still got it" eq "$(lines "$work/ntfy/published")" "$((before_ntfy + 1))"
+check "no encryption key: says why Bark was skipped" has "Bark failed: $reason" "$work/out"
+check "no encryption key: nothing to Bark, not even in the clear" eq "$(lines "$work/bark/pushes")" "$before_bark"
+run "${ntfy_env[@]}" "${bark_env[@]}" -- test
+check "test, no encryption key: Bark refused" has "Bark: sending the test notification failed: $reason" "$work/out"
+check "test, no encryption key: nothing to Bark" eq "$(lines "$work/bark/pushes")" "$before_bark"
+run "${bark_env[@]}" -- watch
+check "Bark only, no encryption key: no app got the link" has "no app got the link for example.com" "$work/out"
+
 # passkey-push test -------------------------------------------------------------------------------
 before_ntfy=$(lines "$work/ntfy/published")
 run "${ntfy_env[@]}" "${bark_env[@]}" BARK_ENCRYPTION_KEY=$encryption_key -- test
@@ -77,6 +91,7 @@ events_pid=$PAIRING_PID events_out=${PAIRING[0]} events_in=${PAIRING[1]}
 read -r -t 15 -u "$events_out" line; echo "$line" >>"$work/events.log"
 printf 'bark-key %s\n' "$device_key" >&"$events_in"
 read -r -t 15 -u "$events_out" line; echo "$line" >>"$work/events.log"
+check "events: ready says Bark is unavailable, and why" has "\"barkUnavailable\":\"$reason" "$work/events.log"
 check "events: Bark is refused" has '"state":"invalid-key"' "$work/events.log"
 check "events: says Bark needs OpenSSL 4" has "$reason" "$work/events.log"
 check "events: no encryption key shown" lacks bark-ready "$work/events.log"
@@ -94,6 +109,7 @@ check "terminal: a tap connects through ntfy" eq "$?" 0
 cat "$work/term.out" >>"$work/all-output"
 check "terminal: says Bark needs OpenSSL 4" has "$reason" "$work/term.out"
 check "terminal: says it uses ntfy only" has "pushes go through ntfy only" "$work/term.out"
+check "terminal: doesn't point at Bark" lacks "choose Bark" "$work/term.out"
 check "terminal: doesn't offer Bark" lacks "1. Bark" "$work/term.out"
 check "terminal: goes on with ntfy" has "enter this topic exactly" "$work/term.out"
 

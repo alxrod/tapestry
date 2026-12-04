@@ -2440,6 +2440,51 @@ void TestAgentCursor() {
   CHECK(agent::markCursorAlpha(*s.find(0xb), 9500) == 0.0);
 }
 
+// A dialog an agent's app opens, drawn on its Map-only window's card (plan R48).
+void TestAgentDialogOnCard() {
+  using omarchy::canvas::CardFit;
+  using omarchy::canvas::dialogBoxOnCard;
+  const auto near = [](double a, double b) { return std::abs(a - b) < 1e-9; };
+  const auto inside = [](const holodesk::canvas::Bounds& box, const holodesk::canvas::Bounds& in) {
+    return box.width >= 0 && box.height >= 0 && box.x >= in.x - 1e-9 && box.y >= in.y - 1e-9 &&
+           box.right() <= in.right() + 1e-9 && box.bottom() <= in.bottom() + 1e-9;
+  };
+
+  // At the window's own scale on the card, centred on its content.
+  const holodesk::canvas::Bounds content{100, 50, 400, 300};
+  auto box = dialogBoxOnCard(content, CardFit{0.25, 0.25}, 800, 600);
+  CHECK(near(box.width, 200) && near(box.height, 150));
+  CHECK(near(box.x, 200) && near(box.y, 125));
+
+  // Larger than the content less 12 px a side: shrunk uniformly to fit, still centred.
+  box = dialogBoxOnCard(content, CardFit{0.25, 0.25}, 2000, 800);
+  CHECK(near(box.width, 376) && near(box.height, 150.4));
+  CHECK(near(box.x, 112) && near(box.y, 50 + (300 - 150.4) / 2));
+  CHECK(near(box.width / box.height, 2000.0 / 800.0));
+
+  // A tiny card keeps a smaller margin, never a negative one.
+  const holodesk::canvas::Bounds tiny{0, 0, 40, 24};
+  box = dialogBoxOnCard(tiny, CardFit{0.25, 0.25}, 800, 600);
+  CHECK(near(box.width, 24) && near(box.height, 18));
+  CHECK(near(box.x, 8) && near(box.y, 3));
+
+  // A window stretched to its card (fitWindowInCard): the dialog takes the same stretch.
+  box = dialogBoxOnCard(content, CardFit{0.25, 0.3}, 400, 400);
+  CHECK(near(box.width, 100) && near(box.height, 120));
+  CHECK(near(box.x, 250) && near(box.y, 140));
+
+  // Whatever the sizes, the box lies inside the content.
+  for (const auto& in : {content, tiny, holodesk::canvas::Bounds{5, 5, 0, 0},
+                         holodesk::canvas::Bounds{0, 0, 3, 1000}}) {
+    for (const auto& [w, h] : {std::pair{0.0, 0.0}, std::pair{1.0, 1.0}, std::pair{5000.0, 10.0},
+                               std::pair{10.0, 5000.0}, std::pair{-20.0, 300.0}}) {
+      for (const double s : {0.0, 0.1, 1.0, 3.0}) {
+        CHECK(inside(dialogBoxOnCard(in, CardFit{s, s * 1.1}, w, h), in));
+      }
+    }
+  }
+}
+
 int main() {
   TestAgentCommandParsing();
   TestAgentClaims();
@@ -2447,6 +2492,7 @@ int main() {
   TestAgentWindowsKeepFocus();
   TestArriveHiddenMarks();
   TestAgentCursor();
+  TestAgentDialogOnCard();
   TestHookStatus();
   TestBarStateFollowsTheGlasses();
   TestGlassesScaleRule();

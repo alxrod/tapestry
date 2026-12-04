@@ -106,6 +106,31 @@ inline holodesk::canvas::Point windowPointOnCard(const holodesk::canvas::Bounds&
   return {content.x + window_local.x * fit.scale_x, content.y + window_local.y * fit.scale_y};
 }
 
+// The margin a dialog keeps inside its window's card (dialogBoxOnCard), so the card around it reads
+// as the window it belongs to.
+inline constexpr double kDialogInsetDip = 12.0;
+
+// Where a dialog of a Map-only window (plan R48) is drawn on that window's card: its logical size
+// (`dialog_w` x `dialog_h`) at the window's own scale on the card (`anchor_fit`), so the two keep
+// their real proportions; shrunk uniformly when that doesn't fit inside the content less
+// kDialogInsetDip a side (less on a tiny card); centred on the content. Always inside `content`.
+inline holodesk::canvas::Bounds dialogBoxOnCard(const holodesk::canvas::Bounds& content,
+                                                const CardFit& anchor_fit, double dialog_w,
+                                                double dialog_h) noexcept {
+  const double cw = std::max(0.0, content.width), ch = std::max(0.0, content.height);
+  const double inset = std::clamp(std::min(cw, ch) / 8.0, 0.0, kDialogInsetDip);
+  const double room_w = cw - 2.0 * inset, room_h = ch - 2.0 * inset;
+  // std::max(0.0, x) also turns a NaN into 0.
+  double w = std::max(0.0, dialog_w) * std::max(0.0, anchor_fit.scale_x);
+  double h = std::max(0.0, dialog_h) * std::max(0.0, anchor_fit.scale_y);
+  double shrink = 1.0;
+  if (w > room_w) shrink = std::min(shrink, room_w / w);
+  if (h > room_h) shrink = std::min(shrink, room_h / h);
+  w *= shrink;
+  h *= shrink;
+  return {content.x + (cw - w) / 2.0, content.y + (ch - h) / 2.0, w, h};
+}
+
 // Quantize renderText maxWidth to 16 px physical buckets so resizing/zooming doesn't
 // thrash Hyprland's synchronous Pango+Cairo+GL text upload every frame (R14').
 inline int quantizeTextMaxWidthPx(double logical_width, double mon_scale) noexcept {

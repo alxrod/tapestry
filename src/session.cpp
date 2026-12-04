@@ -230,6 +230,10 @@ void MapSession::uninstall() {
     if (const auto w = ref.lock()) w->m_state &= ~Desktop::View::WINDOW_STATE_NO_INITIAL_FOCUS;
   }
   agent_no_initial_focus_.clear();
+  // Unlike the canvas's own, the dialogs tapestry hid with their windows aren't the layout's to
+  // unhide: show every one now, so none is stranded hidden.
+  for (const auto& entry : agent_dialogs_) releaseAgentDialog(entry, /*closing=*/false);
+  agent_dialogs_.clear();
 
   // Hidden windows need nothing here: unregistering the canvas layout swaps each canvas
   // workspace back to dwindle, and CAlgorithm::updateTiledAlgo unhides every target.
@@ -373,6 +377,91 @@ void MapSession::hideWindow(PHLWINDOW w) {
 void MapSession::showWindow(PHLWINDOW w) {
   if (auto* algo = canvasAlgorithmForWindow(w); algo && w->layoutTarget()) {
     algo->show(w->layoutTarget());
+  }
+}
+
+// The window a dialog belongs to: the top of its parents (backend().parent() includes an
+// xdg-foreign parent, so a portal's file chooser names the app window it is for), past parents
+// that are dialogs too (a chooser's own confirmation); with no parent, the window the open
+// followed. None when it has neither.
+PHLWINDOW MapSession::agentDialogAnchor(PHLWINDOW w, const AgentOpen& open) const {
+  auto anchor = w->backend().parent();
+  if (!anchor) anchor = open.parent.lock();
+  if (anchor) {
+    for (int depth = 0; depth < 16 && !canvasTileable(anchor); ++depth) {  // depth: never a cycle
+      const auto up = anchor->backend().parent();
+      if (!up || up == w) break;
+      anchor = up;
+    }
+  } else {
+    anchor = open.followed.lock();
+  }
+  return anchor && anchor != w && anchor->mapped() ? anchor : nullptr;
+}
+
+void MapSession::releaseAgentDialog(const AgentDialog& entry, bool closing) {
+  const auto dialog = entry.dialog.lock();
+  if (!dialog || !entry.hid || !dialog->isHidden()) return;
+  if (closing || !dialog->mapped()) {
+    // On its way out: only the flag, so it maps again shown.
+    dialog->setHidden(false);
+    return;
+  }
+  unhideWindow(dialog);
+  if (g_pHyprRenderer) g_pHyprRenderer->damageWindow(dialog, /*forceFull=*/true);
+}
+
+void MapSession::syncAgentDialogs() {
+  if (agent_dialogs_.empty()) return;
+  std::erase_if(agent_dialogs_, [&](const AgentDialog& entry) {
+    const auto dialog = entry.dialog.lock();
+    const auto anchor = entry.anchor.lock();
+    const bool live = dialog && dialog->mapped() && anchor && anchor->mapped();
+    if (!live) releaseAgentDialog(entry, /*closing=*/false);
+    return !live;
+  });
+  for (auto& entry : agent_dialogs_) {
+    const auto dialog = entry.dialog.lock();
+    const auto anchor = entry.anchor.lock();
+    // Off a tapestry nothing is hidden by the canvas, so nothing here is hidden either.
+    const bool hide = isHiddenByCanvas(anchor);
+    if (hide && !dialog->isHidden()) {
+      // Hyprland doesn't damage a window it stops drawing; where it was must be redrawn without it.
+      // Also catches it being shown again behind tapestry's back (an X11 configure request).
+      if (g_pHyprRenderer) g_pHyprRenderer->damageWindow(dialog, /*forceFull=*/true);
+      dialog->setHidden(true);
+      entry.hid = true;
+    } else if (!hide && entry.hid) {
+      releaseAgentDialog(entry, /*closing=*/false);
+      entry.hid = false;
+    } else {
+      continue;
+    }
+    if (const auto mon = mapMonitorForWindow(anchor)) damageMapViewport(mon);
+  }
+}
+
+// Drawn over the anchor's card like a window on its own card: at the anchor's scale, centred
+// (dialogBoxOnCard), with the card's border, so the agent ring and cursor show on it, but no bar.
+void MapSession::drawAgentDialogs(Render::CRenderContext& ctx, PHLMONITOR mon,
+                                  const holodesk::canvas::PresentedCard& card, PHLWINDOW anchor,
+                                  const holodesk::canvas::Bounds& draw_box, const CanvasTheme& theme) {
+  if (agent_dialogs_.empty() || !anchor) return;
+  std::optional<CardFit> fit;
+  for (const auto& entry : agent_dialogs_) {
+    if (!entry.hid || entry.anchor.lock() != anchor) continue;
+    const auto dialog = entry.dialog.lock();
+    if (!dialog || !dialog->mapped() || !dialog->isHidden()) continue;
+    if (!fit) fit = cardFitForWindow(anchor, card.hits.content);
+    const auto size = windowLogicalSize(dialog);
+    if (!fit || !size) continue;
+    auto over = card;
+    over.window = stableWindowId(dialog);
+    over.bounds = dialogBoxOnCard(card.hits.content, *fit, size->x, size->y);
+    over.hits.content = over.bounds;
+    renderNativeCardSurface(ctx, mon, dialog, over, draw_box, /*send_frame_callbacks=*/false,
+                            /*title_bar=*/false);
+    renderCardChromeOver(ctx, mon, over, dialog, /*highlight=*/false, draw_box, theme);
   }
 }
 
@@ -693,6 +782,7 @@ void MapSession::drawCloseFade(Render::CRenderContext& ctx, PHLMONITOR mon) {
     renderCardChromeUnder(ctx, mon, card, w, /*active_in_dwindle=*/false, frame.draw_box, theme);
     renderNativeCardSurface(ctx, mon, w, card, frame.draw_box, /*send_frame_callbacks=*/false);
     renderCardChromeOver(ctx, mon, card, w, card.selected, frame.draw_box, theme);
+    drawAgentDialogs(ctx, mon, card, w, frame.draw_box, theme);
   }
 }
 
@@ -808,6 +898,8 @@ void MapSession::applyWorkingSetDiff(WorkspaceId /*ws_id*/, PHLMONITOR mon,
     }
   }
   refreshMonitor(mon);
+  // An agent's dialogs come and go with the windows they belong to.
+  syncAgentDialogs();
   if (g_pInputManager) g_pInputManager->simulateMouseMovement();
 }
 
@@ -1092,9 +1184,18 @@ bool MapSession::isWindowManagedInMap(PHLWINDOW w, PHLMONITOR mon) const noexcep
   return st && st->mapOpen() && st->ownsWindow(stableWindowId(w));
 }
 
+PHLWINDOW MapSession::mapCardWindowFor(PHLWINDOW w) const noexcept {
+  if (!w) return w;
+  for (const auto& entry : agent_dialogs_) {
+    if (!entry.hid || entry.dialog.lock() != w) continue;
+    if (auto anchor = entry.anchor.lock()) return anchor;
+  }
+  return w;
+}
+
 PHLMONITOR MapSession::mapMonitorForWindow(PHLWINDOW w) const noexcept {
   if (!w || !State::monitorState()) return nullptr;
-  const WindowId wid = stableWindowId(w);
+  const WindowId wid = stableWindowId(mapCardWindowFor(w));
   for (const auto& mon : State::monitorState()->monitors()) {
     if (!isMapOpenOn(mon)) continue;
     const auto ws_id = activeNumberedWorkspaceId(mon);
@@ -1123,7 +1224,8 @@ void MapSession::damageNativeSurfaceInMap(PHLMONITOR mon, PHLWINDOW w,
     damageMapViewport(mon);
     return;
   }
-  const WindowId wid = stableWindowId(w);
+  // A dialog drawn on its window's card (plan R48) damages that card.
+  const WindowId wid = stableWindowId(mapCardWindowFor(w));
   for (const auto& card : frame->presentation.cards) {
     if (card.window != wid) continue;
     CBox box{card.hits.content.x, card.hits.content.y, card.hits.content.width,
@@ -1154,7 +1256,10 @@ void MapSession::onWindowOpenEarly(PHLWINDOW w) {
                         windowAddress(focused), focused_pid);
   if (!decision.belongs_to_agent) return;
   std::erase_if(agent_opens_, [](const AgentOpen& o) { return !o.window.lock(); });
-  agent_opens_.push_back({w, nullptr});
+  agent_opens_.push_back({.window = w,
+                          .created = nullptr,
+                          .parent = w->backend().parent(),
+                          .followed = decision.follow ? windowAtAddress(*decision.follow) : PHLWINDOW{}});
   auto& pending = agent_opens_.back();
   // Claimed now, before anything can focus or activate it: its app can't take focus by activating
   // it, and for a moment only the user's own choice may focus it (onWindowActive). No initial
@@ -1219,6 +1324,16 @@ void MapSession::onWindowOpen(PHLWINDOW w) {
   if (agent) {
     w->m_state |= Desktop::View::WINDOW_STATE_NO_INITIAL_FOCUS;
     if (agent->created) agent->created->ready();
+    // A dialog can't be Map-only itself, so it follows the window it belongs to (plan R48): hidden
+    // now if that window is Map-only. Floating is only final here, after the window rules. A tiled
+    // window the canvas already hid stays the canvas's.
+    if (!canvasTileable(w) && !isHiddenByCanvas(w)) {
+      if (const auto anchor = agentDialogAnchor(w, *agent)) {
+        std::erase_if(agent_dialogs_, [&](const AgentDialog& d) { return d.dialog.lock() == w; });
+        agent_dialogs_.push_back({w, anchor, false});
+        syncAgentDialogs();
+      }
+    }
   }
   if (!w->m_workspace || !isCanvasEligibleWindow(w)) return;
   const auto ws_id = w->m_workspace->numberedID();
@@ -1268,6 +1383,15 @@ void MapSession::onWindowClose(PHLWINDOW w) {
   if (std::erase_if(agent_no_initial_focus_,
                     [&](const PHLWINDOWREF& ref) { return !ref.lock() || ref.lock() == w; }) != 0)
     w->m_state &= ~Desktop::View::WINDOW_STATE_NO_INITIAL_FOCUS;
+  // A dialog closing stops following its window, and so do the dialogs of a window closing: each
+  // shows again if tapestry hid it. Hyprland keeps a window's hidden flag across an unmap, so a
+  // portal's chooser mapped again later would otherwise come back hidden.
+  std::erase_if(agent_dialogs_, [&](const AgentDialog& d) {
+    const bool dialog_closes = d.dialog.lock() == w;
+    if (!dialog_closes && d.anchor.lock() != w) return false;
+    releaseAgentDialog(d, dialog_closes);
+    return true;
+  });
   const WindowId wid = stableWindowId(w);
   windows_by_id_.erase(wid);
   const auto owning = manager_.workspaceOwningWindow(wid);
@@ -1337,6 +1461,14 @@ void MapSession::onWindowMoveToWorkspace(PHLWINDOW w, PHLWORKSPACE dst_ws) {
 
 void MapSession::onWindowFloating(PHLWINDOW w) {
   if (!w || !w->m_workspace) return;
+  // A dialog the user tiles is an ordinary window from now on, shown with the rest.
+  if (!w->isFloating()) {
+    std::erase_if(agent_dialogs_, [&](const AgentDialog& d) {
+      if (d.dialog.lock() != w) return false;
+      releaseAgentDialog(d, /*closing=*/false);
+      return true;
+    });
+  }
   const WindowId wid = stableWindowId(w);
   const double now = nowMs();
   if (w->isFloating()) {
@@ -1495,6 +1627,9 @@ void MapSession::onRenderStage(Event::SRenderStageEvent event) {
 
   if (event.stage == RENDER_PRE) {
     pruneNonCanvasWorkspaces();
+    // Whatever path showed or hid a dialog's window (a focus, the stack's next card, a layout
+    // change), the dialog follows it by this frame.
+    syncAgentDialogs();
     // Before taking a reference into frames_: ending a hold erases this monitor's frame.
     const bool holding = !isMapOpenOn(mon) && closeHoldActive(mon);
     auto& frame = frames_[mon.get()];
@@ -1558,11 +1693,20 @@ void MapSession::onRenderStage(Event::SRenderStageEvent event) {
     frame.camera_x = cam_x;
     frame.camera_y = cam_y;
     // An agent's cursor on a card fades out over the frames after its mark (plan R26).
+    // So does one on a dialog drawn on a card (plan R48).
+    const auto cursor_on = [&](const PHLWINDOW& w) {
+      const auto* claim = agentClaimOn(w);
+      return claim && agent::markCursorAlpha(*claim, now) > 0.0;
+    };
     const bool agent_cursor =
         !agentClaims().claims().empty() &&
         std::ranges::any_of(next_pres.cards, [&](const auto& card) {
-          const auto* claim = agentClaimOn(findWindowById(card.window));
-          return claim && agent::markCursorAlpha(*claim, now) > 0.0;
+          const auto w = findWindowById(card.window);
+          if (!w) return false;
+          if (cursor_on(w)) return true;
+          return std::ranges::any_of(agent_dialogs_, [&](const AgentDialog& d) {
+            return d.hid && d.anchor.lock() == w && cursor_on(d.dialog.lock());
+          });
         });
     frame.needs_next_frame =
         st->engine().animating(now) || descentProgress(mon, *ws_id).has_value() || agent_cursor;
@@ -1615,6 +1759,7 @@ void MapSession::onRenderStage(Event::SRenderStageEvent event) {
       // the Map has selected; while picking, the pick alone.
       const bool highlight = picking ? picked : (card.selected || is_active_in_dwindle);
       renderCardChromeOver(ctx, mon, card, w, highlight, it->second.draw_box, theme);
+      drawAgentDialogs(ctx, mon, card, w, it->second.draw_box, theme);
     };
     // While the hold shows the Map as it closed, the cards staying behind are already fading.
     const auto fade_out =

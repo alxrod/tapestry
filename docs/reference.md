@@ -525,6 +525,11 @@ The agent's windows stay in the Map and off the user's focus:
   its app can't take focus by activating it, and the claim ends like any other. That claim
   carries the agent action the window came from rather than counting as a new one, so windows
   opening one after another don't keep each other matching past those 8 s.
+- **A dialog the agent's app opens** (a file chooser, or any floating or modal window) stays with
+  the window it belongs to (its parent, else the window it followed): hidden while that window is
+  Map-only, drawn on its card in the Map (at the window's scale, centred, with the agent ring), and
+  shown when you bring the window into your working set. It hides again when the window goes back
+  to the Map, and shows as usual while the window is in your working set or off a tapestry.
 - **Claimed windows stay off the user's focus.** When Hyprland picks a window for the user (the
   next window after one closes, a new window's focus), it never keeps a claimed one: focus goes
   back to the user's last window. For 1.5 s after a window opens as the agent's, a pointer or
@@ -535,8 +540,9 @@ The agent's windows stay in the Map and off the user's focus:
 Only `tapestry-agent` commands set any of this up, so an agent that never claims a window changes
 nothing. Known limits:
 
-- **A floating or modal dialog** sent to a workspace on screen appears there, unfocused, over the
-  working set, and not in the Map (the Map shows only tiled windows).
+- **A floating or modal dialog** with no window to follow (one from a `claim-pid` process, with
+  no parent) appears where it opens, unfocused, over the working set, and not in the Map (the Map
+  shows only tiled windows and the dialogs on their cards).
 - **One process for many windows** (a browser): within 8 s of an agent action in that process, a
   window the user opens from it while focused elsewhere goes Map-only and unfocused too.
 - **A claimed fullscreen window** brought in Map-only may go fullscreen again: Hyprland restores

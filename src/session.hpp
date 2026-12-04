@@ -74,7 +74,11 @@ class MapSession {
   // Map (open, or holding its last frame while closing) draws this window instead of Hyprland.
   bool mapDrawsWindow(PHLWINDOW w, PHLMONITOR mon) const noexcept;
   bool isCanvasEligibleWindow(PHLWINDOW w) const noexcept;
+  // The monitor whose open Map draws `w`: on its own card, or a dialog on its anchor's card.
   PHLMONITOR mapMonitorForWindow(PHLWINDOW w) const noexcept;
+  // The window whose card the Map draws `w` on: `w`'s anchor for a dialog tapestry hid with it
+  // (plan R48), else `w`.
+  PHLWINDOW mapCardWindowFor(PHLWINDOW w) const noexcept;
   PHLWINDOW findWindowById(WindowId id) const noexcept;
   WorkspaceCanvasState* activeMapStateForMonitor(PHLMONITOR mon) noexcept;
   const MonitorMapFrame* cachedFrame(PHLMONITOR mon) const noexcept;
@@ -161,8 +165,32 @@ class MapSession {
   struct AgentOpen {
     PHLWINDOWREF window;
     PHLWORKSPACE created;  // a workspace made for it, to ready() once the window is on it
+    // What a dialog among them belongs to (agentDialogAnchor): its parent as it opened, and the
+    // window the open followed (agent::OpenDecision::follow).
+    PHLWINDOWREF parent;
+    PHLWINDOWREF followed;
   };
   std::vector<AgentOpen> agent_opens_;
+  // Dialogs an agent's app opened (plan R48): windows the canvas can't tile (a file chooser),
+  // each following the window it belongs to, its anchor. While the anchor is Map-only the dialog
+  // is hidden too and drawn on the anchor's card; it shows again with the anchor. Tracked until
+  // either closes, claimed or not.
+  struct AgentDialog {
+    PHLWINDOWREF dialog;
+    PHLWINDOWREF anchor;
+    bool hid = false;  // hidden by tapestry, to show again (never one something else hid)
+  };
+  std::vector<AgentDialog> agent_dialogs_;
+  PHLWINDOW agentDialogAnchor(PHLWINDOW w, const AgentOpen& open) const;
+  // Hide each tracked dialog whose anchor is Map-only, show the ones tapestry hid whose anchor
+  // isn't, and stop tracking closed ones. Cheap enough to run every frame (the list is tiny).
+  void syncAgentDialogs();
+  // Stop tracking `entry`'s dialog, showing it again if tapestry hid it.
+  void releaseAgentDialog(const AgentDialog& entry, bool closing);
+  // The Map draws each dialog tapestry hid for `anchor` on `card`, the anchor's card.
+  void drawAgentDialogs(Render::CRenderContext& ctx, PHLMONITOR mon,
+                        const holodesk::canvas::PresentedCard& card, PHLWINDOW anchor,
+                        const holodesk::canvas::Bounds& draw_box, const CanvasTheme& theme);
   // Canvas layout rules for workspaces Omarchy renumbered onto a number without a layout.
   struct CarriedLayout {
     WP<Workspace::CHLWorkspace> workspace;

@@ -270,12 +270,12 @@ BorderSurface {
         font.bold: true
       }
 
-      HeroButton {
+      Button {
         id: closeButton
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
-        glyph: "\u{F0156}"
-        tooltip: "Close (Esc)"
+        iconText: "\u{F0156}"
+        tooltipText: "Close (Esc)"
         onClicked: card.closeRequested()
       }
     }
@@ -417,7 +417,7 @@ BorderSurface {
       radius: Style.cornerRadius
 
       readonly property color tone: card.phase === "connected" ? Commons.Color.accent
-        : card.phase === "no-tap" ? Commons.Color.warning
+        : card.phase === "no-tap" ? (Commons.Color.warning ?? Commons.Color.urgent)
         : (card.phase === "error" || card.phase === "broken") ? Commons.Color.urgent
         : card.text
 

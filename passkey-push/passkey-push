@@ -116,7 +116,7 @@ ntfy_push() {
 # bark_push <url> <title> <body>: one Bark notification (POST /push, JSON), time
 # sensitive, grouped, kept out of Bark's history, and encrypted when
 # BARK_ENCRYPTION_KEY is set. Returns 1 with bark_error saying why, and
-# bark_status one of unreachable, unknown-key, http, config. Neither ever holds a
+# bark_status one of unreachable, unknown-key, http, config, openssl. Neither ever holds a
 # key: Bark's own error message repeats the device key, so it isn't passed on.
 bark_error=""
 bark_status=""
@@ -131,6 +131,10 @@ bark_push() {
   # would fail when tapped.
   payload="{\"title\":$(json_string "$2"),\"body\":$(json_string "$3"),\"url\":$(json_string "$1"),\"level\":\"timeSensitive\",\"group\":\"passkey-push\",\"isArchive\":\"0\"}"
   if [[ -n ${BARK_ENCRYPTION_KEY:-} ]]; then
+    if ! bark_can_encrypt; then
+      bark_status=openssl bark_error=$BARK_NEEDS_OPENSSL_4
+      return 1
+    fi
     if ! bits=$(bark_key_bits); then
       bark_status=config bark_error="BARK_ENCRYPTION_KEY must be 16, 24 or 32 letters, digits or symbols."
       return 1
@@ -138,7 +142,7 @@ bark_push() {
     # Bark uses the IV's characters as its bytes: 16 base64 characters, 96 random bits.
     iv=$(openssl rand -base64 12 2>/dev/null)
     if [[ ${#iv} -ne 16 ]] || ! ciphertext=$(bark_encrypt "$bits" "$payload" "$iv"); then
-      bark_status=config bark_error="Couldn't encrypt the notification (Bark encryption needs OpenSSL 3.6 or newer)."
+      bark_status=config bark_error="Couldn't encrypt the notification (openssl enc failed)."
       return 1
     fi
     # Everything is inside the ciphertext; the visible body only shows if the phone
@@ -174,10 +178,26 @@ bark_key_bits() {
   esac
 }
 
+# bark_can_encrypt: openssl's enc reads a key from a pipe (-skeyuri). OpenSSL 4 does;
+# OpenSSL 3.x, including 3.6, rejects the option, and the only other way to give enc a
+# key is its arguments, where any process can read it. Without -skeyuri passkey-push
+# doesn't use Bark and pushes through ntfy only. Probed once, from what enc says of
+# itself rather than from a version number.
+BARK_NEEDS_OPENSSL_4="Bark needs OpenSSL 4 (update Omarchy): this system's openssl enc has no -skeyuri, so pushes go through ntfy only."
+bark_skeyuri=""
+bark_can_encrypt() {
+  local help
+  if [[ -z $bark_skeyuri ]]; then
+    help=$(openssl enc -help 2>&1)
+    if [[ $help == *-skeyuri* ]]; then bark_skeyuri=yes; else bark_skeyuri=no; fi
+  fi
+  [[ $bark_skeyuri == yes ]]
+}
+
 # bark_encrypt <bits> <json> <iv>: the JSON, AES-CBC encrypted (PKCS7 padding) with
 # BARK_ENCRYPTION_KEY and the IV, in base64, as Bark's Encryption Settings expect:
 # the key's and IV's characters are their bytes. openssl reads the key from a pipe
-# (-skeyuri, OpenSSL 3.6 and later), never from its arguments.
+# (-skeyuri, OpenSSL 4), never from its arguments. Needs bark_can_encrypt.
 bark_encrypt() {
   local ivhex
   ivhex=$(printf '%s' "$3" | od -An -v -tx1 | tr -d ' \n')
@@ -399,6 +419,11 @@ save_bark_settings() {
 pair_terminal() {
   local choice
   trap stop_listening EXIT
+  if ! bark_can_encrypt; then
+    printf '\nConnect your phone to passkey-push\n\n  %s\n\n' "$BARK_NEEDS_OPENSSL_4"
+    pair_terminal_ntfy
+    return
+  fi
   cat <<EOF
 
 Connect your phone to passkey-push
@@ -579,7 +604,9 @@ pair_events() {
     case $command in
       send) pair_events_ntfy ;;
       "bark-key "*)
-        if take_bark_key "${command#bark-key }"; then
+        if ! bark_can_encrypt; then
+          say_state invalid-key message "$BARK_NEEDS_OPENSSL_4"
+        elif take_bark_key "${command#bark-key }"; then
           say_state bark-ready encryptionKey "$pair_encryption_key" \
             algorithm "$(bark_algorithm "$pair_encryption_key")" mode CBC
         else

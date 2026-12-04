@@ -55,11 +55,57 @@ fake() { # fake NAME [BODY]: a command that records its call in $FAKE_CALLS, the
 sealed_commands=(systemctl journalctl omarchy omarchy-shell notify-send hyprctl sudo pacman
   omarchy-launch-floating-terminal-with-presentation)
 for cmd in "${sealed_commands[@]}"; do fake "$cmd"; done
-for tool in curl openssl od tr; do
+for tool in curl od tr; do
   real=$(command -v "$tool") || { echo "$tool is needed to run the tests"; exit 1; }
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "%s $*" >>"%s"\nexec %q "$@"\n' "$tool" "$work/argv" "$real" >"$work/bin/$tool"
   chmod +x "$work/bin/$tool"
 done
+
+# openssl, recorded like the others, in a mode that says what its enc knows (FAKE_OPENSSL):
+#   with     enc takes -skeyuri, as OpenSSL 4's does. A real one is passed through; on a host
+#            whose openssl (3.x) lacks it, the wrapper answers `enc -help` with the option and
+#            turns -skeyuri into -K, so the Bark tests still run there. Only in this fake does
+#            the key reach an argument; the line recorded in $work/argv is what the script ran.
+#   without  enc refuses -skeyuri and doesn't list it, as OpenSSL 3.x's does, whatever the host has.
+# Defaults to "with". Tests of the missing option set it with `export FAKE_OPENSSL=without`.
+real_openssl=$(command -v openssl) || { echo "openssl is needed to run the tests"; exit 1; }
+real_od=$(command -v od)
+real_tr=$(command -v tr)
+host_has_skeyuri() { "$real_openssl" enc -help 2>&1 | grep -q -- -skeyuri; }
+cat >"$work/bin/openssl" <<WRAPPER
+#!/usr/bin/env bash
+printf '%s\n' "openssl \$*" >>"$work/argv"
+args=("\$@")
+[[ \${args[0]:-} == enc ]] || exec "$real_openssl" "\$@"
+has_skeyuri=""
+for a in "\${args[@]}"; do [[ \$a == -skeyuri ]] && has_skeyuri=1; done
+if [[ \${FAKE_OPENSSL:-with} == without ]]; then
+  if [[ -n \$has_skeyuri ]]; then
+    echo "enc: Multiple cipher or unknown options: -aes-256-cbc and -skeyuri" >&2
+    exit 1
+  fi
+  "$real_openssl" "\$@" 2>&1 | grep -v -- -skeyuri
+  exit "\${PIPESTATUS[0]}"
+fi
+if [[ "$(host_has_skeyuri && echo yes)" == yes ]]; then exec "$real_openssl" "\$@"; fi
+# A host without the option: act as one with it.
+if [[ \${args[1]:-} == -help ]]; then
+  "$real_openssl" "\$@" 2>&1
+  echo " -skeyuri val         Key as a URI, such as file:/dev/fd/3"
+  exit 0
+fi
+out=()
+for ((i = 0; i < \${#args[@]}; i++)); do
+  if [[ \${args[i]} == -skeyuri ]]; then
+    out+=(-K "\$(cat <&3 | "$real_od" -An -v -tx1 | "$real_tr" -d ' \\n')")
+    i=\$((i + 1))
+  else
+    out+=("\${args[i]}")
+  fi
+done
+exec "$real_openssl" "\${out[@]}"
+WRAPPER
+chmod +x "$work/bin/openssl"
 export PATH=$work/bin:$PATH
 
 # sealed: every command that could reach the real session resolves to a fake here.

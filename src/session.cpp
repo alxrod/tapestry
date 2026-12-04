@@ -423,8 +423,9 @@ void MapSession::syncAgentDialogs() {
   for (auto& entry : agent_dialogs_) {
     const auto dialog = entry.dialog.lock();
     const auto anchor = entry.anchor.lock();
-    // Off a tapestry nothing is hidden by the canvas, so nothing here is hidden either.
-    const bool hide = isHiddenByCanvas(anchor);
+    // Only beside its window: a dialog elsewhere (sent to a pid mark's workspace, moved away) shows
+    // as usual. Off a tapestry nothing is hidden by the canvas, so nothing here is hidden either.
+    const bool hide = dialog->m_workspace == anchor->m_workspace && isHiddenByCanvas(anchor);
     if (hide && !dialog->isHidden()) {
       // Hyprland doesn't damage a window it stops drawing; where it was must be redrawn without it.
       // Also catches it being shown again behind tapestry's back (an X11 configure request).
@@ -1325,9 +1326,9 @@ void MapSession::onWindowOpen(PHLWINDOW w) {
     w->m_state |= Desktop::View::WINDOW_STATE_NO_INITIAL_FOCUS;
     if (agent->created) agent->created->ready();
     // A dialog can't be Map-only itself, so it follows the window it belongs to (plan R48): hidden
-    // now if that window is Map-only. Floating is only final here, after the window rules. A tiled
-    // window the canvas already hid stays the canvas's.
-    if (!canvasTileable(w) && !isHiddenByCanvas(w)) {
+    // now if that window is Map-only. Floating is only final here, after the window rules. Only a
+    // floating one: hiding a window that holds a tile would leave a gap in the working set.
+    if (w->isFloating()) {
       if (const auto anchor = agentDialogAnchor(w, *agent)) {
         std::erase_if(agent_dialogs_, [&](const AgentDialog& d) { return d.dialog.lock() == w; });
         agent_dialogs_.push_back({w, anchor, false});
@@ -1392,6 +1393,7 @@ void MapSession::onWindowClose(PHLWINDOW w) {
     releaseAgentDialog(d, dialog_closes);
     return true;
   });
+  syncAgentDialogs();
   const WindowId wid = stableWindowId(w);
   windows_by_id_.erase(wid);
   const auto owning = manager_.workspaceOwningWindow(wid);
@@ -1413,6 +1415,8 @@ void MapSession::onWindowClose(PHLWINDOW w) {
 
 void MapSession::onWindowMoveToWorkspace(PHLWINDOW w, PHLWORKSPACE dst_ws) {
   if (!w) return;
+  // A dialog moved away from its window, or back to it (Hyprland sets m_workspace before this).
+  syncAgentDialogs();
   const WindowId wid = stableWindowId(w);
   const double now = nowMs();
 
@@ -1536,6 +1540,9 @@ bool MapSession::keepFocusFromAgent(PHLWINDOW w, Desktop::eFocusReason reason) {
 
 void MapSession::onWindowActive(PHLWINDOW w, Desktop::eFocusReason reason) {
   if (w && keepFocusFromAgent(w, reason)) return;
+  // Focus on a dialog hidden with its Map-only window (plan R48) is focus on that window: it comes
+  // into the working set the same way, and the dialog shows with it.
+  if (w) w = mapCardWindowFor(w);
   if (!w || !isHiddenByCanvas(w)) return;
   const auto owning = manager_.workspaceOwningWindow(stableWindowId(w));
   auto* st = owning ? manager_.findState(*owning) : nullptr;
@@ -1554,7 +1561,7 @@ void MapSession::onWindowActive(PHLWINDOW w, Desktop::eFocusReason reason) {
       auto* state = manager_.findState(ws_id);
       if (!state || !Desktop::focusState()) return;
       auto focused = Desktop::focusState()->window();
-      if (!focused || !isHiddenByCanvas(focused)) return;
+      if (!focused || !isHiddenByCanvas(mapCardWindowFor(focused))) return;
       for (WindowId wid : state->activeWindows()) {
         if (auto tiled = findWindowById(wid); tiled && tiled->mapped() && !isHiddenByCanvas(tiled)) {
           Desktop::focusState()->fullWindowFocus(tiled, Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE);
@@ -1574,6 +1581,7 @@ void MapSession::onWindowActive(PHLWINDOW w, Desktop::eFocusReason reason) {
 
   if (st) st->markShown(stableWindowId(w));
   showWindow(w);
+  syncAgentDialogs();
   if (auto mon = w->m_monitor.lock()) {
     if (isMapOpenOn(mon)) closeMap(mon);
     refreshMonitor(mon);

@@ -859,6 +859,14 @@ void TestXrealGlassesAreRecognised() {
   CHECK(builtInConnector("eDP-1") && !builtInConnector("DP-3") && !builtInConnector("HDMI-A-1"));
 }
 
+// Wear detection is off by default; the tests that park the glasses when they come off the head
+// turn it on.
+omarchy::canvas::xreal::Settings wearOn() {
+  omarchy::canvas::xreal::Settings s;
+  s.wear_switch = true;
+  return s;
+}
+
 void TestXrealConnection() {
   using namespace omarchy::canvas::xreal;
   const Settings on;
@@ -1034,7 +1042,9 @@ void TestXrealVeil() {
 
 void TestXrealWear() {
   using namespace omarchy::canvas::xreal;
-  const Settings on;
+  // Off unless turned on (tapestry wear on).
+  CHECK(!Settings{}.wear_switch);
+  const Settings on = wearOn();
   Arrival wide;
   wide.kind = Kind::kUltrawideGlasses;
   wide.offers_ultrawide = wide.showing_ultrawide = true;
@@ -1978,7 +1988,7 @@ void TestMapPushFlipsToTheNearSide() {
 // and still get `bar laptop parked`, not the unplug's `bar laptop`.
 void TestBarStateFollowsTheGlasses() {
   using namespace omarchy::canvas::xreal;
-  Settings s;
+  const Settings s = wearOn();
   Arrival a;
   a.kind = Kind::kUltrawideGlasses;
   a.offers_ultrawide = a.showing_ultrawide = true;

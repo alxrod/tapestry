@@ -255,16 +255,33 @@ rm -f "$menu"
 "$cli" enable >/dev/null
 check "fresh menu file parses" '[[ $(parse_menu "$menu") == "appearance.workspace-layout.tapestry trigger.toggle.xreal-wear-off trigger.toggle.xreal-wear-on" ]]'
 
-# wear: a flag tapestry.lua reads, applied with a reload; on by default.
-wear_flag="$HOME/.local/state/tapestry/wear-switch-off"
-check "wear detection is on by default" '[[ $("$cli" wear) == on ]]'
+# wear: a flag tapestry.lua reads, applied with a reload; off by default.
+wear_flag="$HOME/.local/state/tapestry/wear-switch-on"
+check "wear detection is off by default" '[[ $("$cli" wear) == off ]]'
 : >"$log"
-"$cli" wear off >/dev/null
-check "wear off sets the flag and reloads" '[[ -f $wear_flag && $("$cli" wear) == off ]] && grep -q "omarchy-restart-hyprctl" "$log"'
-check "status shows wear detection off" '"$cli" status | grep -qx "wear detection: off"'
 "$cli" wear on >/dev/null
-check "wear on clears the flag" '[[ ! -e $wear_flag && $("$cli" wear) == on ]]'
+check "wear on sets the flag and reloads" '[[ -f $wear_flag && $("$cli" wear) == on ]] && grep -q "omarchy-restart-hyprctl" "$log"'
+check "status shows wear detection on" '"$cli" status | grep -qx "wear detection: on"'
+"$cli" wear off >/dev/null
+check "wear off clears the flag" '[[ ! -e $wear_flag && $("$cli" wear) == off ]]'
 check "wear rejects other values" '! "$cli" wear maybe >/dev/null 2>&1'
+check "the menu offers On while it is off" 'grep -q "\"trigger.toggle.xreal-wear-on\".*! -f ~/.local/state/tapestry/wear-switch-on" "$menu"'
+check "the menu offers Off while it is on" 'grep -q "\"trigger.toggle.xreal-wear-off\".*&& -f ~/.local/state/tapestry/wear-switch-on" "$menu"'
+old_off="$HOME/.local/state/tapestry/wear-switch-off"
+: >"$old_off"
+"$cli" enable >/dev/null
+check "enable deletes the old off flag" '[[ ! -e $old_off && $("$cli" wear) == off ]]'
+# An upgrade that never runs enable (the post-update hook, the plugin's bar calls) still moves over.
+sed -i -e 's/! -f ~\/.local\/state\/tapestry\/wear-switch-on/-f ~\/.local\/state\/tapestry\/wear-switch-off/' \
+  -e 's/&& -f ~\/.local\/state\/tapestry\/wear-switch-on/\&\& ! -f ~\/.local\/state\/tapestry\/wear-switch-off/' "$menu"
+: >"$old_off"
+check "the old-style rows are set up for the refresh test" 'grep -q "wear-switch-off" "$menu"'
+"$cli" refresh >/dev/null
+check "refresh deletes the old off flag" '[[ ! -e $old_off ]]'
+check "refresh replaces the old wear rows" '! grep -q "wear-switch-off" "$menu" && grep -q "\"trigger.toggle.xreal-wear-on\".*! -f ~/.local/state/tapestry/wear-switch-on" "$menu"'
+cp "$menu" "$tmp/menu-after-refresh"
+"$cli" refresh >/dev/null
+check "a second refresh leaves the menu file alone" 'cmp -s "$menu" "$tmp/menu-after-refresh"'
 
 # status names the features the loaded plugin switched off because Hyprland hooks didn't install,
 # from the file the plugin writes at load; nothing extra when every hook installed.
@@ -456,7 +473,7 @@ check "migration: a saved canvas workspace is a tapestry" 'grep -qx "o.workspace
 check "migration: other saved layouts stay" 'grep -qx "o.workspace_mode({ workspace = \"2\", mode = \"scrolling\" })" "$old_state/omarchy/workspace-layouts/2.lua"'
 check "migration: a canvas default is a tapestry default" 'grep -qx "o.workspace_mode({ default = \"tapestry\" })" "$old_state/omarchy/workspace-layouts/default.lua"'
 check "migration: the state dir moves" '[[ ! -e $old_state/omarchy-canvas && -f $old_state/tapestry/glasses-time.tsv ]]'
-check "migration: wear detection stays off" '[[ -f $old_state/tapestry/wear-switch-off && $(HOME=$old_home "$cli" wear) == off ]]'
+check "migration: the old off flag goes, and wear detection is off" '[[ ! -e $old_state/tapestry/wear-switch-off && $(HOME=$old_home "$cli" wear) == off ]]'
 check "migration: theme-before moves with it" '[[ $(<"$old_state/tapestry/theme-before") == tokyo-night ]]'
 check "migration: the glasses theme stays in force" '[[ $(<"$old_state/omarchy/current/theme.name") == lupine ]] && ! grep -q "omarchy theme set" "$log"'
 check "migration: the user's glasses settings move" '[[ ! -e $old_home/.config/hypr/canvas-glasses.lua ]] && grep -q "0.20" "$old_home/.config/hypr/tapestry-glasses.lua"'
@@ -496,7 +513,7 @@ printf '2026-12-02\t0:10:00\t0:05:00\n' >"$old_state/tapestry/glasses-time.tsv"
 echo 'return { window_width = 0.40 }' >"$old_home/.config/hypr/tapestry-glasses.lua"
 HOME=$old_home "$cli" enable >/dev/null
 check "migration: the new state dir keeps its own files" 'grep -q "^2026-12-02" "$old_state/tapestry/glasses-time.tsv"'
-check "migration: the missing ones move over" '[[ -f $old_state/tapestry/wear-switch-off && $(<"$old_state/tapestry/theme-before") == tokyo-night ]]'
+check "migration: the missing ones move over" '[[ $(<"$old_state/tapestry/theme-before") == tokyo-night ]]'
 check "migration: only what couldn't move stays behind" '[[ $(ls "$old_state/omarchy-canvas") == glasses-time.tsv ]]'
 check "migration: new glasses settings win over the old ones" 'grep -q "0.40" "$old_home/.config/hypr/tapestry-glasses.lua"'
 

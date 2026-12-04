@@ -166,9 +166,9 @@ user over, and does nothing more once that is done:
 
 - removes the old toggles stub, the old post-update hook and the old menu row;
 - saves workspaces and the default that were canvas as tapestry;
-- moves `~/.local/state/omarchy-canvas` (the wear detection setting, your laptop theme, the
-  logs) to `~/.local/state/tapestry`, and `~/.config/hypr/canvas-glasses.lua` to
-  `tapestry-glasses.lua` unless you already have one;
+- moves `~/.local/state/omarchy-canvas` (your laptop theme and the logs; wear
+  detection is off by default now, so an old "off" flag is deleted) to `~/.local/state/tapestry`,
+  and `~/.config/hypr/canvas-glasses.lua` to `tapestry-glasses.lua` unless you already have one;
 - disables and deletes the `omarchy-canvas.*` shell plugins, and renames their bar entries in
   `~/.config/omarchy/shell.json` to `tapestry.*`, keeping the bar as it was.
 
@@ -296,27 +296,28 @@ where they were measured on a One Pro.
   (`hyprctl tapestry-xreal-hold`), since the watcher is often still busy with the plug itself. If the
   panel lights anyway, it goes back off when the glasses return, as long as Omarchy's "laptop
   display off" toggle is still on. A logind lid-switch inhibitor covers the same gap.
-- **Off the head, the laptop takes over**: `/usr/lib/omarchy-tapestry/xreal-wear`, started by the
-  plugin while One-family glasses are in, reads the glasses' wear sensor (on their control port) and
-  motion sensor (TCP 52998, which streams with their display off), and tells the plugin
-  `hyprctl tapestry-xreal-worn on|off`. The sensor's "taken off" counts after a second, "put on" at
-  once; motion is a slower safety net (still for a minute, or turned over, is off). Off, the plugin
-  turns the glasses' output off and the panel on, and the bar goes back to the laptop's layout; on,
-  the reverse, with your workspace carried across and the bar gathered again. Both screens are painted black before they go off, since each
-  keeps showing its last frame and shows it again as it next lights, and the screen taking over is
-  black until it has settled. Once the panel's black lifts, and again when the glasses are
-  unplugged while off the head (and after the reload that follows), the plugin checks that a frame
-  reaches the panel within a second. It only checks: it never turns the panel's DPMS off and on
-  (doing so froze the cursor and the screen). If the panel stays black, a suspend and resume sets
-  its mode again. Each check's outcome goes in
-  `~/.local/state/tapestry/xreal-plug.log`. The plugin restarts the watcher if it stops, and the watcher checks
-  every 10 s that the plugin shows what it decided. Each second it saw is in
-  `~/.local/state/tapestry/xreal-wear.log`.
-- **Wear detection on or off**: Trigger > Toggle > Wear Detection Off in the Omarchy menu, or
-  `tapestry wear off`, keeps the glasses on whether worn or not, and brings them back if
-  they were off the head; Wear Detection On (`tapestry wear on`) turns it back on. The
-  setting is kept across reloads and logins (a flag, `~/.local/state/tapestry/wear-switch-off`,
-  that `tapestry.lua` turns into `xreal_wear_switch = false`). Worn time is still counted either way.
+- **Off the head, the laptop takes over** (with wear detection on, below):
+  `/usr/lib/omarchy-tapestry/xreal-wear`, started by the plugin while One-family glasses are in,
+  reads the glasses' wear sensor (on their control port) and motion sensor (TCP 52998, which streams
+  with their display off), and tells the plugin `hyprctl tapestry-xreal-worn on|off`. The sensor's
+  "taken off" counts after a second, "put on" at once; motion is a slower safety net (still for a
+  minute, or turned over, is off). Off, the plugin turns the glasses' output off and the panel on,
+  and the bar goes back to the laptop's layout; on, the reverse, with your workspace carried across
+  and the bar gathered again. Both screens are painted black before they go off, since each keeps
+  showing its last frame and shows it again as it next lights, and the screen taking over is black
+  until it has settled. Once the panel's black lifts, and again when the glasses are unplugged while
+  off the head (and after the reload that follows), the plugin checks that a frame reaches the panel
+  within a second. It only checks: it never turns the panel's DPMS off and on (doing so froze the
+  cursor and the screen). If the panel stays black, a suspend and resume sets its mode again. Each
+  check's outcome goes in `~/.local/state/tapestry/xreal-plug.log`. The plugin restarts the watcher
+  if it stops, and the watcher checks every 10 s that the plugin shows what it decided. Each second
+  it saw is in `~/.local/state/tapestry/xreal-wear.log`.
+- **Wear detection on or off**: off by default. Trigger > Toggle > Wear Detection On in the Omarchy
+  menu or `tapestry wear on` turns it on: the laptop takes over while the glasses are off the
+  head. Wear Detection Off (`tapestry wear off`) turns it off again. The flag decides, not a hand-set
+  option: it is `~/.local/state/tapestry/wear-switch-on`, kept across reloads and logins, and
+  `tapestry.lua` turns it into `xreal_wear_switch` on every reload. Worn time is still counted
+  either way.
 - **Scale**: 125% in ultrawide, unless you saved a scale for the glasses in Omarchy's monitor panel.
 - **Same workspaces as the laptop**: Omarchy gives each monitor its own block of ten workspace
   numbers. The plugin gives the glasses the panel's block in Omarchy's monitor state, so the
@@ -337,7 +338,6 @@ hl.config({ plugin = { tapestry = {
   xreal_ultrawide_scale = 1.25,    -- 0 leaves the scale to Omarchy
   xreal_share_workspaces = true,   -- the glasses use the laptop panel's workspaces
   xreal_veil = true,               -- keep the glasses black from the plug until ultrawide is ready
-  xreal_wear_switch = true,        -- the laptop panel while the glasses are off the head
   xreal_edge_fade = 0.15,          -- fade the glasses' left and right edges to black over this share of the height (0: off)
   xreal_edge_fade_corner = 0.15,   -- round the fade's corners at the top and bottom by this share of the height (0: square)
 } } })

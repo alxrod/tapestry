@@ -1278,7 +1278,7 @@ void installXreal(HANDLE handle) {
   HyprlandAPI::addConfigValueV2(handle, g_xreal.cfg.veil);
   g_xreal.cfg.wearSwitch = makeShared<Config::Values::CBoolValue>(
       "plugin:tapestry:xreal_wear_switch",
-      "Show the laptop panel instead of XREAL glasses while they are off the head", true);
+      "Show the laptop panel instead of XREAL glasses while they are off the head (off by default)", false);
   HyprlandAPI::addConfigValueV2(handle, g_xreal.cfg.wearSwitch);
   g_xreal.cfg.edgeFade = makeShared<Config::Values::CFloatValue>(
       "plugin:tapestry:xreal_edge_fade",

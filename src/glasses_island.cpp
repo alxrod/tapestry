@@ -102,6 +102,7 @@ std::string onCommand(const IPC::Socket1::SRequest& req) {
 // The edge a layer surface's exclusive zone reserves, chosen the way Hyprland's applyExclusive
 // does: the first of top, bottom, left, right that the surface names as its exclusive edge or is
 // anchored to alone or with both neighbours. Nothing when its zone reserves no edge.
+// Only the Omarchy 4.5 (stable) bar-strip fix in drawGlassesIsland uses it.
 constexpr uint32_t kTop = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP, kBottom = ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM,
                    kLeft = ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT, kRight = ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
 
@@ -156,9 +157,10 @@ void drawGlassesIsland(Render::CRenderContext& ctx, const PHLLS& layer, const PH
   // A bar along the top or bottom; on a side the widgets aren't in a row to wrap.
   const auto logical = mon->logicalBox();
   auto geo = layer->m_geometry;
-  // Omarchy 4.5.0's bar surface covers the whole screen and shows the bar in the strip its
-  // exclusive zone reserves: take the strip from the zone. 4.6's surface is that strip, so a
-  // surface no taller than its zone, or one not covering the screen, is left as it is.
+  // Omarchy 4.5 (stable): its bar surface covers the whole screen and shows the bar in the strip
+  // its exclusive zone reserves, so take the strip from the zone. This switches itself off on
+  // 4.6, whose surface is that strip: a surface no taller than its zone, or one not covering the
+  // screen, is left as it is. Remove it, with reservedEdge() above, when stable leaves 4.5.
   if (const auto ls = layer->m_layerSurface.lock(); ls && ls->m_current.exclusive > 0) {
     const auto& st = ls->m_current;
     const bool full_screen = st.anchor == (kTop | kBottom | kLeft | kRight) || geo.h >= logical.h * 0.5;

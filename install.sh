@@ -116,7 +116,7 @@ check_hyprland_version() {
     need=$(jq -r --arg d "$MIN_HYPRLAND" '.min_hyprland // $d' "$MANIFEST")
   fi
   if [[ $(version_cmp "$have" "$need") == -1 ]]; then
-    die "Hyprland $have is older than the $need Tapestry needs; update Omarchy with 'omarchy-update' and run this again"
+    die "Hyprland $have is older than the $need Tapestry needs; update Omarchy with 'omarchy update' and run this again"
   fi
 }
 

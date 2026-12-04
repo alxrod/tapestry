@@ -229,7 +229,7 @@ check "not Omarchy: refused with the reason" '[[ $rc != 0 ]] && grep -q "this is
 reset
 echo 0.55.1-2 >"$work/pkgdb/hyprland"
 run
-check "Hyprland too old: refused, pointing at omarchy-update" '[[ $rc != 0 ]] && grep -q "Hyprland 0.55.1 is older than the 0.56.0" "$work/out" && grep -q "omarchy-update" "$work/out" && ! grep -q "omarchy-channel-set" "$work/out" && ! grep -q "^sudo" "$CALLS"'
+check "Hyprland too old: refused, pointing at omarchy update" '[[ $rc != 0 ]] && grep -q "Hyprland 0.55.1 is older than the 0.56.0" "$work/out" && grep -q "omarchy update" "$work/out" && ! grep -q "omarchy-channel-set" "$work/out" && ! grep -q "^sudo" "$CALLS"'
 reset
 echo 0.56.2-4 >"$work/pkgdb/hyprland"
 run

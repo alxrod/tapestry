@@ -83,13 +83,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.check.outputs.tag }}
-        # The manifest is read again here, after the builds, and uploaded after the packages.
-        run: |
-          rm -rf base && gh release download "$TAG" -p manifest.json -p install.sh -D base
-          mapfile -t fragments < <(find dist -name 'fragment-*.json' | sort)
-          python3 ci/release-manifest.py --base base/manifest.json --out release --asset base/install.sh \
-            "${fragments[@]}"
-          if compgen -G 'release/*.pkg.tar.zst' >/dev/null; then
-            gh release upload "$TAG" --clobber release/*.pkg.tar.zst
-          fi
-          gh release upload "$TAG" --clobber release/manifest.json release/SHA256SUMS
+        # The manifest is read again there, after the builds, and uploaded after the packages.
+        run: ci/hyprland-watch-publish.sh "$TAG" dist

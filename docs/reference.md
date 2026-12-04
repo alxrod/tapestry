@@ -143,11 +143,13 @@ A tag `v<pkgver>` runs `.github/workflows/release.yml`: for x86_64 and aarch64 (
 `ubuntu-24.04-arm` runner), and for the stable, rc and edge channels, it builds the packages in a
 container that mirrors an Omarchy install on that channel (`ci/build-release.sh`), then publishes
 them as a GitHub release with `manifest.json`, `SHA256SUMS` and `install.sh`. `passkey-push` (any
-CPU) is built once, `cable-uhid-bridge` once per CPU, on stable: built against OpenSSL 3 it needs
-only `libssl.so.3`, which every channel has (stable's `openssl`, Arch's `openssl-3` on rc and edge),
-and it depends on `libssl.so=3-64` to say so. Built on rc it would need OpenSSL 4, which stable
-doesn't have. The plugin's file name carries the Hyprland build
-it loads into: `omarchy-tapestry-<ver>-<rel>-<arch>-hypr<12 hex>.pkg.tar.zst`.
+CPU) is built once, `cable-uhid-bridge` once per CPU. The bridge is built on stable,
+until stable serves OpenSSL 4: built against OpenSSL 3 it needs only `libssl.so.3` and
+`libcrypto.so.3`, which every channel has (stable's `openssl`, Arch's `openssl-3` on rc and edge),
+and it depends on `libssl.so=3-64` and `libcrypto.so=3-64` to say so. Built on rc it would need
+OpenSSL 4, which stable doesn't have. `ci/build-release.sh` fails the build if the bridge asks for
+an OpenSSL symbol newer than rc's `openssl-3` (3.5). The plugin's file name carries the Hyprland
+build it loads into: `omarchy-tapestry-<ver>-<rel>-<arch>-hypr<12 hex>.pkg.tar.zst`.
 
 Every 6 hours `.github/workflows/hyprland-watch.yml` reads which Hyprland each channel (stable, rc,
 edge) serves (`ci/hyprland-watch.sh`, from the repository databases), skipping a channel whose

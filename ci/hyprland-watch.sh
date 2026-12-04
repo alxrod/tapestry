@@ -67,6 +67,8 @@ for arch in ${ARCHES:-x86_64 aarch64}; do
     fi
     read -r version sha <<<"$served"
     have=${version%-*} have=${have#*:}
+    # sort -V, not pacman's vercmp (not on the runner): it orders pre-releases differently
+    # (0.56.0rc1 after 0.56.0, vercmp before). Acceptable: the worst case is one failing build.
     if [[ -n $min && $(printf '%s\n' "$min" "$have" | sort -V | head -n1) != "$min" ]]; then
       echo "$channel $arch: hyprland $version is older than $min; skipped" >&2
       continue

@@ -12,7 +12,7 @@
 #     -t omarchy-canvas-build-aarch64:rc -f ci/build-aarch64.Dockerfile ci
 #
 # Stable's snapshot predates the openssl-3 split, as on x86_64: the image drops the base's
-# openssl-3 before going back to it (see ci/build.Dockerfile).
+# openssl-3 before going back to it (see ci/build.Dockerfile), until stable serves OpenSSL 4.
 FROM menci/archlinuxarm:base-devel
 
 ARG OMARCHY_CHANNEL=rc

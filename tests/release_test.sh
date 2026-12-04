@@ -10,6 +10,7 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 merge=$root/ci/release-manifest.py
 watch=$root/ci/hyprland-watch.sh
+publish=$root/ci/hyprland-watch-publish.sh
 work=$(mktemp -d)
 server_pid=""
 cleanup() {
@@ -136,6 +137,50 @@ check "watch: a channel older than min_hyprland is skipped, the others still che
   '[[ $(watch_run "old rc" "x86_64 aarch64" "$m") == "[{\"channel\":\"rc\",\"arch\":\"aarch64\",\"runner\":\"ubuntu-24.04-arm\",\"hyprland\":\"0.57.2-11\"}]" ]] && grep -q "old x86_64: hyprland 0.55.1-1 is older than 0.56.0; skipped" "$work/watch.err"'
 check "watch: a manifest without min_hyprland skips nothing" \
   '[[ $(watch_run "old" "x86_64" "$empty") == "[{\"channel\":\"old\",\"arch\":\"x86_64\",\"runner\":\"ubuntu-latest\",\"hyprland\":\"0.55.1-1\"}]" ]]'
+
+# ---- hyprland-watch-publish.sh with a fake gh: the release is $m and its install.sh
+mkdir -p "$work/gh-bin" "$work/gh-release"
+cp "$m" "$work/gh-release/manifest.json"
+cp "$work/install.sh" "$work/gh-release/install.sh"
+cat >"$work/gh-bin/gh" <<'GH'
+#!/usr/bin/env bash
+# gh release download TAG -p A -p B -D DIR | gh release upload TAG --clobber FILE...
+echo "gh $*" >>"$GH_CALLS"
+[[ $1 == release ]] || exit 1
+case $2 in
+  download)
+    shift 3
+    pats=() dir=.
+    while (($#)); do
+      case $1 in -p) pats+=("$2"); shift 2 ;; -D) dir=$2; shift 2 ;; *) shift ;; esac
+    done
+    mkdir -p "$dir"
+    for p in "${pats[@]}"; do cp "$GH_RELEASE/$p" "$dir/"; done ;;
+  upload)
+    shift 3
+    [[ $1 == --clobber ]] && shift
+    cp "$@" "$GH_RELEASE/" ;;
+  *) exit 1 ;;
+esac
+GH
+chmod +x "$work/gh-bin/gh"
+publish_run() { # DIST
+  rc=0
+  PATH=$work/gh-bin:$PATH GH_CALLS=$work/gh-calls GH_RELEASE=$work/gh-release bash "$publish" v0.3.0 "$1" \
+    >"$work/out" 2>&1 || rc=$?
+}
+: >"$work/gh-calls"
+mkdir -p "$work/dist-none"
+publish_run "$work/dist-none"
+check "publish: no builds (every leg failed) changes nothing" \
+  '[[ $rc == 0 && ! -s $work/gh-calls ]] && cmp -s "$m" "$work/gh-release/manifest.json" && grep -q "unchanged" "$work/out"'
+publish_run "$work/dist-missing"
+check "publish: no download folder at all changes nothing either" '[[ $rc == 0 && ! -s $work/gh-calls ]]'
+publish_run "$work/dist2"
+check "publish: adds the new package, then the manifest and SHA256SUMS" \
+  '[[ $rc == 0 ]] && grep -n "upload" "$work/gh-calls" | head -n1 | grep -q "hypr${id_b:0:12}.pkg.tar.zst" && tail -n1 "$work/gh-calls" | grep -q "manifest.json .*SHA256SUMS"'
+check "publish: the uploaded manifest keeps the older entries and lists the new build" \
+  '[[ $(jq ".packages | length" "$work/gh-release/manifest.json") == 6 ]] && jq -e --arg id "$id_b" "any(.packages[]; .hyprland_build_id == \$id)" "$work/gh-release/manifest.json" >/dev/null'
 
 echo "$count checks, $([[ $fail == 0 ]] && echo "all passed" || echo "some FAILED")"
 exit "$fail"

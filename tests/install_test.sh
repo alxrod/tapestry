@@ -217,7 +217,7 @@ reset
 echo "$id_c" >"$FAKE_BUILD_ID"
 TAPESTRY_ARCH=aarch64 TAPESTRY_RELEASE_URL=http://127.0.0.1:$port/no-arm-bridge run
 check "no prebuilt bridge either: builds it too, before the plugin" '[[ $rc == 0 && $(grep -c "^makepkg -f" "$CALLS") == 2 ]] && grep -q "^sudo pacman -S .*rust" "$CALLS"'
-check "no prebuilt bridge either: a soname dependency keeps its version (libssl.so=3-64, not OpenSSL 4)" 'grep -q "^sudo pacman -S .* libssl.so=3-64 " "$CALLS"'
+check "no prebuilt bridge either: a soname dependency keeps its version (libssl.so=3-64, not OpenSSL 4)" 'grep -qE "^sudo pacman -S .*( |^)libssl\.so=3-64( |$)" "$CALLS"'
 check "--source builds even when a prebuilt matches" 'reset; run --source; [[ $rc == 0 ]] && grep -q "^git clone" "$CALLS" && [[ $(marker) == source ]]'
 
 # ---- systems it refuses

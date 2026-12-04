@@ -6,8 +6,9 @@
 #   channel   stable, rc or edge
 #   arch      x86_64 or aarch64
 #   outdir    gets the packages and fragment-<channel>-<arch>.json
-#   --bridge  also build cable-uhid-bridge (it doesn't depend on Hyprland: once per CPU; the
-#             release builds it on stable, against OpenSSL 3, which every channel has)
+#   --bridge  also build cable-uhid-bridge (it doesn't depend on Hyprland: once per CPU). The
+#             release builds it on stable, until stable serves OpenSSL 4: against OpenSSL 3, which
+#             every channel has; this checks it needs no symbol newer than rc's openssl-3
 #   --passkey also keep passkey-push (arch any: once per release)
 #   --tarball build this source tarball (git archive or GitHub's tag tarball) instead of the checkout
 #
@@ -32,7 +33,7 @@ while [[ ${1:-} == --* ]]; do
   esac
   shift
 done
-(($# == 3)) || { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+(($# == 3)) || { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 channel=$1 arch=$2 outdir=$3
 case $channel in stable | rc | edge) ;; *) echo "build-release.sh: unknown channel $channel" >&2; exit 2 ;; esac
 case $arch in
@@ -145,6 +146,18 @@ if ((bridge)); then
     exit 1
   }
   bver=$(sed -n 's/^pkgver=//p' "$bdir/PKGBUILD")-$(sed -n 's/^pkgrel=//p' "$bdir/PKGBUILD")
+  # Needed until stable serves OpenSSL 4: the bridge built here against stable's OpenSSL 3.6 runs on rc
+  # and edge against Arch's openssl-3, which is older (3.5.10 when this was written). It must ask
+  # for no symbol version newer than that. Raise the ceiling when rc's openssl-3 moves up.
+  ceiling=3.5
+  bsdtar -xOf "$bdir/cable-uhid-bridge-$bver-$arch.pkg.tar.zst" usr/bin/cable-uhid-bridge >/tmp/bridge-bin
+  newer=$(readelf -VW /tmp/bridge-bin | grep -o 'OPENSSL_3\.[0-9]*\.[0-9]*' | sort -u |
+    awk -F'[_.]' -v max="${ceiling#3.}" '$3 > max' || true)
+  if [[ -n $newer ]]; then
+    echo "build-release.sh: cable-uhid-bridge needs OpenSSL symbols newer than $ceiling, which rc's openssl-3 lacks: $newer" >&2
+    exit 1
+  fi
+  echo "cable-uhid-bridge needs OpenSSL $(readelf -VW /tmp/bridge-bin | grep -o 'OPENSSL_[0-9.]*' | sort -u | tr '\n' ' ')(ceiling $ceiling)"
   cp "$bdir/cable-uhid-bridge-$bver-$arch.pkg.tar.zst" "$outdir/"
   entries+=("$(entry cable-uhid-bridge "$bver" "$arch" "$outdir/cable-uhid-bridge-$bver-$arch.pkg.tar.zst")")
 fi

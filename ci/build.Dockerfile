@@ -9,10 +9,10 @@
 #
 # A channel whose snapshot predates the base image goes back in time with -Suu. Stable's predates
 # Arch's split of OpenSSL 3 into openssl-3 (python needs it next to OpenSSL 4): the base image has
-# openssl-3, stable's openssl 3.6 ships the same libcrypto.so.3 and libssl.so.3, and the downgrade
-# stops on the conflict. A real stable install has no openssl-3, so the image drops it first, when
-# the channel doesn't serve it; stable's python needs only openssl. Remove this once stable serves
-# OpenSSL 4 (Omarchy 4.6.0).
+# openssl-3 (3.5), and stable's openssl 3.6 ships files at the same paths, /usr/lib/libcrypto.so.3
+# and /usr/lib/libssl.so.3 (same soname, newer minor), so the downgrade stops on the conflict. A
+# real stable install has no openssl-3, so the image drops it first, when the channel doesn't serve
+# it; stable's python needs only openssl. Needed until stable serves OpenSSL 4 (Omarchy 4.6.0).
 FROM archlinux:base-devel
 
 ARG OMARCHY_CHANNEL=rc

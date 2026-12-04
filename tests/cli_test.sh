@@ -870,7 +870,8 @@ SS
 # hyprctl: the fixtures above; HYPR_DOWN: can't connect. Logged as called, `--` included.
 # tapestry-agent answers $AGENT_REPLY (ok). deskpilot is loaded once dp-loaded exists (DP_STATUS:
 # its status answer); a path first answers with ticket 7 (DP_TWO_TICKETS: wait 7 answers ticket 8;
-# DP_PENDING_FOREVER: every wait answers ticket 7 again).
+# DP_PENDING_FOREVER: every wait answers ticket 7 again). GONE_AFTER_ACTION: the window closes on
+# the path (a click on Cancel), so tapestry-agent answers "no such window" from then on.
 cat >"$abin/hyprctl" <<'EOF2'
 #!/usr/bin/env bash
 echo "hyprctl $*" >>"$CALLS"
@@ -882,13 +883,15 @@ case "$1 ${2:-}" in
   "workspaces -j") cat "$AGENT_FIX/workspaces.json" ;;
   "monitors -j") cat "$AGENT_FIX/monitors.json" ;;
   tapestry-status*) printf '{"any_map_open":%s,"workspaces":[]}\n' "${MAP_OPEN:-false}" ;;
-  tapestry-agent*) echo "${AGENT_REPLY:-ok}" ;;
+  tapestry-agent*)
+    if [[ -f $AGENT_FIX/dp-acted ]]; then echo "no such window"; else echo "${AGENT_REPLY:-ok}"; fi ;;
   dispatch*) echo "${DISPATCH_REPLY:-ok}" ;;
   "deskpilot status")
     if [[ -n ${DP_STATUS:-} ]]; then echo "$DP_STATUS"
     elif [[ -f $AGENT_FIX/dp-loaded ]]; then echo '{"ok":true,"version":"x","path":"/x.so","busy":false,"queued":0}'
     else echo "unknown request"; fi ;;
   "deskpilot path")
+    [[ -z ${GONE_AFTER_ACTION:-} ]] || : >"$AGENT_FIX/dp-acted"
     if [[ -n ${DP_PATH_REPLY:-} ]]; then echo "$DP_PATH_REPLY"; else echo '{"ok":true,"pending":7}'; fi ;;
   "deskpilot wait")
     if [[ -n ${DP_PENDING_FOREVER:-} ]]; then echo '{"ok":true,"pending":7}'
@@ -1078,6 +1081,9 @@ check "agent click again: installed at the pin and loaded, so neither again" '[[
 check "  left by default" 'grep -qx "hyprctl -- deskpilot path 0xe1 hidden m100,649 d52 p272 r272" "$log"'
 check "  a Map open: no cursor" '! grep -q "deskpilot cursor" "$log"'
 : >"$log"
+GONE_AFTER_ACTION=1 TAPESTRY_AGENT_WORKSPACE=3 agent_rc click 0xe1 5 5
+rm -f "$fix/dp-acted"
+check "agent click that closes its window (Cancel): done, and says nothing" '[[ $rc == 0 && -z $err ]]'
 DP_TWO_TICKETS=1 TAPESTRY_AGENT_WORKSPACE=3 agent_rc click 0xe1 5 5 --button middle
 check "agent click --button middle" '[[ $rc == 0 ]] && grep -qx "hyprctl -- deskpilot path 0xe1 hidden m105,55 d52 p274 r274" "$log"'
 check "  a ticket answered with another is waited on again" 'before "hyprctl -- deskpilot wait 7" "hyprctl -- deskpilot wait 8"'

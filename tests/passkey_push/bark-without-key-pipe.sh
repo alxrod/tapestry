@@ -45,7 +45,7 @@ run() { # run ENV... -- ARGS...: the script with only ENV set up, output in $wor
 }
 reason="Bark needs OpenSSL 4 (update Omarchy). Until then, notifications go through ntfy only."
 
-# Pushes: ntfy gets it, Bark says why it didn't ------------------------------------------------
+# Pushes: ntfy gets it, Bark says why it didn't --------------------------------------------------
 before_bark=$(lines "$work/bark/pushes")
 before_ntfy=$(lines "$work/ntfy/published")
 run "${ntfy_env[@]}" "${bark_env[@]}" BARK_ENCRYPTION_KEY=$encryption_key -- watch
@@ -59,6 +59,7 @@ check "both: the probe saw openssl enc" has "openssl enc -help" "$work/argv"
 run "${bark_env[@]}" BARK_ENCRYPTION_KEY=$encryption_key -- watch
 check "Bark only: no app got the link" has "no app got the link for example.com" "$work/out"
 check "Bark only: says why" has "Bark failed: $reason" "$work/out"
+check "Bark only: the watcher started with no app" has "pushing to no app" "$work/out"
 check "Bark only: nothing to Bark" eq "$(lines "$work/bark/pushes")" "$before_bark"
 
 # A Bark setup with no encryption key is no way around it: no cleartext push either --------------
@@ -75,7 +76,7 @@ check "test, no encryption key: nothing to Bark" eq "$(lines "$work/bark/pushes"
 run "${bark_env[@]}" -- watch
 check "Bark only, no encryption key: no app got the link" has "no app got the link for example.com" "$work/out"
 
-# passkey-push test -------------------------------------------------------------------------------
+# passkey-push test ------------------------------------------------------------------------------
 before_ntfy=$(lines "$work/ntfy/published")
 run "${ntfy_env[@]}" "${bark_env[@]}" BARK_ENCRYPTION_KEY=$encryption_key -- test
 check "test: fails, as Bark couldn't be tested" eq "$status" 1
@@ -84,7 +85,7 @@ check "test: ntfy got it" eq "$(lines "$work/ntfy/published")" "$((before_ntfy +
 check "test: says Bark needs OpenSSL 4" has "Bark: sending the test notification failed: $reason" "$work/out"
 check "test: nothing to Bark" eq "$(lines "$work/bark/pushes")" "$before_bark"
 
-# Pairing in the panel: Bark is refused at the key, before the encryption key is shown -------------
+# Pairing in the panel: Bark is refused at the key, before the encryption key is shown -----------
 : >"$work/events.log"
 coproc PAIRING { exec env "${ntfy_env[@]}" "$script" pair --events 2>"$work/events.err"; }
 events_pid=$PAIRING_PID events_out=${PAIRING[0]} events_in=${PAIRING[1]}
@@ -98,7 +99,7 @@ cat "$work/events.log" >>"$work/all-output"
 exec {events_in}>&-
 wait "$events_pid" 2>/dev/null
 
-# Pairing in the terminal: ntfy only, with the reason ------------------------------------------------
+# Pairing in the terminal: ntfy only, with the reason --------------------------------------------
 echo tap >"$work/ntfy/phone"
 env_file=$XDG_CONFIG_HOME/passkey-push/env
 printf 'NTFY_TOPIC=%s\nNTFY_SERVER=http://127.0.0.1:%s\n' "$topic" "$ntfy_port" >"$env_file"
@@ -112,7 +113,7 @@ check "terminal: doesn't point at Bark" lacks "choose Bark" "$work/term.out"
 check "terminal: doesn't offer Bark" lacks "1. Bark" "$work/term.out"
 check "terminal: goes on with ntfy" has "enter this topic exactly" "$work/term.out"
 
-# With only Bark set up there is no ntfy topic to pair, and nothing points at Bark ----------------
+# With only Bark set up there is no ntfy topic to pair, and nothing points at Bark ---------------
 rm -f "$env_file"
 env "${bark_env[@]}" "$script" pair --terminal </dev/null >"$work/term.out" 2>&1
 check "terminal, Bark only: fails" eq "$?" 1
@@ -132,7 +133,7 @@ cat "$work/events.log" >>"$work/all-output"
 exec {events_in}>&-
 wait "$events_pid" 2>/dev/null
 
-# No key was ever in a command line, and -K never ran -----------------------------------------------
+# No key was ever in a command line, and -K never ran --------------------------------------------
 check "recorded the command lines" has "openssl" "$work/argv"
 check "no openssl run was given -K" eq "$(grep '^openssl ' "$work/argv" | grep -c -- ' -K ')" 0
 check "no openssl run was given -skeyuri" lacks "-skeyuri file" "$work/argv"

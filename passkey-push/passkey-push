@@ -604,7 +604,8 @@ pair_events() {
     say_state error message "The topic in $CONFIG has characters ntfy doesn't allow. Remove its NTFY_TOPIC line and run passkey-push pair for a new one."
     return 1
   fi
-  # barkUnavailable (the reason) is only there when Bark can't be used, so the panel can say so first.
+  # barkUnavailable (the reason) is only there when Bark can't be used, so the panel can
+  # say so first.
   local -a unavailable=()
   bark_can_encrypt || unavailable=(barkUnavailable "$BARK_UNAVAILABLE_REASON")
   say_state ready topic "${NTFY_TOPIC:-}" server "$NTFY_SERVER" bark "$([[ -z ${BARK_KEY:-} ]] || echo set-up)" "${unavailable[@]}"

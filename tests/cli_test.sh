@@ -1046,6 +1046,10 @@ TAPESTRY_AGENT_WORKSPACE=3 agent_rc claim --home
 check "  without an address: usage" '[[ $rc == 1 ]]'
 TAPESTRY_AGENT_WORKSPACE=3 agent_rc release 0xe1
 check "agent release" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent release 0xe1" "$log"'
+AGENT_REPLY="no such window" TAPESTRY_AGENT_WORKSPACE=3 agent_rc release 0x99
+check "  of a window that closed (its claim went with it): done, quietly" '[[ $rc == 0 && -z $out && -z $err ]]'
+AGENT_REPLY="usage: release ADDR" TAPESTRY_AGENT_WORKSPACE=3 agent_rc release 0x99
+check "  any other answer still fails" '[[ $rc == 1 && $err == *"usage: release"* ]]'
 AGENT_REPLY="no such window" TAPESTRY_AGENT_WORKSPACE=3 agent_rc claim 0x99
 check "  a reply other than ok fails, with the reply" '[[ $rc == 1 && $err == *"no such window"* ]]'
 : >"$log"

@@ -1386,11 +1386,13 @@ agent_home() {
 }
 
 # `hyprctl tapestry-agent ARGS...`, which answers `ok` or why not. After `--`, so an argument
-# that starts with "-" (an agent's name) isn't read as one of hyprctl's flags.
+# that starts with "-" (an agent's name) isn't read as one of hyprctl's flags. With --or REPLY, that
+# answer counts as done too.
 agent_plugin() {
-  local reply
+  local reply also=""
+  if [[ $1 == --or ]]; then also=$2; shift 2; fi
   reply=$(hyprctl -- tapestry-agent "$@" 2>&1) || true
-  [[ $reply == ok ]] && return 0
+  [[ $reply == ok || (-n $also && $reply == "$also") ]] && return 0
   if [[ $reply == "unknown request" ]]; then
     reply="the loaded tapestry plugin has no agent commands; update it (tapestry update)"
   fi
@@ -1616,25 +1618,11 @@ agent_type() {
   agent_mark "$AGENT_TARGET_ADDR" || true
 }
 
-# The Hyprland workspace selector for the home: its id, or for a named workspace (a negative id),
-# name:NAME. Quoted into a Lua string, so a name with a quote, a backslash or a control character
-# is refused rather than escaped.
-agent_home_selector() {
-  if agent_number "$AGENT_HOME"; then
-    echo "$AGENT_HOME"
-    return
-  fi
-  local name
-  name=$(jq -r --argjson id "$AGENT_HOME" 'first(.[] | select(.id == $id) | .name) // empty' <<<"$AGENT_WORKSPACES")
-  [[ -n $name && $name != *[\"\\]* && $name != *[[:cntrl:]]* ]] ||
-    agent_fail 1 "can't name workspace $AGENT_HOME to Hyprland"
-  echo "name:$name"
-}
-
 # claim --home ADDR [NAME]: claim the window, then move it to the home workspace without following
 # it (a window hypruse launched in the background, on one of its own workspaces). The move is
 # Hyprland's own, the Lua dispatch hypruse sends for a silent move: `follow = false` has to be
 # there, as a literal false, or Hyprland takes the user's view along. A window already home stays.
+# The home is a numbered workspace (agent_home answers 4 for any other), so its bare id names it.
 agent_claim_home() {
   local addr
   addr=$(tr 'A-F' 'a-f' <<<"$1")
@@ -1646,9 +1634,8 @@ agent_claim_home() {
   shift
   agent_plugin claim "$addr" "$@" || exit 1
   [[ $ws != "$AGENT_HOME" ]] || return 0
-  local selector reply
-  selector=$(agent_home_selector) || exit 1
-  reply=$(hyprctl -- dispatch "hl.dsp.window.move({ workspace = \"$selector\", window = \"address:$addr\", follow = false })" 2>&1) || true
+  local reply
+  reply=$(hyprctl -- dispatch "hl.dsp.window.move({ workspace = \"$AGENT_HOME\", window = \"address:$addr\", follow = false })" 2>&1) || true
   [[ $reply == ok ]] || agent_fail 1 "claimed $addr, but couldn't move it to workspace $AGENT_HOME: ${reply:-no answer}"
 }
 
@@ -1681,7 +1668,8 @@ cmd_agent() {
       ;;
     release)
       (($# == 1)) || usage 1
-      agent_plugin release "$1" || exit 1
+      # A window that closed took its claim with it: nothing is left to release.
+      agent_plugin --or "no such window" release "$1" || exit 1
       ;;
     click) agent_click "$@" ;;
     type) agent_type "$@" ;;

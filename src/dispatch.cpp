@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
-// Hyprland v0.57.1/v0.57.2 Lua API, Socket1 hyprctl commands, and config values (R9'').
+// Hyprland 0.56 and 0.57 Lua API, Socket1 hyprctl commands, and config values (R9'').
 
 #include "dispatch.hpp"
 #include "glasses_row.hpp"
 #include "session.hpp"
 
+#include "hypr_compat.hpp"
 #include <hyprland/src/config/ConfigManager.hpp>
 #include <hyprland/src/config/lua/bindings/LuaBindingsInternal.hpp>
 #include <hyprland/src/config/values/types/ColorValue.hpp>
@@ -31,7 +32,7 @@ struct ConfigHandles {
 };
 
 ConfigHandles g_cfg;
-std::vector<SP<IPC::Socket1::SCommand>> g_s1_cmds;
+std::vector<hc::CommandHandle> g_s1_cmds;
 CHyprSignalListener g_reload_listener;
 
 // Convert Hyprland's 0xAARRGGBB color int to 0xRRGGBBAA for internal RGBA helpers.

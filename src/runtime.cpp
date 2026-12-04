@@ -25,6 +25,7 @@
 #include "load_log.hpp"
 #include "xreal.hpp"
 
+#include "hypr_compat.hpp"
 #include <hyprland/src/desktop/view/WLSurface.hpp>
 #include <hyprland/src/layout/LayoutManager.hpp>
 #include <hyprland/src/layout/space/Space.hpp>
@@ -39,6 +40,7 @@
 
 #include <cmath>
 #include <stdexcept>
+#include <type_traits>
 
 namespace omarchy::canvas {
 
@@ -55,22 +57,32 @@ CFunctionHook* g_setWindowPositionHook = nullptr;
 CFunctionHook* g_renderLayerHook = nullptr;
 
 
+#if OMARCHY_CANVAS_HYPRLAND_MINOR >= 57
 using RenderWindowFn = void (*)(Render::IHyprRenderer*, Render::CRenderContext&, PHLWINDOW,
                                 PHLMONITOR, const Render::SWindowRenderPresentation&,
                                 const Time::steady_tp&, bool, Render::eRenderPassMode, bool, bool);
+#else
+using RenderWindowFn = void (*)(Render::IHyprRenderer*, PHLWINDOW, PHLMONITOR, const Time::steady_tp&,
+                                bool, Render::eRenderPassMode, bool, bool);
+#endif
 using DamageSurfaceFn = void (*)(Render::IHyprRenderer*, SP<CWLSurfaceResource>, double, double,
                                  double);
 using DamageWindowFn = void (*)(Render::IHyprRenderer*, PHLWINDOW, bool);
 using RecheckSolitaryFn = void (*)(Monitor::CMonitor*);
 using SetWindowPositionFn = void (*)(Layout::CWindowTarget*, const Layout::STargetBox&, uint8_t);
+#if OMARCHY_CANVAS_HYPRLAND_MINOR >= 57
 using RenderLayerFn = void (*)(Render::IHyprRenderer*, Render::CRenderContext&, PHLLS, PHLMONITOR,
                                const Time::steady_tp&, bool, bool, bool);
+#else
+using RenderLayerFn = void (*)(Render::IHyprRenderer*, PHLLS, PHLMONITOR, const Time::steady_tp&, bool, bool);
+#endif
 
 bool shouldSuppressForMap(PHLWINDOW w, PHLMONITOR mon, bool standalone) noexcept {
   if (standalone || !w || !mon) return false;
   return g_session.mapDrawsWindow(w, mon);
 }
 
+#if OMARCHY_CANVAS_HYPRLAND_MINOR >= 57
 void hookRenderWindow(Render::IHyprRenderer* self, Render::CRenderContext& ctx, PHLWINDOW w,
                       PHLMONITOR mon, const Render::SWindowRenderPresentation& presentation,
                       const Time::steady_tp& now, bool decorate, Render::eRenderPassMode mode,
@@ -80,6 +92,15 @@ void hookRenderWindow(Render::IHyprRenderer* self, Render::CRenderContext& ctx, 
   reinterpret_cast<RenderWindowFn>(g_renderWindowHook->m_original)(
       self, ctx, w, mon, presentation, now, decorate, mode, ignore, standalone);
 }
+#else
+void hookRenderWindow(Render::IHyprRenderer* self, PHLWINDOW w, PHLMONITOR mon, const Time::steady_tp& now,
+                      bool decorate, Render::eRenderPassMode mode, bool ignore, bool standalone) noexcept {
+  if (shouldSuppressForMap(w, mon, standalone)) return;
+  applyCanvasRounding(w);
+  reinterpret_cast<RenderWindowFn>(g_renderWindowHook->m_original)(self, w, mon, now, decorate, mode,
+                                                                   ignore, standalone);
+}
+#endif
 
 void hookDamageSurface(Render::IHyprRenderer* self, SP<CWLSurfaceResource> surface, double x,
                        double y, double scale) noexcept {
@@ -110,12 +131,12 @@ void hookDamageWindow(Render::IHyprRenderer* self, PHLWINDOW w, bool force) noex
 // sets off moves the vector under the iterator, which then reads freed memory. That is how
 // unplugging XREAL glasses with the laptop panel off crashed Hyprland as the panel came back
 // (Monitor::onConnect -> arrangeLayersForMonitor -> here). The copy keeps every workspace alive
-// until the walk ends; otherwise this does exactly what Hyprland 0.57.2's does.
+// until the walk ends; otherwise this does exactly what Hyprland 0.56's and 0.57's do.
 void hookInvalidateMonitorGeometries(Layout::CLayoutManager* /*self*/, PHLMONITOR mon) noexcept {
   if (!State::workspaceState()) return;
   for (const auto& ws : State::workspaceState()->workspacesCopy()) {
     if (!ws || ws->m_monitor != mon) continue;
-    const auto space = ws->space();
+    const auto space = hc::space(ws);
     if (!space) continue;
     space->recheckWorkArea();
     space->recalculate(Layout::RECALCULATE_REASON_INVALIDATE_MONITOR_GEOMETRIES);
@@ -141,6 +162,7 @@ void hookSetWindowPosition(Layout::CWindowTarget* self, const Layout::STargetBox
 }
 
 // The bar island on XREAL glasses goes right over the bar, under anything drawn after it.
+#if OMARCHY_CANVAS_HYPRLAND_MINOR >= 57
 void hookRenderLayer(Render::IHyprRenderer* self, Render::CRenderContext& ctx, PHLLS layer,
                      PHLMONITOR mon, const Time::steady_tp& now, bool popups, bool lockscreen,
                      bool workspaceScene) noexcept {
@@ -148,6 +170,13 @@ void hookRenderLayer(Render::IHyprRenderer* self, Render::CRenderContext& ctx, P
                                                                  lockscreen, workspaceScene);
   drawGlassesIsland(ctx, layer, mon, popups, lockscreen);
 }
+#else
+void hookRenderLayer(Render::IHyprRenderer* self, PHLLS layer, PHLMONITOR mon, const Time::steady_tp& now,
+                     bool popups, bool lockscreen) noexcept {
+  reinterpret_cast<RenderLayerFn>(g_renderLayerHook->m_original)(self, layer, mon, now, popups, lockscreen);
+  drawGlassesIsland(Render::CRenderContext::current(), layer, mon, popups, lockscreen);
+}
+#endif
 
 void hookRecheckSolitary(Monitor::CMonitor* mon) noexcept {
   reinterpret_cast<RecheckSolitaryFn>(g_solitaryHook->m_original)(mon);
@@ -157,6 +186,30 @@ void hookRecheckSolitary(Monitor::CMonitor* mon) noexcept {
     mon->m_solitaryClient.reset();
   }
 }
+
+// Each hook pinned to the Hyprland member it replaces, on whichever Hyprland this builds against
+// (plan R34): the trampoline's parameters, after `self`, must be exactly the member's, and the
+// pointer type it calls the original through must match the trampoline. A wrong trampoline then
+// fails the build instead of corrupting the compositor's stack. Explicit instantiation skips
+// access checks, so protected members can be named.
+template <typename F> struct HookShape;
+template <typename R, typename C, typename... A> struct HookShape<R (*)(C*, A...) noexcept> {
+  using Member = R (C::*)(A...);
+  using Original = R (*)(C*, A...);
+};
+template <auto Trampoline, typename HookShape<decltype(Trampoline)>::Member, typename Original>
+struct PinnedHook {
+  static_assert(std::is_same_v<typename HookShape<decltype(Trampoline)>::Original, Original>,
+                "the original is called through a pointer type that differs from its trampoline");
+};
+template struct PinnedHook<&hookRenderWindow, &Render::IHyprRenderer::renderWindow, RenderWindowFn>;
+template struct PinnedHook<&hookDamageSurface, &Render::IHyprRenderer::damageSurface, DamageSurfaceFn>;
+template struct PinnedHook<&hookDamageWindow, &Render::IHyprRenderer::damageWindow, DamageWindowFn>;
+template struct PinnedHook<&hookRecheckSolitary, &Monitor::CMonitor::recheckSolitary, RecheckSolitaryFn>;
+template struct PinnedHook<&hookInvalidateMonitorGeometries, &Layout::CLayoutManager::invalidateMonitorGeometries,
+                           void (*)(Layout::CLayoutManager*, PHLMONITOR)>;
+template struct PinnedHook<&hookSetWindowPosition, &Layout::CWindowTarget::setPositionGlobal, SetWindowPositionFn>;
+template struct PinnedHook<&hookRenderLayer, &Render::IHyprRenderer::renderLayer, RenderLayerFn>;
 
 }  // namespace
 
@@ -248,8 +301,8 @@ void PluginRuntime::uninstall() {
   resetChromeCaches();
 
   if (g_pHyprRenderer) {
-    g_pHyprRenderer->context().m_pass.removeAllOfType("CDotGroundPassElement");
-    g_pHyprRenderer->context().m_pass.removeAllOfType("CClippedBorderPassElement");
+    hc::mainPass().removeAllOfType("CDotGroundPassElement");
+    hc::mainPass().removeAllOfType("CClippedBorderPassElement");
   }
 
   listeners.clear();

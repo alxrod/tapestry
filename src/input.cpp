@@ -6,6 +6,7 @@
 #include "chrome_layout.hpp"
 #include "session.hpp"
 
+#include "hypr_compat.hpp"
 #include <hyprland/src/config/ConfigValue.hpp>
 #include <hyprland/src/desktop/state/FocusState.hpp>
 #include <hyprland/src/desktop/state/ViewState.hpp>
@@ -101,7 +102,7 @@ bool stockOverlayWindowAt(Vector2D pos, PHLMONITOR mon) noexcept {
   if (mon->m_activeSpecialWorkspace) return true;
   const auto w = Desktop::viewState()->hitTest().windowAt(
       pos, Desktop::View::ALLOW_FLOATING | Desktop::View::RESERVED_EXTENTS | Desktop::View::INPUT_EXTENTS);
-  if (!w || !w->mapped()) return false;
+  if (!w || !hc::mapped(w)) return false;
   return !g_session.isWindowManagedInMap(w, mon);
 }
 
@@ -246,7 +247,7 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
               const WindowId new_top = holodesk::canvas::Top(*card);
               const auto promo = st->promoteStackTop(old_top, new_top);
               if (promo.selection_committed && mon->m_activeWorkspace) {
-                if (const auto ws_id = mon->m_activeWorkspace->numberedID()) {
+                if (const auto ws_id = hc::numberedID(mon->m_activeWorkspace)) {
                   g_session.applyWorkingSetDiff(*ws_id, mon, promo);
                 }
               }
@@ -405,7 +406,7 @@ void onKeyboardKey(IKeyboard::SKeyEvent event, Event::SCallbackInfo& info) {
   }
   if (event.state != WL_KEYBOARD_KEY_STATE_PRESSED) return;
   if (g_pSessionLockManager && g_pSessionLockManager->isSessionLocked()) return;
-  if (!g_pInputManager->m_exclusiveKeyboardLSes.empty()) return;
+  if (hc::exclusiveKeyboardLayer()) return;
 
   const auto mon = Desktop::focusState()->monitor();
   if (!mon || mon->m_activeSpecialWorkspace || !g_session.isMapOpenOn(mon)) return;

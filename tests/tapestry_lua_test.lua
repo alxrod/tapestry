@@ -8,6 +8,20 @@ local function check(name, ok)
   if not ok then failures = failures + 1 end
 end
 
+-- Omarchy trees for $OMARCHY_PATH: 4.6 on ships default gestures (default/hypr/gestures.lua);
+-- 4.5 (stable) has none. Passes run against the 4.6 tree unless they name another.
+local function omarchy_tree(with_gestures)
+  local dir = os.tmpname()
+  os.remove(dir)
+  assert(os.execute("mkdir -p '" .. dir .. "/default/hypr'"))
+  if with_gestures then assert(io.open(dir .. "/default/hypr/gestures.lua", "w")):close() end
+  return dir
+end
+local omarchy_with_gestures, omarchy_without_gestures = omarchy_tree(true), omarchy_tree(false)
+local function remove_omarchy_trees()
+  os.execute("rm -rf '" .. omarchy_with_gestures .. "' '" .. omarchy_without_gestures .. "'")
+end
+
 local function run_pass(opts)
   local calls = { loads = {}, binds = {}, rebinds = {}, configs = {}, gestures = {}, dispatched = {}, maps = {},
                   monitors = {}, window_rules = {} }
@@ -47,7 +61,17 @@ local function run_pass(opts)
   _G.omarchy_default_gestures = opts.default_gestures
   package.loaded["hypr.tapestry-glasses"] = nil
   package.preload["hypr.tapestry-glasses"] = opts.glasses and function() return opts.glasses end or nil
-  dofile(script)
+  local getenv = os.getenv
+  os.getenv = function(name)
+    if name == "OMARCHY_PATH" then return opts.omarchy_path or omarchy_with_gestures end
+    return getenv(name)
+  end
+  local ok, err = pcall(dofile, script)
+  os.getenv = getenv
+  if not ok then
+    remove_omarchy_trees()
+    error(err, 0)
+  end
   return calls
 end
 
@@ -89,9 +113,18 @@ local function unset(calls, dir)
     if g.fingers == 3 and g.direction == dir and g.action == "unset" then return i end
   end
 end
+local function unset_before_rebind(calls, dir)
+  local unset_at = unset(calls, dir)
+  for i, g in ipairs(calls.gestures) do
+    if g.fingers == 3 and g.direction == dir and type(g.action) == "function" then
+      return unset_at ~= nil and unset_at < i
+    end
+  end
+  return false
+end
 check("pass 1 leaves gestures alone", #first.gestures == 0)
-check("swipe up is unset before rebinding", unset(second, "up") ~= nil)
-check("swipe down is unset before rebinding", unset(second, "down") ~= nil)
+check("swipe up is unset before rebinding", unset_before_rebind(second, "up"))
+check("swipe down is unset before rebinding", unset_before_rebind(second, "down"))
 local down = gesture(second, "down")
 check("swipe down is rebound", down ~= nil)
 if down then
@@ -112,8 +145,8 @@ if up then
   check("swipe up off canvas toggles the AI console", second.dispatched[#second.dispatched] == "toggle_special:qconsole")
   check("off canvas never touches the Map", #second.maps == maps_before)
 end
-check("swipe left is unset before rebinding", unset(second, "left") ~= nil)
-check("swipe right is unset before rebinding", unset(second, "right") ~= nil)
+check("swipe left is unset before rebinding", unset_before_rebind(second, "left"))
+check("swipe right is unset before rebinding", unset_before_rebind(second, "right"))
 local left, right = gesture(second, "left"), gesture(second, "right")
 check("side swipes are rebound", left ~= nil and right ~= nil)
 if left and right then
@@ -128,6 +161,12 @@ if left and right then
 end
 local no_gestures = run_pass({ loaded = true, default_gestures = false })
 check("no gestures when default gestures are off", #no_gestures.gestures == 0)
+-- Omarchy 4.5 (stable) has no default gestures to unset (unsetting a missing one is a config error).
+local stable = run_pass({ loaded = true, omarchy_path = omarchy_without_gestures })
+check("nothing is unset without Omarchy's default gestures",
+  not (unset(stable, "up") or unset(stable, "down") or unset(stable, "left") or unset(stable, "right")))
+check("every swipe is still rebound without Omarchy's default gestures",
+  gesture(stable, "up") and gesture(stable, "down") and gesture(stable, "left") and gesture(stable, "right") and true or false)
 
 -- Users who turned Omarchy's default bindings off keep their own.
 local opted_out = run_pass({ loaded = true, default_bindings = false })
@@ -305,4 +344,5 @@ local row_f = row.rebinds["SUPER + F"]
 if type(row_f) == "function" then row_f() end
 check("SUPER+F in a canvas row only toggles full width", type(row_f) == "function" and #row.dispatched == 0)
 
+remove_omarchy_trees()
 os.exit(failures == 0 and 0 or 1)

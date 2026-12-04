@@ -28,6 +28,7 @@
 #include "glasses_island.hpp"
 #include "glasses_row.hpp"
 
+#include "hypr_compat.hpp"
 #include <hyprland/src/config/values/types/BoolValue.hpp>
 #include <hyprland/src/config/values/types/FloatValue.hpp>
 #include <hyprland/src/debug/log/Logger.hpp>
@@ -135,9 +136,9 @@ struct XrealState {
   std::map<std::string, Kind> glasses;
   std::vector<CHyprSignalListener> listeners;
   SP<CEventLoopTimer> holdTimer;
-  SP<IPC::Socket1::SCommand> holdCommand;
-  SP<IPC::Socket1::SCommand> unveilCommand;
-  SP<IPC::Socket1::SCommand> wornCommand;
+  hc::CommandHandle holdCommand;
+  hc::CommandHandle unveilCommand;
+  hc::CommandHandle wornCommand;
   SP<CEventLoopTimer> veilTimer;
   SP<CEventLoopTimer> wearTimer;
   // The glasses' connectors while parked, so they are black from their first frame back.
@@ -372,7 +373,7 @@ void restoreMergedWorkspaces(const std::string& panel_identity) {
   if (entries.empty()) return;
   const auto find = [](uint32_t id) -> PHLWORKSPACE {
     for (const auto& ws : State::workspaceState()->workspacesCopy()) {
-      if (ws && ws->numberedID() == id) return ws;
+      if (ws && hc::numberedID(ws) == id) return ws;
     }
     return nullptr;
   };
@@ -382,7 +383,7 @@ void restoreMergedWorkspaces(const std::string& panel_identity) {
     const auto ws = find(e.id);
     if (!ws) return true;  // gone: the record is stale
     if (find(e.origin)) return false;
-    ws->changeID(Workspace::SWorkspaceNumberedID{e.origin});
+    hc::changeID(ws, e.origin);
     changed = true;
     return true;
   });
@@ -436,7 +437,7 @@ int luaXrealMonitorRules(lua_State* L) {
 void rememberWorkspace(const PHLMONITOR& mon, bool replace = false) {
   if (!mon || !mon->m_activeWorkspace) return;
   if (!replace && g_xreal.wantedWorkspace && nowMs() <= g_xreal.wantedUntilMs) return;
-  const auto id = mon->m_activeWorkspace->numberedID();
+  const auto id = hc::numberedID(mon->m_activeWorkspace);
   if (!id || *id <= 0) return;
   g_xreal.wantedWorkspace = mon->m_activeWorkspace;
   g_xreal.wantedUntilMs = nowMs() + kFocusWantedMs;
@@ -456,7 +457,7 @@ void showWantedWorkspace() {
           const auto ws = g_xreal.wantedWorkspace.lock();
           g_xreal.wantedWorkspace.reset();
           if (!ws || nowMs() > g_xreal.wantedUntilMs) return;
-          const auto id = ws->numberedID();
+          const auto id = hc::numberedID(ws);
           if (!id || *id <= 0) return;
           spawn({"hyprctl", "dispatch", std::format("hl.dsp.focus({{ workspace = \"{}\" }})", *id)});
         },
@@ -816,11 +817,11 @@ void renderEdgeFade(Render::CRenderContext& ctx, const PHLMONITOR& mon) {
     CTexPassElement::SRenderData td;
     td.tex = strips.tex[i];
     td.box = boxes[i];
-    g_pHyprRenderer->addPassElement(ctx, makeUnique<CTexPassElement>(td));
+    hc::addPass(ctx, makeUnique<CTexPassElement>(td));
   }
 }
 
-void onRenderStage(const Event::SRenderStageEvent& event) {
+void onRenderStage(const hc::RenderStageEvent& event) {
   if (event.stage == RENDER_POST && g_xreal.panelBlackout && event.monitor &&
       xreal::builtInConnector(event.monitor->m_name)) {
     xrealTrace(std::format("panel black frame {}", g_xreal.panelBlackFrames + 1), false, true);
@@ -853,7 +854,7 @@ void onRenderStage(const Event::SRenderStageEvent& event) {
   CRectPassElement::SRectData rd;
   rd.box = CBox{0, 0, event.monitor->m_pixelSize.x, event.monitor->m_pixelSize.y};
   rd.color = CHyprColor(0.0, 0.0, 0.0, 1.0);
-  g_pHyprRenderer->addPassElement(ctx, makeUnique<CRectPassElement>(rd));
+  hc::addPass(ctx, makeUnique<CRectPassElement>(rd));
 }
 
 // Omarchy's "laptop display off" without its notice: the toggle file its off writes, in the same
@@ -1355,7 +1356,7 @@ void installXreal(HANDLE handle) {
     g_xreal.monitorChangedMs = nowMs();
     if (g_xreal.connection.veiled()) xrealTrace("monitor layout changed");
   }));
-  g_xreal.listeners.push_back(ev.render.stage.listen([](Event::SRenderStageEvent e) { onRenderStage(e); }));
+  g_xreal.listeners.push_back(hc::listenRenderStage([](const hc::RenderStageEvent& e) { onRenderStage(e); }));
   g_xreal.listeners.push_back(ev.monitor.preAdded.listen([](PHLMONITOR mon) { onMonitorPreAdded(mon); }));
   g_xreal.listeners.push_back(ev.monitor.added.listen([](PHLMONITOR mon) { onMonitorAdded(mon); }));
   g_xreal.listeners.push_back(ev.monitor.preRemoved.listen([](PHLMONITOR mon) { onMonitorPreRemoved(mon); }));

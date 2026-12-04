@@ -4,6 +4,7 @@
 
 #include "canvas_core/layout_types.h"
 
+#include "hypr_compat.hpp"
 #include <hyprland/src/desktop/view/window/Window.hpp>
 #include <hyprland/src/output/Monitor.hpp>
 #include <hyprland/src/render/Context.hpp>

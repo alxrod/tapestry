@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: MIT
+// Hyprland 0.56 (Omarchy stable) vs 0.57 (rc, edge): the few calls whose shape differs.
+// On 0.57 every wrapper is the native call. Delete the 0.56 halves when stable leaves 0.56.
+#pragma once
+
+#ifndef OMARCHY_CANVAS_HYPRLAND_MINOR
+#error "CMake sets OMARCHY_CANVAS_HYPRLAND_MINOR"
+#endif
+
+#include <hyprland/src/desktop/view/window/Window.hpp>
+#include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
+#include <hyprland/src/workspace/HLWorkspace.hpp>
+#include <hyprland/src/render/Context.hpp>
+#include <hyprland/src/ipc/s1/S1.hpp>
+#include <hyprland/src/render/OpenGL.hpp>
+#include <hyprland/src/render/Renderer.hpp>
+#include <hyprland/src/event/EventBus.hpp>
+#include <hyprland/src/debug/log/Logger.hpp>
+#include <hyprland/src/plugins/PluginAPI.hpp>
+#include <hyprland/src/managers/input/InputManager.hpp>
+#if OMARCHY_CANVAS_HYPRLAND_MINOR < 57
+#include <hyprland/src/protocols/XDGDialog.hpp>
+#include <hyprland/src/protocols/XDGShell.hpp>
+#include <hyprland/src/xwayland/XSurface.hpp>
+#endif
+
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <string>
+
+#if OMARCHY_CANVAS_HYPRLAND_MINOR >= 57
+#define HC_PASS_ARGS Render::CRenderContext& ctx
+#define HC_PASS_BIND_CTX
+#else
+#define HC_PASS_ARGS
+#define HC_PASS_BIND_CTX auto& ctx = Render::CRenderContext::current();
+#ifndef LOG
+#define LOG(level, fmt, ...) Log::logger->log(level, fmt __VA_OPT__(, ) __VA_ARGS__)
+#endif
+namespace Input {
+  using ModifierMask = uint32_t;
+  inline constexpr uint32_t HL_MODIFIER_SHIFT = ::HL_MODIFIER_SHIFT, HL_MODIFIER_CTRL = ::HL_MODIFIER_CTRL,
+                            HL_MODIFIER_ALT = ::HL_MODIFIER_ALT, HL_MODIFIER_META = ::HL_MODIFIER_META;
+}
+#endif
+
+namespace hc {
+
+#if OMARCHY_CANVAS_HYPRLAND_MINOR >= 57
+using Workspace = ::Workspace::CHLWorkspace;
+using CommandHandle = SP<IPC::Socket1::SCommand>;
+inline bool mapped(const PHLWINDOW& w) { return w->mapped(); }
+inline bool isFloating(const PHLWINDOW& w) { return w->isFloating(); }
+inline bool isX11(const PHLWINDOW& w) { return w->backend().isX11(); }
+inline Vector2D geometryPos(const PHLWINDOW& w) { return w->backend().geometry().box.pos(); }
+inline Vector2D geometrySize(const PHLWINDOW& w) { return w->backend().geometry().box.size(); }
+inline double surfaceScale(const PHLWINDOW& w) { return w->backend().surfaceScale(); }
+inline bool unmanagedLike(const PHLWINDOW& w) {
+  const auto t = w->backend().traits();
+  return t.overrideRedirect || t.modal || t.transient;
+}
+inline void close(const PHLWINDOW& w) { w->backend().close(); }
+inline uint32_t x11ID(const PHLWINDOW& w) { return static_cast<uint32_t>(w->backend().clientID().id); }
+inline std::string title(const PHLWINDOW& w) { return w->metadata().title(); }
+inline std::string appID(const PHLWINDOW& w) { return w->metadata().appID(); }
+inline uint64_t stableID(const PHLWINDOW& w) { return w->metadata().stableID(); }
+inline void updateDecorations(const PHLWINDOW& w) { w->presentation().updateDecorations(); }
+inline bool pinned(const PHLWINDOW& w) { return static_cast<bool>(w->m_state & Desktop::View::WINDOW_STATE_PINNED); }
+inline bool exclusiveKeyboardLayer() { return !g_pInputManager->m_exclusiveKeyboardLSes.empty(); }
+template <class WS> std::optional<uint32_t> numberedID(const WS& ws) { return ws->numberedID(); }
+template <class WS> auto space(const WS& ws) { return ws->space(); }
+template <class WS> bool isSpecial(const WS& ws) { return ws->type() == ::Workspace::eWorkspaceType::SPECIAL; }
+template <class WS> void changeID(const WS& ws, uint32_t id) { ws->changeID(::Workspace::SWorkspaceNumberedID{id}); }
+inline void addPass(Render::CRenderContext& ctx, UP<IPassElement>&& e) { g_pHyprRenderer->addPassElement(ctx, std::move(e)); }
+inline auto& mainPass() { return g_pHyprRenderer->context().m_pass; }
+template <class... A> void renderTexture(Render::CRenderContext& ctx, A&&... a) { Render::GL::g_pHyprOpenGL->renderTexture(ctx, std::forward<A>(a)...); }
+template <class... A> void renderBorder(Render::CRenderContext& ctx, A&&... a) { Render::GL::g_pHyprOpenGL->renderBorder(ctx, std::forward<A>(a)...); }
+using RenderStageEvent = Event::SRenderStageEvent;
+inline auto listenRenderStage(std::function<void(const RenderStageEvent&)> fn) {
+  return Event::bus()->m_events.render.stage.listen([fn](Event::SRenderStageEvent e) { fn(e); });
+}
+inline auto& workspaceCreated() { return Event::bus()->m_events.workspace.createdLate; }
+#else
+using Workspace = ::CWorkspace;
+using CommandHandle = SP<SHyprCtlCommand>;
+inline bool mapped(const PHLWINDOW& w) { return w->m_isMapped; }
+inline bool isFloating(const PHLWINDOW& w) { return w->m_isFloating; }
+inline bool isX11(const PHLWINDOW& w) { return w->m_isX11; }
+inline Vector2D geometryPos(const PHLWINDOW& w) {
+  return !w->m_isX11 && w->m_xdgSurface ? w->m_xdgSurface->m_current.geometry.pos() : Vector2D{};
+}
+inline Vector2D geometrySize(const PHLWINDOW& w) {
+  return !w->m_isX11 && w->m_xdgSurface ? w->m_xdgSurface->m_current.geometry.size() : Vector2D{};
+}
+inline double surfaceScale(const PHLWINDOW& w) { return w->m_X11SurfaceScaledBy; }
+// 0.57's backend traits, from the same fields: override-redirect, modal (an X11 hint or an
+// xdg-dialog), transient (an X11 hint or an xdg parent).
+inline bool unmanagedLike(const PHLWINDOW& w) {
+  if (w->m_isX11) {
+    const auto x = w->m_xwaylandSurface.lock();
+    return x && (x->m_overrideRedirect || x->m_modal || x->m_transient);
+  }
+  const auto tl = w->m_xdgSurface ? w->m_xdgSurface->m_toplevel.lock() : nullptr;
+  return tl && ((tl->m_dialog && tl->m_dialog->modal) || tl->m_parent);
+}
+inline void close(const PHLWINDOW& w) { w->sendClose(); }
+inline uint32_t x11ID(const PHLWINDOW& w) { return w->m_xwaylandSurface ? w->m_xwaylandSurface->m_xID : 0; }
+inline std::string title(const PHLWINDOW& w) { return w->m_title; }
+inline std::string appID(const PHLWINDOW& w) { return w->m_class; }
+inline uint64_t stableID(const PHLWINDOW& w) { return w->m_stableID; }
+inline void updateDecorations(const PHLWINDOW& w) { w->updateWindowDecos(); }
+inline bool pinned(const PHLWINDOW& w) { return w->m_pinned; }
+inline bool exclusiveKeyboardLayer() { return !g_pInputManager->m_exclusiveLSes.empty(); }
+template <class WS> std::optional<uint32_t> numberedID(const WS& ws) {
+  return ws && ws->m_id > 0 && !ws->m_isSpecialWorkspace ? std::optional<uint32_t>(ws->m_id) : std::nullopt;
+}
+template <class WS> auto space(const WS& ws) { return ws->m_space; }
+template <class WS> bool isSpecial(const WS& ws) { return ws->m_isSpecialWorkspace; }
+template <class WS> void changeID(const WS& ws, uint32_t id) {
+  if (!id || !numberedID(ws)) return;  // as 0.57's changeID: no 0, and only a numbered workspace
+  ws->changeID(id);
+}
+inline void addPass(Render::CRenderContext&, UP<IPassElement>&& e) { g_pHyprRenderer->addPassElement(std::move(e)); }
+inline auto& mainPass() { return g_pHyprRenderer->m_renderPass; }
+template <class... A> void renderTexture(Render::CRenderContext&, A&&... a) { Render::GL::g_pHyprOpenGL->renderTexture(std::forward<A>(a)...); }
+template <class... A> void renderBorder(Render::CRenderContext&, A&&... a) { Render::GL::g_pHyprOpenGL->renderBorder(std::forward<A>(a)...); }
+// 0.56's render.stage carries only the stage. RENDER_PRE and RENDER_POST come outside
+// begin()/end(), so they get no context. The monitor is the one render.pre last named, which is
+// right for the stages renderMonitor emits; stages from a snapshot or screenshare render carry the
+// last monitor renderMonitor drew instead. The render.pre listener lives until the .so unloads.
+struct RenderStageEvent {
+  eRenderStage stage;
+  PHLMONITOR monitor;
+  std::optional<std::reference_wrapper<Render::CRenderContext>> context;
+};
+inline PHLMONITORREF& renderingMonitor() { static PHLMONITORREF m; return m; }
+inline auto listenRenderStage(std::function<void(const RenderStageEvent&)> fn) {
+  static auto pre = Event::bus()->m_events.render.pre.listen([](PHLMONITOR m) { renderingMonitor() = m; });
+  return Event::bus()->m_events.render.stage.listen([fn](eRenderStage s) {
+    RenderStageEvent e{s, renderingMonitor().lock(), std::nullopt};
+    if (s != RENDER_PRE && s != RENDER_POST) e.context = std::ref(Render::CRenderContext::current());
+    fn(e);
+  });
+}
+inline auto& workspaceCreated() { return Event::bus()->m_events.workspace.created; }
+#endif
+
+}  // namespace hc

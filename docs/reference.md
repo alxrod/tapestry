@@ -724,6 +724,18 @@ arguments. First hit wins:
    one hop and no further, to the processes connected to its Unix sockets (`ss -xp`), its attached
    clients, and their terminals. Hyprland itself (its pid from the instance's `hyprland.lock`) is
    never walked through: it is connected to every app.
+
+   Codex runs its sessions' commands in a shared background app server (`codex app-server`, kept
+   by a daemon under `systemd --user`), not under the terminal the session runs in. When the walk
+   up from a command passes that server and finds no window, each Codex client connected to it
+   (a session's terminal UI, any `codex` process that isn't `app-server`) is walked as above: its
+   ancestors, and past tmux, herdr or zellij one hop to their clients. Several Codex sessions on
+   different workspaces: the ones whose working folder is the thread's (the command's
+   `CODEX_THREAD_ID` looked up, read-only, in the `threads` table of the newest
+   `${CODEX_HOME:-~/.codex}/state_*.sqlite`, when `sqlite3` is installed). If that doesn't leave
+   one workspace, `tapestry agent` exits 1 naming the workspaces: run the sessions in different
+   folders, or close the others. The app server keeps the environment of the session that started
+   it, so `TAPESTRY_AGENT_WORKSPACE` set in a Codex session's terminal may not reach its commands.
 3. The host table, for agents a background service starts: rows `ENV_VAR window_class`, the first
    whose variable is set in the agent's environment names the window. Rows in
    `~/.config/tapestry/agent-hosts` (`#` comments) come first, then the built-in
@@ -733,7 +745,8 @@ Several windows: the most recently focused. A home found through a window is kep
 terminal session, in `$XDG_RUNTIME_DIR/tapestry/agent-home/<pid>-<start time>`, keyed on the shell
 (or other process) just below the window's owner. A terminal that runs every window from one
 process (Ghostty) would otherwise answer with whichever of its windows was focused last. The kept
-home holds while that process lives and its workspace is still a tapestry. Without
+home holds while that process lives and its workspace is still a tapestry. One found through
+several Codex sessions' terminals isn't kept: which session ran the command isn't known. Without
 `HYPRLAND_INSTANCE_SIGNATURE` (a service's environment) the live Hyprland instance with the newest
 `hyprland.lock` is used.
 

@@ -1180,19 +1180,29 @@ codex_ss() {
   done
 }
 # tmux: logs its arguments and the name it was called by (exe: the server's own binary); answers
-# from $AGENT_FIX/tmux-panes ("PANE SERVER_PID SESSION") and tmux-clients; TMUX_FAILS: fails.
+# from $AGENT_FIX/tmux-panes ("PANE SERVER_PID SESSION GROUP") and tmux-clients ("PID SESSION
+# GROUP"), the group ("-": none) where the format asks for it. TMUX_FAILS: fails; TMUX_HANGS: hangs;
+# TMUX_OTHER: another server answers.
 cat >"$abin/tmux" <<'EOF2'
 #!/usr/bin/env bash
 echo "tmux[${0##*/}] $*" >>"$CALLS"
 if [[ -n ${TMUX_FAILS:-} ]]; then echo "protocol version mismatch" >&2; exit 1; fi
+if [[ -n ${TMUX_HANGS:-} ]]; then exec sleep 10; fi
+fmt=${!#}
+name() { if [[ $fmt == *session_grouped* && ${2:--} != - ]]; then echo "$2"; else echo "$1"; fi; }
 case $3 in
-  display-message) awk -v p="$6" '$1 == p { print $2, $3 }' "$AGENT_FIX/tmux-panes" ;;
-  list-clients) cat "$AGENT_FIX/tmux-clients" ;;
+  display-message)
+    while read -r pane pid session group; do
+      [[ $pane == "$6" ]] || continue
+      if [[ -n ${TMUX_OTHER:-} ]]; then pid=9999; fi
+      echo "$pid $(name "$session" "$group")"
+    done <"$AGENT_FIX/tmux-panes" ;;
+  list-clients) while read -r pid session group; do echo "$pid $(name "$session" "$group")"; done <"$AGENT_FIX/tmux-clients" ;;
   *) exit 1 ;;
 esac
 EOF2
 chmod +x "$abin/tmux"
-printf '%%1 2200 $1\n%%2 2200 $2\n' >"$fix/tmux-panes"
+printf '%%1 2200 $1 -\n%%2 2200 $2 -\n' >"$fix/tmux-panes"
 mkenv() { # mkenv PID VAR=VALUE...: /proc/PID/environ
   local pid=$1
   shift
@@ -1244,6 +1254,19 @@ check "agent home: Codex's terminal UI in tmux: on through the tmux server to it
 SERVER=2602 codex_ss 2102 >"$fix/ss.txt"
 OMARCHY_CANVAS_AGENT_PID=2603 agent_rc home
 check "agent home: nothing above Codex's app server is walked: its sessions are" '[[ $rc == 0 && $out == 3 ]]'
+mkargs 2602 codex app-server --listen=unix:///run/user/1000/codex.sock
+OMARCHY_CANVAS_AGENT_PID=2603 agent_rc home
+check "  started with --listen=unix://" '[[ $rc == 0 && $out == 3 ]]'
+mkargs 2602 codex app-server daemon pid-update-loop
+OMARCHY_CANVAS_AGENT_PID=2603 agent_rc home
+check "  its daemon" '[[ $rc == 0 && $out == 3 ]]'
+mkargs 2602 codex app-server
+OMARCHY_CANVAS_AGENT_PID=2603 agent_rc home
+check "  one started otherwise, with a Codex session connected to it" '[[ $rc == 0 && $out == 3 ]]'
+codex_ss 2102 >"$fix/ss.txt"
+OMARCHY_CANVAS_AGENT_PID=2603 agent_rc home
+check "  without one, it is private: walked past to the window above it" '[[ $rc == 0 && $out == 5 ]]'
+mkargs 2602 codex app-server --listen unix://
 codex_ss 2102 >"$fix/ss.txt"
 mkdir -p "$home_cache"
 echo 5 >"$home_cache/2101-3101"
@@ -1423,7 +1446,7 @@ rm -rf "$home_cache"
 # in /work/a), which tmux says its clients show.
 for pid in 2202 2205; do mkenv "$pid" TMUX=/run/user/1000/tmux-1000/default,2200,0 TMUX_PANE=%1 HOME=/home/u; done
 mkenv 2204 TMUX=/run/user/1000/tmux-1000/default,2200,0 TMUX_PANE=%2
-printf '2212 $1\n2222 $2\n' >"$fix/tmux-clients"
+printf '2212 $1 -\n2222 $2 -\n' >"$fix/tmux-clients"
 TMUX_CLIENTS="2212 2222" codex_ss 2202 2204 >"$fix/ss.txt"
 in_thread /work/b
 : >"$log"
@@ -1446,15 +1469,41 @@ codex_rc home
 check "  with the tmux server's own binary when it can be run" '[[ $rc == 0 && $out == 5 ]] && grep -q "^tmux\[exe\] " "$log" && ! grep -q "^tmux\[tmux\]" "$log"'
 rm -f "$proc/2200/exe"
 rm -rf "$home_cache"
-printf '2212 $1\n2222 $1\n2232 $2\n' >"$fix/tmux-clients"
+printf '2212 $1 -\n2222 $1 -\n2232 $2 -\n' >"$fix/tmux-clients"
 TMUX_CLIENTS="2212 2222 2232" codex_ss 2202 >"$fix/ss.txt"
 agent_rc home
 check "agent home: two terminals show the session (on 5 and 3): the more recently focused of those only" '[[ $rc == 0 && $out == 5 ]]'
 OMARCHY_CANVAS_AGENT_PID=2205 agent_rc home
 check "  for an agent other than Codex in that pane too" '[[ $rc == 0 && $out == 5 ]]'
-printf '2232 $2\n' >"$fix/tmux-clients"
+printf '2232 $2 -\n' >"$fix/tmux-clients"
+rm -rf "$home_cache"
 agent_rc home
-check "  no terminal shows the session: not started from a tapestry (exit 4)" '[[ $rc == 4 ]]'
+check "  no terminal shows the session (switched away from): all of the server's terminals, as before" '[[ $rc == 0 && $out == 3 ]]'
+OMARCHY_CANVAS_AGENT_PID=2205 agent_rc home
+check "  for an agent other than Codex too" '[[ $rc == 0 && $out == 3 ]]'
+printf '2212 $1 -\n2222 $1 -\n2232 $2 -\n' >"$fix/tmux-clients"
+TMUX_OTHER=1 OMARCHY_CANVAS_AGENT_PID=2205 agent_rc home
+check "  another tmux server answering on the socket: all of this one's terminals" '[[ $rc == 0 && $out == 3 ]]'
+TMUX_FAILS=1 OMARCHY_CANVAS_AGENT_PID=2205 agent_rc home
+check "  tmux failing: the same" '[[ $rc == 0 && $out == 3 ]]'
+started=$SECONDS
+TMUX_HANGS=1 OMARCHY_CANVAS_AGENT_PID=2205 agent_rc home
+check "  tmux not answering: the same, within its two seconds" '[[ $rc == 0 && $out == 3 ]] && ((SECONDS - started < 6))'
+printf '%%1 2200 $3 main\n%%2 2200 $2 -\n' >"$fix/tmux-panes"
+printf '2212 $1 main\n2222 $3 main\n2232 $2 -\n' >"$fix/tmux-clients"
+agent_rc home
+check "agent home: grouped tmux sessions (tmux new -t): every terminal showing the group" '[[ $rc == 0 && $out == 5 ]]'
+OMARCHY_CANVAS_AGENT_PID=2205 agent_rc home
+check "  for an agent other than Codex too" '[[ $rc == 0 && $out == 5 ]]'
+printf '%%1 2200 $1 -\n%%2 2200 $2 -\n' >"$fix/tmux-panes"
+mkproc 2200 50 'tmux: client'
+printf '2212 $1 -\n2222 $1 -\n2232 $2 -\n' >"$fix/tmux-clients"
+OMARCHY_CANVAS_AGENT_PID=2205 agent_rc home
+check "  a detached process not named as a tmux server isn't asked" '[[ $rc == 0 && $out == 3 ]]'
+mkproc 2200 50 'tmux: server (/'
+OMARCHY_CANVAS_AGENT_PID=2205 agent_rc home
+check "  its name cut to 15 characters is" '[[ $rc == 0 && $out == 5 ]]'
+mkproc 2200 50 'tmux: server'
 rm -f "$proc/2202/environ" "$proc/2204/environ" "$proc/2205/environ"
 rm -rf "$home_cache"
 

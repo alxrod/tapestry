@@ -724,9 +724,10 @@ arguments. First hit wins:
    hop and no further, to the processes connected to its Unix sockets (`ss -xp`), its attached
    clients, and their terminals. A tmux server is asked which of its clients show the session of the
    walk's pane (`TMUX` and `TMUX_PANE` from the start's environment, asked with the server's own
-   binary): only those, the most recently focused of them if several; when tmux can't tell, all its
-   clients as before. Hyprland itself (its pid from the instance's `hyprland.lock`) is never walked
-   through: it is connected to every app.
+   binary, two seconds at most; a grouped session, `tmux new -t`, counts as its group): only those,
+   the most recently focused of them if several. When no client shows it (switched away from, or
+   started detached) or tmux can't tell, all its clients count, as before. Hyprland itself (its pid
+   from the instance's `hyprland.lock`) is never walked through: it is connected to every app.
 
    Codex runs its sessions' commands in a shared background app server (`codex app-server --listen
    unix://...`), not under the terminal each session runs in. The server is a child of the session

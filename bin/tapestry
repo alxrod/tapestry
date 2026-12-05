@@ -1117,7 +1117,7 @@ cmd_dev() {
 # The home is, first hit wins: the workspace TAPESTRY_AGENT_WORKSPACE names; the window of the
 # nearest ancestor process that has one (or, past a detached multiplexer server such as tmux, herdr
 # or zellij, of the nearest ancestor of a client attached to it: for tmux, of a client showing the
-# agent's session); at Codex's shared app server, which runs the commands of every Codex session
+# agent's session, if one does); at Codex's shared app server, which runs the commands of every Codex session
 # (several terminals, several workspaces) and may be a child of the session that started it, the
 # walk up ends, and the window each of its sessions' terminal UIs is found in the same way (an
 # editor's private app server, over stdio, is walked past); the window class the host table names
@@ -1274,7 +1274,9 @@ agent_codex_kind() { # agent_codex_kind PID: CODEX_KIND is server, client or "" 
 
 # A Codex app server every session shares: one listening on a Unix socket (--listen unix://...),
 # its daemon (app-server daemon), or one a Codex client is connected to. The private one an editor
-# extension starts over stdio is none of these.
+# extension starts over stdio is none of these. This relies on how Codex starts its shared server
+# (with --listen unix://, or under that daemon); a shared server started otherwise is still found
+# by its connected clients, through ss.
 agent_codex_shared() { # agent_codex_shared PID
   local args arg next="" peer
   args=$(proc_args "$1") || return 1
@@ -1363,12 +1365,17 @@ agent_reach() { # agent_reach START CLIENT
 
 # The tmux clients showing the session of START's pane, SERVER being the detached tmux server START's
 # walk reached: START's TMUX (its socket) and TMUX_PANE, asked of that server with the server's own
-# binary (/proc/PID/exe: a tmux upgraded since speaks another protocol), else tmux. Fails when it
-# can't be told: not tmux, no pane, tmux failing, or the socket another server's.
+# binary (/proc/PID/exe: a tmux upgraded since speaks another protocol), else tmux. A session of a
+# group (tmux new -t) counts as its group, whose sessions show the same windows. Fails when it can't
+# be told (not a tmux server, no pane, tmux failing or slow, the socket another server's) or no
+# client shows the session (switched away, started detached): then every client counts, as before.
 agent_tmux_clients() { # agent_tmux_clients START SERVER
-  local comm="" line sock="" pane="" tmux answer pid session sid
+  local comm="" line sock="" pane="" tmux answer pid session sid clients=""
+  local group='#{?session_grouped,#{session_group},#{session_id}}'
   read -r comm 2>/dev/null <"$AGENT_PROC/$2/comm" || return 1
-  [[ $comm == tmux* ]] || return 1
+  # Its process name: "tmux: server", cut to 15 characters ("tmux: server (/") where the socket's
+  # path follows it, or plain tmux.
+  [[ $comm == tmux || $comm == "tmux: server" || $comm == "tmux: server ("* ]] || return 1
   while IFS= read -r line; do
     case $line in
       TMUX=*) sock=${line#TMUX=} sock=${sock%%,*} ;;
@@ -1377,14 +1384,18 @@ agent_tmux_clients() { # agent_tmux_clients START SERVER
   done < <(tr '\0' '\n' 2>/dev/null <"$AGENT_PROC/$1/environ")
   [[ $sock == /* && $pane =~ ^%[0-9]+$ ]] || return 1
   tmux=$AGENT_PROC/$2/exe
-  [[ -x $tmux ]] || tmux=$(command -v tmux) || return 1
-  answer=$("$tmux" -S "$sock" display-message -p -t "$pane" '#{pid} #{session_id}' 2>/dev/null) || return 1
+  line=$(readlink "$tmux" 2>/dev/null) || line=""
+  line=${line##*/}
+  [[ -x $tmux && $line == tmux* ]] || tmux=$(command -v tmux) || return 1
+  answer=$(timeout 2 "$tmux" -S "$sock" display-message -p -t "$pane" "#{pid} $group" </dev/null 2>/dev/null) || return 1
   read -r pid session <<<"$answer"
   [[ $pid == "$2" && -n $session ]] || return 1
-  answer=$("$tmux" -S "$sock" list-clients -F '#{client_pid} #{session_id}' 2>/dev/null) || return 1
+  answer=$(timeout 2 "$tmux" -S "$sock" list-clients -F "#{client_pid} $group" </dev/null 2>/dev/null) || return 1
   while read -r pid sid; do
-    if [[ $sid == "$session" && $pid =~ ^[0-9]+$ ]]; then echo "$pid"; fi
+    if [[ $sid == "$session" && $pid =~ ^[0-9]+$ ]]; then clients+="$pid "; fi
   done <<<"$answer"
+  [[ -n $clients ]] || return 1
+  echo "$clients"
 }
 
 # The children of PID.
@@ -1394,7 +1405,8 @@ proc_children() {
 }
 
 # The session that started Codex's app server SERVER, connected to it over stdio maybe, not its
-# socket: its parent, or, when the parent is a launcher, the parent's Codex client children.
+# socket: its parent, or, when the parent is a launcher, the parent's Codex client children. A
+# launcher whose terminal UI has gone counts itself, harmlessly: it runs in that UI's terminal.
 agent_codex_starter() { # agent_codex_starter SERVER
   local parent kid found=""
   parent=$(proc_ppid "$1") || return 0

@@ -720,33 +720,38 @@ arguments. First hit wins:
 
 1. `TAPESTRY_AGENT_WORKSPACE=<id>` in the agent's environment.
 2. The window of the nearest ancestor process that has one. A detached multiplexer server (a
-   windowless ancestor whose parent is pid 1 or `systemd --user`: tmux, herdr, zellij) leads on,
-   one hop and no further, to the processes connected to its Unix sockets (`ss -xp`), its attached
-   clients, and their terminals. Hyprland itself (its pid from the instance's `hyprland.lock`) is
-   never walked through: it is connected to every app.
+   windowless ancestor whose parent is pid 1 or `systemd --user`: tmux, herdr, zellij) leads on, one
+   hop and no further, to the processes connected to its Unix sockets (`ss -xp`), its attached
+   clients, and their terminals. A tmux server is asked which of its clients show the session of the
+   walk's pane (`TMUX` and `TMUX_PANE` from the start's environment, asked with the server's own
+   binary): only those, the most recently focused of them if several; when tmux can't tell, all its
+   clients as before. Hyprland itself (its pid from the instance's `hyprland.lock`) is never walked
+   through: it is connected to every app.
 
-   Codex runs its sessions' commands in a shared background app server (`codex app-server`), not
-   under the terminal each session runs in. The server is a child of the session that started it
-   while that session lives (later, of a daemon under `systemd --user`), so the walk up from a
-   command never looks above it: it ends there, and each Codex client connected to the server (a
-   session's terminal UI, any `codex` process that isn't `app-server`, the one that started it
-   included) is walked as above: its ancestors, and past tmux, herdr or zellij one hop to their
-   clients. A session's workspace is the home kept for its terminal session, if any and no other
-   session reached that terminal session; else unknown when another session reached one of its
-   window owners and those windows are on several workspaces (one Ghostty process for both, or one
-   tmux server attached from terminals on several workspaces); else its most recently focused
-   window's. When every session is on one known workspace, that is the home. Otherwise the
-   sessions in the thread's folder decide: the command's `CODEX_THREAD_ID` looked up, read-only,
-   in the `threads` table of the newest `${CODEX_HOME:-~/.codex}/state_*.sqlite` (with
-   `sqlite3`), matched exactly (not a subfolder) against the folder each session's `-C`/`--cd`
-   names, or else its working folder. If they are on one known workspace, that is the home; if
-   none of them has a window, exit 4; else (several, or one with a window and one without) exit 1,
-   saying why: the thread's folder couldn't be read, or no session or several run in it. Running
-   the sessions in different folders, or closing the others, settles it; so does naming the
-   workspace inline, `TAPESTRY_AGENT_WORKSPACE=N tapestry agent ...`. The app server keeps the
-   environment of the session that started it, so `TAPESTRY_AGENT_WORKSPACE` set in a Codex
-   session's terminal may not reach its commands. When `ss` fails or shows no socket's process,
-   the sessions can't be found: exit 5 (or 1 without `ss`).
+   Codex runs its sessions' commands in a shared background app server (`codex app-server --listen
+   unix://...`), not under the terminal each session runs in. The server is a child of the session
+   that started it while that session lives (later, of a daemon under `systemd --user`), so the walk
+   up from a command never looks above it: it ends there, and each Codex client connected to the
+   server (a session's terminal UI, any `codex` process that isn't `app-server`), and the session
+   that started it (its parent, or that parent's Codex children when the parent is a launcher), is
+   walked as above: its ancestors, and past tmux, herdr or zellij one hop to their clients. A
+   session's workspace is the home kept for its terminal session, if any and no other session
+   reached that terminal session; else unknown when another session reached one of its window owners
+   and those windows are on several workspaces (one Ghostty process for both, or a tmux server
+   attached from terminals on several workspaces that can't say which shows which session); else its
+   most recently focused window's. An editor extension's private app server (over stdio, no Codex
+   client connected) is walked past like any process, to the editor's window. When every session is
+   on one known workspace, that is the home. Otherwise the sessions in the thread's folder decide:
+   the command's `CODEX_THREAD_ID` looked up, read-only, in the `threads` table of the newest
+   `${CODEX_HOME:-~/.codex}/state_*.sqlite` (with `sqlite3`), matched exactly (not a subfolder)
+   against the folder each session's `-C`/`--cd` names, or else its working folder. If they are on
+   one known workspace, that is the home; if none of them has a window, exit 4; else (several, or
+   one with a window and one without) exit 1, saying why: the thread's folder couldn't be read, or
+   no session or several run in it. Running the sessions in different folders, or closing the
+   others, settles it; so does naming the workspace inline, `TAPESTRY_AGENT_WORKSPACE=N tapestry
+   agent ...`. The app server keeps the environment of the session that started it, so
+   `TAPESTRY_AGENT_WORKSPACE` set in a Codex session's terminal may not reach its commands. When
+   `ss` fails or shows no socket's process, the sessions can't be found: exit 5 (or 1 without `ss`).
 3. The host table, for agents a background service starts: rows `ENV_VAR window_class`, the first
    whose variable is set in the agent's environment names the window. Rows in
    `~/.config/tapestry/agent-hosts` (`#` comments) come first, then the built-in

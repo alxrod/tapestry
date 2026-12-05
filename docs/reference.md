@@ -671,7 +671,19 @@ tapestry agent release ADDR                  # stop
 tapestry agent click ADDR X Y [--button left|right|middle]
 tapestry agent type ADDR TEXT                # each character on your own keymap
 tapestry agent type ADDR --key COMBO         # ctrl+shift+t, Return, alt+F4 (deskpilot's chords)
+tapestry agent hypruse VERB [ARGS...]        # hypruse's verbs that leave your pointer and focus alone
 ```
+
+`hypruse` runs `hypruse VERB ARGS...` (by name, from `PATH`) and passes its output and exit code
+on. An agent has to run hypruse outside its sandbox too, and approves commands by prefix (Codex's
+prefix rule, the skill's `allowed-tools: Bash(tapestry agent:*)` in Claude Code): through
+`tapestry agent`, the one approval covers all of its computer use, where each hypruse verb would
+ask again. It runs only hypruse's observing verbs (`desktop`, `ui`, `screenshot`, `zoom`, `marks`,
+`wait_for` or `wait-for`), and `launch` or `click_ui` (`click-ui`) only with `--background` among
+their arguments (before any `--`, for `launch`). Everything else (`pointer`, `keyboard`, `hypr`,
+`use_bind`, `sequence`, `clipboard`, no verb) is refused with exit 1: it takes the user's pointer,
+keyboard or focus, and `click` and `type` do that work without. hypruse's own exit 4 ("no result":
+a `launch` or `wait_for` that timed out) becomes 6, since 4 here means not started from a tapestry.
 
 `claim --home` claims the window, then moves it to the home workspace with Hyprland's own silent
 move (`hl.dsp.window.move` with `follow = false`, the request hypruse sends), so the user's view
@@ -684,8 +696,11 @@ launched in the background: hypruse's own `move_window` refuses a workspace on s
 repo) into `~/.claude/skills`, `~/.codex/skills` and `~/.agents/skills`, each only when the agent's
 own folder (`~/.claude`, `~/.codex`, `~/.agents`) is there, so Claude Code, Codex and other agents
 load it for computer use. It teaches the steps: check `tapestry agent home` first (and use hypruse
-as usual on exit 4), look with hypruse, claim a window the app already has or launch one in the
-background and `claim --home` it, then click and type only through `tapestry agent`.
+as usual on exit 4), look with `tapestry agent hypruse`, claim a window the app already has or
+launch one in the background and `claim --home` it, then click and type only through
+`tapestry agent`. It has Codex ask once for the `["tapestry", "agent"]` prefix outside the
+sandbox, and, when Codex's approval policy rejects that request outright, ask the user to choose
+**Ask for approval** in `/permissions` (or start Codex with `-a on-request`).
 `tapestry refresh` (the post-update hook) links it for an agent installed since, puts back a
 missing link and follows dev mode to the checkout's copy; an entry there that isn't tapestry's
 link is left alone. A link that can't be made is a note on stderr, never a failure.
@@ -724,6 +739,7 @@ home holds while that process lives and its workspace is still a tapestry. Witho
 | --- | --- |
 | 4 | Not started from a tapestry |
 | 5 | Run `tapestry agent` outside the agent's sandbox: Hyprland can't be reached, or the sandbox has a process list of its own |
+| 6 | `hypruse` only: hypruse found no result (its own exit 4), e.g. a `launch` or `wait_for` timed out |
 | 1 | Anything else refused: the reason is on stderr |
 
 **deskpilot** is installed per user with `uv tool install`, pinned to one commit (`DESKPILOT_PIN`

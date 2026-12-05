@@ -36,6 +36,10 @@
 #   tapestry agent type ADDR TEXT | type ADDR --key COMBO
 #                            Click, type or press keys in a window through deskpilot, leaving your
 #                            pointer and focus alone (X Y: window-local logical pixels)
+#   tapestry agent hypruse VERB [ARGS...]
+#                            Run hypruse's desktop, ui, screenshot, zoom, marks or wait_for, or
+#                            launch or click_ui with --background, so one approval of
+#                            `tapestry agent` covers it; exits 6 where hypruse finds no result
 #
 # Nothing under /usr/share/omarchy is touched. enable writes one stub file that Omarchy already
 # loads (~/.local/state/omarchy/toggles/hypr/) and one row in the user's own menu extension file.
@@ -1107,6 +1111,9 @@ cmd_dev() {
 #   exit 4  not started from a tapestry;
 #   exit 5  sandboxed: Hyprland can't be reached, or the process list is a private one (the agent
 #           runs `tapestry agent` inside its sandbox; it has to run it outside).
+# `agent hypruse` passes hypruse's own exit code on, except its 4 ("no result": a launch or
+# wait_for that timed out), which would read as the 4 above:
+#   exit 6  hypruse found no result.
 # The home is, first hit wins: the workspace TAPESTRY_AGENT_WORKSPACE names; the window of the
 # nearest ancestor process that has one (or, past a detached multiplexer server such as tmux, herdr
 # or zellij, of the nearest ancestor of a client attached to it); the window class the host table
@@ -1645,12 +1652,47 @@ agent_claim_home() {
   [[ $reply == ok ]] || agent_fail 1 "claimed $addr, but couldn't move it to workspace $AGENT_HOME: ${reply:-no answer}"
 }
 
+# Whether --background is among the arguments, before any `--` (after it: the app's own).
+agent_hypruse_background() {
+  local arg
+  for arg in "$@"; do
+    [[ $arg != -- ]] || return 1
+    [[ $arg != --background ]] || return 0
+  done
+  return 1
+}
+
+# `agent hypruse VERB ARGS...`: hypruse, for the verbs that leave the user's pointer, keyboard and
+# focus alone. hypruse has to run outside the agent's sandbox too, and an agent's approval is per
+# command prefix (Codex's prefix rule, the skill's allowed-tools): run from here, the one approval
+# of `tapestry agent` covers it, where each hypruse verb would ask again. Observing verbs run as
+# given; launch and click_ui only in hypruse's background mode, the one that takes no focus.
+agent_hypruse() {
+  local verb=${1:-} rc=0
+  case $verb in
+    desktop | ui | screenshot | zoom | marks | wait_for | wait-for) ;;
+    launch | click_ui | click-ui)
+      agent_hypruse_background "${@:2}" ||
+        agent_fail 1 "tapestry agent hypruse runs $verb only with --background: without it, it takes the user's focus"
+      ;;
+    *) agent_fail 1 "tapestry agent hypruse runs only desktop, ui, screenshot, zoom, marks, wait_for, launch --background and click_ui --background${verb:+ (not $verb)}: the rest take the user's pointer, keyboard or focus; click and type with tapestry agent click|type" ;;
+  esac
+  command -v hypruse >/dev/null 2>&1 ||
+    agent_fail 1 "hypruse isn't on PATH (normally /usr/bin/hypruse; a service's PATH may lack it): install it, or put it on this agent's PATH"
+  hypruse "$@" || rc=$?
+  if ((rc == 4)); then
+    echo "tapestry: hypruse $verb found no result (its exit 4, which is 6 here: 4 means not started from a tapestry)" >&2
+    exit 6
+  fi
+  exit "$rc"
+}
+
 cmd_agent() {
   local verb=${1:-}
   shift || true
   # The home check comes first, before the arguments: a sandboxed agent always learns it is one.
   case $verb in
-    home | claim | release | click | type) agent_home ;;
+    home | claim | release | click | type | hypruse) agent_home ;;
     *) usage 1 ;;
   esac
   case $verb in
@@ -1679,6 +1721,7 @@ cmd_agent() {
       ;;
     click) agent_click "$@" ;;
     type) agent_type "$@" ;;
+    hypruse) agent_hypruse "$@" ;;
   esac
 }
 

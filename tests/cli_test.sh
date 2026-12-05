@@ -867,6 +867,14 @@ u_str ESTAB 0      0      /run/user/1000/hypr/test/.socket2.sock 9401           
 u_str ESTAB 0      0      * 9402            * 9401  users:(("kitty",pid=600,fd=7))
 SS
 
+# hypruse: logs its arguments, each in brackets; prints a line and exits $HYPRUSE_RC (0).
+cat >"$abin/hypruse" <<'EOF2'
+#!/usr/bin/env bash
+echo "hypruse$(printf ' [%s]' "$@")" >>"$CALLS"
+echo "hypruse ran"
+exit "${HYPRUSE_RC:-0}"
+EOF2
+
 # hyprctl: the fixtures above; HYPR_DOWN: can't connect. Logged as called, `--` included.
 # tapestry-agent answers $AGENT_REPLY (ok). deskpilot is loaded once dp-loaded exists (DP_STATUS:
 # its status answer); a path first answers with ticket 7 (DP_TWO_TICKETS: wait 7 answers ticket 8;
@@ -976,7 +984,7 @@ check "agent home: Hyprland unreachable is a sandbox: exit 5" '[[ $rc == 5 && $e
 mkdir -p "$tmp/private-proc/1"
 PROC_ROOT=$tmp/private-proc TAPESTRY_AGENT_WORKSPACE=3 agent_rc home
 check "agent home: no window's process in /proc (a private pid namespace) is a sandbox: exit 5" '[[ $rc == 5 && $err == *"outside your sandbox"* ]]'
-for verb in "home extra" "claim" "release" "click" "type 0xe1" "click 0xe1 x y"; do
+for verb in "home extra" "claim" "release" "click" "type 0xe1" "click 0xe1 x y" "hypruse" "hypruse pointer click"; do
   # shellcheck disable=SC2086
   HYPR_DOWN=1 agent_rc $verb
   check "  sandboxed, 'agent $verb' exits 5 before reading its arguments" '[[ $rc == 5 ]]'
@@ -1145,6 +1153,55 @@ if ! PATH=/usr/bin:/bin command -v uv >/dev/null 2>&1 && [[ -x /usr/bin/jq ]]; t
   out=$(PATH="$fix/no-uv:/usr/bin:/bin" AGENT_FIX="$fix" OMARCHY_CANVAS_PROC="$proc" XDG_RUNTIME_DIR="$fix/run" \
     HYPRLAND_INSTANCE_SIGNATURE=test TAPESTRY_AGENT_WORKSPACE=3 "$cli" agent type 0xe1 x 2>&1) && rc=0 || rc=$?
   check "  no uv: refused, naming the packages it takes" '[[ $rc == 1 && $out == *"uv, git, gcc, make and pkgconf"* ]]'
+fi
+
+# agent hypruse: hypruse's verbs that leave the user's pointer, keyboard and focus alone, under the
+# one approval of `tapestry agent`.
+: >"$log"
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc hypruse ui --window 0xe1 --name 'Save as'
+check "agent hypruse: an observing verb runs hypruse with its arguments as given" \
+  '[[ $rc == 0 && $out == "hypruse ran" ]] && grep -qxF "hypruse [ui] [--window] [0xe1] [--name] [Save as]" "$log"'
+for args in "desktop --json" "screenshot --window 0xe1" "zoom --help" "marks" "wait_for --title x" "wait-for --title x"; do
+  : >"$log"
+  # shellcheck disable=SC2086
+  TAPESTRY_AGENT_WORKSPACE=3 agent_rc hypruse $args
+  check "  hypruse $args" '[[ $rc == 0 ]] && grep -qxF "hypruse$(printf " [%s]" $args)" "$log"'
+done
+: >"$log"
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc hypruse launch --background -- gimp --new 'a b'
+check "agent hypruse launch --background" '[[ $rc == 0 ]] && grep -qxF "hypruse [launch] [--background] [--] [gimp] [--new] [a b]" "$log"'
+: >"$log"
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc hypruse launch -- gimp --background
+check "  without --background (an app's own after -- doesn't count): refused, hypruse not run" \
+  '[[ $rc == 1 && $err == *"launch only with --background"* ]] && ! grep -q "^hypruse" "$log"'
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc hypruse click_ui Save --window 0xd1 --background
+check "agent hypruse click_ui --background" '[[ $rc == 0 ]] && grep -qxF "hypruse [click_ui] [Save] [--window] [0xd1] [--background]" "$log"'
+: >"$log"
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc hypruse click_ui Save --window 0xd1
+check "  without --background: refused, hypruse not run" '[[ $rc == 1 && $err == *"click_ui only with --background"* ]] && ! grep -q "^hypruse" "$log"'
+for args in "pointer click" "keyboard type x" "hypr focus_window 0xe1" "use_bind x" "sequence" "clipboard" "--help" ""; do
+  : >"$log"
+  # shellcheck disable=SC2086
+  TAPESTRY_AGENT_WORKSPACE=3 agent_rc hypruse $args
+  check "agent hypruse ${args:-(no verb)}: refused, naming what runs, hypruse not run" \
+    '[[ $rc == 1 && $err == *"runs only desktop, ui"*"tapestry agent click|type"* ]] && ! grep -q "^hypruse" "$log"'
+done
+HYPRUSE_RC=4 TAPESTRY_AGENT_WORKSPACE=3 agent_rc hypruse wait_for --title x
+check "agent hypruse: hypruse's no result (4) is 6, not 'not started from a tapestry'" '[[ $rc == 6 && $err == *"found no result"* ]]'
+for code in 1 2 3; do
+  HYPRUSE_RC=$code TAPESTRY_AGENT_WORKSPACE=3 agent_rc hypruse desktop
+  check "  hypruse's exit $code passes through" '[[ $rc == "$code" && $out == "hypruse ran" ]]'
+done
+: >"$log"
+OMARCHY_CANVAS_AGENT_PID=901 agent_rc hypruse desktop
+check "  away from a tapestry it refuses first (exit 4)" '[[ $rc == 4 ]] && ! grep -q "^hypruse" "$log"'
+# No hypruse on PATH (only where the system has none to find): refused, saying where it lives.
+if ! PATH=/usr/bin:/bin command -v hypruse >/dev/null 2>&1 && [[ -x /usr/bin/jq ]]; then
+  mkdir -p "$fix/no-hypruse"
+  ln -sf "$abin/hyprctl" "$abin/ss" "$fix/no-hypruse/"
+  out=$(PATH="$fix/no-hypruse:/usr/bin:/bin" AGENT_FIX="$fix" OMARCHY_CANVAS_PROC="$proc" XDG_RUNTIME_DIR="$fix/run" \
+    HYPRLAND_INSTANCE_SIGNATURE=test TAPESTRY_AGENT_WORKSPACE=3 "$cli" agent hypruse desktop 2>&1) && rc=0 || rc=$?
+  check "  no hypruse: refused, naming where it is normally" '[[ $rc == 1 && $out == *"/usr/bin/hypruse"* ]]'
 fi
 
 exit $fail

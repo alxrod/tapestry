@@ -36,6 +36,7 @@ tapestry agent home      # prints the home workspace id, e.g. 3
 | 5 | you ran it inside your sandbox | rerun it outside (below); never fall back to stock hypruse |
 | 6 | `tapestry agent hypruse` found no result, e.g. `launch` or `wait_for` timed out | look again with `desktop`; after a launch, step 4 |
 | 1 | refused or failed; stderr (or the usage text) says why | fix the call, or tell the user what it asks for |
+| 2, 3 | from `tapestry agent hypruse`: hypruse's own usage error or refusal | read its message and fix the call |
 
 Every `tapestry agent` command has to run outside your sandbox (it talks to
 Hyprland and reads the process list), and so does hypruse, which you run as

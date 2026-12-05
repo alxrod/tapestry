@@ -1174,11 +1174,27 @@ check "agent hypruse launch --background" '[[ $rc == 0 ]] && grep -qxF "hypruse 
 TAPESTRY_AGENT_WORKSPACE=3 agent_rc hypruse launch -- gimp --background
 check "  without --background (an app's own after -- doesn't count): refused, hypruse not run" \
   '[[ $rc == 1 && $err == *"launch only with --background"* ]] && ! grep -q "^hypruse" "$log"'
+for args in "--workspace 1" "--workspace=1"; do
+  : >"$log"
+  # shellcheck disable=SC2086
+  TAPESTRY_AGENT_WORKSPACE=3 agent_rc hypruse launch --background $args -- gimp
+  check "  launch --background $args: refused, hypruse not run" '[[ $rc == 1 && $err == *"no --workspace"* ]] && ! grep -q "^hypruse" "$log"'
+done
+: >"$log"
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc hypruse launch --background -- gimp --workspace 1
+check "  an app's own --workspace after --: runs" '[[ $rc == 0 ]] && grep -qxF "hypruse [launch] [--background] [--] [gimp] [--workspace] [1]" "$log"'
+: >"$log"
 TAPESTRY_AGENT_WORKSPACE=3 agent_rc hypruse click_ui Save --window 0xd1 --background
 check "agent hypruse click_ui --background" '[[ $rc == 0 ]] && grep -qxF "hypruse [click_ui] [Save] [--window] [0xd1] [--background]" "$log"'
 : >"$log"
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc hypruse click-ui --mark 4 --background
+check "  click-ui --mark N --background: runs" '[[ $rc == 0 ]] && grep -qxF "hypruse [click-ui] [--mark] [4] [--background]" "$log"'
+: >"$log"
 TAPESTRY_AGENT_WORKSPACE=3 agent_rc hypruse click_ui Save --window 0xd1
 check "  without --background: refused, hypruse not run" '[[ $rc == 1 && $err == *"click_ui only with --background"* ]] && ! grep -q "^hypruse" "$log"'
+: >"$log"
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc hypruse click_ui Save --background
+check "  with no --window or --mark: refused, hypruse not run" '[[ $rc == 1 && $err == *"only on a named window"* ]] && ! grep -q "^hypruse" "$log"'
 for args in "pointer click" "keyboard type x" "hypr focus_window 0xe1" "use_bind x" "sequence" "clipboard" "--help" ""; do
   : >"$log"
   # shellcheck disable=SC2086

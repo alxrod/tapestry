@@ -680,10 +680,12 @@ prefix rule, the skill's `allowed-tools: Bash(tapestry agent:*)` in Claude Code)
 `tapestry agent`, the one approval covers all of its computer use, where each hypruse verb would
 ask again. It runs only hypruse's observing verbs (`desktop`, `ui`, `screenshot`, `zoom`, `marks`,
 `wait_for` or `wait-for`), and `launch` or `click_ui` (`click-ui`) only with `--background` among
-their arguments (before any `--`, for `launch`). Everything else (`pointer`, `keyboard`, `hypr`,
-`use_bind`, `sequence`, `clipboard`, no verb) is refused with exit 1: it takes the user's pointer,
-keyboard or focus, and `click` and `type` do that work without. hypruse's own exit 4 ("no result":
-a `launch` or `wait_for` that timed out) becomes 6, since 4 here means not started from a tapestry.
+their arguments before any `--`; `launch` without `--workspace` (it opens on hypruse's own workspace,
+and `claim --home` brings it home), `click_ui` only with `--window` or `--mark`. Everything else
+(`pointer`, `keyboard`, `hypr`, `use_bind`, `sequence`, `clipboard`, no verb) is refused with exit 1:
+it takes the user's pointer, keyboard or focus, and `click` and `type` do that work without taking
+them. hypruse's own exit 4 ("no result": a `launch` or `wait_for` that timed out) becomes 6, since 4
+here means not started from a tapestry; its other codes (2 usage, 3 refused) pass through.
 
 `claim --home` claims the window, then moves it to the home workspace with Hyprland's own silent
 move (`hl.dsp.window.move` with `follow = false`, the request hypruse sends), so the user's view

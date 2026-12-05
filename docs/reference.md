@@ -729,13 +729,22 @@ arguments. First hit wins:
    by a daemon under `systemd --user`), not under the terminal the session runs in. When the walk
    up from a command passes that server and finds no window, each Codex client connected to it
    (a session's terminal UI, any `codex` process that isn't `app-server`) is walked as above: its
-   ancestors, and past tmux, herdr or zellij one hop to their clients. Several Codex sessions on
-   different workspaces: the ones whose working folder is the thread's (the command's
-   `CODEX_THREAD_ID` looked up, read-only, in the `threads` table of the newest
-   `${CODEX_HOME:-~/.codex}/state_*.sqlite`, when `sqlite3` is installed). If that doesn't leave
-   one workspace, `tapestry agent` exits 1 naming the workspaces: run the sessions in different
-   folders, or close the others. The app server keeps the environment of the session that started
-   it, so `TAPESTRY_AGENT_WORKSPACE` set in a Codex session's terminal may not reach its commands.
+   ancestors, and past tmux, herdr or zellij one hop to their clients. A session's workspace is
+   the home kept for its terminal session, if any; else its window's, unless it shares a terminal
+   process with another session and that process has windows on several workspaces (Ghostty).
+   When every session is on one workspace, that is the home. Otherwise (several workspaces, a
+   session without a window, a shared terminal) the sessions in the thread's folder decide: the
+   command's `CODEX_THREAD_ID` looked up, read-only, in the `threads` table of the newest
+   `${CODEX_HOME:-~/.codex}/state_*.sqlite` (with `sqlite3`), matched exactly (not a subfolder)
+   against each session's working folder or the folder its `-C`/`--cd` names. If they are on one
+   workspace, that is the home; if they have no window, exit 4; else exit 1, saying why: the
+   thread's folder couldn't be read, no session or several run in it. Running the sessions in
+   different folders, or closing the others, settles it; so does naming the workspace inline,
+   `TAPESTRY_AGENT_WORKSPACE=N tapestry agent ...`. The app server keeps the environment of the
+   session that started it, so `TAPESTRY_AGENT_WORKSPACE` set in a Codex session's terminal may
+   not reach its commands. When `ss` fails or shows no socket's process, the sessions can't be
+   found: exit 5 (or 1 without `ss`). A window found on the way up from the command still wins:
+   Codex's server is assumed detached from the terminal that started it.
 3. The host table, for agents a background service starts: rows `ENV_VAR window_class`, the first
    whose variable is set in the agent's environment names the window. Rows in
    `~/.config/tapestry/agent-hosts` (`#` comments) come first, then the built-in
@@ -746,7 +755,7 @@ terminal session, in `$XDG_RUNTIME_DIR/tapestry/agent-home/<pid>-<start time>`, 
 (or other process) just below the window's owner. A terminal that runs every window from one
 process (Ghostty) would otherwise answer with whichever of its windows was focused last. The kept
 home holds while that process lives and its workspace is still a tapestry. One found through
-several Codex sessions' terminals isn't kept: which session ran the command isn't known. Without
+several Codex sessions isn't kept: which session ran the command isn't known. Without
 `HYPRLAND_INSTANCE_SIGNATURE` (a service's environment) the live Hyprland instance with the newest
 `hyprland.lock` is used.
 

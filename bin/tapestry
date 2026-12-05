@@ -1120,14 +1120,15 @@ cmd_dev() {
 # which runs the commands of every Codex session (several terminals, several workspaces), the
 # window each of its sessions' terminal UIs is found in the same way, through tmux and the like
 # too; the window class the host table names for a variable in the agent's environment, for agents
-# a background service starts. Several windows: the most recently focused. Codex sessions on
-# several workspaces: the ones running in the thread's folder (CODEX_THREAD_ID, and the thread's
-# cwd in Codex's state database), else exit 1, since which one ran the command can't be told. The
-# app server keeps the environment of the session that started it, so TAPESTRY_AGENT_WORKSPACE set
-# in a Codex session's terminal may not reach its commands. A home found through a window is kept
-# for that terminal session (agent_home_cache), so it stays put as the user focuses other windows
-# of a terminal that runs every window from one process (Ghostty); through several Codex sessions'
-# terminals, it isn't kept, as which session ran the command isn't known.
+# a background service starts. Several windows: the most recently focused. Codex sessions not all
+# on one known workspace (several, one without a window, a terminal shared across workspaces): the
+# ones running in the thread's folder (CODEX_THREAD_ID, and the thread's cwd in Codex's state
+# database), else exit 1, since which one ran the command can't be told. The app server keeps the
+# environment of the session that started it, so TAPESTRY_AGENT_WORKSPACE set in a Codex session's
+# terminal may not reach its commands (as an inline prefix to the command, it does). A home found
+# through a window is kept for that terminal session (agent_home_cache), so it stays put as the
+# user focuses other windows of a terminal that runs every window from one process (Ghostty);
+# through several Codex sessions, it isn't kept, as which session ran the command isn't known.
 
 AGENT_PROC=${OMARCHY_CANVAS_PROC:-/proc}
 AGENT_RUNTIME="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
@@ -1162,7 +1163,11 @@ AGENT_OWNERS=" "
 AGENT_VISITED=" "
 AGENT_SS=""
 AGENT_SS_READ=""
+AGENT_SS_OK=""
 AGENT_CODEX_SERVERS=" "
+AGENT_CODEX_CLIENTS=" "
+AGENT_CODEX_BLIND=""
+AGENT_CODEX_WS=""
 AGENT_HITS=()
 AGENT_HIT_CHILDREN=()
 AGENT_HIT_CLIENTS=()
@@ -1321,11 +1326,11 @@ agent_reach() { # agent_reach START CLIENT
   done
 }
 
-# `ss -xpH`, read once per walk.
+# `ss -xpH`, read once per walk; AGENT_SS_OK when it ran.
 agent_ss() {
   [[ -z $AGENT_SS_READ ]] || return 0
-  AGENT_SS=$(ss -xpH 2>/dev/null || true)
   AGENT_SS_READ=1
+  if AGENT_SS=$(ss -xpH 2>/dev/null); then AGENT_SS_OK=1; else AGENT_SS="" AGENT_SS_OK=""; fi
 }
 
 # The window owners nearest START (agent_reach). Codex's shared app server runs every session's
@@ -1333,27 +1338,42 @@ agent_ss() {
 # Codex client connected to it (a session's terminal UI) is walked the same way, its hits recorded
 # as found through it, for agent_codex_narrow to choose among. AGENT_HITS are the owners,
 # AGENT_HIT_CHILDREN the walked process below each, AGENT_HIT_CLIENTS the Codex client or "".
+# AGENT_CODEX_CLIENTS: every Codex client walked, with a window or not. AGENT_CODEX_BLIND: the
+# app server's sockets couldn't be seen (ss missing, failing, or showing no processes).
 agent_walk() {
   AGENT_HITS=()
   AGENT_HIT_CHILDREN=()
   AGENT_HIT_CLIENTS=()
   AGENT_VISITED=" "
-  AGENT_SS="" AGENT_SS_READ=""
+  AGENT_SS="" AGENT_SS_READ="" AGENT_SS_OK=""
+  AGENT_CODEX_CLIENTS=" " AGENT_CODEX_BLIND="" AGENT_CODEX_WS=""
   AGENT_OWNERS=" $(jq -r '[.[] | select(.mapped) | .pid | tostring] | unique | join(" ")' <<<"$AGENT_CLIENTS") "
   AGENT_HYPRLAND_PID=$(head -n 1 "$AGENT_RUNTIME/hypr/${HYPRLAND_INSTANCE_SIGNATURE:-}/hyprland.lock" 2>/dev/null || true)
   agent_reach "$1" ""
   AGENT_CODEX_SERVERS=$REACH_CODEX
+  # A window found on the way up wins, even past a Codex app server: that assumes Codex's server is
+  # detached from the terminal that started it (as its daemon keeps it), not that terminal's child.
   ((${#AGENT_HITS[@]} == 0)) || return 0
   [[ $AGENT_CODEX_SERVERS != " " ]] || return 0
   # The agent's own chain stays visited (the app server, its daemon), so no client walks into it.
-  local own=$REACH_VISITED server client clients=" "
+  local own=$REACH_VISITED server client seen=" "
   agent_ss
+  if ! command -v ss >/dev/null 2>&1; then
+    AGENT_CODEX_BLIND=missing
+    return 0
+  fi
+  # A sandbox may stop ss, or hide every process behind the sockets (rows without users:(...)).
+  if [[ -z $AGENT_SS_OK ]] || { grep -q . <<<"$AGENT_SS" && ! grep -q 'users:(' <<<"$AGENT_SS"; }; then
+    AGENT_CODEX_BLIND=1
+    return 0
+  fi
   for server in $AGENT_CODEX_SERVERS; do
     for client in $(agent_socket_peers "$server"); do
-      [[ $clients != *" $client "* ]] || continue
-      clients+="$client "
+      [[ $seen != *" $client "* ]] || continue
+      seen+="$client "
       agent_codex_kind "$client"
       [[ $CODEX_KIND == client ]] || continue
+      AGENT_CODEX_CLIENTS+="$client "
       # Each client walks on its own: two sessions in one tmux server both reach its clients.
       AGENT_VISITED=$own
       agent_reach "$client" "$client"
@@ -1391,67 +1411,142 @@ agent_is_tapestry() {
   jq -e --argjson id "$1" 'any(.[]; .id == $id and .id >= 1 and .tiledLayout == "tapestry")' >/dev/null 2>&1 <<<"$AGENT_WORKSPACES"
 }
 
-# The thread's folder: Codex marks each command with its conversation's id (CODEX_THREAD_ID), and
-# its state database (the newest state_N.sqlite in its home) has each thread's cwd. Nothing (fails)
-# without the id, sqlite3 or the database.
+# The thread's folder, canonical: Codex marks each command with its conversation's id
+# (CODEX_THREAD_ID), and its state database (the newest state_N.sqlite in its home) has each
+# thread's cwd. Sets CODEX_CWD, or CODEX_CWD_WHY to why it can't be read.
 agent_codex_thread_cwd() {
-  local id=${CODEX_THREAD_ID:-${CODEX_SESSION_ID:-}} db="" n=-1 f m cwd
-  [[ $id =~ ^[0-9A-Za-z][0-9A-Za-z-]{7,63}$ ]] || return 1
-  command -v sqlite3 >/dev/null 2>&1 || return 1
-  for f in "${CODEX_HOME:-$HOME/.codex}"/state_*.sqlite; do
+  local id=${CODEX_THREAD_ID:-} home=${CODEX_HOME:-$HOME/.codex} db="" n=-1 f m cwd
+  CODEX_CWD="" CODEX_CWD_WHY=""
+  if [[ -z $id ]]; then CODEX_CWD_WHY="the command has no CODEX_THREAD_ID"; return 1; fi
+  if [[ ! $id =~ ^[0-9A-Za-z][0-9A-Za-z-]{7,63}$ ]]; then CODEX_CWD_WHY="CODEX_THREAD_ID isn't a thread id"; return 1; fi
+  if ! command -v sqlite3 >/dev/null 2>&1; then CODEX_CWD_WHY="sqlite3 isn't installed"; return 1; fi
+  for f in "$home"/state_*.sqlite; do
     m=${f##*/state_}
     m=${m%.sqlite}
     if [[ -f $f && $m =~ ^[0-9]+$ ]] && ((10#$m > n)); then db=$f n=$((10#$m)); fi
   done
-  [[ -n $db ]] || return 1
-  cwd=$(sqlite3 -readonly "$db" "select cwd from threads where id = '$id'" 2>/dev/null) || return 1
+  if [[ -z $db ]]; then CODEX_CWD_WHY="no Codex state database in $home"; return 1; fi
+  cwd=$(sqlite3 -readonly "$db" "select cwd from threads where id = '$id'" 2>/dev/null) || cwd=""
   cwd=${cwd%%$'\n'*}
-  [[ -n $cwd ]] && echo "$cwd"
+  if [[ -z $cwd ]]; then CODEX_CWD_WHY="${db##*/} has no folder for thread $id"; return 1; fi
+  CODEX_CWD=$(realpath -m -- "$cwd")
 }
 
-# "WORKSPACE CLIENT" for each Codex client among the hits: where its most recently focused window is.
-agent_codex_rows() {
-  local client i pids found
-  for client in $(printf '%s\n' "${AGENT_HIT_CLIENTS[@]}" | sort -un); do
-    pids=()
+# Whether Codex client PID runs in folder DIR (canonical): its own cwd, or the folder its arguments
+# name with -C/--cd (relative to that cwd). A subfolder isn't DIR.
+agent_codex_in() { # agent_codex_in PID DIR
+  local cwd arg next="" dir
+  cwd=$(readlink "$AGENT_PROC/$1/cwd" 2>/dev/null) || cwd=""
+  [[ -z $cwd || $(realpath -m -- "$cwd") != "$2" ]] || return 0
+  while IFS= read -r arg; do
+    dir=""
+    if [[ -n $next ]]; then dir=$arg next=""
+    elif [[ $arg == -C || $arg == --cd ]]; then next=1
+    elif [[ $arg == --cd=* ]]; then dir=${arg#--cd=}
+    fi
+    [[ -n $dir ]] || continue
+    [[ $dir == /* || -z $cwd ]] || dir=$cwd/$dir
+    [[ $dir != /* || $(realpath -m -- "$dir") != "$2" ]] || return 0
+  done < <(proc_args "$1")
+  return 1
+}
+
+# Mapped windows of PID: whether one is on workspace WS; on how many workspaces they are.
+agent_owns_on() { jq -e --argjson p "$1" --argjson w "$2" 'any(.[]; .mapped and .pid == $p and .workspace.id == $w)' >/dev/null 2>&1 <<<"$AGENT_CLIENTS"; }
+agent_owner_spaces() { jq --argjson p "$1" '[.[] | select(.mapped and .pid == $p) | .workspace.id] | unique | length' <<<"$AGENT_CLIENTS"; }
+
+# "WORKSPACE CLIENT" for each Codex client of CLIENTS, its session's workspace: the one kept for its
+# terminal session (agent_home_cache) if one of its windows is there; else "?" when it shares a
+# window owner with another of CLIENTS and that owner's windows are on several workspaces (one
+# process for every window: Ghostty); else where its most recently focused window is. "none": no
+# window.
+agent_codex_rows() { # agent_codex_rows CLIENT...
+  local client i pids ws file cached found
+  for client; do
+    pids=() ws=""
     for i in "${!AGENT_HITS[@]}"; do
-      [[ ${AGENT_HIT_CLIENTS[i]} != "$client" ]] || pids+=("${AGENT_HITS[i]}")
+      [[ ${AGENT_HIT_CLIENTS[i]} == "$client" ]] || continue
+      pids+=("${AGENT_HITS[i]}")
+      [[ -z $ws ]] || continue
+      file=$(agent_home_cache "${AGENT_HIT_CHILDREN[i]}") || continue
+      cached=$(head -n 1 "$file" 2>/dev/null || true)
+      if agent_number "$cached" && agent_is_tapestry "$cached" && agent_owns_on "${AGENT_HITS[i]}" "$cached"; then ws=$cached; fi
     done
-    found=$(agent_pick ".pid as \$p | [$(IFS=,; echo "${pids[*]}")] | index(\$p) != null")
-    found=${found% *}
-    [[ -z $found ]] || echo "${found##* } $client"
+    if ((${#pids[@]} == 0)); then
+      echo "none $client"
+      continue
+    fi
+    if [[ -z $ws ]]; then
+      for i in "${!AGENT_HITS[@]}"; do
+        [[ ${AGENT_HIT_CLIENTS[i]} != "$client" && " $* " == *" ${AGENT_HIT_CLIENTS[i]} "* && " ${pids[*]} " == *" ${AGENT_HITS[i]} "* ]] || continue
+        if (($(agent_owner_spaces "${AGENT_HITS[i]}") > 1)); then ws="?"; fi
+      done
+    fi
+    if [[ -z $ws ]]; then
+      found=$(agent_pick ".pid as \$p | [$(IFS=,; echo "${pids[*]}")] | index(\$p) != null")
+      found=${found% *}
+      ws=${found##* }
+    fi
+    echo "$ws $client"
   done
 }
 
-# Hits found through Codex clients on several workspaces: keep the clients that run in this thread's
-# folder, if that leaves one workspace; else exit 1.
+# The one workspace ROWS are all on, none of them "none" or "?"; fails otherwise.
+agent_codex_one() {
+  local spaces
+  spaces=$(awk '{ print $1 }' <<<"$1" | sort -u)
+  [[ $spaces =~ ^-?[0-9]+$ ]] && echo "$spaces"
+}
+
+# Where the sessions of ROWS are, for a message: "on workspaces 3 and 5", "on workspace 3 and
+# without a window", ...
+agent_codex_where() {
+  local known parts=()
+  known=$(awk '$1 ~ /^-?[0-9]+$/ { print $1 }' <<<"$1" | sort -un | paste -sd , | sed 's/,/, /g; s/\(.*\), /\1 and /')
+  if [[ $known == *" and "* ]]; then parts+=("on workspaces $known"); elif [[ -n $known ]]; then parts+=("on workspace $known"); fi
+  if grep -q '^? ' <<<"$1"; then parts+=("in a terminal whose windows are on several workspaces"); fi
+  if grep -q '^none ' <<<"$1"; then parts+=("without a window"); fi
+  case ${#parts[@]} in
+    1) echo "${parts[0]}" ;;
+    2) echo "${parts[0]} and ${parts[1]}" ;;
+    3) echo "${parts[0]}, ${parts[1]} and ${parts[2]}" ;;
+  esac
+}
+
+# Hits found through Codex clients: AGENT_CODEX_WS is their sessions' one workspace when every
+# client is on it. Else (several workspaces, a session without a window, a shared terminal's
+# windows) the clients that run in the thread's folder decide, if they all are on one workspace,
+# and the hits are narrowed to theirs; else exit 1 (4: the thread's sessions have no window).
 agent_codex_narrow() {
-  local rows spaces cwd keep=" " ws client i hits=() children=() clients=()
-  rows=$(agent_codex_rows)
-  spaces=$(awk '{ print $1 }' <<<"$rows" | sort -un)
-  (($(grep -c . <<<"$spaces") > 1)) || return 0
-  if cwd=$(agent_codex_thread_cwd); then
-    while read -r ws client; do
-      [[ $(readlink "$AGENT_PROC/$client/cwd" 2>/dev/null) != "$cwd" ]] || keep+="$client "
-    done <<<"$rows"
-    if [[ $keep != " " ]]; then
-      spaces=$(while read -r ws client; do [[ $keep != *" $client "* ]] || echo "$ws"; done <<<"$rows" | sort -un)
-      if (($(grep -c . <<<"$spaces") == 1)); then
-        for i in "${!AGENT_HITS[@]}"; do
-          [[ $keep == *" ${AGENT_HIT_CLIENTS[i]} "* ]] || continue
-          hits+=("${AGENT_HITS[i]}")
-          children+=("${AGENT_HIT_CHILDREN[i]}")
-          clients+=("${AGENT_HIT_CLIENTS[i]}")
-        done
-        AGENT_HITS=("${hits[@]}")
-        AGENT_HIT_CHILDREN=("${children[@]}")
-        AGENT_HIT_CLIENTS=("${clients[@]}")
-        return 0
-      fi
-    fi
+  local rows ws client keep="" i hits=() children=() clients=() how
+  # shellcheck disable=SC2086 # AGENT_CODEX_CLIENTS: pids, one word each
+  rows=$(agent_codex_rows $AGENT_CODEX_CLIENTS)
+  if AGENT_CODEX_WS=$(agent_codex_one "$rows"); then return 0; fi
+  how="run it as TAPESTRY_AGENT_WORKSPACE=N tapestry agent ..., N your session's workspace"
+  if ! agent_codex_thread_cwd; then
+    agent_fail 1 "several Codex sessions share Codex's app server ($(agent_codex_where "$rows")), and tapestry can't tell which one ran this command: it can't read the thread's folder ($CODEX_CWD_WHY); $how"
   fi
-  spaces=$(paste -sd , <<<"$spaces" | sed 's/,/, /g; s/\(.*\), /\1 and /')
-  agent_fail 1 "several Codex sessions share Codex's app server, on workspaces $spaces, and tapestry can't tell which one ran this command; run them in different folders, or close the others"
+  for client in $AGENT_CODEX_CLIENTS; do
+    if agent_codex_in "$client" "$CODEX_CWD"; then keep+="$client "; fi
+  done
+  how="run the sessions in different folders or close the others, or $how"
+  [[ -n $keep ]] || agent_fail 1 "several Codex sessions share Codex's app server ($(agent_codex_where "$rows")), and none runs in this thread's folder $CODEX_CWD; $how"
+  # shellcheck disable=SC2086
+  rows=$(agent_codex_rows $keep)
+  if ! grep -qv '^none ' <<<"$rows"; then
+    agent_fail 4 "not started from a tapestry (the Codex session in $CODEX_CWD has no window)"
+  fi
+  AGENT_CODEX_WS=$(agent_codex_one "$rows") ||
+    agent_fail 1 "several Codex sessions share Codex's app server, and those in this thread's folder $CODEX_CWD are $(agent_codex_where "$rows"); $how"
+  for i in "${!AGENT_HITS[@]}"; do
+    [[ " $keep" == *" ${AGENT_HIT_CLIENTS[i]} "* ]] || continue
+    hits+=("${AGENT_HITS[i]}")
+    children+=("${AGENT_HIT_CHILDREN[i]}")
+    clients+=("${AGENT_HIT_CLIENTS[i]}")
+  done
+  AGENT_HITS=("${hits[@]}")
+  AGENT_HIT_CHILDREN=("${children[@]}")
+  AGENT_HIT_CLIENTS=("${clients[@]}")
 }
 
 # The cache file for the terminal session whose walked process PID sits just below the window's
@@ -1499,11 +1594,13 @@ agent_home() {
     AGENT_HOME=$TAPESTRY_AGENT_WORKSPACE
     how="TAPESTRY_AGENT_WORKSPACE"
   else
-    local class i
+    local class i filter
     agent_walk "${OMARCHY_CANVAS_AGENT_PID:-$$}"
     if ((${#AGENT_HITS[@]})) && [[ -n ${AGENT_HIT_CLIENTS[0]} ]]; then agent_codex_narrow; fi
     if ((${#AGENT_HITS[@]})); then
-      found=$(agent_pick ".pid as \$p | [$(IFS=,; echo "${AGENT_HITS[*]}")] | index(\$p) != null")
+      filter="(.pid as \$p | [$(IFS=,; echo "${AGENT_HITS[*]}")] | index(\$p) != null)"
+      if [[ -n $AGENT_CODEX_WS ]]; then filter+=" and .workspace.id == $AGENT_CODEX_WS"; fi
+      found=$(agent_pick "$filter")
       how="the window ${found%% *} it was started from"
       # The session below the picked window's owner, unless that is this very process. Not when
       # hits came through several Codex clients: which of their sessions ran this isn't known.
@@ -1521,6 +1618,12 @@ agent_home() {
     if [[ -z $found ]] && class=$(agent_host_class); then
       found=$(agent_pick ".class == $(jq -Rn --arg c "$class" '$c')")
       how="the $class window"
+    fi
+    if [[ -z $found && $AGENT_CODEX_BLIND == missing ]]; then
+      agent_fail 1 "ss isn't installed (iproute2): it finds the Codex session that ran this command"
+    fi
+    if [[ -z $found && -n $AGENT_CODEX_BLIND ]]; then
+      agent_fail 5 "$sandboxed (it can't see which processes are connected to Codex's app server)"
     fi
     [[ -n $found ]] || agent_fail 4 "not started from a tapestry (no window started this agent; TAPESTRY_AGENT_WORKSPACE names one)"
     found=${found% *}

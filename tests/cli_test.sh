@@ -970,7 +970,7 @@ agent() {
 }
 # agent_rc ARGS...: runs it with its output in $out, its errors in $err, its exit code in $rc.
 agent_rc() { out=$(agent "$@" 2>"$tmp/agent-err") && rc=0 || rc=$?; err=$(<"$tmp/agent-err"); }
-pin=e8d92ac3cf1e9d1ba698bb55130df4f7a6ed4d9b
+pin=f22ef8a3bb179da6069ddf03e212254974ea0a65
 before() { (($(grep -nF -- "$1" "$log" | head -1 | cut -d: -f1) < $(grep -nF -- "$2" "$log" | tail -1 | cut -d: -f1))); }
 home_cache="$fix/run/tapestry/agent-home"
 
@@ -1672,7 +1672,7 @@ check "  every character once, each request within 32 KiB" \
   '[[ $(grep "^hyprctl -- deskpilot \(stage\|keys\)" "$log" | tr " " "\n" | grep -cx t61) == 9000 ]] && ! grep "^hyprctl -- deskpilot" "$log" | awk "length(\$0) - 10 > 32768" | grep -q .'
 
 # The receipt names another commit: reinstalled at the pin. uv failing says why.
-sed -i.bak 's/e8d92ac3[0-9a-f]*/0000000000000000000000000000000000000000/' "$fix/uv-tools/deskpilot/uv-receipt.toml"
+sed -i.bak 's/f22ef8a3[0-9a-f]*/0000000000000000000000000000000000000000/' "$fix/uv-tools/deskpilot/uv-receipt.toml"
 : >"$log"
 TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 x
 check "agent: deskpilot at another commit is reinstalled at the pin" '[[ $rc == 0 ]] && grep -q "uv tool install --force deskpilot @ .*@$pin" "$log"'

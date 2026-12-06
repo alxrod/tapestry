@@ -1721,16 +1721,17 @@ void TestHookStatus() {
   CHECK(none.reason() == Reason::kUnsupportedCpu);
   CHECK(!none.installed("renderWindow") && !none.installed(Hook::kSetPositionGlobal));
   CHECK((none.disabledFeatures() == V{"Map", "glasses island", "aspect lock in fullscreen",
-                                      "rounded corners", "monitor hotplug crash guard"}));
+                                      "rounded corners", "monitor hotplug crash guard",
+                                      "agent dialogs parented late"}));
   CHECK(none.missingHooks().size() == kHookCount);
   CHECK(stateFileContents(none) ==
         "# Written by the tapestry plugin at load: features off because Hyprland function "
         "hooks didn't install.\n"
         "reason=no hooks on this CPU\n"
         "features=Map, glasses island, aspect lock in fullscreen, rounded corners, monitor hotplug "
-        "crash guard\n"
+        "crash guard, agent dialogs parented late\n"
         "hooks=renderWindow damageSurface damageWindow recheckSolitary invalidateMonitorGeometries "
-        "setPositionGlobal renderLayer\n");
+        "setPositionGlobal renderLayer setNewParent\n");
   const auto note = loadNotification(none);
   CHECK(note.find("Hyprland can't install function hooks on this CPU") != std::string::npos);
   CHECK(note.find("Map, glasses island") != std::string::npos);
@@ -1742,7 +1743,8 @@ void TestHookStatus() {
   }
   CHECK(!some.available(Feature::kMap));
   CHECK(some.available(Feature::kRoundedCorners) && some.available(Feature::kGlassesIsland) &&
-        some.available(Feature::kAspectLockFullscreen) && some.available(Feature::kHotplugCrashGuard));
+        some.available(Feature::kAspectLockFullscreen) && some.available(Feature::kHotplugCrashGuard) &&
+        some.available(Feature::kAgentLateDialogs));
   CHECK((some.disabledFeatures() == V{"Map"}) && (some.missingHooks() == V{"damageWindow"}));
   HookStatus noLayer;
   for (const auto& spec : kHooks) {
@@ -1754,6 +1756,12 @@ void TestHookStatus() {
     if (spec.id != Hook::kRenderWindow) noRender.markInstalled(spec.id);
   }
   CHECK((noRender.disabledFeatures() == V{"Map", "rounded corners"}));
+  HookStatus noParent;
+  for (const auto& spec : kHooks) {
+    if (spec.id != Hook::kSetNewParent) noParent.markInstalled(spec.id);
+  }
+  CHECK((noParent.disabledFeatures() == V{"agent dialogs parented late"}) &&
+        (noParent.missingHooks() == V{"setNewParent"}));
 
   // reset() forgets an earlier load.
   all.setReason(Reason::kRefused);
@@ -2395,6 +2403,70 @@ void TestAgentWindowsKeepFocus() {
   CHECK(!refuseAgentFocus(FocusCause::kPointer, held, 1001));
 }
 
+// A window that opened not as the agent's is remembered for a moment, so a parent set just after
+// the open (folio's file chooser) can still make it the agent's.
+void TestRecentOpens() {
+  using namespace omarchy::canvas::agent;
+  using Opens = RecentOpens<std::weak_ptr<int>>;
+  Opens opens;
+  // How a window opened: when, and the user's focused window and its process then.
+  const auto at = [](double ms, Address focused = 0, std::optional<int> pid = std::nullopt) {
+    return Opens::Open{.opened_ms = ms, .focused = focused, .focused_pid = pid};
+  };
+  auto a = std::make_shared<int>(1);
+  auto b = std::make_shared<int>(2);
+  CHECK(opens.empty() && !opens.take(a, 0));
+
+  // Taken once, by its own window, with the user's focus as it opened.
+  opens.remember(a, at(100, 0xf, 42));
+  CHECK(!opens.take(b, 100));
+  const auto got = opens.take(a, 100 + kLateParentMs - 1);
+  CHECK(got && got->opened_ms == 100 && got->focused == 0xf && got->focused_pid == 42);
+  CHECK(!opens.take(a, 100 + kLateParentMs - 1));
+  CHECK(opens.empty());
+
+  // A parent that comes later than that (a reparent long after the open) decides nothing, and the
+  // entry goes.
+  opens.remember(a, at(200));
+  CHECK(!opens.take(a, 200 + kLateParentMs));
+  CHECK(opens.empty());
+
+  // Nothing focused as it opened stays nothing.
+  opens.remember(b, at(300));
+  const auto none = opens.take(b, 300);
+  CHECK(none && none->focused == 0 && !none->focused_pid);
+
+  // A window mapped again starts over; two windows are independent.
+  opens.remember(a, at(400, 0x1));
+  opens.remember(b, at(500));
+  opens.remember(a, at(1000, 0x2));
+  const auto again = opens.take(a, 400 + kLateParentMs + 50);  // timed from the second open
+  CHECK(again && again->focused == 0x2);
+  CHECK(opens.take(b, 1450));
+  CHECK(opens.empty());
+
+  // A window that went away takes its entry with it; lapsed ones go as others come.
+  opens.remember(b, at(2000));
+  b.reset();
+  CHECK(!opens.take(a, 2000));
+  CHECK(opens.empty());
+  opens.remember(a, at(3000));
+  auto c = std::make_shared<int>(3);
+  opens.remember(c, at(3000 + kLateParentMs));
+  CHECK(!opens.take(a, 3000 + kLateParentMs));
+  CHECK(opens.take(c, 3000 + kLateParentMs) && opens.empty());
+
+  // Kept to a few: past kMax the oldest goes first.
+  std::vector<std::shared_ptr<int>> many;
+  for (std::size_t i = 0; i <= Opens::kMax; ++i) {
+    many.push_back(std::make_shared<int>(static_cast<int>(i)));
+    opens.remember(many.back(), at(4000));
+  }
+  CHECK(!opens.take(many.front(), 4000));
+  for (std::size_t i = 1; i <= Opens::kMax; ++i) CHECK(opens.take(many[i], 4000));
+  CHECK(opens.empty());
+}
+
 // Stand-ins for Hyprland's eFocusReason, with its values: bit flags on 0.57 (CLICK_DOWN and
 // CLICK_UP carry CLICK's bit), plain numbers on 0.56.
 namespace focus_bits {
@@ -2646,6 +2718,7 @@ int main() {
   TestAgentClaims();
   TestAgentWindowsOpen();
   TestAgentWindowsKeepFocus();
+  TestRecentOpens();
   TestFocusReasonSets();
   TestArriveHiddenMarks();
   TestAgentCursor();

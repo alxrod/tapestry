@@ -6,6 +6,7 @@
 #include "build_identity.hpp"
 #include "chrome_layout.hpp"
 #include "dot_ground.hpp"
+#include "edge_markers.hpp"
 #include "focus_reason.hpp"
 #include "glasses_time_log.hpp"
 #include "hook_status.hpp"
@@ -138,6 +139,67 @@ void TestChromeLayoutAndControlHits() {
   CHECK(quantizeTextMaxWidthPx(100.0, 2.0) == 192);
   CHECK(quantizeTextMaxWidthPx(103.0, 2.0) == 192);
   CHECK(quantizeTextMaxWidthPx(0.0, 2.0) == 0);
+}
+
+void TestEdgeMarkers() {
+  namespace em = omarchy::canvas::edge_markers;
+  using holodesk::canvas::MotionRole;
+  using holodesk::canvas::MotionSample;
+  const holodesk::canvas::Bounds view{0, 50, 1920, 980};
+  // The other MotionSample fields stay at their defaults (-Wmissing-field-initializers).
+  auto sample = [](holodesk::canvas::Id card, holodesk::canvas::Id window, MotionRole role,
+                   holodesk::canvas::Bounds bounds) {
+    MotionSample s;
+    s.card = card;
+    s.window = window;
+    s.role = role;
+    s.bounds = bounds;
+    return s;
+  };
+  // Drawn samples, in screen DIPs (the camera already applied).
+  std::vector<MotionSample> samples = {
+      sample(1, 11, MotionRole::kPane, {-500, 300, 300, 200}),      // off to the left
+      sample(2, 12, MotionRole::kPane, {100, 300, 300, 200}),       // on screen
+      sample(3, 13, MotionRole::kPane, {-100, 600, 300, 200}),      // partly on screen
+      sample(4, 14, MotionRole::kPane, {2500, 700, 300, 200}),      // off to the right
+      sample(5, 15, MotionRole::kOutgoing, {3000, 300, 300, 200})};  // a closing window's card
+  auto markers = em::place(samples, view);
+  CHECK(markers.size() == 2);
+  for (const auto& m : markers) {
+    CHECK(m.more == 0);
+    if (m.left) {
+      CHECK(m.window == 11 && m.box.x == view.x + em::kInset);
+      CHECK(m.box.y + em::kHeight / 2 == 400);
+    } else {
+      CHECK(m.window == 14 && m.box.right() == view.right() - em::kInset);
+      CHECK(m.box.y + em::kHeight / 2 == 800);
+    }
+  }
+  CHECK(em::at(markers, {view.x + em::kInset + 1, 390}) == 11);
+  CHECK(em::at(markers, {960, 500}) == 0);
+
+  // Seven off to the right in one row: the five nearest, spread apart inside the view, then "+2"
+  // for the rest, whose press frames the nearest of them.
+  samples.clear();
+  // Farthest first, so the checks below prove nearest-first selection, not input order.
+  for (holodesk::canvas::Id i = 7; i-- > 0;)
+    samples.push_back(sample(100 + i, 200 + i, MotionRole::kPane, {2000 + 300.0 * i, 400, 300, 200}));
+  markers = em::place(samples, view);
+  CHECK(markers.size() == 6);
+  std::size_t plus = 0;
+  for (std::size_t i = 0; i < markers.size(); ++i) {
+    const auto& m = markers[i];
+    CHECK(!m.left && m.box.y >= view.y - 1e-6 && m.box.bottom() <= view.bottom() + 1e-6);
+    for (std::size_t j = i + 1; j < markers.size(); ++j)
+      CHECK(!holodesk::canvas::Intersects(m.box, markers[j].box));
+    if (m.more) {
+      ++plus;
+      CHECK(m.more == 2 && m.window == 205);
+    } else {
+      CHECK(m.window >= 200 && m.window <= 204);
+    }
+  }
+  CHECK(plus == 1);
 }
 
 void TestMapOpensOnWorkingSet() {
@@ -2728,6 +2790,7 @@ int main() {
   TestBarStateFollowsTheGlasses();
   TestGlassesScaleRule();
   TestMapOpensOnWorkingSet();
+  TestEdgeMarkers();
   TestSwipeAxis();
   TestRowEverywhereKeepsWidths();
   TestIslandReportsAndCut();

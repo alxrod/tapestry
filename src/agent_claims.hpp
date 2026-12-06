@@ -3,6 +3,10 @@
 // `hyprctl tapestry-agent ...` (dispatch.cpp) calls agentCommand.
 #pragma once
 
+#ifndef OMARCHY_CANVAS_HYPRLAND_MINOR
+#error "CMake sets OMARCHY_CANVAS_HYPRLAND_MINOR"
+#endif
+
 #include "agent.hpp"
 
 #include <hyprland/src/desktop/DesktopTypes.hpp>
@@ -13,12 +17,23 @@
 
 namespace omarchy::canvas {
 
+// Agent computer use needs Hyprland 0.57 (Omarchy 4.6): deskpilot's Hyprland plugin, which carries
+// an agent's clicks and keys, doesn't build against 0.56. Built for 0.56, the plugin takes no
+// claims and places no agent's window: agentCommand answers kAgentUnsupported to every request,
+// installAgentClaims installs nothing, and MapSession's open decisions never run. Everything else
+// built on claims (the ring, the Map's cards and cursor, agent dialogs, keeping hidden windows
+// awake) is inert, as no claim can exist. `tapestry agent` refuses the same way before it gets here.
+inline constexpr bool kAgentSupported = OMARCHY_CANVAS_HYPRLAND_MINOR >= 57;
+inline constexpr std::string_view kAgentUnsupported =
+    "agent computer use needs Omarchy 4.6 or newer (Hyprland 0.57); run `omarchy update`";
+
 // A window's address as hyprctl prints it, which claims are keyed by (0 for none).
 agent::Address windowAddress(const PHLWINDOW& w);
 // The window object at `addr`, mapped or not (none for 0).
 PHLWINDOW windowAtAddress(agent::Address addr);
 
-// The arguments after `tapestry-agent`; the one-line reply: `ok`, `no such window`, or the usage.
+// The arguments after `tapestry-agent`; the one-line reply: `ok`, `no such window`, the usage, or
+// kAgentUnsupported.
 std::string agentCommand(std::string_view args);
 
 // The claims, for `hyprctl tapestry-status`: a JSON array of {address, agent, age_s, idle_s}.
@@ -50,6 +65,7 @@ const agent::Claim* agentClaimOn(const PHLWINDOW& w);
 void keepClaimedAwake(const PHLWINDOW& w);
 void keepClaimedWindowsAwake();
 
+// Nothing on a Hyprland without agent support (kAgentSupported).
 void installAgentClaims();
 // Ends every claim, so a plugin reload never leaves agent-coloured borders.
 void removeAgentClaims();

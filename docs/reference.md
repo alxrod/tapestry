@@ -67,9 +67,13 @@ checks. Contributors and agents working on the code: see [AGENTS.md](../AGENTS.m
 
 ## Requirements
 
-Omarchy on any channel, with Hyprland 0.56.0 or newer (`pacman -Q hyprland`): stable ships
-0.56.2, rc and edge 0.57.2. The plugin is built from one source tree for both; each release has a
-package for each channel's Hyprland build. On an older Hyprland, update Omarchy (`omarchy update`).
+Omarchy on any channel, with Hyprland 0.56.0 or newer (`pacman -Q hyprland`): Omarchy 4.5 ships
+0.56.2, Omarchy 4.6 (stable since 2026-12-05) and the rc and edge channels 0.57.2. The plugin is
+built from one source tree for both; each release has a package for each channel's Hyprland build.
+On an older Hyprland, update Omarchy (`omarchy update`).
+
+[Agent computer use](#agents) needs Omarchy 4.6 or newer (Hyprland 0.57). On Hyprland 0.56
+everything else works, and agent computer use is off: see [Agents](#agents) for why.
 
 ## ARM (aarch64)
 
@@ -510,6 +514,7 @@ A coding agent that works in an app window claims it, and the window gets the ag
 (`#7CF0B0`) border, focused or not. While it is claimed the window doesn't take focus when its app
 activates it, and keeps drawing while it is hidden, so the agent's work never pulls the user away.
 These are the plugin's requests; an agent uses them through `tapestry agent` (see [Agents](#agents)).
+Built for Hyprland 0.56 (Omarchy 4.5), the plugin refuses them all, as agent computer use is off there.
 
 ```sh
 hyprctl tapestry-agent claim 0x55d0c3a1b2c0 claude   # address as `hyprctl clients` prints it
@@ -712,6 +717,27 @@ window's own pointer and keyboard, so your cursor and focus never move; the tape
 the windows the agent is working in (see [Windows an agent is using](#windows-an-agent-is-using)
 for the ring, claims and where the agent's windows go).
 
+**It needs Omarchy 4.6 or newer (Hyprland 0.57).** deskpilot's Hyprland plugin doesn't compile
+against Hyprland 0.56 (Omarchy 4.5): headers it includes aren't there, and some thirty of the
+calls it makes have another shape. Porting it isn't worth it now that Omarchy stable ships 0.57.
+Without it an agent would get half the feature, claims and the ring but no click or type, so on
+0.56 all of it is off:
+
+- every `tapestry agent` verb, `hypruse` included, refuses at once with exit 1, before it looks for
+  the home or reads its arguments, saying that agent computer use needs Omarchy 4.6 or newer
+  (Hyprland 0.57), which Hyprland is running, and to run `omarchy update`. The version is the
+  running Hyprland's, from `hyprctl version -j`: its `version` field, else its `tag`, so a git
+  build's `v0.57.0-12-g...` counts as 0.57. When it can't be read, the verbs go on: that is mostly
+  an agent's sandbox, which has to get exit 5 (below) to rerun outside it, not a request to update;
+- `tapestry enable` and `tapestry refresh` don't link the skill (below), and remove the links they
+  made earlier. They go by the installed Hyprland (the `Version` in
+  `/usr/share/pkgconfig/hyprland.pc`), so the post-update hook's `refresh` links it as soon as
+  `omarchy update` installs 0.57, before Hyprland restarts into it;
+- the plugin built for 0.56 takes no claims: `hyprctl tapestry-agent ...` answers the same
+  refusal, and no window is claimed, ringed or placed as an agent's;
+- `tapestry status` says so:
+  `disabled (Hyprland 0.56.2; needs Omarchy 4.6 or newer, Hyprland 0.57): agent computer use`.
+
 ```sh
 tapestry agent home                          # the tapestry workspace the agent was started from
 tapestry agent claim ADDR [NAME]             # ring a window as the agent's
@@ -743,7 +769,7 @@ stays put; a window already home is only claimed. It is how an agent brings home
 launched in the background: hypruse's own `move_window` refuses a workspace on screen under
 `HYPRUSE_BACKGROUND=1`.
 
-**The skill.** `tapestry enable` links the `tapestry-agent` skill
+**The skill.** On Omarchy 4.6 or newer, `tapestry enable` links the `tapestry-agent` skill
 (`/usr/share/omarchy-tapestry/skills/tapestry-agent`, from `agents/skills/tapestry-agent` in the
 repo) into `~/.claude/skills`, `~/.codex/skills` and `~/.agents/skills`, each only when the agent's
 own folder (`~/.claude`, `~/.codex`, `~/.agents`) is there, so Claude Code, Codex and other agents
@@ -823,7 +849,7 @@ another Codex session reached too, isn't kept: which session ran the command isn
 | 4 | Not started from a tapestry |
 | 5 | Run `tapestry agent` outside the agent's sandbox: Hyprland can't be reached, or the sandbox has a process list of its own |
 | 6 | `hypruse` only: hypruse found no result (its own exit 4), e.g. a `launch` or `wait_for` timed out |
-| 1 | Anything else refused: the reason is on stderr |
+| 1 | Anything else refused: the reason is on stderr. On Hyprland 0.56 (Omarchy 4.5) every verb refuses so, before it looks for the home: computer use needs Omarchy 4.6 or newer |
 
 **deskpilot** is installed per user with `uv tool install`, pinned to one commit (`DESKPILOT_PIN`
 in `bin/tapestry`) of tapestry's fork, `alxrod/deskpilot`: upstream plus two fixes, until upstream

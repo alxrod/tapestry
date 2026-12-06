@@ -54,7 +54,7 @@ inline void setMapTitleReserve(const holodesk::canvas::Bounds& work_area,
 }
 
 // Where a window that arrives Map-only gets its card: beside the working set, in
-// the view the Map opens on (WorkspaceCanvasState::centerOnWorkingSet: the working set's average
+// the view the Map opens on (WorkspaceCanvasState::openOnWorkingSet: the working set's average
 // card centre in the middle), so the user finds it there. `working` holds the working set's card
 // bounds (not empty); the card is `w` x `h` world units; `view_width` is the Map's width in world
 // units. The free spot in that view nearest the slot just right of the rightmost working card,
@@ -497,25 +497,39 @@ class WorkspaceCanvasState {
     return engine_.ObserveLayout(std::move(draft), now, holodesk::canvas::MotionReason::kTile);
   }
 
-  // Opening the Map from Working mode: scroll sideways so the middle of the screen is at the
-  // average of the working set's cards' centers, wherever the Map was scrolled before. Only on
-  // opening; while the Map is up, the user's scrolling stands.
-  bool centerOnWorkingSet(double now) {
+  // Opening the Map from Working mode: bare ground between cards wider than a new window closes
+  // up to that width (CompactMapGaps), the cards around the working set staying put (without a
+  // working set, the cards in the middle of the screen), and the Map scrolls so the middle of the
+  // screen is at the average of the working set's centres, wherever it was before. A new window's
+  // width is about 0.44 band heights; a 16:10 laptop shows about 1.8 of Map and a 9:16 portrait
+  // screen 0.62, so wherever the Map is scrolled between its first and last card, a card is on
+  // screen.
+  // Only on opening; while the Map is up, the user's scrolling and placing stand.
+  bool openOnWorkingSet(double now) {
     auto draft = engine_.layout();
+    const auto centre = [&]() -> std::optional<double> {
+      std::set<holodesk::canvas::Id> seen;
+      double sum = 0;
+      for (WindowId wid : active_) {
+        const auto* card = holodesk::canvas::WindowCard(draft, wid);
+        if (!card || !seen.insert(card->id).second) continue;
+        sum += card->bounds.x + card->bounds.width / 2;
+      }
+      if (seen.empty()) return std::nullopt;
+      return sum / static_cast<double>(seen.size());
+    };
     const auto view = engine_.viewport();
     const double zoom = holodesk::canvas::MapScale(view);
-    if (!(zoom > 0) || !(view.width > 0)) return false;
-    std::set<holodesk::canvas::Id> seen;
-    double sum = 0;
-    for (WindowId wid : active_) {
-      const auto* card = holodesk::canvas::WindowCard(draft, wid);
-      if (!card || !seen.insert(card->id).second) continue;
-      sum += card->bounds.x + card->bounds.width / 2;
+    // Without a working set, what the Map was last showing stays put.
+    const double screen_centre = zoom > 0 ? draft.camera_x + view.width / 2 / zoom : draft.camera_x;
+    draft.cards = holodesk::canvas::CompactMapGaps(draft.cards, holodesk::canvas::kNewWindowWidth,
+                                                   centre().value_or(screen_centre));
+    // The centre again after compacting: a working set spread over several runs moves.
+    if (const auto c = centre(); c && zoom > 0 && view.width > 0) {
+      const double camera_x = *c - view.width / 2 / zoom;
+      if (std::abs(camera_x - draft.camera_x) >= 0.5) draft.camera_x = camera_x;
     }
-    if (seen.empty()) return false;
-    const double camera_x = sum / static_cast<double>(seen.size()) - view.width / 2 / zoom;
-    if (std::abs(camera_x - draft.camera_x) < 0.5) return false;
-    draft.camera_x = camera_x;
+    if (draft == engine_.layout()) return false;
     return engine_.ObserveLayout(std::move(draft), now, holodesk::canvas::MotionReason::kTile);
   }
 

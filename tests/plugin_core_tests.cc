@@ -158,11 +158,11 @@ void TestMapOpensOnWorkingSet() {
   far.camera_x = expected + 5000;
   CHECK(ws.engine().ObserveLayout(far, 20, holodesk::canvas::MotionReason::kTile));
   ws.engine().AdvanceCamera(10000);
-  CHECK(ws.centerOnWorkingSet(30));
+  CHECK(ws.openOnWorkingSet(30));
   ws.engine().AdvanceCamera(20000);
   CHECK(std::abs(ws.engine().layout().camera_x - expected) < 1.0);
   // Already there: nothing to do.
-  CHECK(!ws.centerOnWorkingSet(40));
+  CHECK(!ws.openOnWorkingSet(40));
 }
 
 void TestMapOnlyCardsLandBesideTheWorkingSet() {
@@ -193,13 +193,57 @@ void TestMapOnlyCardsLandBesideTheWorkingSet() {
   const double open_x = (a.x + a.width / 2 + b.x + b.width / 2) / 2 - view_w / 2;
   CHECK(m.x >= open_x - 1e-6 && m.right() <= open_x + view_w + 1e-6);
   CHECK(!holodesk::canvas::Intersects(m, a, gap - 1e-6) && !holodesk::canvas::Intersects(m, b, gap - 1e-6));
-  CHECK(ws.centerOnWorkingSet(40));  // opening the Map shows it with the working set
+  CHECK(ws.openOnWorkingSet(40));  // opening the Map shows it with the working set
   ws.engine().AdvanceCamera(20000);
   const double cam = ws.engine().layout().camera_x;
   CHECK(m.x >= cam - 1e-6 && m.right() <= cam + view_w + 1e-6);
   // The next one takes the next free spot, clear of the first.
   CHECK(ws.admitWindow(3002, /*tiled=*/false, 50, std::pair{900.0, 600.0}));
   CHECK(!holodesk::canvas::Intersects(card_of(3002), card_of(3001), gap - 1e-6));
+}
+
+void TestMapOpensCompacted() {
+  using holodesk::canvas::Bounds;
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  CHECK(ws.admitWindow(2001, /*tiled=*/true, 10));
+  CHECK(ws.admitWindow(3001, /*tiled=*/false, 20, std::pair{900.0, 600.0}));
+  const auto card_of = [&](WindowId w) {
+    const auto* card = holodesk::canvas::WindowCard(ws.engine().layout(), w);
+    return card ? card->bounds : Bounds{};
+  };
+  // The Map-only card dragged off many screens to the right.
+  auto far = ws.engine().layout();
+  for (auto& c : far.cards)
+    if (holodesk::canvas::Top(c) == 3001) c.bounds.x += 50000;
+  CHECK(ws.engine().ObserveLayout(far, 30, holodesk::canvas::MotionReason::kTile));
+  const Bounds working = card_of(2001);
+  CHECK(ws.openOnWorkingSet(40));
+  CHECK(card_of(2001) == working);  // the working set stays put
+  CHECK(std::abs(card_of(3001).x - working.right() - holodesk::canvas::kNewWindowWidth) < 1e-6);
+  ws.engine().AdvanceCamera(20000);
+  CHECK(!ws.openOnWorkingSet(50));  // compacted and centred: nothing left to do
+}
+
+void TestMapOpensCompactedWithoutWorkingSet() {
+  using holodesk::canvas::Bounds;
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  CHECK(ws.admitWindow(3001, /*tiled=*/false, 10, std::pair{900.0, 600.0}));
+  CHECK(ws.admitWindow(3002, /*tiled=*/false, 20, std::pair{900.0, 600.0}));
+  const auto card_of = [&](WindowId w) {
+    const auto* card = holodesk::canvas::WindowCard(ws.engine().layout(), w);
+    return card ? card->bounds : Bounds{};
+  };
+  // One card dragged off many screens to the right.
+  auto far = ws.engine().layout();
+  for (auto& c : far.cards)
+    if (holodesk::canvas::Top(c) == 3002) c.bounds.x += 50000;
+  CHECK(ws.engine().ObserveLayout(far, 30, holodesk::canvas::MotionReason::kTile));
+  const Bounds near_card = card_of(3001);
+  ws.openOnWorkingSet(40);
+  CHECK(card_of(3001) == near_card);  // the card in the middle of the screen stays put
+  CHECK(std::abs(card_of(3002).x - near_card.right() - holodesk::canvas::kNewWindowWidth) < 1e-6);
 }
 
 void TestMapOnlyCardBounds() {
@@ -2700,6 +2744,8 @@ int main() {
   TestMapMarqueeFromContentPicksAnyOverlap();
   TestMapPushedGapsAreEven();
   TestMapPushFlipsToTheNearSide();
+  TestMapOpensCompacted();
+  TestMapOpensCompactedWithoutWorkingSet();
   if (failures != 0) {
     std::fprintf(stderr, "plugin_core_tests: %d failure(s)\n", failures);
     return 1;

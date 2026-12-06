@@ -11,7 +11,9 @@ checks. Contributors and agents working on the code: see [AGENTS.md](../AGENTS.m
   Every window keeps a card of its own. A dragged card floats over the others; when you let go,
   each card it lands on moves the least it can from where it was to clear it (out whichever side
   is nearest, so a card it passed more than halfway goes to the far side). Once settled, cards
-  never overlap and stay at least 24 px apart on screen at any zoom. The selected cards have
+  never overlap and stay at least 24 px apart on screen at any zoom. Each time the Map opens, bare
+  ground between cards wider than a new window closes up to that width around the working set, so
+  scrolling from the first card to the last never shows only bare ground. The selected cards have
   Omarchy's window border; the rest a 1 px hairline. Leave
   it with a three-finger swipe straight down, `SUPER+E`, Esc, or by picking a card.
   `SUPER+Q` or `SUPER+W` closes the window whose card is under the pointer (its title bar

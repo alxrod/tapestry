@@ -223,6 +223,7 @@ void MapSession::uninstall() {
   frames_.clear();
   windows_by_id_.clear();
   agent_opens_.clear();
+  recent_opens_ = {};
 }
 
 PHLWORKSPACE MapSession::findNumberedWorkspace(WorkspaceId ws_id) const {
@@ -1163,6 +1164,8 @@ void MapSession::damageNativeSurfaceInMap(PHLMONITOR mon, PHLWINDOW w,
 // (CLayoutManager::newTarget reads m_workspace after this event), and moves it the way a workspace
 // window rule does, workspace and monitor together. onWindowOpen then keeps it from taking focus.
 // X11 override-redirect windows (menus, tooltips) are never the agent's, so they can't take a mark.
+// One that isn't the agent's while an agent holds a claim is remembered for a moment, with the
+// user's focus now, in case its parent comes just after it opens (onToplevelParentSet).
 void MapSession::onWindowOpenEarly(PHLWINDOW w) {
   if (!w || hc::overrideRedirect(w)) return;
   PHLWINDOW focused;
@@ -1174,7 +1177,11 @@ void MapSession::onWindowOpenEarly(PHLWINDOW w) {
   const auto decision =
       agentOpenDecision(static_cast<int>(hc::pid(w)), windowAddress(hc::parent(w)),
                         windowAddress(focused), focused_pid);
-  if (!decision.belongs_to_agent) return;
+  if (!decision.belongs_to_agent) {
+    if (!agentClaims().claims().empty())
+      recent_opens_.remember(w, {.opened_ms = nowMs(), .focused = windowAddress(focused), .focused_pid = focused_pid});
+    return;
+  }
   std::erase_if(agent_opens_, [](const AgentOpen& o) { return !o.window.lock(); });
   agent_opens_.push_back({.window = w,
                           .created = nullptr,
@@ -1278,6 +1285,62 @@ void MapSession::onWindowOpen(PHLWINDOW w) {
       damageMapViewport(mon);
     }
   }
+}
+
+// Some apps name a window's parent only just after it opens: folio's file chooser (Omarchy's
+// default) imports the app window's xdg-foreign handle once its own window has mapped, so at
+// onWindowOpenEarly it had no parent, wasn't the agent's, and took the user's focus. A parent set
+// within agent::kLateParentMs of an open onWindowOpenEarly remembered runs the same decision again,
+// with the user's focus as the window opened. A floating window it now gives the agent is handled
+// as onWindowOpenEarly and onWindowOpen would have: claimed (which starts the focus grace), moved
+// where the agent is working, and made a dialog of the window it belongs to; then the user gets
+// their focus back. A tiled one is left as it opened: taking it out of the working set the user
+// is looking at now would leave a gap. A parent set before the open (gtk's chooser) never gets
+// here: that window was decided with it.
+void MapSession::onToplevelParentSet(PHLWINDOW w) {
+  if (!w || recent_opens_.empty()) return;
+  const auto opened = recent_opens_.take(w, nowMs());
+  if (!opened || !hc::mapped(w) || hc::overrideRedirect(w) || agentClaims().find(windowAddress(w)))
+    return;
+  // Floating first: the decision takes a pid mark, which a window left alone shouldn't use up.
+  const auto parent = hc::parent(w);
+  if (!parent || !hc::isFloating(w)) return;
+  const auto decision = agentOpenDecision(static_cast<int>(hc::pid(w)), windowAddress(parent),
+                                          opened->focused, opened->focused_pid);
+  if (!decision.belongs_to_agent) return;
+  LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: a window's parent came after it opened; it is an agent's");
+  const AgentOpen open{.window = w,
+                       .created = nullptr,
+                       .parent = parent,
+                       .followed = decision.follow ? windowAtAddress(*decision.follow) : PHLWINDOW{}};
+  claimOpeningWindow(w, decision.agent, decision.acted_ms);
+
+  // Where the agent is working: its window's workspace, or a pid mark's that exists (none is made
+  // for a window already open). Mapped, it moves as `movetoworkspacesilent` moves it, without the
+  // focus that dispatcher picks: CWindow::moveToWorkspace tells event-driven clients (movewindow)
+  // and the layouts. Where it was is redrawn without it.
+  PHLWORKSPACE ws;
+  if (const auto followed = open.followed.lock())
+    ws = followed->m_workspace;
+  else if (decision.workspace)
+    ws = findNumberedWorkspace(static_cast<WorkspaceId>(*decision.workspace));
+  if (ws && ws != w->m_workspace && ws->m_monitor.lock()) {
+    LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: moving it to workspace {}", hc::workspaceName(ws));
+    if (g_pHyprRenderer) g_pHyprRenderer->damageWindow(w);
+    Desktop::globalWindowController()->moveWindowToWorkspace(w, ws);
+  }
+
+  if (const auto anchor = agentDialogAnchor(w, open)) {
+    forgetAgentDialogs([&](const AgentDialog& d) { return d.dialog.lock() == w; });
+    auto& entry = agent_dialogs_.emplace_back();
+    entry.dialog = w;
+    entry.anchor = anchor;
+  }
+  // It took the keyboard as a new window. Given back first, so a dialog hidden next
+  // (syncAgentDialogs) finds the focus already on its way to the user's window.
+  if (Desktop::focusState() && Desktop::focusState()->window() == w)
+    keepFocusFromAgent(w, Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE);
+  syncAgentDialogs();
 }
 
 // Leave the Map with `wid` as the whole working set, like double-clicking its card.

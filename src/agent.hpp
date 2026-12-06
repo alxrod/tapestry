@@ -390,6 +390,66 @@ inline OpenDecision decideOpen(ClaimStore& store, int pid, Address parent,
   return d;
 }
 
+// --- A parent that comes just after the window opens ---
+
+// Some apps name a window's parent only just after the window opens: folio's file chooser,
+// Omarchy's default, imports the app window's xdg-foreign handle once its own window has mapped.
+// At the open such a window has no parent, so decideOpen can't match it by one. A window that
+// opened while an agent held a claim, and wasn't the agent's, is remembered for this long, with the
+// user's focus as it opened, so a parent set on it in that time runs decideOpen again as if the
+// parent had been there when it opened.
+inline constexpr double kLateParentMs = 1000.0;
+
+// Those windows, newest last. `Ref` is a weak reference (lock() gives the window or null). Kept to
+// a few: entries go when they are taken, lapse, or their window does, and past kMax the oldest go.
+template <class Ref>
+class RecentOpens {
+ public:
+  struct Open {
+    double opened_ms = 0;
+    Address focused = 0;              // the user's focused window as it opened (0: none)
+    std::optional<int> focused_pid;   // its process (none: nothing focused)
+  };
+
+  // `window` opened just now (open.opened_ms); an earlier entry of it (a window mapped again) goes.
+  template <class Ptr>
+  void remember(const Ptr& window, const Open& open) {
+    prune(open.opened_ms, window);
+    entries_.push_back({Ref(window), open});
+    if (entries_.size() > kMax) entries_.erase(entries_.begin());
+  }
+
+  // How `window` opened, once, while within kLateParentMs of the open; its entry goes either way.
+  template <class Ptr>
+  std::optional<Open> take(const Ptr& window, double now_ms) {
+    std::optional<Open> found;
+    for (const auto& e : entries_) {
+      if (e.ref.lock() == window && now_ms - e.open.opened_ms < kLateParentMs) found = e.open;
+    }
+    prune(now_ms, window);
+    return found;
+  }
+
+  bool empty() const { return entries_.empty(); }
+
+  static constexpr std::size_t kMax = 8;
+
+ private:
+  struct Entry {
+    Ref ref;
+    Open open;
+  };
+  // Drops dead and lapsed entries, and `window`'s.
+  template <class Ptr>
+  void prune(double now_ms, const Ptr& window) {
+    std::erase_if(entries_, [&](const Entry& e) {
+      const auto w = e.ref.lock();
+      return !w || w == window || now_ms - e.open.opened_ms >= kLateParentMs;
+    });
+  }
+  std::vector<Entry> entries_;
+};
+
 // --- Keeping the user's focus ---
 
 // Why a window took keyboard focus, as far as an agent's window cares (the plugin sorts

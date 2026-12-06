@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Plugin entrypoints & 4 Map-only render hooks, one layout-safety hook, one that keeps
-// tagged windows at their shape in fullscreen (aspect_lock.cpp), and one that draws the glasses'
-// bar island (glasses_island.cpp).
+// tagged windows at their shape in fullscreen (aspect_lock.cpp), one that draws the glasses' bar
+// island (glasses_island.cpp), and one that sees a dialog's parent arrive after it opened
+// (MapSession::onToplevelParentSet).
 // 0 configure hooks, 0 input hooks; working mode is Hyprland's own dwindle.
 //
 // Every hook is optional: Hyprland installs function hooks only on x86_64, and a hook that doesn't
@@ -33,6 +34,7 @@
 #include <hyprland/src/layout/target/WindowTarget.hpp>
 #include <hyprland/src/managers/SessionLockManager.hpp>
 #include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
+#include <hyprland/src/protocols/XDGShell.hpp>
 #include <hyprland/src/render/Context.hpp>
 #include <hyprland/src/render/Renderer.hpp>
 #include <hyprland/src/state/MonitorState.hpp>
@@ -56,6 +58,7 @@ CFunctionHook* g_solitaryHook = nullptr;
 CFunctionHook* g_invalidateGeometriesHook = nullptr;
 CFunctionHook* g_setWindowPositionHook = nullptr;
 CFunctionHook* g_renderLayerHook = nullptr;
+CFunctionHook* g_setParentHook = nullptr;
 
 
 #if OMARCHY_CANVAS_HYPRLAND_MINOR >= 57
@@ -71,6 +74,7 @@ using DamageSurfaceFn = void (*)(Render::IHyprRenderer*, SP<CWLSurfaceResource>,
 using DamageWindowFn = void (*)(Render::IHyprRenderer*, PHLWINDOW, bool);
 using RecheckSolitaryFn = void (*)(Monitor::CMonitor*);
 using SetWindowPositionFn = void (*)(Layout::CWindowTarget*, const Layout::STargetBox&, uint8_t);
+using SetNewParentFn = void (*)(CXDGToplevelResource*, SP<CXDGToplevelResource>);
 #if OMARCHY_CANVAS_HYPRLAND_MINOR >= 57
 using RenderLayerFn = void (*)(Render::IHyprRenderer*, Render::CRenderContext&, PHLLS, PHLMONITOR,
                                const Time::steady_tp&, bool, bool, bool);
@@ -179,6 +183,17 @@ void hookRenderLayer(Render::IHyprRenderer* self, PHLLS layer, PHLMONITOR mon, c
 }
 #endif
 
+// Hyprland's CXDGToplevelResource::setNewParent, which xdg_toplevel.set_parent and xdg-foreign's
+// set_parent_of call (a portal's file chooser naming the app window it is for, across processes).
+// Hyprland's own code always runs first; then a window that opened a moment ago, not as the
+// agent's, may turn out to be the agent's by its new parent. No window yet (a parent set before the
+// window exists) or no parent (one unset) is nothing to decide.
+void hookSetNewParent(CXDGToplevelResource* self, SP<CXDGToplevelResource> parent) noexcept {
+  reinterpret_cast<SetNewParentFn>(g_setParentHook->m_original)(self, parent);
+  if (!self || !parent) return;
+  if (const auto w = self->m_window.lock()) g_session.onToplevelParentSet(w);
+}
+
 void hookRecheckSolitary(Monitor::CMonitor* mon) noexcept {
   reinterpret_cast<RecheckSolitaryFn>(g_solitaryHook->m_original)(mon);
   if (!mon) return;
@@ -211,6 +226,7 @@ template struct PinnedHook<&hookInvalidateMonitorGeometries, &Layout::CLayoutMan
                            void (*)(Layout::CLayoutManager*, PHLMONITOR)>;
 template struct PinnedHook<&hookSetWindowPosition, &Layout::CWindowTarget::setPositionGlobal, SetWindowPositionFn>;
 template struct PinnedHook<&hookRenderLayer, &Render::IHyprRenderer::renderLayer, RenderLayerFn>;
+template struct PinnedHook<&hookSetNewParent, &CXDGToplevelResource::setNewParent, SetNewParentFn>;
 
 }  // namespace
 
@@ -263,6 +279,7 @@ void PluginRuntime::install(HANDLE h) {
   g_setWindowPositionHook =
       hook(hooks::Hook::kSetPositionGlobal, reinterpret_cast<void*>(hookSetWindowPosition));
   g_renderLayerHook = hook(hooks::Hook::kRenderLayer, reinterpret_cast<void*>(hookRenderLayer));
+  g_setParentHook = hook(hooks::Hook::kSetNewParent, reinterpret_cast<void*>(hookSetNewParent));
   if (!hookStatus.allInstalled()) {
 #if defined(__x86_64__)
     constexpr bool x86_64 = true;
@@ -316,7 +333,7 @@ void PluginRuntime::uninstall() {
   }
   installedHooks.clear();
   g_renderWindowHook = g_damageSurfaceHook = g_damageWindowHook = g_solitaryHook = nullptr;
-  g_invalidateGeometriesHook = g_setWindowPositionHook = g_renderLayerHook = nullptr;
+  g_invalidateGeometriesHook = g_setWindowPositionHook = g_renderLayerHook = g_setParentHook = nullptr;
   hookStatus.reset();
 
   // Swaps canvas workspaces back to dwindle; Hyprland unhides every window on the way.

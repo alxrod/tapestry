@@ -58,7 +58,7 @@ package for each channel's Hyprland build. On an older Hyprland, update Omarchy 
 The plugin builds and loads on aarch64 (Asahi on Apple Silicon), but Hyprland can install function
 hooks only on x86_64: on any other CPU its `CFunctionHook::hook()` returns false without trying
 ([upstream issue draft](upstream-hyprland-aarch64-hooks.md)). The plugin then loads without
-its seven hooks, and only what needs them is off:
+its eight hooks, and only what needs them is off:
 
 | Off | Hook it needs | Without it |
 | --- | --- | --- |
@@ -67,13 +67,14 @@ its seven hooks, and only what needs them is off:
 | Aspect lock in fullscreen | `setPositionGlobal` | A window tagged `aspect:WxH` fills the screen when fullscreen or maximized; tiled, it still keeps its shape. |
 | Rounded corners | `renderWindow` | Windows on tapestries keep Omarchy's own corners. |
 | Monitor hotplug crash guard | `invalidateMonitorGeometries` | Hyprland's own code runs, including the crash it guards against (unplugging XREAL glasses with the laptop panel off). |
+| Agent dialogs parented late | `setNewParent` | A dialog whose app names its parent only just after it opens (folio's file chooser, Omarchy's default) doesn't become the agent's by that parent: it stays where it opened, over the user's windows, with their keyboard. A chooser parented before it opens (gtk's) is still the agent's. |
 
 Everything else works: the `tapestry` layout, `SUPER+L`, Working mode as a row, XREAL glasses,
 the dock and the notifications. At load the plugin shows one notification naming what's off, and
 `tapestry status` prints it too:
 
 ```
-disabled (no hooks on this CPU): Map, glasses island, aspect lock in fullscreen, rounded corners, monitor hotplug crash guard
+disabled (no hooks on this CPU): Map, glasses island, aspect lock in fullscreen, rounded corners, monitor hotplug crash guard, agent dialogs parented late
 ```
 
 The plugin writes that list to `~/.local/state/tapestry/disabled-features` at each load, and
@@ -524,10 +525,12 @@ The agent's windows stay in the Map and off the user's focus:
   that full-screen size, so its card is wider than half-screen tiles' cards.
 - **A window an agent's app opens** is the agent's when its process owns a claimed window the
   agent acted on (`claim` or `mark`) in the last 8 s, when its parent window is one (a portal's
-  file chooser counts: Hyprland records the parent across processes), or when its process holds a
-  `claim-pid` mark (the first window takes it) - unless the user's focused window belongs to that
-  same process, or is the window it would follow or belongs to that window's process (a file
-  chooser the user opens from a claimed window is theirs). Such a window opens on the workspace
+  file chooser counts: Hyprland records the parent across processes; a chooser whose app sets
+  that parent only just after it opens, as folio, Omarchy's default chooser, does, is handled the
+  same way moments later), or when its process holds a `claim-pid` mark (the first window takes
+  it) - unless the user's focused window belongs to that same process, or is the window it would
+  follow or belongs to that window's process (a file chooser the user opens from a claimed window
+  is theirs). Such a window opens on the workspace
   of the window the agent acted on (its parent first), or on the mark's workspace (made if
   Hyprland had deleted it while empty), or where it was opening when there is neither (a mark
   without a workspace, or the window it follows gone); on a tapestry it arrives Map-only, like a
@@ -565,6 +568,11 @@ The agent's windows stay in the Map and off the user's focus:
 Only `tapestry-agent` commands set any of this up, so an agent that never claims a window changes
 nothing. Known limits:
 
+- **A dialog parented just after it opens** (folio's file chooser) shows for that moment where
+  it opened, with the keyboard, before it goes to the agent's window and the keyboard comes back
+  to the user's window. Only within 1 s of opening, and only a floating one: a window that tiles
+  as it opens and gets its parent late stays the user's. Without the hook this needs (see
+  [ARM](#arm-aarch64)), such a dialog stays the user's.
 - **A floating or modal dialog** with no window to follow (one from a `claim-pid` process, with
   no parent) appears where it opens, unfocused, over the working set, and not in the Map (the Map
   shows only tiled windows and the dialogs on their cards).

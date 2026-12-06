@@ -1822,6 +1822,12 @@ done
 : >"$log"
 HYPR_VERSION_JSON=$old_hypr agent_rc frobnicate
 check "  an unknown verb is still a usage error" '[[ $rc == 1 && $out == *"tapestry agent home"* ]] && ! grep -q "hyprctl version" "$log"'
+hyprland_pc 0.57.2
+: >"$log"
+HYPR_VERSION_JSON=$old_hypr TAPESTRY_AGENT_WORKSPACE=3 agent_rc claim 0xe1
+check "  updated but not restarted (0.57 installed, 0.56 running): says to log out and back in" \
+  '[[ $rc == 1 && $err == "tapestry: agent computer use needs Omarchy 4.6 or newer (Hyprland 0.57), and this session still runs Hyprland 0.56.2: log out and back in to start the updated one" ]] && ! grep -q "tapestry-agent" "$log"'
+rm -f "$OMARCHY_CANVAS_HYPRLAND_PC"
 HYPR_VERSION_JSON=$(hypr_version 0.57.2 v0.57.2) TAPESTRY_AGENT_WORKSPACE=5 agent_rc home
 check "agent home on Hyprland 0.57: works as before" '[[ $rc == 0 && $out == 5 && -z $err ]]'
 : >"$log"

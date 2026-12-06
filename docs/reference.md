@@ -725,7 +725,8 @@ Without it an agent would get half the feature, claims and the ring but no click
 
 - every `tapestry agent` verb, `hypruse` included, refuses at once with exit 1, before it looks for
   the home or reads its arguments, saying that agent computer use needs Omarchy 4.6 or newer
-  (Hyprland 0.57), which Hyprland is running, and to run `omarchy update`. The version is the
+  (Hyprland 0.57), which Hyprland is running, and to run `omarchy update` (or, once the update has
+  installed 0.57 but the session still runs 0.56, to log out and back in). The version is the
   running Hyprland's, from `hyprctl version -j`: its `version` field, else its `tag`, so a git
   build's `v0.57.0-12-g...` counts as 0.57. When it can't be read, the verbs go on: that is mostly
   an agent's sandbox, which has to get exit 5 (below) to rerun outside it, not a request to update;

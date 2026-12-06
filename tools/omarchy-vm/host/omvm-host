@@ -1,0 +1,357 @@
+#!/usr/bin/env bash
+# Runs on an omarchy-vm workspace machine (Ubuntu with /dev/kvm). `omarchy-vm` copies it there and
+# calls it over `coder ssh`; nothing here is meant to be typed by hand, though it can be.
+#
+#   omvm-host fetch <stable|edge>   download Omarchy's sealed VM image, checked against its sha256
+#   omvm-host boot                  boot it with upstream vm-boot, wait for the desktop
+#   omvm-host install               read a source tarball on stdin; makepkg, pacman -U and
+#                                   `tapestry enable` inside the guest
+#   omvm-host guest <cmd>           run <cmd> in the guest over SSH (no desktop environment)
+#   omvm-host gsh <cmd>             run <cmd> in the guest with the desktop session's environment
+#   omvm-host key <chord>...        press chords: super+e, super+shift+return, esc, ...
+#   omvm-host type <text>           type text on the virtual keyboard (US layout)
+#   omvm-host mouse move X Y | click X Y [left|right|middle] | drag X1 Y1 X2 Y2
+#                   | wheel up|down [N] | hold KEY | release KEY
+#   omvm-host shot                  a PNG of the screen on stdout
+#   omvm-host record start|stop     Omarchy's own screen recorder; stop prints the video's path
+#   omvm-host receipt <video>       JSON that ties a video to the exact image, build and packages
+#   omvm-host play                  run key/type/mouse/sleep/sh steps from stdin
+#
+# Input goes through QMP to a virtio tablet and keyboard, so Hyprland sees a real keyboard and
+# mouse. Coordinates are screen pixels on the 1920x1200 display.
+# Single-quoted strings below are commands for the guest's shell, expanded there.
+# shellcheck disable=SC2016,SC1003,SC2012
+set -euo pipefail
+
+VM=$HOME/vm
+W=1920 H=1200
+GUEST_PASSWORD=omarchy
+
+die() { echo "omvm-host: $*" >&2; exit 1; }
+state_dir() { [[ -s $VM/state ]] || die "no VM is running (omarchy-vm up boots one)"; cat "$VM/state"; }
+
+# guest: stdin is not passed on (so a `play` script isn't swallowed); guest_in passes it on.
+guest() { guest_in "$@" </dev/null; }
+guest_in() {
+  local st
+  st=$(state_dir)
+  ssh -i "$st/id_ed25519" -p 2222 -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no \
+    -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ServerAliveInterval=15 omarchy@127.0.0.1 "$@"
+}
+
+# The desktop session's environment, taken from quickshell (the Omarchy shell). Hyprland's own
+# environ has no WAYLAND_DISPLAY or HYPRLAND_INSTANCE_SIGNATURE, so hyprctl and `tapestry enable`
+# fail with it.
+SESSION_ENV='set -a; . <(tr "\0" "\n" < /proc/$(pgrep -xo quickshell)/environ | grep -E "^(XDG_[A-Z_]*|WAYLAND_DISPLAY|HYPRLAND_INSTANCE_SIGNATURE|DBUS_SESSION_BUS_ADDRESS|DISPLAY|PATH|OMARCHY_[A-Z_]*)=" | sed -E "s/^([A-Z_]+)=(.*)$/\1='"'"'\2'"'"'/"); set +a'
+gsh() { guest "$SESSION_ENV; $*"; }
+
+qmp() {
+  if [[ -n ${OMVM_QMP_PRINT:-} ]]; then printf '%s\n' "$@"; return; fi
+  local st
+  st=$(state_dir)
+  { echo '{"execute":"qmp_capabilities"}'; for c in "$@"; do echo "$c"; sleep 0.02; done; sleep 0.2; } |
+    socat - "UNIX-CONNECT:$st/qmp.sock" >/dev/null
+}
+
+# QMP qcode for a key name, as written in chords and in `mouse hold`.
+qcode() {
+  local k=${1,,}
+  case $k in
+    super | meta | win) echo meta_l ;;
+    shift) echo shift ;;
+    ctrl | control) echo ctrl ;;
+    alt) echo alt ;;
+    enter | return | ret) echo ret ;;
+    esc | escape) echo esc ;;
+    space | spc) echo spc ;;
+    tab | backspace | delete | home | end | insert | left | right | up | down | minus | equal | comma | dot | slash | semicolon | apostrophe | backslash | grave_accent) echo "$k" ;;
+    pgup | pageup) echo pgup ;;
+    pgdn | pagedown) echo pgdn ;;
+    print) echo print ;;
+    [a-z] | [0-9]) echo "$k" ;;
+    f[1-9] | f1[0-2]) echo "$k" ;;
+    *) die "unknown key: $1" ;;
+  esac
+}
+
+sendkey() { # qcodes...
+  local args="" q
+  for q in "$@"; do args+="{\"type\":\"qcode\",\"data\":\"$q\"},"; done
+  printf '{"execute":"send-key","arguments":{"keys":[%s],"hold-time":60}}' "${args%,}"
+}
+
+cmd_key() {
+  (($#)) || die "usage: key <chord>..."
+  local chord part q cmds=() qs parts
+  for chord in "$@"; do
+    qs=()
+    IFS=+ read -ra parts <<<"$chord"
+    for part in "${parts[@]}"; do
+      q=$(qcode "$part")
+      qs+=("$q")
+    done
+    cmds+=("$(sendkey "${qs[@]}")")
+  done
+  qmp "${cmds[@]}"
+}
+
+# One character on a US keyboard: "qcode" or "shift qcode".
+charkey() {
+  local c=$1
+  case $c in
+    [a-z0-9]) echo "$c" ;;
+    [A-Z]) echo "shift ${c,,}" ;;
+    ' ') echo spc ;; $'\n') echo ret ;; $'\t') echo tab ;;
+    -) echo minus ;; _) echo "shift minus" ;; =) echo equal ;; +) echo "shift equal" ;;
+    .) echo dot ;; '>') echo "shift dot" ;; ,) echo comma ;; '<') echo "shift comma" ;;
+    /) echo slash ;; '?') echo "shift slash" ;; ';') echo semicolon ;; :) echo "shift semicolon" ;;
+    "'") echo apostrophe ;; '"') echo "shift apostrophe" ;; '\') echo backslash ;; '|') echo "shift backslash" ;;
+    '`') echo grave_accent ;; '~') echo "shift grave_accent" ;;
+    '[') echo bracket_left ;; '{') echo "shift bracket_left" ;; ']') echo bracket_right ;; '}') echo "shift bracket_right" ;;
+    '!') echo "shift 1" ;; @) echo "shift 2" ;; '#') echo "shift 3" ;; '$') echo "shift 4" ;; %) echo "shift 5" ;;
+    ^) echo "shift 6" ;; '&') echo "shift 7" ;; '*') echo "shift 8" ;; '(') echo "shift 9" ;; ')') echo "shift 0" ;;
+    *) die "can't type '$c'" ;;
+  esac
+}
+
+cmd_type() {
+  local text=$* i cmds=() k ks
+  for ((i = 0; i < ${#text}; i++)); do
+    ks=$(charkey "${text:i:1}")
+    read -ra k <<<"$ks"
+    cmds+=("$(sendkey "${k[@]}")")
+  done
+  ((${#cmds[@]})) && qmp "${cmds[@]}"
+}
+
+abs() { printf '{"execute":"input-send-event","arguments":{"events":[{"type":"abs","data":{"axis":"x","value":%d}},{"type":"abs","data":{"axis":"y","value":%d}}]}}' \
+  $(($1 * 32767 / (W - 1))) $(($2 * 32767 / (H - 1))); }
+btn() { printf '{"execute":"input-send-event","arguments":{"events":[{"type":"btn","data":{"down":%s,"button":"%s"}}]}}' "$2" "$1"; }
+keyev() { printf '{"execute":"input-send-event","arguments":{"events":[{"type":"key","data":{"down":%s,"key":{"type":"qcode","data":"%s"}}}]}}' "$2" "$1"; }
+num() { [[ $1 =~ ^[0-9]+$ ]] || die "not a pixel coordinate: $1"; }
+
+cmd_mouse() {
+  local op=${1:-} cmds=() i
+  case $op in
+    move) num "$2"; num "$3"; qmp "$(abs "$2" "$3")" ;;
+    click)
+      num "$2"; num "$3"
+      local b=${4:-left}
+      [[ $b =~ ^(left|right|middle)$ ]] || die "button is left, right or middle"
+      qmp "$(abs "$2" "$3")" "$(btn "$b" true)" "$(btn "$b" false)" ;;
+    drag)
+      num "$2"; num "$3"; num "$4"; num "$5"
+      cmds=("$(abs "$2" "$3")" "$(btn left true)")
+      for i in $(seq 1 25); do cmds+=("$(abs $(($2 + ($4 - $2) * i / 25)) $(($3 + ($5 - $3) * i / 25)))"); done
+      cmds+=("$(btn left false)")
+      qmp "${cmds[@]}" ;;
+    wheel)
+      [[ ${2:-} =~ ^(up|down)$ ]] || die "usage: mouse wheel up|down [N]"
+      for i in $(seq 1 "${3:-1}"); do cmds+=("$(btn "wheel-$2" true)" "$(btn "wheel-$2" false)"); done
+      qmp "${cmds[@]}" ;;
+    hold) qmp "$(keyev "$(qcode "${2:?usage: mouse hold KEY}")" true)" ;;
+    release) qmp "$(keyev "$(qcode "${2:?usage: mouse release KEY}")" false)" ;;
+    *) die "usage: mouse move|click|drag|wheel|hold|release ..." ;;
+  esac
+}
+
+cmd_shot() {
+  local tmp
+  tmp=$(mktemp -d)
+  qmp "{\"execute\":\"screendump\",\"arguments\":{\"filename\":\"$tmp/s.ppm\",\"format\":\"png\"}}"
+  for _ in $(seq 1 50); do [[ -s $tmp/s.ppm ]] && break; sleep 0.1; done
+  # Older QEMU ignores "format" and writes PPM.
+  if [[ $(head -c 2 "$tmp/s.ppm") == P6 ]]; then
+    ffmpeg -loglevel error -y -i "$tmp/s.ppm" "$tmp/s.png"
+  else
+    mv "$tmp/s.ppm" "$tmp/s.png"
+  fi
+  cat "$tmp/s.png"
+  rm -rf "$tmp"
+}
+
+wait_ready() {
+  for _ in $(seq 1 600); do [[ -f /var/lib/omarchy-vm/ready ]] && return; sleep 1; done
+  die "machine setup didn't finish in 10 minutes (see /var/log/cloud-init-output.log)"
+}
+
+cmd_fetch() {
+  local channel=${1:-edge} manifest url sha unpacked dir f
+  [[ $channel =~ ^(stable|edge)$ ]] || die "channel is stable or edge"
+  wait_ready
+  mkdir -p "$VM/images"
+  manifest=$(curl -fsSL --retry 3 "https://nightly.omarchy.org/$channel/latest.json")
+  url=$(jq -er .vm.url <<<"$manifest")
+  sha=$(jq -er .vm.sha256 <<<"$manifest")
+  unpacked=$(jq -er .vm.unpacked <<<"$manifest")
+  [[ $sha =~ ^[0-9a-f]{64}$ ]] || die "bad sha256 in the $channel manifest"
+  dir=$VM/images/$sha
+  if [[ ! -f $dir/.verified ]]; then
+    rm -rf "$dir" && mkdir -p "$dir"
+    echo "omvm-host: downloading Omarchy $channel $(jq -r .version <<<"$manifest") ($(($(jq -r .vm.size <<<"$manifest") / 1000000)) MB)" >&2
+    aria2c -q -x 16 -s 16 -d "$dir" -o base.qcow2 "$url"
+    echo "$sha  $dir/base.qcow2" | sha256sum -c --quiet || die "image sha256 mismatch"
+    for f in vmlinuz initrd cmdline vm-boot SHA256SUMS; do curl -fsSL --retry 3 -o "$dir/$f" "$unpacked$f"; done
+    (cd "$dir" && sha256sum -c --quiet SHA256SUMS) || die "unpacked files don't match SHA256SUMS"
+    chmod +x "$dir/vm-boot"
+    printf '%s\n' "$manifest" >"$dir/manifest.json"
+    touch "$dir/.verified"
+  fi
+  ln -sfn "$dir" "$VM/image"
+  echo "omvm-host: image $sha verified" >&2
+}
+
+cmd_boot() {
+  [[ -f $VM/image/.verified ]] || die "no image (fetch first)"
+  if [[ -s $VM/state ]] && [[ -S $(cat "$VM/state")/qmp.sock ]]; then die "a VM is already running"; fi
+  mkdir -p "$VM/run"
+  rm -f "$VM/state"
+  (
+    cd "$VM/image"
+    SMP=4 MEM=6G SSH_PORT=2222 VM_STATE_DIR=$VM/run \
+      QEMU_EXTRA="-global virtio-vga.xres=$W -global virtio-vga.yres=$H -device virtio-tablet-pci -device virtio-keyboard-pci" \
+      setsid nohup ./vm-boot "$VM/image/base.qcow2" >"$VM/boot.log" 2>&1 </dev/null &
+  )
+  for _ in $(seq 1 300); do grep -q 'ssh up' "$VM/boot.log" 2>/dev/null && break; sleep 1; done
+  grep -q 'ssh up' "$VM/boot.log" || { cat "$VM/boot.log" >&2; die "the VM didn't come up"; }
+  ls -td "$VM"/run/vm.* | head -n 1 >"$VM/state"
+  grep 'ssh up' "$VM/boot.log" >&2
+  for _ in $(seq 1 120); do guest 'pgrep -x quickshell >/dev/null && ls /run/user/1000/hypr/ >/dev/null 2>&1' && break; sleep 1; done
+  guest 'pgrep -x quickshell >/dev/null' || die "the desktop session didn't start"
+  sleep 5
+  dismiss_welcome
+  echo "omvm-host: desktop up: $(guest 'pacman -Qq omarchy-dev >/dev/null 2>&1 && p=omarchy-dev || p=omarchy; pacman -Q hyprland $p | tr "\n" " "')" >&2
+}
+
+# Omarchy's first-boot notifications sit in the top-right corner of every recording.
+dismiss_welcome() {
+  gsh 'for s in "Set up your agent" "Learn Keybindings" "Try a different theme"; do omarchy-notification-dismiss "$s" >/dev/null 2>&1 || true; done' || true
+}
+
+cmd_install() {
+  local tmp
+  tmp=$(mktemp)
+  cat >"$tmp"
+  [[ -s $tmp ]] || die "install reads a source tarball on stdin"
+  guest_in 'cat > /tmp/tapestry-src.tar.gz' <"$tmp"
+  rm -f "$tmp"
+  guest_in "GUEST_PASSWORD=$GUEST_PASSWORD bash -s" <<'GUEST'
+set -euo pipefail
+sudo_() { printf '%s\n' "$GUEST_PASSWORD" | sudo -S -p '' "$@"; }
+rm -rf ~/tapestry && mkdir ~/tapestry && tar -xzf /tmp/tapestry-src.tar.gz -C ~/tapestry
+deps=(base-devel cmake ninja pkgconf wf-recorder)
+sudo_ pacman -S --needed --noconfirm "${deps[@]}" >/tmp/pacman.log 2>&1 ||
+  sudo_ pacman -Sy --needed --noconfirm "${deps[@]}" >>/tmp/pacman.log 2>&1 || { tail -n 20 /tmp/pacman.log >&2; exit 1; }
+cd ~/tapestry/packaging
+rm -f ./*.pkg.tar.zst
+t0=$(date +%s)
+makepkg -f --noconfirm >/tmp/makepkg.log 2>&1 || { tail -n 60 /tmp/makepkg.log >&2; exit 1; }
+echo "omvm-host: makepkg (with its tests) took $(( $(date +%s) - t0 ))s" >&2
+# passkey-push depends on cable-uhid-bridge, which this checkout doesn't build: take it from the
+# latest release, checked against the release's SHA256SUMS.
+if ! pacman -Q cable-uhid-bridge >/dev/null 2>&1; then
+  repo=$(sed -n "s/^url='https:\/\/github.com\/\([^']*\)'$/\1/p" PKGBUILD)
+  release=$(curl -fsSL "https://api.github.com/repos/$repo/releases/latest")
+  asset=$(jq -r '.assets[].browser_download_url | select(test("cable-uhid-bridge-.*-x86_64\\.pkg\\.tar\\.zst$"))' <<<"$release" | head -n 1)
+  sums=$(jq -r '.assets[].browser_download_url | select(endswith("/SHA256SUMS"))' <<<"$release")
+  [[ -n $asset && -n $sums ]] || { echo "no cable-uhid-bridge in the latest release" >&2; exit 1; }
+  curl -fsSLO "$asset"
+  curl -fsSL "$sums" | grep " ${asset##*/}\$" | sha256sum -c --quiet
+fi
+sudo_ pacman -U --noconfirm ./*.pkg.tar.zst >/tmp/pacman-u.log 2>&1 || { tail -n 20 /tmp/pacman-u.log >&2; exit 1; }
+sha256sum ./*.pkg.tar.zst > /tmp/tapestry-packages.sha256
+GUEST
+  gsh 'tapestry enable >/tmp/tapestry-enable.log 2>&1 || { tail -n 30 /tmp/tapestry-enable.log >&2; exit 1; }; tapestry status' >&2
+}
+
+cmd_record() {
+  case ${1:-} in
+    start)
+      dismiss_welcome
+      gsh 'mkdir -p ~/Videos; date +%s > /tmp/omvm-record-start; setsid -f omarchy capture screenrecording --fullscreen >/tmp/omvm-record.log 2>&1'
+      # gpu-screen-reco: Linux cuts process names to 15 characters.
+      for _ in $(seq 1 20); do gsh 'pgrep -x wf-recorder >/dev/null || pgrep -x gpu-screen-reco >/dev/null' && break; sleep 0.5; done
+      gsh 'pgrep -x wf-recorder >/dev/null || pgrep -x gpu-screen-reco >/dev/null' || { gsh 'cat /tmp/omvm-record.log' >&2; die "the recorder didn't start"; }
+      echo "omvm-host: recording" >&2 ;;
+    stop)
+      gsh 'omarchy capture screenrecording --stop-recording >/dev/null 2>&1 || true'
+      for _ in $(seq 1 40); do gsh 'pgrep -x wf-recorder >/dev/null || pgrep -x gpu-screen-reco >/dev/null' || break; sleep 0.5; done
+      sleep 1
+      local video
+      video=$(guest 'start=$(cat /tmp/omvm-record-start); for f in $(ls -t ~/Videos/*.mp4 2>/dev/null); do [[ $(stat -c %Y "$f") -ge $start ]] && { echo "$f"; break; }; done')
+      [[ -n $video ]] || die "no recording in ~/Videos"
+      mkdir -p "$VM/videos"
+      guest "cat '$video'" >"$VM/videos/${video##*/}"
+      echo "$VM/videos/${video##*/}" ;;
+    *) die "usage: record start|stop" ;;
+  esac
+}
+
+cmd_receipt() {
+  local video=${1:?usage: receipt <video>} token
+  [[ -s $video ]] || die "no video at $video"
+  token=$(curl -fsS -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' http://169.254.169.254/latest/api/token)
+  imds() { curl -fsS -H "X-aws-ec2-metadata-token: $token" "http://169.254.169.254/latest/meta-data/$1"; }
+  jq -n \
+    --slurpfile manifest "$VM/image/manifest.json" \
+    --arg hyprland "$(guest 'pacman -Q hyprland | cut -d" " -f2')" \
+    --arg build_id "$(guest 'readelf -n /usr/bin/Hyprland | sed -n "s/.*Build ID: //p"')" \
+    --arg packages "$(guest 'cat /tmp/tapestry-packages.sha256')" \
+    --arg status "$(gsh 'tapestry status 2>&1' || true)" \
+    --arg instance_type "$(imds instance-type)" \
+    --arg market "$(imds instance-life-cycle)" \
+    --arg region "$(imds placement/region)" \
+    --arg video_sha256 "$(sha256sum "$video" | cut -d' ' -f1)" \
+    --arg seconds "$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$video")" \
+    --arg resolution "$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "$video")" \
+    '{
+      omarchy: { channel: $manifest[0].channel, version: $manifest[0].version, omarchy_version: $manifest[0].omarchy_version,
+                 image: $manifest[0].vm.url, image_sha256: $manifest[0].vm.sha256 },
+      hyprland: { version: $hyprland, build_id: $build_id },
+      packages: [ $packages | split("\n")[] | select(length > 0) | split("  ") | { file: (.[1] | ltrimstr("./")), sha256: .[0] } ],
+      tapestry_status: $status,
+      machine: { instance_type: $instance_type, market: $market, region: $region,
+                 guest: "QEMU/KVM, 4 vCPU, 6 GiB, virtio-vga 1920x1200, virtio tablet and keyboard" },
+      video: { sha256: $video_sha256, seconds: ($seconds | tonumber), resolution: $resolution,
+               recorder: "omarchy capture screenrecording --fullscreen" }
+    }'
+}
+
+# Steps from stdin, one per line, run here so their timing is exact (no round trip per step):
+#   key super+e | type some text | mouse drag 10 10 200 200 | sleep 1.5 | sh <guest command>
+# Blank lines and lines starting with # are skipped.
+cmd_play() {
+  local line n=0 w
+  while IFS= read -r line || [[ -n $line ]]; do
+    n=$((n + 1))
+    line=${line#"${line%%[![:space:]]*}"}
+    [[ -z $line || $line == \#* ]] && continue
+    read -ra w <<<"$line"
+    case ${w[0]} in
+      sleep) [[ ${w[1]:-} =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "play line $n: sleep takes seconds"; sleep "${w[1]}" ;;
+      key) cmd_key "${w[@]:1}" ;;
+      mouse) cmd_mouse "${w[@]:1}" ;;
+      type) cmd_type "${line#type }" ;;
+      sh) gsh "${line#sh }" ;;
+      *) die "play line $n: unknown step: $line" ;;
+    esac
+  done
+}
+
+cmd=${1:-}
+shift || true
+case $cmd in
+  fetch) cmd_fetch "$@" ;;
+  boot) cmd_boot ;;
+  install) cmd_install ;;
+  guest) guest "$@" ;;
+  gsh) gsh "$@" ;;
+  key) cmd_key "$@" ;;
+  type) cmd_type "$@" ;;
+  mouse) cmd_mouse "$@" ;;
+  shot) cmd_shot ;;
+  record) cmd_record "$@" ;;
+  receipt) cmd_receipt "$@" ;;
+  play) cmd_play ;;
+  *) awk 'NR > 1 && /^#/ && !/^# (shellcheck|Single-quoted)/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0" >&2; exit 2 ;;
+esac

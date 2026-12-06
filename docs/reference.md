@@ -836,6 +836,10 @@ ci/check.sh --host    # host only
 bash tests/passkey_push/run.sh   # passkey-push, sealed (Linux; the container runs it too)
 bash tests/install_test.sh       # install.sh and tapestry update, sealed: fake pacman, sudo and makepkg, release on loopback (Linux)
 bash tests/release_test.sh       # release-manifest.py and hyprland-watch.sh against fixture databases (Linux)
+bash tests/omarchy_vm_test.sh    # tools/omarchy-vm, sealed: fake coder, no AWS (macOS or Linux)
 ```
+
+To see a change working in real Omarchy without a spare machine, `tools/omarchy-vm/omarchy-vm`
+boots one in your own AWS account and records it: [omarchy-vm.md](omarchy-vm.md).
 
 Not yet verified in a live Hyprland session.

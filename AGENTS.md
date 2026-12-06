@@ -56,6 +56,16 @@ the CI image name and the runtime lock dir `$XDG_RUNTIME_DIR/omarchy-canvas`.
 `tapestry enable` moves an omarchy-canvas user over (`migrate_from_canvas` in `bin/tapestry`).
 A hyprctl command renamed again needs its `remove_prefix(N)` length changed with it.
 
+## Proving a change: omarchy-vm recordings
+
+A change a user can see or touch (layout, Map, keys, shell plugins, notifications, menus,
+passkey-push UI) needs a screen recording of it working in real Omarchy before it merges. Make it
+with `tools/omarchy-vm/omarchy-vm`, following `.agents/skills/omarchy-vm/SKILL.md`: embed the video
+in your reply and put the receipt's facts in the PR description. Don't commit videos or receipts.
+Always `omarchy-vm down` your workspace, even after a failure. The server is the owner's: never
+run `omarchy-vm server up`, `stop`, `down` or `rotate-key` unless asked, and never pass it an AWS
+`--profile`: tests run on the stack's narrow operator key. Setup and costs: docs/omarchy-vm.md.
+
 ## Builds and installs
 
 - Big builds (makepkg, `ci/check.sh`'s container run, Rust builds) run on the owner's separate

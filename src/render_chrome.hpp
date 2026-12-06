@@ -10,6 +10,9 @@
 #include <hyprland/src/output/Monitor.hpp>
 #include <hyprland/src/render/Context.hpp>
 
+#include <string>
+#include <vector>
+
 namespace omarchy::canvas {
 
 void renderDotGroundPass(Render::CRenderContext& ctx, PHLMONITOR mon, const MonitorMapFrame& frame,
@@ -29,6 +32,15 @@ void renderCardChromeOver(Render::CRenderContext& ctx, PHLMONITOR mon,
 
 void renderMapOverlays(Render::CRenderContext& ctx, PHLMONITOR mon, const MonitorMapFrame& frame,
                        const CanvasTheme& theme);
+
+// Look up the icon files of these window classes for the Map's edge markers, replacing what an
+// earlier lookup found for them, so a frame only decodes a known file. Called as the Map opens.
+void warmAppIcons(const std::vector<std::string>& classes);
+
+// The frame's edge markers: a pill, an outward chevron, and the app's icon (or its initial, or
+// "+N"), at `alpha`.
+void renderEdgeMarkers(Render::CRenderContext& ctx, PHLMONITOR mon, const MonitorMapFrame& frame,
+                       const CanvasTheme& theme, float alpha);
 
 // The dotted ground over the bar either side of the island, its dots continuing `phase`'s, with
 // round ends in the ground's color.

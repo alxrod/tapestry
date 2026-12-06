@@ -205,6 +205,22 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
   // the exact current pointer coordinate on every press and release before PointerDown/Up.
   st->engine().PointerMove(local, now);
 
+  // A marker on the Map's edge for a window off screen takes every press, so none starts a pan or
+  // a marquee; a primary click glides the Map to that window's card the way a notification frames
+  // one (FrameWindow), picking and focusing nothing. It hit-tests the markers this monitor's frame
+  // drew (session.hpp brings edge_markers in).
+  if (pressed && st->engine().gesture().kind == holodesk::canvas::GestureKind::kIdle) {
+    if (const auto* frame = g_session.cachedFrame(mon)) {
+      if (const WindowId window = edge_markers::at(frame->markers, local)) {
+        if (btn == 1) st->engine().FrameWindow(window, now);
+        g_clicks.reset();
+        g_session.onMapInputMutated(mon, *st, now);
+        info.cancelled = true;
+        return;
+      }
+    }
+  }
+
   // Shift-click on a card picks its window, or takes it back out of the pick; letting go of Shift
   // leaves the Map with everything picked (onKeyboardKey). Shift on empty canvas still draws a
   // marquee, whose windows join the pick on release.

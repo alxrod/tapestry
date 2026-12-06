@@ -2,11 +2,13 @@
 // Portable unit tests for dot_ground, chrome_layout, working_set, build_identity, and agent claims.
 
 #include "agent.hpp"
+#include "app_icons.hpp"
 #include "app_windows.hpp"
 #include "aspect.hpp"
 #include "build_identity.hpp"
 #include "chrome_layout.hpp"
 #include "dot_ground.hpp"
+#include "edge_markers.hpp"
 #include "floating_policy.hpp"
 #include "focus_reason.hpp"
 #include "glasses_time_log.hpp"
@@ -22,6 +24,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <set>
@@ -30,6 +34,8 @@
 #include <string_view>
 #include <tuple>
 #include <vector>
+
+#include <unistd.h>
 
 namespace {
 
@@ -140,6 +146,119 @@ void TestChromeLayoutAndControlHits() {
   CHECK(quantizeTextMaxWidthPx(100.0, 2.0) == 192);
   CHECK(quantizeTextMaxWidthPx(103.0, 2.0) == 192);
   CHECK(quantizeTextMaxWidthPx(0.0, 2.0) == 0);
+}
+
+void TestAppIcons() {
+  namespace ai = omarchy::canvas::app_icons;
+  namespace fs = std::filesystem;
+  const fs::path root = fs::temp_directory_path() / ("tapestry-app-icons-test-" + std::to_string(::getpid()));
+  std::error_code rm_ec;
+  fs::remove_all(root, rm_ec);
+  const auto write = [&](const fs::path& p, const std::string& text) {
+    fs::create_directories(p.parent_path());
+    std::ofstream(p) << text;
+  };
+  const fs::path local = root / "local", sys = root / "usr";
+  write(sys / "applications/org.gnome.Nautilus.desktop", "[Desktop Entry]\nIcon=org.gnome.Nautilus\n");
+  write(sys / "applications/signal-desktop.desktop",
+        "[Desktop Entry]\nIcon=signal-desktop\nStartupWMClass=Signal\n[Desktop Action new]\nIcon=other\n");
+  // A web app: named for the app, found by its window class.
+  write(local / "applications/HEY.desktop",
+        "[Desktop Entry]\nIcon=HEY\nStartupWMClass=chrome-app.hey.com__-Default\n");
+  write(local / "icons/hicolor/256x256/apps/HEY.png", "png");
+  write(sys / "icons/hicolor/48x48/apps/signal-desktop.png", "png");
+  write(sys / "icons/hicolor/scalable/apps/org.gnome.Nautilus.svg", "svg");
+  // The user's own icon (where Omarchy links its themed ones) wins over the packaged one.
+  write(local / "icons/hicolor/scalable/apps/signal-desktop.svg", "svg");
+  write(sys / "pixmaps/oldapp.png", "png");
+  write(local / "abs/icon.png", "png");
+  write(sys / "pixmaps/legacy.png", "png");
+  write(sys / "applications/crlf.desktop", "[Desktop Entry]\r\nIcon=crlf\r\n");
+  const std::vector<fs::path> dirs{local, sys, root / "missing"};
+  const auto entries = ai::readEntries(dirs);
+
+  CHECK(ai::iconName(entries, "org.gnome.Nautilus") == "org.gnome.Nautilus");  // by file name
+  CHECK(ai::iconName(entries, "signal") == "signal-desktop");                  // by StartupWMClass
+  CHECK(ai::iconName(entries, "chrome-app.hey.com__-Default") == "HEY");
+  CHECK(ai::iconName(entries, "ORG.GNOME.NAUTILUS") == "org.gnome.Nautilus");  // ignoring case
+  CHECK(ai::iconName(entries, "crlf") == "crlf");                              // CRLF line ends
+  CHECK(ai::iconName(entries, "nothing").empty());
+
+  CHECK(ai::iconFile("signal-desktop", dirs) == local / "icons/hicolor/scalable/apps/signal-desktop.svg");
+  CHECK(ai::iconFile("HEY", dirs) == local / "icons/hicolor/256x256/apps/HEY.png");
+  CHECK(ai::iconFile("org.gnome.Nautilus", dirs) == sys / "icons/hicolor/scalable/apps/org.gnome.Nautilus.svg");
+  CHECK(ai::iconFile("oldapp", dirs) == sys / "pixmaps/oldapp.png");
+  CHECK(ai::iconFile((local / "abs/icon.png").string(), dirs) == local / "abs/icon.png");
+  CHECK(ai::iconFile((local / "abs/gone.png").string(), dirs).empty());
+  CHECK(ai::iconFile("legacy.png", dirs) == sys / "pixmaps/legacy.png");  // extension already there
+  CHECK(ai::iconFile("missing", dirs).empty());
+  CHECK(ai::iconFile("", dirs).empty());
+
+  CHECK(ai::initial("org.gnome.Nautilus") == "N");
+  CHECK(ai::initial("firefox") == "F");
+  CHECK(ai::initial("").empty());
+  fs::remove_all(root, rm_ec);
+}
+
+void TestEdgeMarkers() {
+  namespace em = omarchy::canvas::edge_markers;
+  using holodesk::canvas::MotionRole;
+  using holodesk::canvas::MotionSample;
+  const holodesk::canvas::Bounds view{0, 50, 1920, 980};
+  // The other MotionSample fields stay at their defaults (-Wmissing-field-initializers).
+  auto sample = [](holodesk::canvas::Id card, holodesk::canvas::Id window, MotionRole role,
+                   holodesk::canvas::Bounds bounds) {
+    MotionSample s;
+    s.card = card;
+    s.window = window;
+    s.role = role;
+    s.bounds = bounds;
+    return s;
+  };
+  // Drawn samples, in screen DIPs (the camera already applied).
+  std::vector<MotionSample> samples = {
+      sample(1, 11, MotionRole::kPane, {-500, 300, 300, 200}),      // off to the left
+      sample(2, 12, MotionRole::kPane, {100, 300, 300, 200}),       // on screen
+      sample(3, 13, MotionRole::kPane, {-100, 600, 300, 200}),      // partly on screen
+      sample(4, 14, MotionRole::kPane, {2500, 700, 300, 200}),      // off to the right
+      sample(5, 15, MotionRole::kOutgoing, {3000, 300, 300, 200})};  // a closing window's card
+  auto markers = em::place(samples, view);
+  CHECK(markers.size() == 2);
+  for (const auto& m : markers) {
+    CHECK(m.more == 0);
+    if (m.left) {
+      CHECK(m.window == 11 && m.box.x == view.x + em::kInset);
+      CHECK(m.box.y + em::kHeight / 2 == 400);
+    } else {
+      CHECK(m.window == 14 && m.box.right() == view.right() - em::kInset);
+      CHECK(m.box.y + em::kHeight / 2 == 800);
+    }
+  }
+  CHECK(em::at(markers, {view.x + em::kInset + 1, 390}) == 11);
+  CHECK(em::at(markers, {960, 500}) == 0);
+
+  // Seven off to the right in one row: the five nearest, spread apart inside the view, then "+2"
+  // for the rest, whose press frames the nearest of them.
+  samples.clear();
+  // Farthest first, so the checks below prove nearest-first selection, not input order.
+  for (holodesk::canvas::Id i = 7; i-- > 0;)
+    samples.push_back(sample(100 + i, 200 + i, MotionRole::kPane, {2000 + 300.0 * i, 400, 300, 200}));
+  markers = em::place(samples, view);
+  CHECK(markers.size() == 6);
+  std::size_t plus = 0;
+  for (std::size_t i = 0; i < markers.size(); ++i) {
+    const auto& m = markers[i];
+    CHECK(!m.left && m.box.y >= view.y - 1e-6 && m.box.bottom() <= view.bottom() + 1e-6);
+    for (std::size_t j = i + 1; j < markers.size(); ++j)
+      CHECK(!holodesk::canvas::Intersects(m.box, markers[j].box));
+    if (m.more) {
+      ++plus;
+      CHECK(m.more == 2 && m.window == 205);
+    } else {
+      CHECK(m.window >= 200 && m.window <= 204);
+    }
+  }
+  CHECK(plus == 1);
 }
 
 void TestMapOpensOnWorkingSet() {
@@ -2969,6 +3088,8 @@ int main() {
   TestBarStateFollowsTheGlasses();
   TestGlassesScaleRule();
   TestMapOpensOnWorkingSet();
+  TestEdgeMarkers();
+  TestAppIcons();
   TestRelaunchBringsTheAppsWindow();
   TestSwipeAxis();
   TestRowEverywhereKeepsWidths();

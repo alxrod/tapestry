@@ -5,6 +5,7 @@
 
 #include "agent.hpp"
 #include "dot_ground.hpp"
+#include "edge_markers.hpp"
 #include "working_set.hpp"
 
 #include "hypr_compat.hpp"
@@ -46,6 +47,8 @@ struct MonitorMapFrame {
   holodesk::canvas::Bounds draw_box;
   holodesk::canvas::Bounds map_viewport;
   holodesk::canvas::Presentation presentation;
+  // The edge markers for windows off screen, from the same frame (kept while the Map fades out).
+  std::vector<edge_markers::Marker> markers;
   double camera_x = 0.0;
   double camera_y = 0.0;
   bool drawn_this_frame = false;

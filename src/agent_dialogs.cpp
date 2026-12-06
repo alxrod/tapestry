@@ -6,6 +6,7 @@
 #include "session.hpp"
 #include "session_internal.hpp"
 #include "agent_claims.hpp"
+#include "hypr_compat.hpp"
 #include "canvas_algorithm.hpp"
 #include "render_chrome.hpp"
 #include "render_native.hpp"
@@ -26,7 +27,7 @@ namespace omarchy::canvas {
 // share of the smaller of the tile and the monitor, so a tile wider than the screen counts as in
 // view when it covers it. None unless `w` is a shown tile on a tapestry.
 std::optional<double> tileShareInView(const PHLWINDOW& w) noexcept {
-  if (!w || w->isHidden() || w->isFloating() || !canvasAlgorithmForWindow(w)) return std::nullopt;
+  if (!w || w->isHidden() || hc::isFloating(w) || !canvasAlgorithmForWindow(w)) return std::nullopt;
   const auto mon = w->m_monitor.lock();
   if (!mon) return std::nullopt;
   const auto pos = w->position(Desktop::View::IGeometric::GEOMETRIC_GOAL);
@@ -35,17 +36,17 @@ std::optional<double> tileShareInView(const PHLWINDOW& w) noexcept {
   return tileShare({pos.x, pos.y, size.x, size.y}, {screen.x, screen.y, screen.w, screen.h});
 }
 
-// The window a dialog belongs to: its nearest ancestor the canvas can tile (backend().parent()
+// The window a dialog belongs to: its nearest ancestor the canvas can tile (hc::parent
 // includes an xdg-foreign parent, so a portal's file chooser names the app window it is for),
 // past parents that are dialogs too (a chooser's own confirmation). A walk that ends on a tracked
 // dialog takes that dialog's anchor; with no tileable ancestor, the window the open followed.
 // None when there is none of these.
 PHLWINDOW MapSession::agentDialogAnchor(PHLWINDOW w, const AgentOpen& open) const {
-  auto anchor = w->backend().parent();
+  auto anchor = hc::parent(w);
   if (!anchor) anchor = open.parent.lock();
   if (anchor) {
     for (int depth = 0; depth < 16 && !canvasTileable(anchor); ++depth) {  // depth: never a cycle
-      const auto up = anchor->backend().parent();
+      const auto up = hc::parent(anchor);
       if (!up || up == w) break;
       anchor = up;
     }
@@ -54,7 +55,7 @@ PHLWINDOW MapSession::agentDialogAnchor(PHLWINDOW w, const AgentOpen& open) cons
     const auto* tracked = findAgentDialog(anchor);
     anchor = tracked ? tracked->anchor.lock() : open.followed.lock();
   }
-  return anchor && anchor != w && anchor->mapped() ? anchor : nullptr;
+  return anchor && anchor != w && hc::mapped(anchor) ? anchor : nullptr;
 }
 
 MapSession::AgentDialog* MapSession::findAgentDialog(const PHLWINDOW& dialog) {
@@ -70,14 +71,14 @@ const MapSession::AgentDialog* MapSession::findAgentDialog(const PHLWINDOW& dial
 std::optional<WorkspaceId> MapSession::workspaceNumberOf(const PHLWINDOW& w) const {
   if (!w) return std::nullopt;
   if (const auto owning = manager_.workspaceOwningWindow(stableWindowId(w))) return owning;
-  return w->m_workspace ? w->m_workspace->numberedID() : std::nullopt;
+  return w->m_workspace ? hc::numberedID(w->m_workspace) : std::nullopt;
 }
 
 void MapSession::showAgentDialog(AgentDialog& entry, bool closing) {
   const bool hidden_by_tapestry = std::exchange(entry.hidden_by_tapestry, false);
   const auto dialog = entry.dialog.lock();
   if (!dialog || !hidden_by_tapestry || !dialog->isHidden()) return;
-  if (closing || !dialog->mapped()) {
+  if (closing || !hc::mapped(dialog)) {
     // On its way out: only the flag, so it maps again shown.
     dialog->setHidden(false);
     return;
@@ -103,7 +104,7 @@ void MapSession::syncAgentDialogs() {
   forgetAgentDialogs([](const AgentDialog& entry) {
     const auto dialog = entry.dialog.lock();
     const auto anchor = entry.anchor.lock();
-    return !dialog || !dialog->mapped() || !anchor || !anchor->mapped();
+    return !dialog || !hc::mapped(dialog) || !anchor || !hc::mapped(anchor);
   });
   for (auto& entry : agent_dialogs_) {
     const auto dialog = entry.dialog.lock();
@@ -154,7 +155,7 @@ bool MapSession::agentDialogOnCard(const PHLWINDOW& dialog, const PHLWINDOW& anc
 void MapSession::placeAgentDialog(AgentDialog& entry, const PHLWINDOW& dialog,
                                   const PHLWINDOW& anchor) {
   // Only on a tile of the working set on a tapestry, beside the dialog.
-  if (!g_layoutManager || dialog->isHidden() || anchor->isHidden() || anchor->isFloating()) return;
+  if (!g_layoutManager || dialog->isHidden() || anchor->isHidden() || hc::isFloating(anchor)) return;
   if (dialog->m_workspace != anchor->m_workspace || !canvasAlgorithmForWindow(anchor)) return;
   const auto target = dialog->layoutTarget();
   if (!target || !target->floating() || !target->space()) return;
@@ -194,7 +195,7 @@ void MapSession::drawAgentDialogs(Render::CRenderContext& ctx, PHLMONITOR mon,
   for (const auto& entry : agent_dialogs_) {
     if (entry.anchor.lock() != anchor) continue;
     const auto dialog = entry.dialog.lock();
-    if (!dialog || !dialog->mapped()) continue;
+    if (!dialog || !hc::mapped(dialog)) continue;
     if (!(entry.hidden_by_tapestry && dialog->isHidden()) && !waiting(dialog)) continue;
     const auto size = windowLogicalSize(dialog);
     if (!size) continue;

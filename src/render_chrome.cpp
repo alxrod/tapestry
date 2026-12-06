@@ -589,7 +589,7 @@ void renderCardChromeOver(Render::CRenderContext& ctx, PHLMONITOR mon,
   cd.border_size = static_cast<int>(agent::kCursorStroke);  // logical: Hyprland scales it
   cd.round = static_cast<int>(r);
   cd.alpha = alpha * static_cast<float>(cursor_alpha);
-  g_pHyprRenderer->addPassElement(ctx, makeUnique<CClippedBorderPassElement>(std::move(cd)));
+  hc::addPass(ctx, makeUnique<CClippedBorderPassElement>(std::move(cd)));
 }
 
 void renderMapOverlays(Render::CRenderContext& ctx, PHLMONITOR mon, const MonitorMapFrame& frame,

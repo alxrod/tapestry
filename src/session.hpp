@@ -291,7 +291,7 @@ class MapSession {
   void drawCloseFade(Render::CRenderContext& ctx, PHLMONITOR mon);
   uint64_t pending_focus_fix_seq_ = 0;
   uint64_t pending_agent_focus_seq_ = 0;
-  // Windows tapestry gave WINDOW_STATE_NO_INITIAL_FOCUS (an agent's), to take it back on unmap.
+  // Windows tapestry gave no initial focus (an agent's; hc::setNoInitialFocus), to take it back on unmap.
   std::vector<PHLWINDOWREF> agent_no_initial_focus_;
 
   // Resolved via HyprlandAPI::findFunctionsByName (0 hooks) for polite X11 WM_DELETE_WINDOW close.

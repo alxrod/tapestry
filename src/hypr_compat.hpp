@@ -18,13 +18,21 @@
 #include <hyprland/src/debug/log/Logger.hpp>
 #include <hyprland/src/plugins/PluginAPI.hpp>
 #include <hyprland/src/managers/input/InputManager.hpp>
-#if OMARCHY_CANVAS_HYPRLAND_MINOR < 57
+#include <hyprland/src/desktop/view/Popup.hpp>
+#include <hyprland/src/state/WorkspaceState.hpp>
+#if OMARCHY_CANVAS_HYPRLAND_MINOR >= 57
+#include <hyprland/src/ipc/s2/S2.hpp>
+#include <hyprland/src/state/workspace/Resolver.hpp>
+#else
+#include <hyprland/src/helpers/MiscFunctions.hpp>
+#include <hyprland/src/managers/EventManager.hpp>
 #include <hyprland/src/protocols/XDGDialog.hpp>
 #include <hyprland/src/protocols/XDGShell.hpp>
 #include <hyprland/src/xwayland/XSurface.hpp>
 #endif
 
 #include <cstdint>
+#include <format>
 #include <functional>
 #include <optional>
 #include <string>
@@ -81,6 +89,35 @@ inline auto listenRenderStage(std::function<void(const RenderStageEvent&)> fn) {
   return Event::bus()->m_events.render.stage.listen([fn](Event::SRenderStageEvent e) { fn(e); });
 }
 inline auto& workspaceCreated() { return Event::bus()->m_events.workspace.createdLate; }
+inline pid_t pid(const PHLWINDOW& w) { return w->backend().pid(); }
+inline PHLWINDOW parent(const PHLWINDOW& w) { return w->backend().parent(); }
+inline bool overrideRedirect(const PHLWINDOW& w) { return w->backend().traits().overrideRedirect; }
+inline void setNoInitialFocus(const PHLWINDOW& w, bool on) {
+  if (on)
+    w->m_state |= Desktop::View::WINDOW_STATE_NO_INITIAL_FOCUS;
+  else
+    w->m_state &= ~Desktop::View::WINDOW_STATE_NO_INITIAL_FOCUS;
+}
+inline void refreshDecorationValues(const PHLWINDOW& w) { w->presentation().refreshValues(); }
+inline SP<Desktop::View::CPopup> popupHead(const PHLWINDOW& w) { return w->popupHead(); }
+inline bool popupMapped(const SP<Desktop::View::CPopup>& p) { return p->mapped(); }
+template <class WS> std::string workspaceName(const WS& ws) { return ws->addressableName(); }
+// What CWindow::moveToWorkspace tells event-driven clients.
+inline void postWindowMoved(const PHLWINDOW& w, const PHLWORKSPACE& ws) {
+  if (!IPC::Socket2::sock()) return;
+  const auto addr = std::format("{:x}", reinterpret_cast<uintptr_t>(w.get()));
+  IPC::Socket2::sock()->postEvent({.event = "movewindow", .data = std::format("{},{}", addr, ws->addressableName())});
+  IPC::Socket2::sock()->postEvent(
+      {.event = "movewindowv2", .data = std::format("{},{},{}", addr, ws->addressableName(), ws->displayName())});
+}
+// Numbered workspace `id`, made the way a window rule's workspace is (CWindow::mapWindow): on its
+// bound monitor if a workspace rule gives one, else on `on`. ready() it once its window is on it.
+inline PHLWORKSPACE createNumberedWorkspace(uint32_t id, const PHLMONITOR& on) {
+  if (!on || !State::workspaceState() || !State::Workspace::resolver()) return nullptr;
+  const auto target = State::Workspace::resolver()->getWorkspaceTargetFromString(std::to_string(id));
+  return target.valid() ? State::workspaceState()->create(target, on, false) : nullptr;
+}
+inline void workspaceReady(const PHLWORKSPACE& ws) { ws->ready(); }
 #else
 using Workspace = ::CWorkspace;
 using CommandHandle = SP<SHyprCtlCommand>;
@@ -144,6 +181,32 @@ inline auto listenRenderStage(std::function<void(const RenderStageEvent&)> fn) {
   });
 }
 inline auto& workspaceCreated() { return Event::bus()->m_events.workspace.created; }
+inline pid_t pid(const PHLWINDOW& w) { return w->getPID(); }
+// 0.56's parent() is 0.57's backend parent: the X11 transient-for, or the xdg parent (an
+// xdg-foreign one included), only while it is mapped.
+inline PHLWINDOW parent(const PHLWINDOW& w) { return w->parent(); }
+inline bool overrideRedirect(const PHLWINDOW& w) { return w->isX11OverrideRedirect(); }
+inline void setNoInitialFocus(const PHLWINDOW& w, bool on) { w->m_noInitialFocus = on; }
+// 0.57's refreshValues: border colours, opacity and dim from the window's rules, then decorations.
+inline void refreshDecorationValues(const PHLWINDOW& w) { w->updateDecorationValues(); }
+inline SP<Desktop::View::CPopup> popupHead(const PHLWINDOW& w) { return w->m_popupHead; }
+inline bool popupMapped(const SP<Desktop::View::CPopup>& p) { return p->m_mapped; }
+template <class WS> std::string workspaceName(const WS& ws) { return ws->m_name; }
+inline void postWindowMoved(const PHLWINDOW& w, const PHLWORKSPACE& ws) {
+  if (!g_pEventManager) return;
+  const auto addr = std::format("{:x}", reinterpret_cast<uintptr_t>(w.get()));
+  g_pEventManager->postEvent(SHyprIPCEvent{.event = "movewindow", .data = std::format("{},{}", addr, ws->m_name)});
+  g_pEventManager->postEvent(
+      SHyprIPCEvent{.event = "movewindowv2", .data = std::format("{},{},{}", addr, ws->m_id, ws->m_name)});
+}
+inline PHLWORKSPACE createNumberedWorkspace(uint32_t id, const PHLMONITOR& on) {
+  if (!on || !State::workspaceState()) return nullptr;
+  const auto target = getWorkspaceIDNameFromString(std::to_string(id));
+  if (target.id == WORKSPACE_INVALID) return nullptr;
+  return State::workspaceState()->create(target.id, on->m_id, target.name, false);
+}
+// 0.56 announces a workspace as it makes it (workspace.created, which workspaceCreated() is).
+inline void workspaceReady(const PHLWORKSPACE&) {}
 #endif
 
 }  // namespace hc

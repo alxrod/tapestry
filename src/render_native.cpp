@@ -20,10 +20,9 @@ std::optional<Vector2D> windowLogicalSize(PHLWINDOW w) {
   if (!w || !w->wlSurface()) return std::nullopt;
   const auto root = w->wlSurface()->resource();
   if (!root || !root->good()) return std::nullopt;
-  const double unit_scale = w->backend().isX11() ? w->backend().surfaceScale() : 1.0;
+  const double unit_scale = hc::isX11(w) ? hc::surfaceScale(w) : 1.0;
   // The window geometry (the app's own content box, without client-side shadow margins).
-  const Vector2D geom_size =
-      w->backend().isX11() ? Vector2D{} : w->backend().geometry().box.size();
+  const Vector2D geom_size = hc::isX11(w) ? Vector2D{} : hc::geometrySize(w);
   return Vector2D{geom_size.x >= 1 ? geom_size.x : root->m_current.size.x / unit_scale,
                   geom_size.y >= 1 ? geom_size.y : root->m_current.size.y / unit_scale};
 }

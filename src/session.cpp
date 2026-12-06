@@ -26,7 +26,6 @@
 #include <hyprland/src/desktop/state/WindowState.hpp>
 #include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
 #include <hyprland/src/event/EventBus.hpp>
-#include <hyprland/src/ipc/s2/S2.hpp>
 #include <hyprland/src/managers/SessionLockManager.hpp>
 #include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
 #include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
@@ -34,7 +33,6 @@
 #include <hyprland/src/render/Renderer.hpp>
 #include <hyprland/src/state/MonitorState.hpp>
 #include <hyprland/src/state/WorkspaceState.hpp>
-#include <hyprland/src/state/workspace/Resolver.hpp>
 #include <hyprland/src/layout/LayoutManager.hpp>
 #include <hyprland/src/layout/algorithm/Algorithm.hpp>
 #include <hyprland/src/layout/space/Space.hpp>
@@ -204,7 +202,7 @@ void MapSession::uninstall() {
   }
   // Windows keep no state of tapestry's after it unloads.
   for (const auto& ref : agent_no_initial_focus_) {
-    if (const auto w = ref.lock()) w->m_state &= ~Desktop::View::WINDOW_STATE_NO_INITIAL_FOCUS;
+    if (const auto w = ref.lock()) hc::setNoInitialFocus(w, false);
   }
   agent_no_initial_focus_.clear();
   // Unlike the canvas's own, the dialogs tapestry hid with their windows aren't the layout's to
@@ -934,7 +932,7 @@ bool MapSession::closeMap(PHLMONITOR mon) {
     }
   }
   if (Desktop::focusState() && !Desktop::focusState()->window()) {
-    if (dialog_focus && dialog_focus->mapped() && !dialog_focus->isHidden()) {
+    if (dialog_focus && hc::mapped(dialog_focus) && !dialog_focus->isHidden()) {
       // Not a fallback, which an agent's window refuses (agent::refuseAgentFocus): the user had it.
       Desktop::focusState()->fullWindowFocus(dialog_focus, Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE);
     } else if (!st->activeWindows().empty()) {
@@ -1166,28 +1164,28 @@ void MapSession::damageNativeSurfaceInMap(PHLMONITOR mon, PHLWINDOW w,
 // window rule does, workspace and monitor together. onWindowOpen then keeps it from taking focus.
 // X11 override-redirect windows (menus, tooltips) are never the agent's, so they can't take a mark.
 void MapSession::onWindowOpenEarly(PHLWINDOW w) {
-  if (!w || w->backend().traits().overrideRedirect) return;
+  if (!w || hc::overrideRedirect(w)) return;
   PHLWINDOW focused;
   std::optional<int> focused_pid;
   if (Desktop::focusState()) {
     focused = Desktop::focusState()->window();
-    if (focused) focused_pid = static_cast<int>(focused->backend().pid());
+    if (focused) focused_pid = static_cast<int>(hc::pid(focused));
   }
   const auto decision =
-      agentOpenDecision(static_cast<int>(w->backend().pid()), windowAddress(w->backend().parent()),
+      agentOpenDecision(static_cast<int>(hc::pid(w)), windowAddress(hc::parent(w)),
                         windowAddress(focused), focused_pid);
   if (!decision.belongs_to_agent) return;
   std::erase_if(agent_opens_, [](const AgentOpen& o) { return !o.window.lock(); });
   agent_opens_.push_back({.window = w,
                           .created = nullptr,
-                          .parent = w->backend().parent(),
+                          .parent = hc::parent(w),
                           .followed = decision.follow ? windowAtAddress(*decision.follow) : PHLWINDOW{}});
   auto& pending = agent_opens_.back();
   // Claimed now, before anything can focus or activate it: its app can't take focus by activating
   // it, and for a moment only the user's own choice may focus it (onWindowActive). No initial
   // focus either; onWindowOpen sets that again, as Hyprland may clear it in between.
   claimOpeningWindow(w, decision.agent, decision.acted_ms);
-  w->m_state |= Desktop::View::WINDOW_STATE_NO_INITIAL_FOCUS;
+  hc::setNoInitialFocus(w, true);
   std::erase_if(agent_no_initial_focus_, [&](const PHLWINDOWREF& ref) { return !ref.lock() || ref.lock() == w; });
   agent_no_initial_focus_.emplace_back(w);
 
@@ -1200,14 +1198,11 @@ void MapSession::onWindowOpenEarly(PHLWINDOW w) {
     // Hyprland deletes an empty workspace, as the agent's home is before its first app opens.
     // Made the way a window rule's workspace is (CWindow::mapWindow), on its bound monitor if a
     // workspace rule gives one, else where the window was opening; ready() once the window is on it.
-    if (!ws && State::workspaceState() && State::Workspace::resolver()) {
-      const auto target = State::Workspace::resolver()->getWorkspaceTargetFromString(std::to_string(id));
+    if (!ws) {
       auto on = w->m_monitor.lock();
       if (!on) on = focusedMonitor();
-      if (target.valid() && on) {
-        ws = State::workspaceState()->create(target, on, false);
-        pending.created = ws;
-      }
+      ws = hc::createNumberedWorkspace(static_cast<uint32_t>(id), on);
+      pending.created = ws;
     }
   }
   // Nowhere to send it (a mark without a workspace, the followed window gone): where it opens.
@@ -1215,17 +1210,12 @@ void MapSession::onWindowOpenEarly(PHLWINDOW w) {
   const auto mon = ws ? ws->m_monitor.lock() : nullptr;
   if (!mon) return;
   if (ws != w->m_workspace) {
-    LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: an agent's window opens on workspace {}", ws->addressableName());
+    LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: an agent's window opens on workspace {}", hc::workspaceName(ws));
     w->m_workspace = ws;
     w->m_monitor = mon;
     // Hyprland already announced it on the workspace it was opening on (`openwindow`); tell
     // event-driven clients where it is now, as CWindow::moveToWorkspace does.
-    if (IPC::Socket2::sock()) {
-      const auto addr = std::format("{:x}", windowAddress(w));
-      IPC::Socket2::sock()->postEvent({.event = "movewindow", .data = std::format("{},{}", addr, ws->addressableName())});
-      IPC::Socket2::sock()->postEvent(
-          {.event = "movewindowv2", .data = std::format("{},{},{}", addr, ws->addressableName(), ws->displayName())});
-    }
+    hc::postWindowMoved(w, ws);
   }
   const auto target = w->layoutTarget();
   if (auto* algo = canvasAlgorithmFor(ws); algo && target && !target->floating())
@@ -1244,8 +1234,8 @@ void MapSession::onWindowOpen(PHLWINDOW w) {
     return !opened || opened == w;
   });
   if (agent) {
-    w->m_state |= Desktop::View::WINDOW_STATE_NO_INITIAL_FOCUS;
-    if (agent->created) agent->created->ready();
+    hc::setNoInitialFocus(w, true);
+    if (agent->created) hc::workspaceReady(agent->created);
     // A dialog can't be Map-only itself, so it follows the window it belongs to: hidden
     // now if it belongs on that window's card or the window's tile is out of view, else centred on
     // the tile (syncAgentDialogs). Floating is only final here, after the window rules. Only a
@@ -1306,11 +1296,11 @@ void MapSession::leaveMapWithOnly(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCa
 void MapSession::onWindowClose(PHLWINDOW w) {
   if (!w) return;
   // Hyprland keeps a window object across an unmap and maps it again (a long-lived portal that
-  // shows one chooser window each time), and never clears WINDOW_STATE_NO_INITIAL_FOCUS: take
+  // shows one chooser window each time), and never clears its no-initial-focus flag: take
   // back the one tapestry set, so the next map decides afresh.
   if (std::erase_if(agent_no_initial_focus_,
                     [&](const PHLWINDOWREF& ref) { return !ref.lock() || ref.lock() == w; }) != 0)
-    w->m_state &= ~Desktop::View::WINDOW_STATE_NO_INITIAL_FOCUS;
+    hc::setNoInitialFocus(w, false);
   // A dialog closing stops following its window, and so do the dialogs of a window closing: each
   // shows again if tapestry hid it. Hyprland keeps a window's hidden flag across an unmap, so a
   // portal's chooser mapped again later would otherwise come back hidden.
@@ -1389,7 +1379,7 @@ void MapSession::onWindowMoveToWorkspace(PHLWINDOW w, PHLWORKSPACE dst_ws) {
 void MapSession::onWindowFloating(PHLWINDOW w) {
   if (!w || !w->m_workspace) return;
   // A dialog the user tiles is an ordinary window from now on, shown with the rest.
-  if (!w->isFloating()) {
+  if (!hc::isFloating(w)) {
     forgetAgentDialogs([&](const AgentDialog& d) { return d.dialog.lock() == w; });
   }
   const WindowId wid = stableWindowId(w);
@@ -1446,7 +1436,7 @@ bool MapSession::keepFocusFromAgent(PHLWINDOW w, Desktop::eFocusReason reason) {
     PHLWINDOW back;
     for (const auto& ref : Desktop::History::windowTracker()->fullHistory() | std::views::reverse) {
       const auto c = ref.lock();
-      if (!c || c == agent_window.lock() || !c->mapped() || c->isHidden() || !c->m_workspace ||
+      if (!c || c == agent_window.lock() || !hc::mapped(c) || c->isHidden() || !c->m_workspace ||
           !c->m_workspace->isVisibleNotCovered() || agentClaims().find(windowAddress(c)))
         continue;
       back = c;
@@ -1508,7 +1498,7 @@ void MapSession::moveFocusOffHidden(WorkspaceId ws_id) {
     double most_share = -1.0;
     for (WindowId wid : state->activeWindows()) {
       auto tiled = findWindowById(wid);
-      if (!tiled || tiled == card_window || !tiled->mapped() || isHiddenByCanvas(tiled)) continue;
+      if (!tiled || tiled == card_window || !hc::mapped(tiled) || isHiddenByCanvas(tiled)) continue;
       const double share = tileShareInView(tiled).value_or(1.0);
       if (share >= kDialogShowFromShare) {
         if (auto* algo = canvasAlgorithmForWindow(tiled))

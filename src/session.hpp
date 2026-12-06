@@ -15,6 +15,7 @@
 #include <hyprland/src/desktop/view/window/Window.hpp>
 #include <hyprland/src/output/Monitor.hpp>
 #include <hyprland/src/plugins/PluginAPI.hpp>
+#include <hyprland/src/managers/eventLoop/EventLoopTimer.hpp>
 #include <hyprland/src/managers/fullscreen/FullscreenTypes.hpp>
 #include <hyprland/src/render/Context.hpp>
 
@@ -23,6 +24,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -60,6 +62,10 @@ class MapSession {
   bool isCanvasWorkspace(WorkspaceId ws_id) const noexcept;
   // `w` is on a tapestry workspace (its own workspace's layout, no workspace lookup).
   bool onTapestry(const PHLWINDOW& w) const noexcept;
+  // `w` stays tiled however it comes to float: an app window on a tapestry (floating_policy.hpp).
+  bool keepsTiled(const PHLWINDOW& w) const noexcept;
+  // A window's first commit, before it maps (runtime.cpp's commitWindow hook).
+  void onInitialCommit(PHLWINDOW w);
   bool isHiddenByCanvas(PHLWINDOW w) const noexcept;
 
   // Map controls (called by dispatch.cpp / input.cpp).
@@ -67,6 +73,11 @@ class MapSession {
   bool openMap(PHLMONITOR mon = nullptr);
   bool closeMap(PHLMONITOR mon = nullptr);
   bool performAction(const std::string& action, PHLMONITOR mon = nullptr);
+  // The omnibar launching an app that is open in this Map (`tapestry-map app ID...`): the app's
+  // window focused last, among those whose app id is one of `app_ids`, has its card centred, then
+  // goes to Working mode on its own. False, and the omnibar launches the app as usual, with no
+  // Map open on `mon` or no such window there.
+  bool bringAppWindow(std::span<const std::string> app_ids, PHLMONITOR mon = nullptr);
   std::string statusJson() const;
   // Per-window detail for every canvas workspace (live window, Hyprland vs. drawn sizes).
   std::string debugJson() const;
@@ -125,6 +136,8 @@ class MapSession {
   void onWindowClose(PHLWINDOW w);
   void onWindowMoveToWorkspace(PHLWINDOW w, PHLWORKSPACE ws);
   void onWindowFloating(PHLWINDOW w);
+  void tileAtOpen(PHLWINDOW w);
+  void floatLateDialog(PHLWINDOW w);
   void onWindowActive(PHLWINDOW w, Desktop::eFocusReason reason);
   bool keepFocusFromAgent(PHLWINDOW w, Desktop::eFocusReason reason);
   void onWorkspaceActive(PHLWORKSPACE ws);
@@ -185,6 +198,9 @@ class MapSession {
   // (agent::kLateParentMs): one whose parent comes in that time is decided again with it
   // (onToplevelParentSet).
   agent::RecentOpens<PHLWINDOWREF> recent_opens_;
+  // Windows a rule floated that tileAtOpen tiled, until they close: one that names its parent
+  // later is a dialog, and floats again (floatLateDialog).
+  std::vector<PHLWINDOWREF> tiled_at_open_;
   // Dialogs an agent's app opened floating, a file chooser say, each following the
   // window it belongs to, its anchor. While the anchor is on the dialog's workspace and in the Map
   // (Map-only, or any card while a Map is open there) the dialog is hidden too and drawn on the
@@ -300,6 +316,15 @@ class MapSession {
   void drawCloseFade(Render::CRenderContext& ctx, PHLMONITOR mon);
   uint64_t pending_focus_fix_seq_ = 0;
   uint64_t pending_agent_focus_seq_ = 0;
+  // A window bringAppWindow centred in the Map, until the camera reaches it.
+  struct PendingBring {
+    PHLMONITORREF monitor;
+    WorkspaceId workspace = 0;
+    WindowId window = 0;
+  };
+  std::optional<PendingBring> pending_bring_;
+  SP<CEventLoopTimer> bring_timer_;
+  void finishBring();
   // Windows tapestry gave no initial focus (an agent's; hc::setNoInitialFocus), to take it back on unmap.
   std::vector<PHLWINDOWREF> agent_no_initial_focus_;
 

@@ -3,6 +3,7 @@
 
 #include "dispatch.hpp"
 #include "agent_claims.hpp"
+#include "app_windows.hpp"
 #include "glasses_row.hpp"
 #include "session.hpp"
 
@@ -162,6 +163,8 @@ void installDispatch(HANDLE handle) {
                       ok = g_session.openMap();
                     else if (cmd == "close")
                       ok = g_session.closeMap();
+                    else if (cmd.starts_with("app "))  // app ID... (the omnibar; bringAppWindow)
+                      ok = g_session.bringAppWindow(appIdWords(std::string_view(cmd).substr(4)));
                     return ok ? "ok" : "ignored";
                   },
               }));

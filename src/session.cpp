@@ -654,6 +654,19 @@ std::optional<double> MapSession::closeFadeOpacity(PHLMONITOR mon, WorkspaceId w
   return 1.0 - evenFade(fade.progress);
 }
 
+namespace {
+// The edge markers a closing Map still fades: all but those for windows back in the working set,
+// which Hyprland draws in their tiles. renderEdgeMarkers reads only the draw box and the markers,
+// so they are all the copy carries.
+MonitorMapFrame closingMarkers(const MonitorMapFrame& frame, const WorkspaceCanvasState& st) {
+  MonitorMapFrame fading;
+  fading.draw_box = frame.draw_box;
+  for (const auto& m : frame.markers)
+    if (m.more || !st.activeWindows().contains(m.window)) fading.markers.push_back(m);
+  return fading;
+}
+}  // namespace
+
 // After the hold, under Hyprland's windows: the cards that stayed in the Map, fading out where
 // it left them.
 void MapSession::drawCloseFade(Render::CRenderContext& ctx, PHLMONITOR mon) {
@@ -679,6 +692,8 @@ void MapSession::drawCloseFade(Render::CRenderContext& ctx, PHLMONITOR mon) {
     renderCardChromeOver(ctx, mon, card, w, card.selected, frame.draw_box, theme);
     drawAgentDialogs(ctx, mon, card, w, frame.draw_box, theme);
   }
+  // The markers fade with these cards.
+  renderEdgeMarkers(ctx, mon, closingMarkers(frame, *st), theme, static_cast<float>(*opacity));
 }
 
 bool MapSession::mapDrawsWindow(PHLWINDOW w, PHLMONITOR mon) const noexcept {
@@ -867,6 +882,15 @@ bool MapSession::openMap(PHLMONITOR mon) {
   st->centerOnWorkingSet(now);
   if (auto* algo = canvasAlgorithmFor(mon->m_activeWorkspace)) algo->setFrozen(true);
   st->setMapOpen(true);
+  // The edge markers' icons, looked up now so a Map frame only decodes a known file, and before
+  // the descent so the scan's time doesn't come out of its first frames.
+  {
+    std::vector<std::string> classes;
+    for (const auto& card : st->engine().layout().cards)
+      for (const WindowId id : card.windows)
+        if (const auto w = findWindowById(id)) classes.push_back(hc::appID(w));
+    warmAppIcons(classes);
+  }
   beginDescent(mon, ws_id, std::move(tiles));
 
   // Clear keyboard focus off dwindle windows while Map is open (never stealing qconsole/dialogs).
@@ -1700,6 +1724,7 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
     frame.draw_box = draw_box;
     frame.map_viewport = map_vp;
     frame.presentation = next_pres;
+    frame.markers = edge_markers::place(motion_frame.samples, map_vp);
     frame.camera_x = cam_x;
     frame.camera_y = cam_y;
     // An agent's cursor on a card fades out over the frames after its mark.
@@ -1808,8 +1833,15 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
       draw(faded, w);
     }
     for (const auto& [card, w] : landing) draw(card, w);
-    // 3) Front overlays: selection marquee & drop highlight
+    // 3) Front overlays: selection marquee & drop highlight, then the edge markers for windows
+    // off screen, fading in with the cards over the descent and out with them as the Map closes
+    // (fade_out is empty while the Map is open).
     renderMapOverlays(ctx, mon, it->second, theme);
+    if (st->mapOpen())
+      renderEdgeMarkers(ctx, mon, it->second, theme, static_cast<float>(fade_in));
+    else
+      renderEdgeMarkers(ctx, mon, closingMarkers(it->second, *st), theme,
+                        static_cast<float>(fade_out.value_or(1.0)));
     return;
   }
 

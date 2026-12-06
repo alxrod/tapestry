@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Io
 import qs.Commons
 import "file:///usr/share/omarchy/shell/plugins/menu" as Stock
@@ -283,7 +284,7 @@ Stock.Menu {
     if (!bar.opened || bar.mode !== "menu" || !rows.length) return
     var i = bar.cursorActive ? bar.selectedIndex : 0
     if (bar.risky(rows[i].itemId)) bar.startCountdown(i)
-    else bar.activateIndex(i)
+    else bar.activateRow(i)
   }
   function onEnter(e) {               // from the key handler; true when handled here
     if (bar.mode !== "menu" || bar.deleteConfirmOpen || (e.modifiers & Qt.AltModifier)) return false
@@ -300,7 +301,7 @@ Stock.Menu {
       var i = bar.cursorActive ? bar.selectedIndex : 0
       if (bar.risky(rows[i].itemId)) { bar.startCountdown(i); return true }
     }
-    return false
+    return bar.cursorActive && bar.bringOpenApp(bar.selectedIndex)   // stock's Enter runs the cursor's row
   }
   function followPick() {              // a picker opened by the row that just ran
     var f = bar.followUp
@@ -316,6 +317,80 @@ Stock.Menu {
       return
     }
   }
+  // ---- an app already open in the Map ------------------------------------
+  // An app that keeps one instance answers a second launch by asking to activate its window, which
+  // the omnibar's gtk-launch can't let it do (its token carries no input serial): Hyprland only
+  // marks the window urgent, and in the Map nothing seems to happen. So an app row asks tapestry
+  // first (`hyprctl tapestry-map app ID...`): with the Map open and a window of the app on this
+  // tapestry, tapestry centres the card of the one focused last and goes to Working mode with it,
+  // and the app isn't launched. Any other answer launches it as usual. Apps that open a window per
+  // launch (a terminal, a browser) bring their window back too while the Map is open.
+  function activateRow(i, at) {
+    if (!bar.bringOpenApp(i)) bar.activateIndex(i, at)
+  }
+  // True when row i is an app and the question went to tapestry (the bar closes as stock's does).
+  function bringOpenApp(i) {
+    if (bar.mode !== "menu" || bar.deleteConfirmOpen || appBring.running) return false
+    if (typeof bar.rowSelectable === "function" && !bar.rowSelectable(i)) return false
+    var row = bar.shownRows()[i]
+    if (!row || row.kind !== "app" || !row.appId || !bar.appLibrary) return false
+    var ids = bar.appIdsFor(row.appId)
+    if (!ids.length) return false
+    if (bar.requestSerial !== undefined) bar.applySerial = bar.requestSerial
+    bar.opened = false
+    bar.filterText = ""
+    appBring.launch = { appId: String(row.appId), label: String(row.label || "") }
+    appBring.answer = ""
+    appBring.command = ["hyprctl", "tapestry-map", "app"].concat(ids)
+    appBring.running = true
+    return true
+  }
+  // The app ids a window of this desktop entry can have: the entry's id and StartupWMClass, the
+  // app id a terminal entry's launcher gives its window (--app-id=, or org.omarchy.<command> from
+  // omarchy-launch-tui), and any open window's app id that DesktopEntries maps to this entry, as
+  // Omarchy's dock matches them. Ids with spaces can't be passed, and no app id has one.
+  function appIdsFor(desktopId) {
+    var id = String(desktopId).replace(/\.desktop$/, "")
+    var ids = [id]
+    var entry = DesktopEntries.byId(id)
+    if (entry) {
+      if (entry.startupClass) ids.push(String(entry.startupClass))
+      var words = String(entry.execString || "").split(/\s+/)
+      for (var w = 0; w < words.length; w++)
+        if (words[w].indexOf("--app-id=") === 0) ids.push(words[w].slice("--app-id=".length))
+      if (entry.runInTerminal) {
+        var program = String((entry.command || [])[0] || "")
+        if (program) ids.push("org.omarchy." + program.slice(program.lastIndexOf("/") + 1))
+      }
+    }
+    if (typeof DesktopEntries.heuristicLookup === "function") {
+      var windows = Hyprland.toplevels.values
+      for (var t = 0; t < windows.length; t++) {
+        var win = windows[t]
+        var appId = win.wayland ? String(win.wayland.appId || "") : ""
+        if (!appId && win.lastIpcObject) appId = String(win.lastIpcObject.class || "")
+        if (!appId || ids.indexOf(appId) >= 0) continue
+        var claimed = DesktopEntries.heuristicLookup(appId)
+        if (claimed && claimed.id === id) ids.push(appId)
+      }
+    }
+    return ids.filter(function(s, k) { return !!s && !/\s/.test(s) && ids.indexOf(s) === k })
+  }
+  Process {
+    id: appBring
+    property var launch: null          // { appId, label }: launched unless tapestry answers ok
+    property string answer: ""
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: appBring.answer = text
+    }
+    onExited: function(exitCode, exitStatus) {
+      var launch = appBring.launch
+      appBring.launch = null
+      if (launch && appBring.answer.trim() !== "ok" && bar.appLibrary) bar.appLibrary.launch(launch.appId, launch.label)
+    }
+  }
+
   // ---- countdown for risky rows -----------------------------------------
   // A risky row run from the typed bar (Enter, or the follow-up in its picker) waits
   // countdownMs over the search line: Enter runs it now; Esc, a click on the bar (×), typing or
@@ -585,7 +660,7 @@ Stock.Menu {
           if (bar.hasHeldVariants) bar.heldModifiers = m.modifiers
           else if (bar.altHeld !== undefined) bar.altHeld = (m.modifiers & Qt.AltModifier) !== 0   // 4.5 (stable) has no Alt variants
           bar.cursorActive = true; bar.selectedIndex = row.index
-          bar.activateIndex(row.index, ma.mapToItem(null, m.x, m.y))
+          bar.activateRow(row.index, ma.mapToItem(null, m.x, m.y))
         }
       }
     }

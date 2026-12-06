@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Hyprland >=0.57.1 plugin host: the canvas layout, and optional function hooks (hook_status.hpp).
+// Hyprland 0.56/0.57 plugin host: the canvas layout, and optional function hooks (hook_status.hpp).
 #pragma once
 
 #include <hyprland/src/Compositor.hpp>

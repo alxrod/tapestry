@@ -14,6 +14,8 @@ checks. Contributors and agents working on the code: see [AGENTS.md](../AGENTS.m
   never overlap and stay at least 24 px apart on screen at any zoom. The selected cards have
   Omarchy's window border; the rest a 1 px hairline. Leave
   it with a three-finger swipe straight down, `SUPER+E`, Esc, or by picking a card.
+  `SUPER+Q` or `SUPER+W` closes the window whose card is under the pointer (its title bar
+  counts); with the pointer over the bare ground, the bar or a dialog, they close nothing.
   To take windows that aren't next to each other, hold Shift and click each card (click again
   to take one back out; a Shift marquee adds what it touches): the picked cards get the border,
   the rest dim, and letting go of Shift leaves the Map with just those, laid out the way their
@@ -47,8 +49,9 @@ checks. Contributors and agents working on the code: see [AGENTS.md](../AGENTS.m
 
 ## Requirements
 
-Omarchy on the **rc** or **edge** channel, which ship Hyprland 0.57.2. Omarchy stable currently
-ships Hyprland 0.56.2, whose internal plugin API differs; switch with `omarchy-channel-set rc`.
+Omarchy on any channel, with Hyprland 0.56.0 or newer (`pacman -Q hyprland`): stable ships
+0.56.2, rc and edge 0.57.2. The plugin is built from one source tree for both; each release has a
+package for each channel's Hyprland build. On an older Hyprland, update Omarchy (`omarchy update`).
 
 ## ARM (aarch64)
 
@@ -80,7 +83,7 @@ function up (a Hyprland it wasn't built for still fails to load), but installs n
 
 ## Install
 
-On Omarchy (rc or edge channel), as your own user:
+On Omarchy (any channel), as your own user:
 
 ```sh
 curl -fsSL https://github.com/alxrod/tapestry/releases/latest/download/install.sh | bash
@@ -106,7 +109,7 @@ Hyprland update, before the release catches up), it builds the release from sour
 clones the tag into `~/.cache/tapestry/src`, installs what the build needs with one `pacman -S`,
 builds with `makepkg` and installs with one `pacman -U`. That takes a few minutes.
 `bash install.sh --source` always builds. It refuses, saying why, anything that isn't Omarchy, or a
-Hyprland older than 0.57.1 (Omarchy stable today).
+Hyprland older than 0.56.0.
 
 The packages aren't signed. What you get is checked against the sha256 sums in the release's
 `manifest.json` (also in `SHA256SUMS`), downloaded over HTTPS from the same GitHub release.
@@ -137,22 +140,30 @@ built by hand gets a message saying to rebuild it.
 ### Releases
 
 A tag `v<pkgver>` runs `.github/workflows/release.yml`: for x86_64 and aarch64 (GitHub's
-`ubuntu-24.04-arm` runner), and for the rc and edge channels, it builds the packages in a container
-that mirrors an Omarchy install on that channel (`ci/build-release.sh`), then publishes them as a
-GitHub release with `manifest.json`, `SHA256SUMS` and `install.sh`. `passkey-push` (any CPU) is
-built once, `cable-uhid-bridge` once per CPU. The plugin's file name carries the Hyprland build
-it loads into: `omarchy-tapestry-<ver>-<rel>-<arch>-hypr<12 hex>.pkg.tar.zst`.
+`ubuntu-24.04-arm` runner), and for the stable, rc and edge channels, it builds the packages in a
+container that mirrors an Omarchy install on that channel (`ci/build-release.sh`), then publishes
+them as a GitHub release with `manifest.json`, `SHA256SUMS` and `install.sh`. `passkey-push` (any
+CPU) is built once, `cable-uhid-bridge` once per CPU. The bridge is built on stable,
+until stable serves OpenSSL 4: built against OpenSSL 3 it needs only `libssl.so.3` and
+`libcrypto.so.3`, which every channel has (stable's `openssl`, Arch's `openssl-3` on rc and edge),
+and it depends on `libssl.so=3-64` and `libcrypto.so=3-64` to say so. Built on rc it would need
+OpenSSL 4, which stable doesn't have. `ci/build-release.sh` fails the build if the bridge asks for
+an OpenSSL symbol newer than rc's `openssl-3` (3.5). The plugin's file name carries the Hyprland
+build it loads into: `omarchy-tapestry-<ver>-<rel>-<arch>-hypr<12 hex>.pkg.tar.zst`.
 
-Every 6 hours `.github/workflows/hyprland-watch.yml` reads which Hyprland each channel serves
-(`ci/hyprland-watch.sh`, from the repository databases). One the latest release has no plugin for
+Every 6 hours `.github/workflows/hyprland-watch.yml` reads which Hyprland each channel (stable, rc,
+edge) serves (`ci/hyprland-watch.sh`, from the repository databases), skipping a channel whose
+Hyprland is older than the release's `min_hyprland`. One the latest release has no plugin for
 gets one, built from that release's tag and added to it; the older entries stay, so machines that
 haven't updated yet still find theirs.
 
 To build a release's packages yourself (Docker; an arm64 host builds aarch64 natively):
 
 ```sh
-ci/build-release.sh --bridge --passkey rc x86_64 out/x86_64-rc
-ci/build-release.sh --bridge rc aarch64 out/aarch64-rc
+ci/build-release.sh --bridge stable x86_64 out/x86_64-stable
+ci/build-release.sh --bridge stable aarch64 out/aarch64-stable
+ci/build-release.sh --passkey rc x86_64 out/x86_64-rc
+ci/build-release.sh rc aarch64 out/aarch64-rc
 python3 ci/release-manifest.py --out out/release --tag v0.1.0 --version 0.1.0-1 out/*/fragment-*.json
 ```
 
@@ -164,9 +175,9 @@ user over, and does nothing more once that is done:
 
 - removes the old toggles stub, the old post-update hook and the old menu row;
 - saves workspaces and the default that were canvas as tapestry;
-- moves `~/.local/state/omarchy-canvas` (the wear detection setting, your laptop theme, the
-  logs) to `~/.local/state/tapestry`, and `~/.config/hypr/canvas-glasses.lua` to
-  `tapestry-glasses.lua` unless you already have one;
+- moves `~/.local/state/omarchy-canvas` (your laptop theme and the logs; wear
+  detection is off by default now, so an old "off" flag is deleted) to `~/.local/state/tapestry`,
+  and `~/.config/hypr/canvas-glasses.lua` to `tapestry-glasses.lua` unless you already have one;
 - disables and deletes the `omarchy-canvas.*` shell plugins, and renames their bar entries in
   `~/.config/omarchy/shell.json` to `tapestry.*`, keeping the bar as it was.
 
@@ -177,6 +188,7 @@ ships as its own package, `passkey-push`, which `omarchy-tapestry` depends on an
 PKGBUILD builds. When a site asks for a passkey, [cable-uhid-bridge](https://github.com/baseman70/cable-uhid-bridge)
 (a virtual USB security key) makes the phone's `FIDO:/` link, and `passkey-push` sends it to your
 phone through [ntfy](https://ntfy.sh), [Bark](https://github.com/Finb/Bark) (iPhone), or both.
+On Omarchy stable it sends through ntfy only: Bark is off until stable serves OpenSSL 4 (Omarchy 4.6).
 
 Installing it sets nothing up. Each user who wants it runs:
 
@@ -294,27 +306,28 @@ where they were measured on a One Pro.
   (`hyprctl tapestry-xreal-hold`), since the watcher is often still busy with the plug itself. If the
   panel lights anyway, it goes back off when the glasses return, as long as Omarchy's "laptop
   display off" toggle is still on. A logind lid-switch inhibitor covers the same gap.
-- **Off the head, the laptop takes over**: `/usr/lib/omarchy-tapestry/xreal-wear`, started by the
-  plugin while One-family glasses are in, reads the glasses' wear sensor (on their control port) and
-  motion sensor (TCP 52998, which streams with their display off), and tells the plugin
-  `hyprctl tapestry-xreal-worn on|off`. The sensor's "taken off" counts after a second, "put on" at
-  once; motion is a slower safety net (still for a minute, or turned over, is off). Off, the plugin
-  turns the glasses' output off and the panel on, and the bar goes back to the laptop's layout; on,
-  the reverse, with your workspace carried across and the bar gathered again. Both screens are painted black before they go off, since each
-  keeps showing its last frame and shows it again as it next lights, and the screen taking over is
-  black until it has settled. Once the panel's black lifts, and again when the glasses are
-  unplugged while off the head (and after the reload that follows), the plugin checks that a frame
-  reaches the panel within a second. It only checks: it never turns the panel's DPMS off and on
-  (doing so froze the cursor and the screen). If the panel stays black, a suspend and resume sets
-  its mode again. Each check's outcome goes in
-  `~/.local/state/tapestry/xreal-plug.log`. The plugin restarts the watcher if it stops, and the watcher checks
-  every 10 s that the plugin shows what it decided. Each second it saw is in
-  `~/.local/state/tapestry/xreal-wear.log`.
-- **Wear detection on or off**: Trigger > Toggle > Wear Detection Off in the Omarchy menu, or
-  `tapestry wear off`, keeps the glasses on whether worn or not, and brings them back if
-  they were off the head; Wear Detection On (`tapestry wear on`) turns it back on. The
-  setting is kept across reloads and logins (a flag, `~/.local/state/tapestry/wear-switch-off`,
-  that `tapestry.lua` turns into `xreal_wear_switch = false`). Worn time is still counted either way.
+- **Off the head, the laptop takes over** (with wear detection on, below):
+  `/usr/lib/omarchy-tapestry/xreal-wear`, started by the plugin while One-family glasses are in,
+  reads the glasses' wear sensor (on their control port) and motion sensor (TCP 52998, which streams
+  with their display off), and tells the plugin `hyprctl tapestry-xreal-worn on|off`. The sensor's
+  "taken off" counts after a second, "put on" at once; motion is a slower safety net (still for a
+  minute, or turned over, is off). Off, the plugin turns the glasses' output off and the panel on,
+  and the bar goes back to the laptop's layout; on, the reverse, with your workspace carried across
+  and the bar gathered again. Both screens are painted black before they go off, since each keeps
+  showing its last frame and shows it again as it next lights, and the screen taking over is black
+  until it has settled. Once the panel's black lifts, and again when the glasses are unplugged while
+  off the head (and after the reload that follows), the plugin checks that a frame reaches the panel
+  within a second. It only checks: it never turns the panel's DPMS off and on (doing so froze the
+  cursor and the screen). If the panel stays black, a suspend and resume sets its mode again. Each
+  check's outcome goes in `~/.local/state/tapestry/xreal-plug.log`. The plugin restarts the watcher
+  if it stops, and the watcher checks every 10 s that the plugin shows what it decided. Each second
+  it saw is in `~/.local/state/tapestry/xreal-wear.log`.
+- **Wear detection on or off**: off by default. Trigger > Toggle > Wear Detection On in the Omarchy
+  menu or `tapestry wear on` turns it on: the laptop takes over while the glasses are off the
+  head. Wear Detection Off (`tapestry wear off`) turns it off again. The flag decides, not a hand-set
+  option: it is `~/.local/state/tapestry/wear-switch-on`, kept across reloads and logins, and
+  `tapestry.lua` turns it into `xreal_wear_switch` on every reload. Worn time is still counted
+  either way.
 - **Scale**: 125% in ultrawide, unless you saved a scale for the glasses in Omarchy's monitor panel.
 - **Same workspaces as the laptop**: Omarchy gives each monitor its own block of ten workspace
   numbers. The plugin gives the glasses the panel's block in Omarchy's monitor state, so the
@@ -335,7 +348,6 @@ hl.config({ plugin = { tapestry = {
   xreal_ultrawide_scale = 1.25,    -- 0 leaves the scale to Omarchy
   xreal_share_workspaces = true,   -- the glasses use the laptop panel's workspaces
   xreal_veil = true,               -- keep the glasses black from the plug until ultrawide is ready
-  xreal_wear_switch = true,        -- the laptop panel while the glasses are off the head
   xreal_edge_fade = 0.15,          -- fade the glasses' left and right edges to black over this share of the height (0: off)
   xreal_edge_fade_corner = 0.15,   -- round the fade's corners at the top and bottom by this share of the height (0: square)
 } } })
@@ -800,13 +812,13 @@ after 60 seconds. A deskpilot plugin of another build already loaded may answer 
 | `passkey-push/` | The `passkey-push` package: the script, its user service, launcher entry, Chromium extension and pairing panel |
 | `packaging/` | The split PKGBUILD (`omarchy-tapestry`, `passkey-push`) and their install scripts |
 | `install.sh` | The installer and updater: prebuilt packages from the latest release, or a source build |
-| `ci/` | `check.sh` runs every check; Linux checks run in a linux/amd64 Arch container with Omarchy's Hyprland. `build-release.sh` builds release packages (`build.Dockerfile` x86_64, `build-aarch64.Dockerfile` aarch64), `release-manifest.py` merges them into `manifest.json`, `hyprland-watch.sh` finds Hyprland builds the release lacks |
+| `ci/` | `check.sh` runs every check; Linux checks run in a linux/amd64 Arch container with Omarchy's Hyprland, once for stable and once for rc. `build-release.sh` builds release packages (`build.Dockerfile` x86_64, `build-aarch64.Dockerfile` aarch64), `release-manifest.py` merges them into `manifest.json`, `hyprland-watch.sh` finds Hyprland builds the release lacks |
 | `.github/workflows/` | `release.yml` (tags) and `hyprland-watch.yml` (every 6 hours) |
 
 ## Checks
 
 ```sh
-ci/check.sh           # host CTest + CLI tests, then container: compile, CTest, symbol check, Lua, makepkg
+ci/check.sh           # host CTest + CLI tests, then per channel (stable, rc) in a container: compile, CTest, symbol check, Lua, makepkg
 ci/check.sh --host    # host only
 bash tests/passkey_push/run.sh   # passkey-push, sealed (Linux; the container runs it too)
 bash tests/install_test.sh       # install.sh and tapestry update, sealed: fake pacman, sudo and makepkg, release on loopback (Linux)

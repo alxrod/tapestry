@@ -9,7 +9,7 @@ Hyprland plugin and tuned for XREAL glasses. It adds a fourth layout and changes
 curl -fsSL https://github.com/alxrod/tapestry/releases/latest/download/install.sh | bash
 ```
 
-Needs Omarchy on the rc or edge channel (Hyprland 0.57+). Site: https://tapestry.alexbrodriguez.net
+Needs Omarchy, on any channel (Hyprland 0.56 or newer). Site: https://tapestry.alexbrodriguez.net
 
 ## What's included
 
@@ -20,8 +20,8 @@ Needs Omarchy on the rc or edge channel (Hyprland 0.57+). Site: https://tapestry
   pick.
 - **Glasses mode**: on XREAL glasses the bar becomes an island at the clock, the theme switches to
   Omarchy's light Lupine, and the ground goes black with dots. Black is see-through on the glasses.
-- **XREAL support**: One, One Pro and 1S switch to 32:9 ultrawide when plugged in. Take them off
-  and the laptop screen takes over.
+- **XREAL support**: One, One Pro and 1S switch to 32:9 ultrawide when plugged in. With wear
+  detection on (`tapestry wear on`), take them off and the laptop screen takes over.
 - **Omnibar**: `SUPER+SPACE` on a tapestry opens one search line instead of Omarchy's menu.
 - **passkey-push**: sign in with your phone's passkeys by tapping a notification. On the glasses
   the QR window stays hidden and a notification (with Cancel sign-in) takes its place.
@@ -55,7 +55,7 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-  TAG["tag vX.Y.Z"] --> GHA["GitHub Actions<br/>x86_64, aarch64 × rc, edge"]
+  TAG["tag vX.Y.Z"] --> GHA["GitHub Actions<br/>x86_64, aarch64 × stable, rc, edge"]
   WATCH["every 6 h: new Hyprland build?"] --> GHA
   GHA --> REL["GitHub release<br/>packages, manifest.json, SHA256SUMS, install.sh"]
   REL --> INST["install.sh<br/>first install"]
@@ -71,18 +71,17 @@ Run as the desktop user, in a terminal where they can type the sudo password.
 
 ```sh
 test -d /usr/share/omarchy && echo "Omarchy: ok"
-pacman -Q hyprland           # needs 0.57.1 or newer
+pacman -Q hyprland           # needs 0.56.0 or newer
 uname -m                     # x86_64 or aarch64
 test "$(id -u)" -ne 0 && echo "not root: ok"
 ```
 
 On aarch64 the Map and a few other features are off; see [ARM](docs/reference.md#arm-aarch64).
 
-**2. Switch channel**, only if Hyprland is older than 0.57.1 (Omarchy stable):
+**2. Update Omarchy**, only if Hyprland is older than 0.56.0. Any channel works; don't switch.
 
 ```sh
-omarchy-channel-set rc       # switches and runs the update
-omarchy update               # if the switch stopped before updating
+omarchy update
 ```
 
 Reboot if it asks.

@@ -217,7 +217,7 @@ void renderEdgeFade(Render::CRenderContext& ctx, PHLMONITOR mon, const holodesk:
   td.box = toMonitorPxBox({0, 0, screen.w, screen.h}, mon->m_scale);
   td.clipBox = toMonitorPxBox(draw_box, mon->m_scale);
   td.a = 1.0f;
-  g_pHyprRenderer->addPassElement(ctx, makeUnique<CTexPassElement>(td));
+  hc::addPass(ctx, makeUnique<CTexPassElement>(td));
 }
 
 SP<Render::ITexture> islandCap(int w_px, int h_px, uint32_t desk, bool left) {
@@ -267,7 +267,8 @@ class CDotGroundPassElement final : public IPassElement {
   explicit CDotGroundPassElement(SData data) : m_data(std::move(data)) {}
   ~CDotGroundPassElement() override = default;
 
-  std::vector<UP<IPassElement>> draw(Render::CRenderContext& ctx) override {
+  std::vector<UP<IPassElement>> draw(HC_PASS_ARGS) override {
+    HC_PASS_BIND_CTX
     if (!m_data.tex || !Render::GL::g_pHyprOpenGL) return {};
     Render::GL::CHyprOpenGLImpl::STextureRenderData rd;
     rd.allowCustomUV = true;
@@ -276,17 +277,17 @@ class CDotGroundPassElement final : public IPassElement {
     rd.primarySurfaceUVTopLeft = m_data.uv_tl;
     rd.primarySurfaceUVBottomRight = m_data.uv_br;
     rd.a = m_data.alpha;
-    Render::GL::g_pHyprOpenGL->renderTexture(ctx, m_data.tex, m_data.pixel_box, rd);
+    hc::renderTexture(ctx, m_data.tex, m_data.pixel_box, rd);
     return {};
   }
 
-  bool needsLiveBlur(Render::CRenderContext&) override { return false; }
-  bool needsPrecomputeBlur(Render::CRenderContext&) override { return false; }
+  bool needsLiveBlur(HC_PASS_ARGS) override { return false; }
+  bool needsPrecomputeBlur(HC_PASS_ARGS) override { return false; }
   const char* passName() override { return "CDotGroundPassElement"; }
   ePassElementType type() override { return EK_CUSTOM; }
 
-  std::optional<CBox> boundingBox(Render::CRenderContext&) override { return m_data.logical_box; }
-  CRegion opaqueRegion(Render::CRenderContext&) override {
+  std::optional<CBox> boundingBox(HC_PASS_ARGS) override { return m_data.logical_box; }
+  CRegion opaqueRegion(HC_PASS_ARGS) override {
     return m_data.alpha >= 1.0f ? CRegion{m_data.logical_box} : CRegion{};
   }
 
@@ -311,7 +312,8 @@ class CClippedBorderPassElement final : public IPassElement {
   explicit CClippedBorderPassElement(SData data) : m_data(std::move(data)) {}
   ~CClippedBorderPassElement() override = default;
 
-  std::vector<UP<IPassElement>> draw(Render::CRenderContext& ctx) override {
+  std::vector<UP<IPassElement>> draw(HC_PASS_ARGS) override {
+    HC_PASS_BIND_CTX
     if (!Render::GL::g_pHyprOpenGL) return {};
     const CBox saved_clip = ctx.m_data.clipBox;
     ctx.m_data.clipBox = m_data.clip_px;
@@ -321,15 +323,15 @@ class CClippedBorderPassElement final : public IPassElement {
     bd.borderSize = m_data.border_size;
     bd.round = m_data.round;
     bd.a = m_data.alpha;
-    Render::GL::g_pHyprOpenGL->renderBorder(ctx, m_data.pixel_box, m_data.grad, bd);
+    hc::renderBorder(ctx, m_data.pixel_box, m_data.grad, bd);
     return {};
   }
 
-  bool needsLiveBlur(Render::CRenderContext&) override { return false; }
-  bool needsPrecomputeBlur(Render::CRenderContext&) override { return false; }
+  bool needsLiveBlur(HC_PASS_ARGS) override { return false; }
+  bool needsPrecomputeBlur(HC_PASS_ARGS) override { return false; }
   const char* passName() override { return "CClippedBorderPassElement"; }
   ePassElementType type() override { return EK_CUSTOM; }
-  std::optional<CBox> boundingBox(Render::CRenderContext&) override { return m_data.logical_box; }
+  std::optional<CBox> boundingBox(HC_PASS_ARGS) override { return m_data.logical_box; }
 
  private:
   SData m_data;
@@ -399,7 +401,7 @@ void emitRect(Render::CRenderContext& ctx, const holodesk::canvas::Bounds& local
   rd.color = color;
   rd.round = round_px;
   rd.clipBox = clip_px;
-  g_pHyprRenderer->addPassElement(ctx, makeUnique<CRectPassElement>(rd));
+  hc::addPass(ctx, makeUnique<CRectPassElement>(rd));
 }
 
 void emitText(Render::CRenderContext& ctx, const std::string& text,
@@ -422,7 +424,7 @@ void emitText(Render::CRenderContext& ctx, const std::string& text,
   td.box = CBox{tx, ty, tex->m_size.x, tex->m_size.y};
   td.a = std::clamp(alpha, 0.0f, 1.0f);
   td.clipRegion = CRegion{clip_px};
-  g_pHyprRenderer->addPassElement(ctx, makeUnique<CTexPassElement>(td));
+  hc::addPass(ctx, makeUnique<CTexPassElement>(td));
 }
 
 }  // namespace
@@ -442,7 +444,7 @@ void renderDotGroundPass(Render::CRenderContext& ctx, PHLMONITOR mon, const Moni
   data.pixel_box = toMonitorPxBox(frame.draw_box, mon->m_scale);
   data.uv_tl = Vector2D{params.uv_left, params.uv_top};
   data.uv_br = Vector2D{params.uv_right, params.uv_bottom};
-  g_pHyprRenderer->addPassElement(ctx, makeUnique<CDotGroundPassElement>(std::move(data)));
+  hc::addPass(ctx, makeUnique<CDotGroundPassElement>(std::move(data)));
   renderEdgeFade(ctx, mon, frame.draw_box, theme);
 }
 
@@ -491,7 +493,7 @@ void renderCardChromeUnder(Render::CRenderContext& ctx, PHLMONITOR mon,
   emitRect(ctx, {header.bar.x, header.bar.y, header.bar.width, header.bar.height + 2.0 * radius},
            clipTo(header.bar), scale, rgbaToHyprColor(theme.titlebar_bg, alpha), round_px);
 
-  const std::string title = (w && !w->metadata().title().empty()) ? w->metadata().title() : "Window";
+  const std::string title = (w && !hc::title(w).empty()) ? hc::title(w) : "Window";
   emitText(ctx, title, header.title_text, clip_px, scale, theme.titlebar_fg, 12, false, alpha);
 
   if (header.stack_badge.width > 0.0) {
@@ -555,7 +557,7 @@ void renderCardChromeOver(Render::CRenderContext& ctx, PHLMONITOR mon,
     bd.border_size = border_px;
     bd.round = round_px;
     bd.alpha = alpha;
-    g_pHyprRenderer->addPassElement(ctx, makeUnique<CClippedBorderPassElement>(std::move(bd)));
+    hc::addPass(ctx, makeUnique<CClippedBorderPassElement>(std::move(bd)));
   }
 
   // The agent's cursor: a ring where it last acted on the window, fading out (session.cpp keeps
@@ -619,7 +621,7 @@ void renderMapOverlays(Render::CRenderContext& ctx, PHLMONITOR mon, const Monito
       bd.border_size = std::max(1, static_cast<int>(std::llround(2.0 * scale)));
       bd.round = static_cast<int>(std::llround(4.0 * scale));
       bd.alpha = 0.9f;
-      g_pHyprRenderer->addPassElement(ctx, makeUnique<CClippedBorderPassElement>(std::move(bd)));
+      hc::addPass(ctx, makeUnique<CClippedBorderPassElement>(std::move(bd)));
     }
   }
 }
@@ -648,7 +650,7 @@ void renderIslandStrip(Render::CRenderContext& ctx, PHLMONITOR mon, const Monito
     data.uv_tl = Vector2D{params.uv_left, params.uv_top};
     data.uv_br = Vector2D{params.uv_right, params.uv_bottom};
     data.alpha = alpha;
-    g_pHyprRenderer->addPassElement(ctx, makeUnique<CDotGroundPassElement>(std::move(data)));
+    hc::addPass(ctx, makeUnique<CDotGroundPassElement>(std::move(data)));
     renderEdgeFade(ctx, mon, piece, theme);
   }
 
@@ -661,7 +663,7 @@ void renderIslandStrip(Render::CRenderContext& ctx, PHLMONITOR mon, const Monito
     td.tex = std::move(tex);
     td.box = box;
     td.a = alpha;
-    g_pHyprRenderer->addPassElement(ctx, makeUnique<CTexPassElement>(td));
+    hc::addPass(ctx, makeUnique<CTexPassElement>(td));
   }
 }
 

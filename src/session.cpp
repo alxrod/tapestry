@@ -162,11 +162,11 @@ void MapSession::install(HANDLE handle) {
   listeners_.push_back(
       ev.monitor.removed.listen([this](PHLMONITOR mon) { onMonitorRemoved(mon); }));
   listeners_.push_back(
-      ev.render.stage.listen([this](Event::SRenderStageEvent e) { onRenderStage(e); }));
+      hc::listenRenderStage([this](const hc::RenderStageEvent& e) { onRenderStage(e); }));
 
   // Every numbered workspace is followed through id changes, so a canvas keeps its layout
   // when Omarchy renumbers it into another monitor's block (see carryCanvasLayout).
-  listeners_.push_back(ev.workspace.createdLate.listen(
+  listeners_.push_back(hc::workspaceCreated().listen(
       [this](PHLWORKSPACEREF ws) { attachWorkspaceIdListener(ws.lock()); }));
   listeners_.push_back(ev.workspace.removed.listen([this](PHLWORKSPACEREF ws) {
     if (!ws) return;
@@ -230,17 +230,17 @@ void MapSession::uninstall() {
 PHLWORKSPACE MapSession::findNumberedWorkspace(WorkspaceId ws_id) const {
   if (!State::workspaceState()) return nullptr;
   for (const auto& ws : State::workspaceState()->workspacesCopy()) {
-    if (ws && ws->numberedID() == ws_id) return ws;
+    if (ws && hc::numberedID(ws) == ws_id) return ws;
   }
   return nullptr;
 }
 
 void MapSession::attachWorkspaceIdListener(PHLWORKSPACE ws) {
   if (!ws) return;
-  const auto id = ws->numberedID();
+  const auto id = hc::numberedID(ws);
   if (!id) return;
   if (ws_id_listeners_.contains(ws.get())) return;
-  WP<Workspace::CHLWorkspace> weak_ws = ws;
+  WP<hc::Workspace> weak_ws = ws;
   ws_id_listeners_.emplace(
       ws.get(),
       std::pair{
@@ -259,7 +259,7 @@ void MapSession::attachWorkspaceIdListener(PHLWORKSPACE ws) {
 
 void MapSession::handleWorkspaceIdChanged(PHLWORKSPACE ws, WorkspaceId old_id) {
   if (!ws) return;
-  const auto new_id_opt = ws->numberedID();
+  const auto new_id_opt = hc::numberedID(ws);
   LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: workspace {} changed id to {}", old_id,
       new_id_opt ? *new_id_opt : 0);
   if (!new_id_opt || *new_id_opt == old_id) return;
@@ -298,7 +298,7 @@ void MapSession::addCarriedLayoutRule(PHLWORKSPACE ws, WorkspaceId id) {
   carried_layouts_[ws.get()] = CarriedLayout{ws, id, Config::workspaceRuleMgr()->add(std::move(carried))};
 }
 
-void MapSession::dropCarriedLayout(Workspace::CHLWorkspace* ws) {
+void MapSession::dropCarriedLayout(hc::Workspace* ws) {
   const auto it = carried_layouts_.find(ws);
   if (it == carried_layouts_.end()) return;
   if (it->second.rule) it->second.rule->setEnabled(false);
@@ -309,7 +309,7 @@ void MapSession::reapplyCarriedLayouts() {
   std::vector<std::pair<PHLWORKSPACE, WorkspaceId>> keep;
   for (const auto& [raw, carried] : carried_layouts_) {
     const auto ws = carried.workspace.lock();
-    if (ws && ws->numberedID() == carried.id) keep.emplace_back(ws, carried.id);
+    if (ws && hc::numberedID(ws) == carried.id) keep.emplace_back(ws, carried.id);
   }
   carried_layouts_.clear();  // the reload already dropped their rules
   for (const auto& [ws, id] : keep) addCarriedLayoutRule(ws, id);
@@ -322,8 +322,8 @@ void MapSession::adoptWorkspaceWindows(WorkspaceId ws_id, PHLMONITOR mon, double
 
   if (!Desktop::windowState()) return;
   for (const auto& w : Desktop::windowState()->windows()) {
-    if (!w || !w->mapped() || !w->m_workspace) continue;
-    if (w->m_workspace->numberedID() != ws_id || !isCanvasEligibleWindow(w)) continue;
+    if (!w || !hc::mapped(w) || !w->m_workspace) continue;
+    if (hc::numberedID(w->m_workspace) != ws_id || !isCanvasEligibleWindow(w)) continue;
     const WindowId wid = stableWindowId(w);
     windows_by_id_[wid] = w;
     state.admitWindow(wid, /*tiled=*/!isHiddenByCanvas(w), now);
@@ -337,7 +337,7 @@ void MapSession::pruneDeadWindows(WorkspaceId ws_id, WorkspaceCanvasState& state
   owned.insert(owned.end(), state.hiddenWindows().begin(), state.hiddenWindows().end());
   for (WindowId wid : owned) {
     auto w = findWindowById(wid);
-    const bool live = w && w->mapped() && w->m_workspace && w->m_workspace->numberedID() == ws_id &&
+    const bool live = w && hc::mapped(w) && w->m_workspace && hc::numberedID(w->m_workspace) == ws_id &&
                       isCanvasEligibleWindow(w);
     if (live) continue;
     state.removeWindow(wid, now);
@@ -402,8 +402,8 @@ double mapCardScale(const std::map<WindowId, std::pair<double, double>>& sizes, 
 // The size the app has actually drawn at, in logical pixels.
 Vector2D appliedLogicalSize(const PHLWINDOW& w) noexcept {
   if (!w) return {};
-  if (!w->backend().isX11()) {
-    const auto geo = w->backend().geometry().box.size();
+  if (!hc::isX11(w)) {
+    const auto geo = hc::geometrySize(w);
     if (geo.x >= 1 && geo.y >= 1) return geo;
   }
   return w->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
@@ -425,7 +425,7 @@ void MapSession::arrangeWorkingSet(WorkspaceId ws_id, WorkspaceCanvasState& stat
   std::vector<std::pair<WindowId, holodesk::canvas::Bounds>> tiles;
   for (WindowId wid : state.activeWindows()) {
     auto w = findWindowById(wid);
-    if (!w || !w->mapped() || isHiddenByCanvas(w)) continue;
+    if (!w || !hc::mapped(w) || isHiddenByCanvas(w)) continue;
     const auto pos = w->position(Desktop::View::IGeometric::GEOMETRIC_GOAL);
     const auto size = w->size(Desktop::View::IGeometric::GEOMETRIC_GOAL);
     tiles.emplace_back(wid, holodesk::canvas::Bounds{pos.x, pos.y, size.x, size.y});
@@ -441,7 +441,7 @@ void MapSession::publishNativeSizes(WorkspaceId ws_id, WorkspaceCanvasState& sta
   owned.insert(owned.end(), state.hiddenWindows().begin(), state.hiddenWindows().end());
   for (WindowId wid : owned) {
     auto w = findWindowById(wid);
-    if (!w || !w->mapped()) continue;
+    if (!w || !hc::mapped(w)) continue;
     const auto size = appliedLogicalSize(w);
     if (size.x < 1 || size.y < 1) continue;
     sizes[wid] = {std::round(size.x), std::round(size.y)};
@@ -478,7 +478,7 @@ void MapSession::publishNativeSizes(WorkspaceId ws_id, WorkspaceCanvasState& sta
 std::optional<TargetArrangement> MapSession::resolveArrangement(const WorkingArrangement& a) {
   if (a.leaf()) {
     auto w = findWindowById(a.window);
-    if (!w || !w->mapped() || !w->layoutTarget()) return std::nullopt;
+    if (!w || !hc::mapped(w) || !w->layoutTarget()) return std::nullopt;
     TargetArrangement leaf;
     leaf.target = w->layoutTarget();
     return leaf;
@@ -517,8 +517,8 @@ void MapSession::restoreFullscreen(WorkspaceId ws_id, const std::optional<std::v
   fullscreen_restore_.erase(it);
   if (picked && *picked != std::vector<WindowId>{wid}) return;
   auto w = findWindowById(wid);
-  if (!w || !w->mapped() || !Fullscreen::controller() || isHiddenByCanvas(w)) return;
-  if (!w->m_workspace || w->m_workspace->numberedID() != ws_id) return;
+  if (!w || !hc::mapped(w) || !Fullscreen::controller() || isHiddenByCanvas(w)) return;
+  if (!w->m_workspace || hc::numberedID(w->m_workspace) != ws_id) return;
   Fullscreen::controller()->setFullscreenMode(w, modes.internal, modes.client);
   if (Desktop::focusState()) Desktop::focusState()->fullWindowFocus(w, Desktop::FOCUS_REASON_NEW_WINDOW);
 }
@@ -550,9 +550,9 @@ bool MapSession::closeHoldActive(PHLMONITOR mon) {
     if (const auto* st = manager_.findState(hold.workspace); st && !st->mapOpen()) {
       for (WindowId wid : st->activeWindows()) {
         auto w = findWindowById(wid);
-        if (!w || !w->mapped() || w->backend().isX11()) continue;
+        if (!w || !hc::mapped(w) || hc::isX11(w)) continue;
         const auto want = w->size(Desktop::View::IGeometric::GEOMETRIC_GOAL);
-        const auto have = w->backend().geometry().box.size();
+        const auto have = hc::geometrySize(w);
         if (std::abs(want.x - have.x) > 2 || std::abs(want.y - have.y) > 2) {
           waiting = true;
           break;
@@ -580,14 +580,14 @@ void MapSession::riseFromCards(PHLMONITOR mon, const CloseHold& hold) {
     const auto& from = card.hits.content;
     if (from.width < 1 || from.height < 1) continue;
     auto w = findWindowById(card.window);
-    if (!w || !w->mapped()) continue;
+    if (!w || !hc::mapped(w)) continue;
     // setValue keeps the goal (the tile) and restarts the move toward it from here.
     w->positionAnimation()->setValue(Vector2D{mon->m_position.x + from.x, mon->m_position.y + from.y});
     w->sizeAnimation()->setValue(Vector2D{from.width, from.height});
     // setValue skips the update callbacks that re-fit the decorations to the window, so this
     // frame would draw the border at the card's corner but still at the tile's size: a ghost
     // outline that later frames never damage, so it lingers beside the growing window.
-    w->presentation().updateDecorations();
+    hc::updateDecorations(w);
   }
 }
 
@@ -672,7 +672,7 @@ void MapSession::drawCloseFade(Render::CRenderContext& ctx, PHLMONITOR mon) {
   for (auto card : frame.presentation.cards) {
     if (st->activeWindows().contains(card.window)) continue;  // Hyprland draws these
     auto w = findWindowById(card.window);
-    if (!w || !w->mapped() || !w->m_workspace || w->m_workspace->numberedID() != *ws_id) continue;
+    if (!w || !hc::mapped(w) || !w->m_workspace || hc::numberedID(w->m_workspace) != *ws_id) continue;
     if (!isHiddenByCanvas(w)) continue;
     card.opacity *= *opacity;
     renderCardChromeUnder(ctx, mon, card, w, /*active_in_dwindle=*/false, frame.draw_box, theme);
@@ -825,7 +825,7 @@ bool MapSession::openMap(PHLMONITOR mon) {
   std::map<WindowId, holodesk::canvas::Bounds> tiles;
   if (Desktop::windowState()) {
     for (const auto& w : Desktop::windowState()->windows()) {
-      if (!w || !w->mapped() || !w->m_workspace || w->m_workspace->numberedID() != *ws_id_opt) continue;
+      if (!w || !hc::mapped(w) || !w->m_workspace || hc::numberedID(w->m_workspace) != *ws_id_opt) continue;
       if (!isCanvasEligibleWindow(w) || isHiddenByCanvas(w)) continue;
       const auto pos = w->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT) - mon->m_position;
       const auto size = w->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
@@ -1041,9 +1041,9 @@ void MapSession::commitMapPicks() {
 }
 
 void MapSession::politeCloseWindow(PHLWINDOW w) {
-  if (!w || !w->mapped()) return;
-  if (!w->backend().isX11()) {
-    w->backend().close();
+  if (!w || !hc::mapped(w)) return;
+  if (!hc::isX11(w)) {
+    hc::close(w);
     return;
   }
 #ifndef NO_XWAYLAND
@@ -1052,7 +1052,7 @@ void MapSession::politeCloseWindow(PHLWINDOW w) {
   using FindFn = SP<CXWaylandSurface> (*)(CXWM*, xcb_window_t);
   using SendFn = void (*)(CXWM*, SP<CXWaylandSurface>, xcb_client_message_data_t*, uint32_t);
   auto surf = reinterpret_cast<FindFn>(xwm_window_for_xid_)(
-      g_pXWayland->m_wm.get(), static_cast<xcb_window_t>(w->backend().clientID().id));
+      g_pXWayland->m_wm.get(), static_cast<xcb_window_t>(hc::x11ID(w)));
   if (!surf) return;
   const auto wm_delete = HYPRATOMS.at("WM_DELETE_WINDOW");
   if (std::ranges::find(surf->m_protocols, wm_delete) == surf->m_protocols.end()) return;
@@ -1250,7 +1250,7 @@ void MapSession::onWindowOpen(PHLWINDOW w) {
     // now if it belongs on that window's card or the window's tile is out of view, else centred on
     // the tile (syncAgentDialogs). Floating is only final here, after the window rules. Only a
     // floating one: hiding a window that holds a tile would leave a gap in the working set.
-    if (w->isFloating()) {
+    if (hc::isFloating(w)) {
       if (const auto anchor = agentDialogAnchor(w, *agent)) {
         forgetAgentDialogs([&](const AgentDialog& d) { return d.dialog.lock() == w; });
         auto& entry = agent_dialogs_.emplace_back();
@@ -1261,7 +1261,7 @@ void MapSession::onWindowOpen(PHLWINDOW w) {
     }
   }
   if (!w->m_workspace || !isCanvasEligibleWindow(w)) return;
-  const auto ws_id = w->m_workspace->numberedID();
+  const auto ws_id = hc::numberedID(w->m_workspace);
   if (!ws_id || !isCanvasWorkspace(*ws_id)) return;
   const double now = nowMs();
   const WindowId wid = stableWindowId(w);
@@ -1344,7 +1344,7 @@ void MapSession::onWindowMoveToWorkspace(PHLWINDOW w, PHLWORKSPACE dst_ws) {
   const double now = nowMs();
 
   if (const auto prev_ws = manager_.workspaceOwningWindow(wid)) {
-    const auto dst_nid = dst_ws ? dst_ws->numberedID() : std::nullopt;
+    const auto dst_nid = dst_ws ? hc::numberedID(dst_ws) : std::nullopt;
     if (dst_nid != prev_ws) {
       if (auto* prev = manager_.findState(*prev_ws)) {
         const auto rem = prev->removeWindow(wid, now);
@@ -1358,7 +1358,7 @@ void MapSession::onWindowMoveToWorkspace(PHLWINDOW w, PHLWORKSPACE dst_ws) {
   }
 
   if (!dst_ws) return;
-  const auto dst_nid = dst_ws->numberedID();
+  const auto dst_nid = hc::numberedID(dst_ws);
   auto* dst_algo = canvasAlgorithmFor(dst_ws);
   if (!dst_nid || !dst_algo) return;
 
@@ -1394,12 +1394,12 @@ void MapSession::onWindowFloating(PHLWINDOW w) {
   }
   const WindowId wid = stableWindowId(w);
   const double now = nowMs();
-  if (w->isFloating()) {
+  if (hc::isFloating(w)) {
     if (const auto owning = manager_.workspaceOwningWindow(wid)) {
       if (auto* st = manager_.findState(*owning)) st->removeWindow(wid, now);
     }
   } else if (isCanvasEligibleWindow(w)) {
-    if (const auto nid = w->m_workspace->numberedID(); nid && isCanvasWorkspace(*nid)) {
+    if (const auto nid = hc::numberedID(w->m_workspace); nid && isCanvasWorkspace(*nid)) {
       windows_by_id_[wid] = w;
       auto& st = manager_.ensureState(*nid, workingAreaLocal(w->m_monitor.lock()));
       st.admitWindow(wid, /*tiled=*/true, now);
@@ -1577,7 +1577,7 @@ void MapSession::onMonitorRemoved(PHLMONITOR mon) {
   });
 }
 
-void MapSession::onRenderStage(Event::SRenderStageEvent event) {
+void MapSession::onRenderStage(hc::RenderStageEvent event) {
   auto mon = event.monitor;
   if (!mon) return;
 
@@ -1728,7 +1728,7 @@ void MapSession::onRenderStage(Event::SRenderStageEvent event) {
     for (const auto& card : it->second.presentation.cards) {
       auto w = findWindowById(card.window);
       // A closed window's card can linger while it animates out: never draw an empty card.
-      if (!w || !w->mapped()) continue;
+      if (!w || !hc::mapped(w)) continue;
       if (!descent) {
         if (fade_out && !st->activeWindows().contains(card.window)) {
           auto fading = card;
@@ -1796,12 +1796,12 @@ std::string MapSession::debugJson() const {
       const auto it = windows_by_id_.find(wid);
       const auto w = it == windows_by_id_.end() ? nullptr : it->second.lock();
       out += std::format("{{\"id\":{},\"hidden\":{},\"live\":{}", wid, hidden ? "true" : "false",
-                         w && w->mapped() ? "true" : "false");
+                         w && hc::mapped(w) ? "true" : "false");
       if (w) {
         const auto box = w->size(Desktop::View::IGeometric::GEOMETRIC_GOAL);
-        const auto geo = w->backend().isX11() ? Vector2D{} : w->backend().geometry().box.size();
+        const auto geo = hc::isX11(w) ? Vector2D{} : hc::geometrySize(w);
         out += std::format(",\"class\":\"{}\",\"title\":\"{}\",\"hyprland\":[{:.0f},{:.0f}],\"committed\":[{:.0f},{:.0f}]",
-                           jsonEscape(w->metadata().appID()), jsonEscape(w->metadata().title()), box.x, box.y,
+                           jsonEscape(hc::appID(w)), jsonEscape(hc::title(w)), box.x, box.y,
                            geo.x, geo.y);
         if (auto surf = w->wlSurface() ? w->wlSurface()->resource() : nullptr) {
           out += std::format(",\"surface\":[{:.0f},{:.0f}],\"buffer\":[{:.0f},{:.0f}],\"subsurfaces\":{}",
@@ -1862,7 +1862,7 @@ std::string MapSession::statusJson() const {
   if (State::workspaceState()) {
     for (const auto& ws : State::workspaceState()->workspacesCopy()) {
       const auto* algo = canvasAlgorithmFor(ws);
-      const auto id = ws ? ws->numberedID() : std::nullopt;
+      const auto id = ws ? hc::numberedID(ws) : std::nullopt;
       if (!algo || !algo->rowMode() || !id) continue;
       if (rows.size() > 1) rows += ',';
       rows += std::format("{{\"workspace\":{},\"row\":{}}}", *id, algo->rowStatusJson());

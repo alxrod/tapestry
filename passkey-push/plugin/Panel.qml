@@ -89,6 +89,7 @@ Item {
         topic: pairing.topic
         server: pairing.server
         barkSetUp: pairing.barkSetUp
+        barkUnavailable: pairing.barkUnavailable
         encryptionKey: pairing.encryptionKey
         algorithm: pairing.algorithm
         mode: pairing.mode

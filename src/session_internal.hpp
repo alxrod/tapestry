@@ -3,6 +3,7 @@
 #pragma once
 
 #include "canvas_algorithm.hpp"
+#include "hypr_compat.hpp"
 #include "session.hpp"
 
 #include <hyprland/src/layout/algorithm/Algorithm.hpp>
@@ -16,17 +17,17 @@ namespace omarchy::canvas {
 inline WindowId stableWindowId(PHLWINDOW w) noexcept {
   if (!w) return 0;
   // Non-zero stable identifier across the window's lifetime.
-  return static_cast<WindowId>(w->metadata().stableID()) + 1u;
+  return static_cast<WindowId>(hc::stableID(w)) + 1u;
 }
 
 inline std::optional<WorkspaceId> activeNumberedWorkspaceId(PHLMONITOR mon) noexcept {
   if (!mon || !mon->m_activeWorkspace) return std::nullopt;
-  return mon->m_activeWorkspace->numberedID();
+  return hc::numberedID(mon->m_activeWorkspace);
 }
 
 inline CCanvasAlgorithm* canvasAlgorithmFor(const PHLWORKSPACE& ws) noexcept {
-  if (!ws || ws->type() == Workspace::eWorkspaceType::SPECIAL) return nullptr;
-  const auto space = ws->space();
+  if (!ws || hc::isSpecial(ws)) return nullptr;
+  const auto space = hc::space(ws);
   if (!space || !space->algorithm()) return nullptr;
   return dynamic_cast<CCanvasAlgorithm*>(space->algorithm()->tiledAlgo().get());
 }
@@ -38,12 +39,11 @@ inline CCanvasAlgorithm* canvasAlgorithmForWindow(const PHLWINDOW& w) noexcept {
 // A mapped window the canvas could tile: not special, floating, pinned or a dialog. Whether it is
 // hidden is the caller's question (isCanvasEligibleWindow).
 inline bool canvasTileable(const PHLWINDOW& w) noexcept {
-  if (!w || !w->mapped()) return false;
+  if (!w || !hc::mapped(w)) return false;
   if (w->onSpecialWorkspace()) return false;
-  if (w->isFloating()) return false;
-  if (w->m_state & Desktop::View::WINDOW_STATE_PINNED) return false;
-  const auto traits = w->backend().traits();
-  if (traits.overrideRedirect || traits.modal || traits.transient) return false;
+  if (hc::isFloating(w)) return false;
+  if (hc::pinned(w)) return false;
+  if (hc::unmanagedLike(w)) return false;
   return true;
 }
 

@@ -138,7 +138,7 @@ struct Settings {
   double ultrawide_scale = kUltrawideScale;
   bool share_workspaces = true;
   bool veil = true;  // black from the plug until ultrawide
-  bool wear_switch = true;  // the panel while the glasses are off the head
+  bool wear_switch = false;  // the panel while the glasses are off the head (tapestry wear on)
 };
 
 // Glasses as Hyprland shows them when they arrive or the config reloads.

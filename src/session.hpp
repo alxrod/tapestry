@@ -6,6 +6,7 @@
 #include "dot_ground.hpp"
 #include "working_set.hpp"
 
+#include "hypr_compat.hpp"
 #include <hyprland/src/Compositor.hpp>
 #include <hyprland/src/config/shared/workspace/WorkspaceRule.hpp>
 #include <hyprland/src/desktop/view/WLSurface.hpp>
@@ -124,14 +125,14 @@ class MapSession {
   void onWorkspaceActive(PHLWORKSPACE ws);
   void onWindowFullscreen(PHLWINDOW w);
   void onMonitorRemoved(PHLMONITOR mon);
-  void onRenderStage(Event::SRenderStageEvent event);
+  void onRenderStage(hc::RenderStageEvent event);
 
   void adoptWorkspaceWindows(WorkspaceId ws_id, PHLMONITOR mon, double now);
   void attachWorkspaceIdListener(PHLWORKSPACE ws);
   void handleWorkspaceIdChanged(PHLWORKSPACE ws, WorkspaceId old_id);
   void carryCanvasLayout(PHLWORKSPACE ws, WorkspaceId new_id);
   void addCarriedLayoutRule(PHLWORKSPACE ws, WorkspaceId id);
-  void dropCarriedLayout(Workspace::CHLWorkspace* ws);
+  void dropCarriedLayout(hc::Workspace* ws);
   void reapplyCarriedLayouts();
   PHLWORKSPACE findNumberedWorkspace(WorkspaceId ws_id) const;
   void hideWindow(PHLWINDOW w);
@@ -163,7 +164,7 @@ class MapSession {
   CanvasTheme theme_;
   std::map<WindowId, PHLWINDOWREF> windows_by_id_;
   std::map<Monitor::CMonitor*, MonitorMapFrame> frames_;
-  std::map<Workspace::CHLWorkspace*, std::pair<WorkspaceId, CHyprSignalListener>> ws_id_listeners_;
+  std::map<hc::Workspace*, std::pair<WorkspaceId, CHyprSignalListener>> ws_id_listeners_;
   std::vector<CHyprSignalListener> listeners_;
   // Windows opening that are an agent's (onWindowOpenEarly), until their open event (onWindowOpen).
   struct AgentOpen {
@@ -238,11 +239,11 @@ class MapSession {
                         const holodesk::canvas::Bounds& draw_box, const CanvasTheme& theme);
   // Canvas layout rules for workspaces Omarchy renumbered onto a number without a layout.
   struct CarriedLayout {
-    WP<Workspace::CHLWorkspace> workspace;
+    WP<hc::Workspace> workspace;
     WorkspaceId id = 0;
     SP<Config::CWorkspaceRule> rule;
   };
-  std::map<Workspace::CHLWorkspace*, CarriedLayout> carried_layouts_;
+  std::map<hc::Workspace*, CarriedLayout> carried_layouts_;
   uint64_t pending_monitor_reconcile_seq_ = 0;
 
   // The window Map took out of fullscreen on each workspace, and the modes it had.

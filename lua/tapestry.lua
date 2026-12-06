@@ -172,11 +172,12 @@ local function exists(path)
   return true
 end
 
--- XREAL wear detection, switched off by `tapestry wear off` (Trigger > Toggle in the
--- Omarchy menu). Left alone when on, so xreal_wear_switch set by hand still counts.
-if exists(xdg_dir("XDG_STATE_HOME", ".local/state") .. "/tapestry/wear-switch-off") then
-  hl.config({ plugin = { tapestry = { xreal_wear_switch = false } } })
-end
+-- XREAL wear detection: the flag decides, both ways. Set it with `tapestry wear on|off` (Trigger >
+-- Toggle in the Omarchy menu), not by hand; an older plugin binary registered it on by default, and
+-- this keeps that from leaving it on while `tapestry wear` says off.
+hl.config({ plugin = { tapestry = {
+  xreal_wear_switch = exists(xdg_dir("XDG_STATE_HOME", ".local/state") .. "/tapestry/wear-switch-on"),
+} } })
 
 -- passkey-push on the glasses. cable-uhid-bridge shows a QR code window (app id cable-uhid-bridge)
 -- for a passkey sign-in, and passkey-push sends the same link to the phone. On the glasses the QR
@@ -238,12 +239,21 @@ end
 -- Hyprland allows one gesture per finger count and direction, so Omarchy's are unset first.
 -- Users who turned Omarchy's default gestures off keep their own.
 if _G.omarchy_default_gestures ~= false and hl.gesture then
+  -- Omarchy 4.5 (stable) has no default gestures, and unsetting one that isn't there is a
+  -- config error: unset only what Omarchy's gestures.lua (4.6 on) set. Drop the file check
+  -- when stable reaches Omarchy 4.6.
+  local gestures_file = io.open((os.getenv("OMARCHY_PATH") or "/usr/share/omarchy") .. "/default/hypr/gestures.lua")
+  if gestures_file then gestures_file:close() end
+  local omarchy_sets_gestures = gestures_file ~= nil
+  local function unset(direction)
+    if omarchy_sets_gestures then hl.gesture({ fingers = 3, direction = direction, action = "unset" }) end
+  end
   local function canvas_state()
     local canvas = hl.plugin and hl.plugin.tapestry
     return canvas and canvas.state and canvas.state() or nil
   end
 
-  hl.gesture({ fingers = 3, direction = "up", action = "unset" })
+  unset("up")
   hl.gesture({
     fingers = 3,
     direction = "up",
@@ -257,7 +267,7 @@ if _G.omarchy_default_gestures ~= false and hl.gesture then
     end,
   })
 
-  hl.gesture({ fingers = 3, direction = "down", action = "unset" })
+  unset("down")
   hl.gesture({
     fingers = 3,
     direction = "down",
@@ -271,7 +281,7 @@ if _G.omarchy_default_gestures ~= false and hl.gesture then
   -- Side swipes switch workspaces in Omarchy. On a tapestry they do nothing, so a
   -- sideways trackpad motion can't jump away from the tapestry mid-pan.
   for _, side in ipairs({ { direction = "left", workspace = "r-1" }, { direction = "right", workspace = "r+1" } }) do
-    hl.gesture({ fingers = 3, direction = side.direction, action = "unset" })
+    unset(side.direction)
     hl.gesture({
       fingers = 3,
       direction = side.direction,

@@ -56,8 +56,8 @@ void renderNativeCardSurface(Render::CRenderContext& ctx, PHLMONITOR mon, PHLWIN
   clip_px.scale(mon->m_scale).round();
   if (clip_px.w <= 0 || clip_px.h <= 0) return;
 
-  const Vector2D geom = w->backend().isX11() ? Vector2D{} : w->backend().geometry().box.pos();
-  const double unit_scale = w->backend().isX11() ? w->backend().surfaceScale() : 1.0;
+  const Vector2D geom = hc::isX11(w) ? Vector2D{} : hc::geometryPos(w);
+  const double unit_scale = hc::isX11(w) ? hc::surfaceScale(w) : 1.0;
   const auto fit = cardFitForWindow(w, content);
   if (!fit) return;
   const double scale_x = fit->scale_x, scale_y = fit->scale_y;
@@ -118,7 +118,7 @@ void renderNativeCardSurface(Render::CRenderContext& ctx, PHLMONITOR mon, PHLWIN
                 [&]() { hl->m_fillIgnoreSmall = prev_ignore; });
             (void)elem->getTexBox();
           }
-          g_pHyprRenderer->addPassElement(ctx, std::move(elem));
+          hc::addPass(ctx, std::move(elem));
         };
         if (surf != root || round_px <= 0) {
           emit(clip_px, 0, false);

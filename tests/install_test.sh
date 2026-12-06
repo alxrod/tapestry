@@ -42,7 +42,8 @@ plugin_so=$sysroot/usr/lib/omarchy-tapestry/omarchy-tapestry.so
 id_a=aaaaaaaaaaaa1111111111111111111111111111
 id_b=bbbbbbbbbbbb2222222222222222222222222222
 id_c=cccccccccccc3333333333333333333333333333
-export FAKE_BUILD_ID=$work/build-id FAKE_PKGDB=$work/pkgdb FAKE_ROOT=$sysroot CALLS=$work/calls
+export FAKE_BUILD_ID=$work/build-id FAKE_PKGDB=$work/pkgdb FAKE_ROOT=$sysroot CALLS=$work/calls \
+  FAKE_PROVIDES=$work/provides
 : >"$CALLS"
 
 fake() { # NAME [BODY]: records "NAME args" in $CALLS, then runs BODY
@@ -51,11 +52,14 @@ fake() { # NAME [BODY]: records "NAME args" in $CALLS, then runs BODY
 }
 fake sudo 'while [[ ${1:-} == -* ]]; do shift; done; (($#)) || exit 0; exec "$@"'
 fake readelf 'echo "    Build ID: $(cat "$FAKE_BUILD_ID")"'
-# pacman -Q NAME, -U FILE... (a fake package is name=, version=, build_id= lines), -S (logged).
+# pacman -Q NAME, -U FILE... (a fake package is name=, version=, build_id=, depends= lines), -S
+# (logged), -Qip FILE (its depends), -T DEP... (unsatisfied unless listed in $FAKE_PROVIDES).
 fake pacman '
 [[ -z ${PACMAN_FAILS:-} || $1 != -U ]] || exit 1
 case $1 in
   -Q) [[ -f $FAKE_PKGDB/$2 ]] || exit 1; echo "$2 $(cat "$FAKE_PKGDB/$2")" ;;
+  -Qip) echo "Depends On      : $(sed -n "s/^depends=//p" "$2")" ;;
+  -T) shift; bad=0; for d in "$@"; do grep -qxF "$d" "$FAKE_PROVIDES" || { echo "$d"; bad=127; }; done; exit "$bad" ;;
   -U)
     for f in "$@"; do
       [[ $f == *.pkg.tar.zst ]] || continue
@@ -125,6 +129,7 @@ make_release() {
   for arch in x86_64 aarch64; do
     [[ ${4:-} == no-aarch64-bridge && $arch == aarch64 ]] && continue
     pkg "$dir" "cable-uhid-bridge-0.1.1-1-$arch.pkg.tar.zst" cable-uhid-bridge 0.1.1-1
+    echo "depends=dbus  openssl  libssl.so=4-64  libcrypto.so=4-64" >>"$dir/cable-uhid-bridge-0.1.1-1-$arch.pkg.tar.zst"
     e+=("$(entry "$dir" "cable-uhid-bridge-0.1.1-1-$arch.pkg.tar.zst" cable-uhid-bridge 0.1.1-1 "$arch")")
   done
   cp "$installer" "$dir/install.sh"
@@ -147,10 +152,11 @@ export TAPESTRY_RELEASE_URL=http://127.0.0.1:$port/latest
 
 fail=0 count=0
 check() { count=$((count + 1)); if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
-# A machine with nothing of Tapestry installed, running Hyprland 0.57.2 build A.
+# A machine with nothing of Tapestry installed, running Hyprland 0.57.2 build A, with OpenSSL 4.
 reset() {
   rm -rf "$work/pkgdb"/* "$HOME/.local/state/tapestry" "$HOME/.cache/tapestry" "$plugin_so" "$FAKE_YAY_FOREIGN"
   echo 0.57.2-12 >"$work/pkgdb/hyprland"
+  printf 'libssl.so=4-64\nlibcrypto.so=4-64\n' >"$FAKE_PROVIDES"
   echo "$id_a" >"$FAKE_BUILD_ID"
   : >"$CALLS"
 }
@@ -212,6 +218,14 @@ check "no match: the bridge comes prebuilt, not built" '[[ $(grep -c "^makepkg -
 check "no match: one pacman -U with what was built" '[[ $(sudo_installs) == 1 ]] && installs | grep -q "tapestry-v0.3.0/packaging/omarchy-tapestry-0.3.0-1-x86_64.pkg.tar.zst" && installs | grep -q "packaging/passkey-push-0.3.0-1-any.pkg.tar.zst"'
 check "no match: the plugin is built for this Hyprland" 'grep -q "$id_c" "$plugin_so"'
 check "no match: records a source build, then enables" '[[ $(marker) == source ]] && grep -qx "tapestry enable" "$CALLS"'
+
+reset
+echo "$id_c" >"$FAKE_BUILD_ID"
+echo 0.56.2-4 >"$work/pkgdb/hyprland"
+printf 'libssl.so=3-64\nlibcrypto.so=3-64\n' >"$FAKE_PROVIDES"
+run
+check "Omarchy 4.5 (no OpenSSL 4): says the prebuilt bridge can't be used" '[[ $rc == 0 ]] && grep -q "prebuilt cable-uhid-bridge needs libssl.so=4-64 libcrypto.so=4-64, which this system doesn.t have" "$work/out"'
+check "Omarchy 4.5 (no OpenSSL 4): builds the bridge instead, and installs that" '[[ $(grep -c "^makepkg -f" "$CALLS") == 2 ]] && grep -q "^sudo pacman -S .*rust" "$CALLS" && installs | grep -q "aur/cable-uhid-bridge/cable-uhid-bridge-0.1.1-1-x86_64.pkg.tar.zst" && ! installs | grep -q "tapestry-install\.[^ ]*/cable-uhid-bridge"'
 
 reset
 echo "$id_c" >"$FAKE_BUILD_ID"

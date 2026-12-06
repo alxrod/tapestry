@@ -1,8 +1,7 @@
 # A tag v<pkgver> builds the release install.sh downloads: omarchy-tapestry for each CPU and the
 # Hyprland build each channel serves (stable, rc, edge), passkey-push once (any CPU),
-# cable-uhid-bridge once per CPU. The bridge is built on stable, until stable serves OpenSSL 4,
-# against OpenSSL 3: every channel has libssl.so.3 (stable's openssl, Arch's openssl-3 on rc and
-# edge), and only rc and edge have 4.
+# cable-uhid-bridge once per CPU. The bridge is built on stable, against OpenSSL 4, which every
+# channel serves; Omarchy 4.5 (OpenSSL 3.6) has none, so install.sh builds the bridge there.
 # Then it creates the GitHub release with the packages, manifest.json, SHA256SUMS and install.sh.
 # Only the repo and GITHUB_TOKEN: no other secrets. hyprland-watch.yml adds builds for Hyprland
 # updates later.
@@ -34,7 +33,7 @@ jobs:
             runner: ubuntu-latest
           - arch: aarch64
             runner: ubuntu-24.04-arm
-          # The bridge on stable (OpenSSL 3), until stable serves OpenSSL 4; then back to rc.
+          # The bridge on stable (OpenSSL 4), the oldest OpenSSL any channel serves.
           - arch: x86_64
             channel: stable
             extra: --bridge

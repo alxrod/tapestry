@@ -7,8 +7,8 @@
 #   arch      x86_64 or aarch64
 #   outdir    gets the packages and fragment-<channel>-<arch>.json
 #   --bridge  also build cable-uhid-bridge (it doesn't depend on Hyprland: once per CPU). The
-#             release builds it on stable, until stable serves OpenSSL 4: against OpenSSL 3, which
-#             every channel has; this checks it needs no symbol newer than rc's openssl-3
+#             release builds it on stable, against OpenSSL 4; this checks it needs OpenSSL 4, says
+#             so in its package, and needs no symbol newer than stable's openssl
 #   --passkey also keep passkey-push (arch any: once per release)
 #   --tarball build this source tarball (git archive or GitHub's tag tarball) instead of the checkout
 #
@@ -146,24 +146,29 @@ if ((bridge)); then
     exit 1
   }
   bver=$(sed -n 's/^pkgver=//p' "$bdir/PKGBUILD")-$(sed -n 's/^pkgrel=//p' "$bdir/PKGBUILD")
-  # Needed until stable serves OpenSSL 4: the bridge built here against stable's OpenSSL 3.6 runs on rc
-  # and edge against Arch's openssl-3, which is older (3.5.10 when this was written). It must ask
-  # for no symbol version newer than that. Raise the ceiling when rc's openssl-3 moves up.
-  ceiling=3.5
-  bsdtar -xOf "$bdir/cable-uhid-bridge-$bver-$arch.pkg.tar.zst" usr/bin/cable-uhid-bridge >/tmp/bridge-bin
-  # The check can't pass vacuously: the binary must link OpenSSL 3 and carry its symbol versions.
-  # (grep >/dev/null, not grep -q: an early close would fail the pipeline under pipefail.)
-  readelf -dW /tmp/bridge-bin | grep 'NEEDED.*\[libssl\.so\.3\]' >/dev/null ||
-    { echo "build-release.sh: cable-uhid-bridge doesn't need libssl.so.3; is the ceiling check stale?" >&2; exit 1; }
-  versions=$(readelf -VW /tmp/bridge-bin | grep -o 'OPENSSL_3\.[0-9]*\.[0-9]*' | sort -u || true)
-  [[ -n $versions ]] ||
-    { echo "build-release.sh: found no OpenSSL 3 symbol versions; is the ceiling check stale?" >&2; exit 1; }
-  newer=$(awk -F'[_.]' -v max="${ceiling#3.}" '$3 > max' <<<"$versions")
+  # Built on stable, it links stable's OpenSSL 4, which rc and edge serve too (the same or newer),
+  # and its package says so (package() depends on the sonames it links). It must ask for no symbol
+  # version newer than stable's openssl (4.1.1 when this was written). Raise the ceiling with it.
+  ceiling=4.1
+  bpkg=$bdir/cable-uhid-bridge-$bver-$arch.pkg.tar.zst
+  bsdtar -xOf "$bpkg" usr/bin/cable-uhid-bridge >/tmp/bridge-bin
+  # None of these can pass vacuously: the binary must link OpenSSL 4, its package must declare
+  # exactly that, and it must carry OpenSSL 4 symbol versions.
+  needed=$(readelf -dW /tmp/bridge-bin | sed -n 's/.*(NEEDED).*\[\(lib\(ssl\|crypto\)\.so\.[0-9]*\)\]$/\1/p' | sort | tr '\n' ' ')
+  [[ $needed == "libcrypto.so.4 libssl.so.4 " ]] ||
+    { echo "build-release.sh: cable-uhid-bridge needs ${needed:-no OpenSSL}, not libssl.so.4 and libcrypto.so.4" >&2; exit 1; }
+  declared=$(bsdtar -xOf "$bpkg" .PKGINFO | sed -n 's/^depend = \(lib\(ssl\|crypto\)\.so\b.*\)/\1/p' | sort | tr '\n' ' ')
+  [[ $declared == "libcrypto.so=4-64 libssl.so=4-64 " ]] ||
+    { echo "build-release.sh: cable-uhid-bridge's package declares ${declared:-no OpenSSL soname}, not libssl.so=4-64 and libcrypto.so=4-64 for what it links" >&2; exit 1; }
+  versions=$(readelf -VW /tmp/bridge-bin | grep -o 'OPENSSL_[0-9][0-9.]*' | sort -u || true)
+  grep '^OPENSSL_4\.' <<<"$versions" >/dev/null ||
+    { echo "build-release.sh: found no OpenSSL 4 symbol versions in cable-uhid-bridge" >&2; exit 1; }
+  newer=$(awk -F'[_.]' -v max="${ceiling#4.}" '$2 != 4 || $3 > max' <<<"$versions")
   if [[ -n $newer ]]; then
-    echo "build-release.sh: cable-uhid-bridge needs OpenSSL symbols newer than $ceiling, which rc's openssl-3 lacks: $newer" >&2
+    echo "build-release.sh: cable-uhid-bridge needs OpenSSL symbols other than 4.0 to $ceiling: $newer" >&2
     exit 1
   fi
-  echo "cable-uhid-bridge needs OpenSSL $(tr '\n' ' ' <<<"$versions")(ceiling $ceiling)"
+  echo "cable-uhid-bridge needs ${needed}with OpenSSL $(tr '\n' ' ' <<<"$versions")(ceiling $ceiling); its package declares $declared"
   cp "$bdir/cable-uhid-bridge-$bver-$arch.pkg.tar.zst" "$outdir/"
   entries+=("$(entry cable-uhid-bridge "$bver" "$arch" "$outdir/cable-uhid-bridge-$bver-$arch.pkg.tar.zst")")
 fi

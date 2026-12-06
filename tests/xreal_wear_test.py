@@ -45,6 +45,18 @@ class WearTest(unittest.TestCase):
         changes = run(WearClassifier(), seconds)
         self.assertEqual(changes, [(len(WORN_STILL) + 9, 'off')])
 
+    def test_lid_closed_waits_a_minute_of_stillness(self):
+        # Watching something with the laptop shut: as still as glasses on a desk, for 30 s.
+        classifier = WearClassifier()
+        classifier.lid_closed = True
+        self.assertEqual(run(classifier, WORN_STILL + [(0.005, 30)] * 30 + WORN_MOVING), [])
+        # Set down on the desk: off a minute later, not ten seconds.
+        seconds = WORN_STILL + [(0.004, 20)] * 70
+        self.assertEqual(run(classifier, seconds), [(len(WORN_STILL) + 59, 'off')])
+        # The lid opened again: back to ten seconds.
+        classifier = WearClassifier()
+        self.assertEqual(run(classifier, [(0.005, 30)] * 12), [(9, 'off')])
+
     def test_a_bump_on_the_desk_is_not_put_on(self):
         classifier = WearClassifier(worn=False)
         self.assertEqual(run(classifier, [(0.004, 150), (0.02, 150), (0.481, 143), (0.004, 150)]), [])

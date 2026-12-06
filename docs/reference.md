@@ -314,7 +314,9 @@ where they were measured on a One Pro.
   laptop suspends as usual. Omarchy's idle screensaver, lock and screen-off still come at their
   times. With wear detection on, the laptop's screen can't take over under a closed lid, so taking
   the glasses off turns them black instead (their pixels unlit; their output stays on, so every
-  workspace stays where it is), and putting them on shows them again. Opening the lid while they
+  workspace stays where it is), and putting them on shows them again. Under a closed lid a still
+  head counts as off only after a minute, not ten seconds: watching something with the laptop shut
+  is as still as a head gets. Opening the lid while they
   are black lets the laptop take over as usual; closing it while the laptop has taken over brings
   the glasses back, black until they are put on. Each step is in `xreal-plug.log`.
 - **Off the head, the laptop takes over** (with wear detection on, below):

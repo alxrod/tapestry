@@ -241,13 +241,18 @@ class Connection {
   // The wear watcher decided the glasses are on (true) or off the head.
   Actions worn(bool on, const Settings& s, int64_t now_ms) {
     Actions out;
-    if (on && dark_) {
+    if (!on && lid_closed_) {
+      // The panel can't be seen under the lid: nothing takes over, the glasses just go black.
+      // Only that: the watcher says "off" again every few seconds, and a repeat must not fall
+      // through to the park below.
+      if (connected_ && present_ && !parked_ && !dark_ && s.wear_switch) {
+        dark_ = true;
+        out.darken = true;
+      }
+    } else if (on && dark_) {
+      // Never parked at the same time: a closed lid unparks, and dark only comes under one.
       dark_ = false;
       out.undarken = true;
-    } else if (!on && lid_closed_ && connected_ && present_ && !parked_ && !dark_ && s.wear_switch) {
-      // The panel can't be seen under the lid: nothing takes over, the glasses just go black.
-      dark_ = true;
-      out.darken = true;
     } else if (on && parked_) {
       parked_ = false;
       out.unpark = true;

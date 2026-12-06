@@ -1193,7 +1193,11 @@ void TestXrealLid() {
   // Off the head with the lid closed: dark, not parked; said twice, once.
   a = d.worn(false, on, 100);
   CHECK(a.darken && d.dark() && !a.park && !d.parked() && !a.veil && d.connected());
-  CHECK(!d.worn(false, on, 200).darken);
+  // The watcher says its word again every few seconds: still dark, never handed to the panel.
+  for (int64_t t : {200, 210, 220}) {
+    a = d.worn(false, on, t);
+    CHECK(!a.darken && !a.park && !a.veil && d.dark() && !d.parked());
+  }
   // Back on: shown again.
   a = d.worn(true, on, 300);
   CHECK(a.undarken && !d.dark() && !a.unpark && !a.veil);

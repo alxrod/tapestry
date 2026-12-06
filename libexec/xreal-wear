@@ -27,6 +27,9 @@ The decision (WearClassifier):
   case the sensor misses one: off after STILL_WITH_SENSOR_S of stillness or the
   glasses turned over, on after WORN_WITH_SENSOR_S upright and moving.
   Glasses whose sensor never speaks (older software) go by motion both ways.
+- With the laptop's lid closed, stillness counts only after STILL_LID_CLOSED_S:
+  that is someone watching something with the laptop shut, as still as a head
+  gets. Glasses set down on a desk still go off, a minute later.
 
 It starts from what the plugin shows: the panel standing in for the glasses,
 or the glasses dark under a closed lid, means off, anything else on (`hyprctl
@@ -37,6 +40,7 @@ decision can be looked at afterwards. It only reads from the glasses; it never
 sends them anything.
 """
 import fcntl
+import glob
 import math
 import os
 from pathlib import Path
@@ -63,6 +67,7 @@ WORN_S = 3
 STILL_WITH_SENSOR_S = 60
 WORN_WITH_SENSOR_S = 20
 SENSOR_OFF_S = 1.0
+STILL_LID_CLOSED_S = 60
 
 CONNECT_WAIT = 20.0
 STREAM_TIMEOUT = 5.0
@@ -82,6 +87,7 @@ class WearClassifier:
         self.worn = worn
         self.still = self.flipped = self.upright = 0
         self.sensor = False  # the glasses' wear sensor has spoken
+        self.lid_closed = False  # the laptop's lid, looked at every second
 
     @staticmethod
     def features(samples):
@@ -103,13 +109,18 @@ class WearClassifier:
             if self.flipped >= FLIPPED_S:
                 self.worn = False
                 return 'off', f'turned over ({tilt:.0f} deg) for {self.flipped} s'
-            if self.still >= (STILL_WITH_SENSOR_S if self.sensor else STILL_S):
+            if self.still >= self.still_limit():
                 self.worn = False
                 return 'off', f'still (gyro under {STILL_RADS} rad/s) for {self.still} s'
         elif self.upright >= (WORN_WITH_SENSOR_S if self.sensor else WORN_S):
             self.worn = True
             return 'on', f'upright and moving for {self.upright} s'
         return None, None
+
+    def still_limit(self):
+        """Seconds of stillness that count as off."""
+        limit = STILL_WITH_SENSOR_S if self.sensor else STILL_S
+        return max(limit, STILL_LID_CLOSED_S) if self.lid_closed else limit
 
     def put_on(self):
         """The glasses' wear sensor saw them go on."""
@@ -145,6 +156,16 @@ class Trace:
             self.out = open(self.path, 'a')
         self.out.write(time.strftime('%H:%M:%S ') + line + '\n')
         self.out.flush()
+
+
+def lid_closed():
+    """Whether the laptop's lid is closed; False without a lid to read."""
+    for path in glob.glob('/proc/acpi/button/lid/*/state'):
+        try:
+            return 'closed' in Path(path).read_text()
+        except OSError:
+            continue
+    return False
 
 
 def plugin_status():
@@ -279,6 +300,7 @@ def watch(trace):
         if now - window_start >= 1.0:
             if window:
                 rms, tilt = WearClassifier.features(window)
+                classifier.lid_closed = lid_closed()
                 state, reason = classifier.second(rms, tilt)
                 trace.write(f'{"on " if classifier.worn else "off"} gyro {rms:.4f} tilt {tilt:5.1f}')
                 if state:

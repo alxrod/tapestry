@@ -20,8 +20,10 @@ void renderCardChromeUnder(Render::CRenderContext& ctx, PHLMONITOR mon,
                            bool active_in_dwindle, const holodesk::canvas::Bounds& draw_box_local,
                            const CanvasTheme& theme);
 
+// The card's border; on a window an agent has claimed, the agent ring at full width and the
+// agent's cursor where it last acted.
 void renderCardChromeOver(Render::CRenderContext& ctx, PHLMONITOR mon,
-                          const holodesk::canvas::PresentedCard& card, bool highlight,
+                          const holodesk::canvas::PresentedCard& card, PHLWINDOW w, bool highlight,
                           const holodesk::canvas::Bounds& draw_box_local,
                           const CanvasTheme& theme);
 

@@ -6,6 +6,7 @@
 #include "build_identity.hpp"
 #include "chrome_layout.hpp"
 #include "dot_ground.hpp"
+#include "focus_reason.hpp"
 #include "glasses_time_log.hpp"
 #include "hook_status.hpp"
 #include "island.hpp"
@@ -20,6 +21,7 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <set>
 #include <span>
 #include <string>
@@ -161,6 +163,59 @@ void TestMapOpensOnWorkingSet() {
   CHECK(std::abs(ws.engine().layout().camera_x - expected) < 1.0);
   // Already there: nothing to do.
   CHECK(!ws.centerOnWorkingSet(40));
+}
+
+void TestMapOnlyCardsLandBesideTheWorkingSet() {
+  using holodesk::canvas::Bounds;
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  for (WindowId w : {2001, 2002}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
+  const auto card_of = [&](WindowId w) {
+    const auto* card = holodesk::canvas::WindowCard(ws.engine().layout(), w);
+    return card ? card->bounds : Bounds{};
+  };
+  const auto view = ws.engine().viewport();
+  const double view_w = view.width / holodesk::canvas::MapScale(view);
+  const double gap = ws.engine().policy().map_gap;
+
+  // Scrolled far away in the Map before (the camera a new window would be placed by).
+  auto far = ws.engine().layout();
+  far.camera_x += 20000;
+  CHECK(ws.engine().ObserveLayout(far, 20, holodesk::canvas::MotionReason::kTile));
+  ws.engine().AdvanceCamera(10000);
+
+  // A window arriving Map-only, at its own card size, lands beside the working set, inside the
+  // view the Map opens on, clear of every card, and stays out of the working set.
+  CHECK(ws.admitWindow(3001, /*tiled=*/false, 30, std::pair{900.0, 600.0}));
+  CHECK(ws.isHiddenWindow(3001) && ws.activeWindows().size() == 2);
+  const Bounds a = card_of(2001), b = card_of(2002), m = card_of(3001);
+  CHECK(m.width == 900.0 && m.height == 600.0);
+  const double open_x = (a.x + a.width / 2 + b.x + b.width / 2) / 2 - view_w / 2;
+  CHECK(m.x >= open_x - 1e-6 && m.right() <= open_x + view_w + 1e-6);
+  CHECK(!holodesk::canvas::Intersects(m, a, gap - 1e-6) && !holodesk::canvas::Intersects(m, b, gap - 1e-6));
+  CHECK(ws.centerOnWorkingSet(40));  // opening the Map shows it with the working set
+  ws.engine().AdvanceCamera(20000);
+  const double cam = ws.engine().layout().camera_x;
+  CHECK(m.x >= cam - 1e-6 && m.right() <= cam + view_w + 1e-6);
+  // The next one takes the next free spot, clear of the first.
+  CHECK(ws.admitWindow(3002, /*tiled=*/false, 50, std::pair{900.0, 600.0}));
+  CHECK(!holodesk::canvas::Intersects(card_of(3002), card_of(3001), gap - 1e-6));
+}
+
+void TestMapOnlyCardBounds() {
+  using holodesk::canvas::Bounds;
+  holodesk::canvas::Layout l;
+  l.cards = {{1, {0, 0, 1000, 800}, {11}}, {2, {1100, 0, 1000, 800}, {12}}, {3, {2200, 0, 500, 800}, {13}}};
+  // The working set is cards 1 and 2; card 3 is a Map-only card right of them, in the way.
+  const std::vector<Bounds> working{l.cards[0].bounds, l.cards[1].bounds};
+  // A wide view: the nearest free spot to the slot right of card 2, past card 3 or below.
+  const auto r = mapOnlyCardBounds(l, working, 6000, 400, 300, 100);
+  for (const auto& c : l.cards) CHECK(!holodesk::canvas::Intersects(r, c.bounds, 100 - 1e-6));
+  CHECK(r.width == 400 && r.height == 300);
+  // A view only as wide as the working set: no room in it, so just right of it, past card 3.
+  const auto tight = mapOnlyCardBounds(l, working, 2100, 400, 3000, 100);
+  CHECK(tight.x == 2800 && tight.y == 0);
+  CHECK(tight.height == holodesk::canvas::kBandHeight);  // never taller than the band
 }
 
 void TestWorkingSetLifecycle() {
@@ -2084,7 +2139,14 @@ void TestAgentCommandParsing() {
   CHECK(!parseCommand("mark 0xabc 12 y"));
   CHECK(!parseCommand("mark 0xabc 1 2 3"));
   c = parseCommand("claim-pid 4242");
-  CHECK(c && c->verb == Verb::kClaimPid && c->pid == 4242);
+  CHECK(c && c->verb == Verb::kClaimPid && c->pid == 4242 && !c->workspace);
+  // With the agent's home workspace, where the process's next window goes.
+  c = parseCommand("claim-pid 4242 3");
+  CHECK(c && c->verb == Verb::kClaimPid && c->pid == 4242 && c->workspace == 3);
+  CHECK(!parseCommand("claim-pid 4242 0"));
+  CHECK(!parseCommand("claim-pid 4242 -1"));
+  CHECK(!parseCommand("claim-pid 4242 three"));
+  CHECK(!parseCommand("claim-pid 4242 3 4"));
   CHECK(!parseCommand("claim-pid 0"));
   CHECK(!parseCommand("claim-pid -5"));
   CHECK(!parseCommand("claim-pid 12x"));
@@ -2093,7 +2155,6 @@ void TestAgentCommandParsing() {
   CHECK(!parseCommand("claim"));
   CHECK(!parseCommand("claim nowindow"));
   CHECK(!parseCommand("steal 0xabc"));
-  CHECK(!parseCommand("claim-pid 1 2"));
   CHECK(!parseCommand("mark 0xabc nan 1"));
   CHECK(!parseCommand("mark 0xabc 1 inf"));
   CHECK(!parseAddress("0x10000000000000000"));  // 17 hex digits: past 64 bits
@@ -2161,11 +2222,15 @@ void TestAgentClaims() {
   CHECK(!s.release(0xa));
   CHECK(!s.find(0xa));
 
-  // A pid mark is taken by the first window its process opens, once.
+  // A pid mark is taken by the first window its process opens, once, with its workspace.
   s.claimPid(4242, 300000);
   CHECK(!s.takePidMark(1, 300000));
-  CHECK(s.takePidMark(4242, 300000 + kPidMarkMs - 1));
+  const auto taken = s.takePidMark(4242, 300000 + kPidMarkMs - 1);
+  CHECK(taken && !taken->workspace);
   CHECK(!s.takePidMark(4242, 300000 + kPidMarkMs - 1));
+  s.claimPid(4242, 300000, 3);
+  const auto taken_ws = s.takePidMark(4242, 300000);
+  CHECK(taken_ws && taken_ws->workspace == 3);
   // It lapses kPidMarkMs after it was set (marking again starts it over), taken or not.
   s.claimPid(4242, 300000);
   s.claimPid(4242, 305000);
@@ -2185,9 +2250,407 @@ void TestAgentClaims() {
   CHECK(all.size() == 2 && s.claims().empty() && s.pidMarks().empty() && !s.nextExpiry());
 }
 
+void TestAgentWindowsOpen() {
+  using namespace omarchy::canvas::agent;
+  constexpr Address kClaimed = 0xa;   // the agent's window, process 100
+  constexpr Address kOther = 0xb;     // another claimed window of process 100
+  constexpr Address kPortalParent = 0xc;
+  const std::vector<ClaimedWindow> claimed = {{kClaimed, 100}, {kOther, 100}};
+  ClaimStore s;
+  s.claim(kClaimed, "claude", 1000);
+  s.claim(kOther, "claude", 1500);
+  s.mark(kClaimed, std::nullopt, 2000);  // kClaimed acted on last
+
+  // The same process opens a window within 8 s of an action: it goes where the window acted on
+  // last is, without focus.
+  auto d = decideOpen(s, 100, 0, claimed, 0, std::nullopt, 2000 + kOpenFollowsActionMs - 1);
+  CHECK(d.belongs_to_agent && d.follow == kClaimed && !d.workspace);
+  // It is claimed for the agent holding the window it follows.
+  CHECK(d.agent == "claude");
+  // Not 8 s after it.
+  d = decideOpen(s, 100, 0, claimed, 0, std::nullopt, 2000 + kOpenFollowsActionMs);
+  CHECK(!d.belongs_to_agent && !d.follow);
+  // Another process, no parent: not the agent's.
+  d = decideOpen(s, 200, 0, claimed, 0, std::nullopt, 2500);
+  CHECK(!d.belongs_to_agent);
+  // The user is in that process's window (a browser they share with the agent): theirs.
+  d = decideOpen(s, 100, 0, claimed, 0, 100, 2500);
+  CHECK(!d.belongs_to_agent);
+  // Focus elsewhere doesn't matter.
+  d = decideOpen(s, 100, 0, claimed, 0, 300, 2500);
+  CHECK(d.belongs_to_agent && d.follow == kClaimed);
+
+  // A portal's file chooser: another process, parented to the window acted on (xdg-foreign).
+  d = decideOpen(s, 500, kClaimed, claimed, 0, std::nullopt, 2500);
+  CHECK(d.belongs_to_agent && d.follow == kClaimed);
+  // The parent wins over the process's last-acted window.
+  s.claim(kOther, "codex", 2600);
+  d = decideOpen(s, 100, kClaimed, claimed, 0, std::nullopt, 2700);
+  CHECK(d.belongs_to_agent && d.follow == kClaimed && d.agent == "claude");
+  d = decideOpen(s, 100, 0, claimed, 0, std::nullopt, 2700);
+  CHECK(d.belongs_to_agent && d.follow == kOther && d.agent == "codex");
+  // A parent nobody acted on doesn't count.
+  d = decideOpen(s, 500, kPortalParent, claimed, 0, std::nullopt, 2700);
+  CHECK(!d.belongs_to_agent);
+  // An unknown process matches only by its parent.
+  d = decideOpen(s, 0, 0, claimed, 0, 0, 2700);
+  CHECK(!d.belongs_to_agent);
+  d = decideOpen(s, 0, kOther, claimed, 0, 0, 2700);
+  CHECK(d.belongs_to_agent && d.follow == kOther);
+
+  // A process the agent just started: its first window takes the pid mark and goes to the mark's
+  // workspace; the next one is the user's.
+  s.claimPid(700, 3000, 4);
+  d = decideOpen(s, 700, 0, claimed, 0, std::nullopt, 3500);
+  CHECK(d.belongs_to_agent && !d.follow && d.workspace == 4 && d.agent.empty());  // a mark names no agent
+  d = decideOpen(s, 700, 0, claimed, 0, std::nullopt, 3600);
+  CHECK(!d.belongs_to_agent);
+  // Without a workspace it only opens without focus, where it opens.
+  s.claimPid(701, 3000);
+  d = decideOpen(s, 701, 0, claimed, 0, std::nullopt, 3500);
+  CHECK(d.belongs_to_agent && !d.follow && !d.workspace);
+  // The mark is taken even when the user's focus refuses the window.
+  s.claimPid(702, 3000, 4);
+  d = decideOpen(s, 702, 0, claimed, 0, 702, 3500);
+  CHECK(!d.belongs_to_agent && s.pidMarks().empty());
+  // A lapsed mark doesn't count.
+  s.claimPid(703, 3000, 4);
+  d = decideOpen(s, 703, 0, claimed, 0, std::nullopt, 3000 + kPidMarkMs);
+  CHECK(!d.belongs_to_agent);
+  // The user in the followed window, or in its process, makes a window from it theirs: a portal
+  // file chooser (process 500) the user opens from a claimed window opens normally.
+  s.mark(kClaimed, std::nullopt, 3700);
+  d = decideOpen(s, 500, kClaimed, claimed, kClaimed, 100, 3800);
+  CHECK(!d.belongs_to_agent);
+  d = decideOpen(s, 500, kClaimed, claimed, 0xf, 100, 3800);  // another window of process 100
+  CHECK(!d.belongs_to_agent);
+  d = decideOpen(s, 500, kClaimed, claimed, 0xf, 300, 3800);  // the user is elsewhere
+  CHECK(d.belongs_to_agent && d.follow == kClaimed);
+
+  // An acted-on window of the process comes before its pid mark (the mark is used up anyway).
+  s.claimPid(100, 4000, 9);
+  s.mark(kClaimed, std::nullopt, 4000);
+  d = decideOpen(s, 100, 0, claimed, 0, std::nullopt, 4100);
+  CHECK(d.belongs_to_agent && d.follow == kClaimed && !d.workspace && s.pidMarks().empty());
+  CHECK(d.acted_ms == 4000);  // dated by the action it came from
+
+  // Claiming a window that opened doesn't count as an agent action: the user's own burst of
+  // windows from a process the agent shares stops matching 8 s after the agent's last action.
+  ClaimStore b;
+  constexpr Address kBrowser = 0x10;
+  b.claim(kBrowser, "claude", 10000);
+  std::vector<ClaimedWindow> shared = {{kBrowser, 900}};
+  Address next = 0x20;
+  for (double t = 11000; t < 10000 + kOpenFollowsActionMs; t += 1000) {
+    const auto o = decideOpen(b, 900, 0, shared, 0, std::nullopt, t);
+    CHECK(o.belongs_to_agent && o.acted_ms == 10000);
+    b.claim(next, o.agent, t, o.acted_ms);  // as claimOpeningWindow does
+    CHECK(b.lastActionAt(next) == 10000.0);
+    shared.push_back({next++, 900});
+  }
+  CHECK(!decideOpen(b, 900, 0, shared, 0, std::nullopt, 10000 + kOpenFollowsActionMs).belongs_to_agent);
+  // A real action on one of them restarts it; a dated claim never moves an action back.
+  b.claim(0x20, "", 19000);
+  CHECK(b.lastActionAt(0x20) == 19000.0);
+  b.claim(0x20, "", 19500, 12000);
+  CHECK(b.lastActionAt(0x20) == 19000.0);
+  CHECK(decideOpen(b, 900, 0, shared, 0, std::nullopt, 19500).follow == Address{0x20});
+  // A pid mark's window is dated by the mark.
+  b.claimPid(950, 20000, 2);
+  CHECK(decideOpen(b, 950, 0, shared, 0, std::nullopt, 21000).acted_ms == 20000);
+  // A date after now is clamped to now, for a new claim and a repeat one alike.
+  b.claim(0x30, "", 30000, 31000);
+  CHECK(b.lastActionAt(0x30) == 30000.0);
+  b.claim(0x30, "", 30500, 99000);
+  CHECK(b.lastActionAt(0x30) == 30500.0);
+}
+
+void TestAgentWindowsKeepFocus() {
+  using namespace omarchy::canvas::agent;
+  ClaimStore s;
+  // A window the agent claimed by hand, and one claimed as it opened at 1000.
+  s.claim(0xa, "claude", 500);
+  s.claim(0xb, "claude", 1000, 900);
+  s.markOpened(0xb, 1000);
+  CHECK(!s.find(0xa)->opened_ms && s.find(0xb)->opened_ms == 1000.0);
+  s.markOpened(0xc, 1000);  // not claimed: nothing to mark
+  CHECK(!s.find(0xc));
+  const Claim& held = *s.find(0xa);
+  const Claim& opened = *s.find(0xb);
+
+  // The user's own choice always focuses it.
+  CHECK(!refuseAgentFocus(FocusCause::kUserChoice, opened, 1001));
+  CHECK(!refuseAgentFocus(FocusCause::kUserChoice, held, 1001));
+  // Hyprland choosing for the user (initial focus, the next window after a close) never does.
+  CHECK(refuseAgentFocus(FocusCause::kFallback, opened, 1001));
+  CHECK(refuseAgentFocus(FocusCause::kFallback, held, 99000));
+  // The pointer or a state change right after it opened (the cursor resting where it maps)
+  // doesn't either...
+  CHECK(refuseAgentFocus(FocusCause::kPointer, opened, 1000 + kOpenFocusGraceMs - 1));
+  CHECK(refuseAgentFocus(FocusCause::kStateChange, opened, 1000 + kOpenFocusGraceMs - 1));
+  // ...but after that the user moving onto it or clicking it does, and a window claimed by hand
+  // follows the pointer as any window.
+  CHECK(!refuseAgentFocus(FocusCause::kPointer, opened, 1000 + kOpenFocusGraceMs));
+  CHECK(!refuseAgentFocus(FocusCause::kStateChange, opened, 1000 + kOpenFocusGraceMs));
+  CHECK(!refuseAgentFocus(FocusCause::kPointer, held, 1001));
+}
+
+// Stand-ins for Hyprland's eFocusReason, with its values: bit flags on 0.57 (CLICK_DOWN and
+// CLICK_UP carry CLICK's bit), plain numbers on 0.56.
+namespace focus_bits {
+enum Reason : uint32_t {
+  UNKNOWN = 0, FFM = 1 << 0, KEYBIND = 1 << 1, DISPATCH_FOCUSWINDOW = 1 << 2, CLICK = 1 << 4,
+  CLICK_DOWN = (1 << 5) | CLICK, CLICK_UP = (1 << 6) | CLICK, DESKTOP_STATE_CHANGE = 1 << 7,
+  WORKSPACE_CHANGE = 1 << 11, UNMAP_WINDOW_TILING = 1 << 13, NEW_WINDOW = 1 << 16, GHOSTS = 1 << 17,
+};
+}
+namespace focus_numbers {
+enum Reason : uint8_t {
+  UNKNOWN = 0, FFM, KEYBIND, DISPATCH_FOCUSWINDOW, DISPATCH_MOVEWINDOWINTOGROUP, CLICK, OTHER,
+  DESKTOP_STATE_CHANGE, SWITCH_TO_WINDOW_SOFT, SWITCH_TO_WINDOW_HARD, GROUP_CURRENT_WINDOW_CHANGE,
+  WORKSPACE_CHANGE, TOGGLE_SPECIAL_WORKSPACE, UNMAP_WINDOW_TILING, UNMAP_WINDOW_FLOATING,
+  UNMAP_GROUPED_WINDOW, NEW_WINDOW, GHOSTS,
+};
+}
+
+void TestFocusReasonSets() {
+  using omarchy::canvas::focusReasonIn;
+  {
+    using namespace focus_bits;
+    // 0.57: a set matches by bits, so a set naming CLICK takes both halves of a click.
+    CHECK(focusReasonIn(CLICK_DOWN, {FFM, CLICK}, true));
+    CHECK(focusReasonIn(CLICK_UP, {FFM, CLICK}, true));
+    CHECK(focusReasonIn(NEW_WINDOW, {NEW_WINDOW, UNMAP_WINDOW_TILING, GHOSTS}, true));
+    CHECK(!focusReasonIn(KEYBIND, {NEW_WINDOW, UNMAP_WINDOW_TILING, GHOSTS}, true));
+    CHECK(!focusReasonIn(CLICK, {NEW_WINDOW, UNMAP_WINDOW_TILING, GHOSTS}, true));
+    CHECK(!focusReasonIn(UNKNOWN, {FFM, CLICK}, true));
+  }
+  {
+    using namespace focus_numbers;
+    // 0.56: numbered, so only equal reasons match. Masking would be wrong here: the fallback
+    // reasons OR to 31, which shares bits with KEYBIND (2), DISPATCH_FOCUSWINDOW (3) and CLICK (5).
+    constexpr auto fallback_mask = NEW_WINDOW | UNMAP_WINDOW_TILING | UNMAP_WINDOW_FLOATING |
+                                   UNMAP_GROUPED_WINDOW | GHOSTS;
+    CHECK(fallback_mask == 31 && (KEYBIND & fallback_mask) != 0);
+    CHECK(!focusReasonIn(KEYBIND, {NEW_WINDOW, UNMAP_WINDOW_TILING, UNMAP_WINDOW_FLOATING,
+                                   UNMAP_GROUPED_WINDOW, GHOSTS}, false));
+    CHECK(!focusReasonIn(CLICK, {NEW_WINDOW, UNMAP_WINDOW_TILING, UNMAP_WINDOW_FLOATING,
+                                 UNMAP_GROUPED_WINDOW, GHOSTS}, false));
+    CHECK(!focusReasonIn(DISPATCH_FOCUSWINDOW, {NEW_WINDOW, UNMAP_WINDOW_TILING, GHOSTS}, false));
+    CHECK(focusReasonIn(GHOSTS, {NEW_WINDOW, UNMAP_WINDOW_TILING, UNMAP_WINDOW_FLOATING,
+                                 UNMAP_GROUPED_WINDOW, GHOSTS}, false));
+    CHECK(focusReasonIn(CLICK, {FFM, CLICK}, false));
+    CHECK(!focusReasonIn(OTHER, {FFM, CLICK}, false));
+    CHECK(!focusReasonIn(UNKNOWN, {FFM, CLICK}, false));
+  }
+}
+
+void TestArriveHiddenMarks() {
+  using namespace omarchy::canvas::agent;
+  ArriveHiddenMarks<std::weak_ptr<int>> marks;
+  auto a = std::make_shared<int>(1);
+  auto b = std::make_shared<int>(2);
+  CHECK(marks.empty() && !marks.take(a, 0));
+
+  // A mark is used once, by its own target.
+  marks.mark(a, 100);
+  CHECK(!marks.take(b, 100));
+  CHECK(marks.take(a, 100 + kArriveHiddenMs - 1));
+  CHECK(!marks.take(a, 100 + kArriveHiddenMs - 1));
+  CHECK(marks.empty());
+
+  // One the layout never saw lapses, so it can't hide the window later.
+  marks.mark(a, 200);
+  CHECK(!marks.take(a, 200 + kArriveHiddenMs));
+  CHECK(marks.empty());
+
+  // Marking again starts it over; marks on two targets are independent.
+  marks.mark(a, 300);
+  marks.mark(b, 400);
+  marks.mark(a, 900);
+  CHECK(marks.take(a, 300 + kArriveHiddenMs + 50));  // timed from the second mark
+  CHECK(marks.take(b, 1350));
+  CHECK(marks.empty());
+
+  // A target that went away takes its mark with it.
+  marks.mark(b, 1000);
+  b.reset();
+  CHECK(!marks.take(a, 1000));
+  CHECK(marks.empty());
+}
+
+// The Map's agent cursor: where a window-local mark lands on its card, and its fade.
+void TestAgentCursor() {
+  using omarchy::canvas::fitWindowInCard;
+  using omarchy::canvas::windowPointOnCard;
+  namespace agent = omarchy::canvas::agent;
+  const auto near = [](double a, double b) { return std::abs(a - b) < 1e-9; };
+
+  // A window the card's shape: one scale, its top-left on the content's.
+  const holodesk::canvas::Bounds content{100, 50, 400, 300};
+  auto fit = fitWindowInCard(content, 1600, 1200);
+  CHECK(near(fit.scale_x, 0.25) && near(fit.scale_y, 0.25));
+  auto p = windowPointOnCard(content, fit, {640, 360});
+  CHECK(near(p.x, 260) && near(p.y, 140));
+  p = windowPointOnCard(content, fit, {0, 0});
+  CHECK(near(p.x, 100) && near(p.y, 50));
+  // Within 15% of the card's shape it is stretched to fit, each axis on its own.
+  fit = fitWindowInCard(content, 1600, 1300);
+  CHECK(near(fit.scale_x, 0.25) && near(fit.scale_y, 300.0 / 1300.0));
+  p = windowPointOnCard(content, fit, {1600, 1300});  // the far corner is the content's
+  CHECK(near(p.x, content.right()) && near(p.y, content.bottom()));
+  // Further off it covers the card (the larger scale), cropped right or below.
+  fit = fitWindowInCard(content, 800, 1200);
+  CHECK(near(fit.scale_x, 0.5) && near(fit.scale_y, 0.5));
+  p = windowPointOnCard(content, fit, {400, 1000});
+  CHECK(near(p.x, 300) && near(p.y, 550) && !content.contains(p));  // in the cropped part
+  // A window with no size yet doesn't divide by zero.
+  fit = fitWindowInCard(content, 0, 0);
+  CHECK(std::isfinite(fit.scale_x) && std::isfinite(fit.scale_y));
+
+  // The cursor ring as Hyprland draws it: whole device pixels of stroke, its middle at
+  // kCursorRadius, at any monitor scale.
+  for (const double scale : {1.0, 1.25, 2.0}) {
+    const auto ring = agent::cursorRing(scale);
+    const double device_stroke = ring.stroke * scale;
+    CHECK(near(device_stroke, std::round(agent::kCursorStroke * scale)));
+    CHECK(near(ring.inner + ring.stroke / 2.0, agent::kCursorRadius));
+    CHECK(ring.inner > 0);
+  }
+  CHECK(near(agent::cursorRing(1.0).stroke, 2.0) && near(agent::cursorRing(1.0).inner, 4.5));
+  CHECK(near(agent::cursorRing(1.25).stroke, 2.4) && near(agent::cursorRing(1.25).inner, 4.3));
+  CHECK(near(agent::cursorRing(2.0).stroke, 2.0) && near(agent::cursorRing(2.0).inner, 4.5));
+
+  // The cursor is opaque at the mark and fades out over kMarkFadeMs, without a hard edge.
+  agent::ClaimStore s;
+  s.mark(0xa, agent::Point{10, 20}, 1000);
+  const auto& c = *s.find(0xa);
+  CHECK(near(agent::markCursorAlpha(c, 1000), 1.0));
+  const double half = agent::markCursorAlpha(c, 1000 + agent::kMarkFadeMs / 2);
+  CHECK(near(half, 0.5));
+  CHECK(agent::markCursorAlpha(c, 1000 + agent::kMarkFadeMs * 0.1) > 0.95);
+  CHECK(agent::markCursorAlpha(c, 1000 + agent::kMarkFadeMs * 0.9) < 0.05);
+  CHECK(agent::markCursorAlpha(c, 1000 + agent::kMarkFadeMs * 0.9) > 0.0);
+  CHECK(agent::markCursorAlpha(c, 1000 + agent::kMarkFadeMs) == 0.0);
+  CHECK(agent::markCursorAlpha(c, 1000 + 60000) == 0.0);
+  // A later mark starts it over; a mark with no point, or a claim with no mark, has no cursor.
+  s.mark(0xa, agent::Point{30, 40}, 9000);
+  CHECK(near(agent::markCursorAlpha(*s.find(0xa), 9000), 1.0));
+  s.mark(0xa, std::nullopt, 9500);
+  CHECK(agent::markCursorAlpha(*s.find(0xa), 9500) == 0.0);
+  s.claim(0xb, "claude", 9500);
+  CHECK(agent::markCursorAlpha(*s.find(0xb), 9500) == 0.0);
+}
+
+// A dialog an agent's app opens, drawn on its Map-only window's card.
+void TestAgentDialogOnCard() {
+  using omarchy::canvas::CardFit;
+  using omarchy::canvas::dialogBoxOnCard;
+  const auto near = [](double a, double b) { return std::abs(a - b) < 1e-9; };
+  const auto inside = [](const holodesk::canvas::Bounds& box, const holodesk::canvas::Bounds& in) {
+    return box.width >= 0 && box.height >= 0 && box.x >= in.x - 1e-9 && box.y >= in.y - 1e-9 &&
+           box.right() <= in.right() + 1e-9 && box.bottom() <= in.bottom() + 1e-9;
+  };
+
+  // At the window's own scale on the card, centred on its content.
+  const holodesk::canvas::Bounds content{100, 50, 400, 300};
+  auto box = dialogBoxOnCard(content, CardFit{0.25, 0.25}, 800, 600);
+  CHECK(near(box.width, 200) && near(box.height, 150));
+  CHECK(near(box.x, 200) && near(box.y, 125));
+
+  // Larger than the content less 12 px a side: shrunk uniformly to fit, still centred.
+  box = dialogBoxOnCard(content, CardFit{0.25, 0.25}, 2000, 800);
+  CHECK(near(box.width, 376) && near(box.height, 150.4));
+  CHECK(near(box.x, 112) && near(box.y, 50 + (300 - 150.4) / 2));
+  CHECK(near(box.width / box.height, 2000.0 / 800.0));
+
+  // A tiny card keeps a smaller margin, never a negative one.
+  const holodesk::canvas::Bounds tiny{0, 0, 40, 24};
+  box = dialogBoxOnCard(tiny, CardFit{0.25, 0.25}, 800, 600);
+  CHECK(near(box.width, 24) && near(box.height, 18));
+  CHECK(near(box.x, 8) && near(box.y, 3));
+
+  // A window stretched to its card (fitWindowInCard): the dialog takes the same stretch.
+  box = dialogBoxOnCard(content, CardFit{0.25, 0.3}, 400, 400);
+  CHECK(near(box.width, 100) && near(box.height, 120));
+  CHECK(near(box.x, 250) && near(box.y, 140));
+
+  // Drawn into its box the way any window is drawn into a card (fitWindowInCard), the dialog gets
+  // the window's own fit times one uniform factor (1, or the shrink): its proportions are kept.
+  using omarchy::canvas::fitWindowInCard;
+  for (const auto& fit : {CardFit{0.25, 0.25}, CardFit{0.25, 0.27}, CardFit{1.3, 1.2}}) {
+    for (const auto& [w, h] : {std::pair{800.0, 600.0}, std::pair{2000.0, 800.0}, std::pair{300.0, 2400.0}}) {
+      const auto drawn = fitWindowInCard(dialogBoxOnCard(content, fit, w, h), w, h);
+      const double k = drawn.scale_x / fit.scale_x;
+      CHECK(k > 0 && k <= 1 + 1e-9);
+      CHECK(near(drawn.scale_y / fit.scale_y, k));
+    }
+  }
+
+  // Whatever the sizes, even NaN, the box lies inside the content and is centred on it.
+  const double nan = std::nan("");
+  for (const auto& in : {content, tiny, holodesk::canvas::Bounds{5, 5, 0, 0},
+                         holodesk::canvas::Bounds{0, 0, 3, 1000}}) {
+    for (const auto& [w, h] : {std::pair{0.0, 0.0}, std::pair{1.0, 1.0}, std::pair{5000.0, 10.0},
+                               std::pair{10.0, 5000.0}, std::pair{-20.0, 300.0},
+                               std::pair{nan, 300.0}, std::pair{400.0, nan}}) {
+      for (const double s : {0.0, 0.1, 1.0, 3.0, nan}) {
+        const auto b = dialogBoxOnCard(in, CardFit{s, s * 1.1}, w, h);
+        CHECK(inside(b, in));
+        CHECK(near(b.x + b.width / 2, in.x + in.width / 2));
+        CHECK(near(b.y + b.height / 2, in.y + in.height / 2));
+      }
+    }
+  }
+}
+
+// Whether an agent dialog's window is in view, and where the dialog sits on its tile.
+void TestAgentDialogOnTile() {
+  using holodesk::canvas::Bounds;
+  using omarchy::canvas::centredInArea;
+  using omarchy::canvas::kDialogHideBelowShare;
+  using omarchy::canvas::kDialogShowFromShare;
+  using omarchy::canvas::nextOutOfView;
+  using omarchy::canvas::tileShare;
+  const auto near = [](double a, double b) { return std::abs(a - b) < 1e-9; };
+  const Bounds screen{0, 0, 1280, 800};
+
+  // The share of the smaller of tile and screen: a tile wider than the screen covering it is all
+  // in view; one scrolled off the right edge (the live test's x=1282) none of it.
+  CHECK(near(*tileShare({-500, 0, 3000, 800}, screen), 1.0));
+  CHECK(near(*tileShare({647, 38, 621, 750}, screen), 1.0));
+  CHECK(near(*tileShare({1282, 38, 621, 750}, screen), 0.0));
+  CHECK(near(*tileShare({1280 - 310.5, 38, 621, 750}, screen), 0.5));
+  CHECK(!tileShare({0, 0, 0, 0}, screen).has_value());
+
+  // Hidden below 40%, shown from 60%, as it was in between (a swipe resting near half).
+  CHECK(!nextOutOfView(false, std::nullopt) && !nextOutOfView(true, std::nullopt));
+  CHECK(nextOutOfView(false, 0.39) && nextOutOfView(true, 0.39));
+  CHECK(!nextOutOfView(false, kDialogHideBelowShare) && nextOutOfView(true, kDialogHideBelowShare));
+  CHECK(!nextOutOfView(false, 0.5) && nextOutOfView(true, 0.5));
+  CHECK(!nextOutOfView(false, kDialogShowFromShare) && !nextOutOfView(true, kDialogShowFromShare));
+
+  // Centred on the tile (the live test: probe tile [647,38] 621x750, chooser 875x600, work area
+  // below a 38 px bar), kept inside the work area; one larger than it keeps its top left there.
+  const Bounds area{0, 38, 1280, 762};
+  auto at = centredInArea({647, 38, 621, 750}, 875, 600, area);
+  CHECK(near(at.x, 405) && near(at.y, 113));
+  at = centredInArea({100, 100, 400, 400}, 200, 100, area);
+  CHECK(near(at.x, 200) && near(at.y, 250));
+  at = centredInArea({0, 38, 1280, 762}, 2000, 900, area);
+  CHECK(near(at.x, 0) && near(at.y, 38));
+}
+
 int main() {
   TestAgentCommandParsing();
   TestAgentClaims();
+  TestAgentWindowsOpen();
+  TestAgentWindowsKeepFocus();
+  TestFocusReasonSets();
+  TestArriveHiddenMarks();
+  TestAgentCursor();
+  TestAgentDialogOnCard();
+  TestAgentDialogOnTile();
   TestHookStatus();
   TestBarStateFollowsTheGlasses();
   TestGlassesScaleRule();
@@ -2229,6 +2692,8 @@ int main() {
   TestArrangementFromTile();
   TestDotGroundWorldLockAndUvSign();
   TestChromeLayoutAndControlHits();
+  TestMapOnlyCardBounds();
+  TestMapOnlyCardsLandBesideTheWorkingSet();
   TestWorkingSetLifecycle();
   TestElfBuildIdParser();
   TestMapDragKeepsTheGap();

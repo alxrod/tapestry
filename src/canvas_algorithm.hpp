@@ -15,6 +15,7 @@
 // module decides when (glasses_row.hpp); the row's methods are in canvas_algorithm.cpp.
 #pragma once
 
+#include "agent.hpp"
 #include "glasses_row.hpp"
 #include "working_row.hpp"
 
@@ -68,10 +69,12 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
 
   std::optional<std::string> layoutName() const override { return std::string(kCanvasLayoutName); }
 
-  // New windows join the working set, so opening an app shows it tiled like dwindle does.
+  // New windows join the working set, so opening an app shows it tiled like dwindle does. One marked
+  // to arrive Map-only (markArriveHidden) is hidden instead.
   void newTarget(SP<Layout::ITarget> target) override {
     if (!target) return;
     remember(target);
+    if (arriveHidden(target)) return;
     syncRowMode();
     if (m_row) {
       rowAdd(target, std::nullopt, true);
@@ -83,6 +86,7 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
   void movedTarget(SP<Layout::ITarget> target, std::optional<Vector2D> focal = std::nullopt) override {
     if (!target) return;
     remember(target);
+    if (arriveHidden(target)) return;
     syncRowMode();
     if (m_row) {
       rowAdd(target, focal);
@@ -168,6 +172,12 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
   void beginRowScroll() { m_scrollFrom = m_offset; }
   // Scroll by `px` (positive moves the row left), following the fingers without animation.
   void scrollRowBy(double px);
+  // Scroll the row so `target`'s column is in view (as focusing it would), without focusing it.
+  // False when it isn't in the row (dwindle keeps every tile on screen).
+  bool revealInRow(const SP<Layout::ITarget>& target);
+  // Focus `w` without the row scrolling to it: a fallback focus the user didn't ask for (moving
+  // focus off a hidden window), which mustn't scroll the row under a swipe.
+  void focusInPlace(const PHLWINDOW& w, Desktop::eFocusReason reason);
   // On lifting the fingers: settle on the next stop (row::snapStops: on the glasses a window
   // centered or halfway between two, on the laptop windows against its edges), if the settings say so.
   void settleRow();
@@ -198,6 +208,14 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
     }
     m_hidden.emplace_back(target);
     if (auto w = target->window()) w->setHidden(true);
+  }
+
+  // `target` is about to reach this layout (a window an agent's app opens, or a claimed window moved
+  // here from a workspace no monitor shows): when it does, in newTarget or
+  // movedTarget, it goes straight to the Map, hidden, instead of tiling. The caller marks it just
+  // before Hyprland hands it over; a mark not used then lapses (agent::ArriveHiddenMarks).
+  void markArriveHidden(const SP<Layout::ITarget>& target) {
+    if (target) m_arriveHidden.mark(target, agent::steadyNowMs());
   }
 
   // Put a window back into the working set; dwindle tiles it next to the others.
@@ -355,6 +373,15 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
     (void)CDwindleAlgorithm::layoutMsg(std::format("splitratio {:.4f} exact", ratio));
   }
 
+  // A target marked to arrive Map-only, just remembered: hidden, never handed to dwindle or the
+  // row (before syncRowMode, which would otherwise place it with the working set).
+  bool arriveHidden(const SP<Layout::ITarget>& target) {
+    if (m_arriveHidden.empty() || !m_arriveHidden.take(target, agent::steadyNowMs())) return false;
+    if (!isHiddenByCanvas(target)) m_hidden.emplace_back(target);
+    if (auto w = target->window()) w->setHidden(true);
+    return true;
+  }
+
   bool owns(const SP<Layout::ITarget>& target) const {
     return std::ranges::any_of(m_all, [&](const auto& ref) { return ref.lock() == target; });
   }
@@ -382,6 +409,7 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
 
   std::vector<WP<Layout::ITarget>> m_all;
   std::vector<WP<Layout::ITarget>> m_hidden;
+  agent::ArriveHiddenMarks<WP<Layout::ITarget>> m_arriveHidden;
   bool m_frozen = false;
   bool m_recalcPending = false;
 

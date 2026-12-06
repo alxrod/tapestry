@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <optional>
 
 namespace omarchy::canvas {
 
@@ -72,6 +73,99 @@ inline CardControlHit hitCardControl(const holodesk::canvas::PresentedCard& card
     }
   }
   return CardControlHit::kNone;
+}
+
+// How a window is drawn into its card's content box (render_native.cpp): the window's geometry
+// (`window_w` x `window_h` logical px) with its top-left on the content's, scaled per axis. It
+// fills the content (cover, the overflow cropped right and below); within 15% of the content's
+// shape it is stretched to fit exactly instead, so its rounded corners are the card's.
+struct CardFit {
+  double scale_x = 1.0;
+  double scale_y = 1.0;
+};
+
+inline CardFit fitWindowInCard(const holodesk::canvas::Bounds& content, double window_w,
+                               double window_h) noexcept {
+  const double sx = content.width / std::max(1.0, window_w);
+  const double sy = content.height / std::max(1.0, window_h);
+  // Map asks each window for its card's shape, so once the app commits that size this is an exact
+  // fit; until then, or for an app that refuses the size, the edge is cropped instead of leaving
+  // bare card behind it. The card is the window's shape less the same inset on every side, so a
+  // short or narrow window is up to about 10% off it. Within 15%, the window is stretched to fit
+  // exactly (hard to see at Map size), so its rounded corners are the card's: Hyprland rounds a
+  // window's own outline, which a crop would cut square. Further off (mid-resize, or an app
+  // refusing its size), it is cropped.
+  if (std::abs(sx / sy - 1.0) < 0.15) return {sx, sy};
+  const double cover = std::max(sx, sy);
+  return {cover, cover};
+}
+
+// A window-local logical point (an agent's mark) where it is drawn on the card.
+inline holodesk::canvas::Point windowPointOnCard(const holodesk::canvas::Bounds& content,
+                                                 const CardFit& fit,
+                                                 holodesk::canvas::Point window_local) noexcept {
+  return {content.x + window_local.x * fit.scale_x, content.y + window_local.y * fit.scale_y};
+}
+
+// The margin a dialog keeps inside its window's card (dialogBoxOnCard), so the card around it reads
+// as the window it belongs to.
+inline constexpr double kDialogInsetDip = 12.0;
+
+// Where a dialog of a Map-only window is drawn on that window's card: its logical size
+// (`dialog_w` x `dialog_h`) at the window's own scale on the card (`anchor_fit`), so the two keep
+// their real proportions; shrunk uniformly when that doesn't fit inside the content less
+// kDialogInsetDip a side (less on a tiny card); centred on the content. Always inside `content`.
+inline holodesk::canvas::Bounds dialogBoxOnCard(const holodesk::canvas::Bounds& content,
+                                                const CardFit& anchor_fit, double dialog_w,
+                                                double dialog_h) noexcept {
+  const double cw = std::max(0.0, content.width), ch = std::max(0.0, content.height);
+  const double inset = std::clamp(std::min(cw, ch) / 8.0, 0.0, kDialogInsetDip);
+  const double room_w = cw - 2.0 * inset, room_h = ch - 2.0 * inset;
+  // std::max(0.0, x) also turns a NaN into 0.
+  double w = std::max(0.0, dialog_w) * std::max(0.0, anchor_fit.scale_x);
+  double h = std::max(0.0, dialog_h) * std::max(0.0, anchor_fit.scale_y);
+  double shrink = 1.0;
+  if (w > room_w) shrink = std::min(shrink, room_w / w);
+  if (h > room_h) shrink = std::min(shrink, room_h / h);
+  w *= shrink;
+  h *= shrink;
+  return {content.x + (cw - w) / 2.0, content.y + (ch - h) / 2.0, w, h};
+}
+
+// How much of a tile lies on `screen`, as a share of the smaller of the tile and the screen, so a
+// tile wider than the screen counts as all in view when it covers it. None for an empty tile.
+inline std::optional<double> tileShare(const holodesk::canvas::Bounds& tile,
+                                       const holodesk::canvas::Bounds& screen) noexcept {
+  const double whole = std::min(tile.width * tile.height, screen.width * screen.height);
+  if (!(whole >= 1.0)) return std::nullopt;
+  const double w = std::min(tile.right(), screen.right()) - std::max(tile.x, screen.x);
+  const double h = std::min(tile.bottom(), screen.bottom()) - std::max(tile.y, screen.y);
+  return std::max(0.0, w) * std::max(0.0, h) / whole;
+}
+
+// An agent dialog hides while its window's tile is scrolled out of view: once less than
+// this share of the tile is on screen...
+inline constexpr double kDialogHideBelowShare = 0.4;
+// ...and shows again once this much is. Between the two it stays as it was, so a swipe resting
+// near half doesn't hide and show it every frame.
+inline constexpr double kDialogShowFromShare = 0.6;
+
+// Whether the dialog is out of view now, from whether it was and the tile's share on screen (none:
+// not a tile in view or out of it, so never out of view).
+inline bool nextOutOfView(bool was_out, std::optional<double> share) noexcept {
+  if (!share) return false;
+  if (*share < kDialogHideBelowShare) return true;
+  if (*share >= kDialogShowFromShare) return false;
+  return was_out;
+}
+
+// The top left that centres a `w` x `h` window on `tile`, kept inside `area`; one larger than the
+// area keeps its top left there.
+inline holodesk::canvas::Point centredInArea(const holodesk::canvas::Bounds& tile, double w,
+                                             double h, const holodesk::canvas::Bounds& area) noexcept {
+  const auto keep = [](double at, double lo, double hi) { return std::max(lo, std::min(at, hi)); };
+  return {keep(tile.x + (tile.width - w) / 2.0, area.x, area.right() - w),
+          keep(tile.y + (tile.height - h) / 2.0, area.y, area.bottom() - h)};
 }
 
 // Quantize renderText maxWidth to 16 px physical buckets so resizing/zooming doesn't

@@ -8,6 +8,7 @@
 #include "canvas_core/workspace_layout.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -50,6 +51,62 @@ inline void setMapTitleReserve(const holodesk::canvas::Bounds& work_area,
       holodesk::canvas::AllocateCanvasViewport(work_area, holodesk::canvas::Mode::kMap).bounds);
   holodesk::canvas::MapTitleReserve() =
       zoom > 0 ? holodesk::canvas::MapTitleHeight(1e9, policy) / zoom : 0;
+}
+
+// Where a window that arrives Map-only gets its card: beside the working set, in
+// the view the Map opens on (WorkspaceCanvasState::centerOnWorkingSet: the working set's average
+// card centre in the middle), so the user finds it there. `working` holds the working set's card
+// bounds (not empty); the card is `w` x `h` world units; `view_width` is the Map's width in world
+// units. The free spot in that view nearest the slot just right of the rightmost working card,
+// else that slot, moved right past any card in the way.
+inline holodesk::canvas::Bounds mapOnlyCardBounds(const holodesk::canvas::Layout& layout,
+                                                  const std::vector<holodesk::canvas::Bounds>& working,
+                                                  double view_width, double w, double h, double gap) {
+  using holodesk::canvas::Bounds;
+  using holodesk::canvas::kBandHeight;
+  h = std::min(h, kBandHeight);
+  const auto clamp_y = [&](double y) { return std::clamp(y, 0.0, kBandHeight - h); };
+  const auto& rightmost = *std::ranges::max_element(working, {}, &Bounds::right);
+  const double anchor_x = rightmost.right() + gap, anchor_y = clamp_y(rightmost.y);
+  double sum = 0;
+  for (const auto& b : working) sum += b.x + b.width / 2;
+  const double view_x = sum / static_cast<double>(working.size()) - view_width / 2;
+  const auto free = [&](const Bounds& r) {
+    return std::ranges::none_of(layout.cards, [&](const holodesk::canvas::Card& c) {
+      return holodesk::canvas::Intersects(r, c.bounds, gap);
+    });
+  };
+  // Candidates sit beside or aligned with an existing card (as canvas-core's NewWindowBounds).
+  std::vector<double> xs{anchor_x}, ys{anchor_y, 0, kBandHeight - h};
+  for (const auto& c : layout.cards) {
+    const auto& b = c.bounds;
+    xs.insert(xs.end(), {b.right() + gap, b.x - gap - w, b.x, b.right() - w});
+    ys.insert(ys.end(), {b.bottom() + gap, b.y - gap - h, b.y, b.bottom() - h});
+  }
+  std::optional<Bounds> best;
+  double best_distance = 0;
+  for (double x : xs)
+    for (double y : ys) {
+      const Bounds r{x, y, w, h};
+      if (x < view_x || r.right() > view_x + view_width || y < 0 || r.bottom() > kBandHeight || !free(r))
+        continue;
+      const double distance = std::hypot(x - anchor_x, y - anchor_y);
+      if (!best || distance < best_distance) {
+        best = r;
+        best_distance = distance;
+      }
+    }
+  if (best) return *best;
+  Bounds r{anchor_x, anchor_y, w, h};
+  for (bool moved = true; moved;) {
+    moved = false;
+    for (const auto& c : layout.cards) {
+      if (!holodesk::canvas::Intersects(r, c.bounds, gap)) continue;
+      r.x = std::max(r.x, c.bounds.right() + gap);
+      moved = true;
+    }
+  }
+  return r;
 }
 
 // How the windows picked in Map sit relative to each other, as a binary split tree. Working
@@ -261,7 +318,12 @@ class WorkspaceCanvasState {
 
   bool isHiddenWindow(WindowId id) const noexcept { return hidden_.contains(id); }
 
-  bool admitWindow(WindowId id, bool tiled, double now) {
+  // A window joins this workspace's Map: in the working set (`tiled`), or Map-only. A Map-only
+  // window's card goes beside the working set where the Map opens (mapOnlyCardBounds), at
+  // `card_size` (world units) when it is known; any other new card where canvas-core puts a new
+  // window.
+  bool admitWindow(WindowId id, bool tiled, double now,
+                   std::optional<std::pair<double, double>> card_size = std::nullopt) {
     if (!id) return false;
     if (ownsWindow(id)) {
       if (tiled) {
@@ -274,10 +336,24 @@ class WorkspaceCanvasState {
       return true;
     }
     auto draft = engine_.layout();
-    if (!holodesk::canvas::AdmitLayoutWindow(
-            draft, id, 0, /*background=*/true,
-            holodesk::canvas::NewWindowBounds(draft, engine_.viewport(), engine_.policy()),
-            engine_.policy(), holodesk::canvas::AdmissionPlacement::kSeparateCard)) {
+    auto bounds = holodesk::canvas::NewWindowBounds(draft, engine_.viewport(), engine_.policy());
+    if (!tiled) {
+      std::vector<holodesk::canvas::Bounds> working;
+      std::set<holodesk::canvas::Id> seen;
+      for (WindowId wid : active_) {
+        const auto* card = holodesk::canvas::WindowCard(draft, wid);
+        if (card && seen.insert(card->id).second) working.push_back(card->bounds);
+      }
+      const auto view = engine_.viewport();
+      const double zoom = holodesk::canvas::MapScale(view);
+      if (!working.empty() && zoom > 0) {
+        const double w = card_size && card_size->first > 0 ? card_size->first : holodesk::canvas::kNewWindowWidth;
+        const double h = card_size && card_size->second > 0 ? card_size->second : holodesk::canvas::kNewWindowHeight;
+        bounds = mapOnlyCardBounds(draft, working, view.width / zoom, w, h, engine_.policy().map_gap);
+      }
+    }
+    if (!holodesk::canvas::AdmitLayoutWindow(draft, id, 0, /*background=*/true, bounds, engine_.policy(),
+                                             holodesk::canvas::AdmissionPlacement::kSeparateCard)) {
       return false;
     }
     if (!engine_.ObserveMembership(draft, now)) return false;

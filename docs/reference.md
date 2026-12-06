@@ -478,12 +478,13 @@ for every window while the plugin is still running, so unloading the plugin touc
 A coding agent that works in an app window claims it, and the window gets the agent ring: a mint
 (`#7CF0B0`) border, focused or not. While it is claimed the window doesn't take focus when its app
 activates it, and keeps drawing while it is hidden, so the agent's work never pulls the user away.
+These are the plugin's requests; an agent uses them through `tapestry agent` (see [Agents](#agents)).
 
 ```sh
 hyprctl tapestry-agent claim 0x55d0c3a1b2c0 claude   # address as `hyprctl clients` prints it
 hyprctl tapestry-agent mark 0x55d0c3a1b2c0 640 360   # an action, at a window-local point (optional)
 hyprctl tapestry-agent release 0x55d0c3a1b2c0
-hyprctl tapestry-agent claim-pid 12345               # a process the agent just started
+hyprctl tapestry-agent claim-pid 12345 3             # a process the agent just started, and its workspace
 ```
 
 Each replies `ok`, `no such window`, or its usage. A claim ends on `release`, when the window
@@ -492,14 +493,96 @@ again. Ending a claim puts back only what tapestry set: window rules and `set_pr
 never touched. Unloading the plugin ends every claim. `hyprctl tapestry-status` lists the claims
 under `agent_claims`, with each one's age and time since its last action.
 
-- **`claim-pid`** marks a process the agent just started, for 30 s. Nothing acts on it yet: making
-  that process's next window the agent's arrives with the placement change.
+- **In the Map** a claimed window's card wears the ring at full width, selected or not. A `mark`
+  with a point also shows the agent's cursor there: a small ring in the ring's colour that fades
+  out over the 8 s after it. The point is in logical px from the top-left of the window's geometry
+  (its content, without client-side shadows). A `mark` with no point, or a plain `claim`, shows the
+  ring alone.
+- **`claim-pid PID [WORKSPACE]`** marks a process the agent just started, for 30 s: the next
+  window it opens is the agent's, and claimed (below). With a workspace (the agent's home
+  tapestry), that window opens there; without one it opens where it would anyway, and on a
+  tapestry goes Map-only there.
 - **Window rules and `set_prop` win.** A claim sets the lowest-priority override, so a window rule
   or `set_prop` value for the border colour, focus on activate or render-unfocused on the same
-  window takes precedence: on such a window the ring may not show, and an activating app may
-  still take focus.
+  window takes precedence: on such a window the ring and the Map's cursor take that border colour
+  instead of the agent's, and an activating app may still take focus.
 - **After a release** the window can keep drawing at Hyprland's unfocused frame rate until some
   other window in that list closes (Hyprland prunes the list only then). It is harmless.
+
+### Where the agent's windows go
+
+The agent's windows stay in the Map and off the user's focus:
+
+- **A claimed window brought onto a tapestry from a workspace no monitor shows** (where agent
+  tools open apps, brought home with `tapestry agent claim --home`, say) arrives Map-only: its card
+  joins the Map, the working set doesn't change, and a Map open there stays open. A window the
+  user moves from a workspace on screen tiles as usual, claimed or not.
+- **Where its card goes.** A window that arrives Map-only (either way here) gets its card beside
+  the working set, in the part of the Map that opening it shows (the free spot nearest the right
+  of the working set's cards, else just right of them), wherever the Map was scrolled before. Its
+  card has its window's size, like every card: a window tiled alone on the agent's workspace keeps
+  that full-screen size, so its card is wider than half-screen tiles' cards.
+- **A window an agent's app opens** is the agent's when its process owns a claimed window the
+  agent acted on (`claim` or `mark`) in the last 8 s, when its parent window is one (a portal's
+  file chooser counts: Hyprland records the parent across processes), or when its process holds a
+  `claim-pid` mark (the first window takes it) - unless the user's focused window belongs to that
+  same process, or is the window it would follow or belongs to that window's process (a file
+  chooser the user opens from a claimed window is theirs). Such a window opens on the workspace
+  of the window the agent acted on (its parent first), or on the mark's workspace (made if
+  Hyprland had deleted it while empty), or where it was opening when there is neither (a mark
+  without a workspace, or the window it follows gone); on a tapestry it arrives Map-only, like a
+  claimed window above. X11 menus and tooltips (override-redirect windows) are never the agent's.
+  Hyprland's `movewindow` events report where such a window went. It never takes focus, dialogs included. It is claimed as it opens, like `claim`, for the
+  agent holding the window it follows (unnamed for a `claim-pid` window): it gets the agent ring,
+  its app can't take focus by activating it, and the claim ends like any other. That claim
+  carries the agent action the window came from rather than counting as a new one, so windows
+  opening one after another don't keep each other matching past those 8 s.
+- **A dialog the agent's app opens** (a file chooser, or any window that opens floating) stays
+  with the window it belongs to (its parent, else the window it followed), on that window's
+  workspace. Wherever it is hidden, no key reaches it: Hyprland's own refocusing moves the
+  keyboard off it, and focusing it yourself brings it back on screen (below).
+  - While the window is Map-only, the dialog is hidden too and drawn on the window's card in the
+    Map (at the window's scale, centred, with the agent ring). Leaving the Map with other windows
+    sends a window that was in your working set back to the Map, and its dialog with it.
+    Focusing the dialog brings the window into your working set, and the dialog with it.
+  - While the window is in your working set, the dialog shows centred on its tile, inside the
+    screen's working area, and moves with the tile when the tile moves or resizes (a dialog you
+    drag stays put until then). Once less than 40% of the tile is on screen (scrolled out of view
+    in a row), the dialog is hidden; it comes back, centred again, once 60% is. Focusing it
+    scrolls the row to the tile and shows it there, with the keyboard.
+  - While a Map is open on that workspace, the dialog is on its window's card even when the window
+    is in your working set, and keys and clicks go to the Map. Focusing the dialog closes the Map.
+    If it had the keyboard as the Map opened, closing the Map with its window still in your
+    working set and on screen gives the keyboard back to it.
+  - On another workspace or off a tapestry, the dialog shows as usual.
+- **Claimed windows stay off the user's focus.** When Hyprland picks a window for the user (the
+  next window after one closes, a new window's focus), it never keeps a claimed one: focus goes
+  back to the user's last window. For 1.5 s after a window opens as the agent's, a pointer or
+  activation focus is given back too (a file chooser mapping under the resting cursor). The
+  user's own choice (a keybind, a focus dispatch, a workspace switch) always focuses it, and so,
+  after those 1.5 s, does the user moving the pointer onto it or clicking it.
+
+Only `tapestry-agent` commands set any of this up, so an agent that never claims a window changes
+nothing. Known limits:
+
+- **A floating or modal dialog** with no window to follow (one from a `claim-pid` process, with
+  no parent) appears where it opens, unfocused, over the working set, and not in the Map (the Map
+  shows only tiled windows and the dialogs on their cards).
+- **One process for many windows** (a browser): within 8 s of an agent action in that process, a
+  window the user opens from it while focused elsewhere goes Map-only and unfocused too.
+- **A claimed fullscreen window** brought in Map-only may go fullscreen again: Hyprland restores
+  fullscreen after the move.
+- **A fullscreen window on the workspace an agent's window opens on is ended**, though the new
+  window stays Map-only: that is `misc:on_focus_under_fullscreen = 2` (exit_fullscreen), Hyprland's
+  default. With 0 or 1 the fullscreen stays.
+- **Grouped claimed windows** (window groups) aren't handled: one brought in, or one joining the
+  group of the user's focused window as it opens, may tile with the group.
+- **Swallowing** (`misc:enable_swallow`): an agent's window that swallows another (a terminal it
+  was started from) goes Map-only, and Hyprland takes the swallowed window out of the layout as
+  usual, so it leaves the working set too.
+- **When the workspace a window would have opened on has a fullscreen window**, Hyprland makes
+  it transparent before tapestry sends it elsewhere, and it stays so until it is focused. While it
+  is Map-only this doesn't show.
 
 ## When Hyprland crashes
 
@@ -531,7 +614,7 @@ tapestry dev off                                             # back to the packa
 
 A checkout must have `bin/tapestry`, `lua/tapestry.lua` and `passkey-push/passkey-push`, and its
 `bin/tapestry` must have the `dev` command (so a branch from before it needs a rebase onto `main`),
-and Tapestry must be enabled. Four things are redirected, each a user-level override:
+and Tapestry must be enabled. Five things are redirected, each a user-level override:
 
 - **tapestry.lua.** The stub `enable` writes, `~/.local/state/omarchy/toggles/hypr/tapestry.lua`,
   loads the checkout's `lua/tapestry.lua` instead of `/usr/share/omarchy-tapestry/tapestry.lua`.
@@ -557,6 +640,10 @@ and Tapestry must be enabled. Four things are redirected, each a user-level over
   every load). Only plugins already installed are copied, and the shell reloads a plugin whose
   files change. A checkout without one of them, or one deleted, leaves the packaged copy.
   `tapestry dev off` copies the packaged ones back.
+- **The agent skill.** Its links in `~/.claude/skills`, `~/.codex/skills` and `~/.agents/skills`
+  (see "The skill" under Agents) point at the checkout's `agents/skills/tapestry-agent` instead
+  of `/usr/share/omarchy-tapestry/skills/tapestry-agent`: by `dev` itself, `enable` and `refresh`.
+  A checkout without it keeps the packaged one; `tapestry dev off` points them back.
 
 The checkout is recorded in `~/.local/state/tapestry/dev`; `tapestry status` shows a
 `dev mode:` line while it is on, and says so if the checkout has been deleted. Turning it on,
@@ -578,6 +665,136 @@ run the checkout's own: `<checkout>/bin/tapestry dev <checkout>`. In a terminal 
 `<checkout>/bin/tapestry dev off` (any checkout with the command works, even after the dev
 checkout is deleted).
 
+## Agents
+
+A coding agent started from a tapestry workspace (Claude Code or Codex in a terminal, a T3 Code
+thread) can act on the app windows there through the `tapestry agent` verbs. Input goes through
+[deskpilot](https://github.com/agent-labs-dev/deskpilot)'s Hyprland plugin straight to the target
+window's own pointer and keyboard, so your cursor and focus never move; the tapestry plugin rings
+the windows the agent is working in (see [Windows an agent is using](#windows-an-agent-is-using)
+for the ring, claims and where the agent's windows go).
+
+```sh
+tapestry agent home                          # the tapestry workspace the agent was started from
+tapestry agent claim ADDR [NAME]             # ring a window as the agent's
+tapestry agent claim --home ADDR [NAME]      # ...and move it to the agent's home, silently
+tapestry agent claim --pid PID               # ...or the next window that process opens, there
+tapestry agent release ADDR                  # stop
+tapestry agent click ADDR X Y [--button left|right|middle]
+tapestry agent type ADDR TEXT                # each character on your own keymap
+tapestry agent type ADDR --key COMBO         # ctrl+shift+t, Return, alt+F4 (deskpilot's chords)
+tapestry agent hypruse VERB [ARGS...]        # hypruse's verbs that leave your pointer and focus alone
+```
+
+`hypruse` runs `hypruse VERB ARGS...` (by name, from `PATH`) and passes its output and exit code
+on. An agent has to run hypruse outside its sandbox too, and approves commands by prefix (Codex's
+prefix rule, the skill's `allowed-tools: Bash(tapestry agent:*)` in Claude Code): through
+`tapestry agent`, the one approval covers all of its computer use, where each hypruse verb would
+ask again. It runs only hypruse's observing verbs (`desktop`, `ui`, `screenshot`, `zoom`, `marks`,
+`wait_for` or `wait-for`), and `launch` or `click_ui` (`click-ui`) only with `--background` among
+their arguments before any `--`; `launch` without `--workspace` (it opens on hypruse's own workspace,
+and `claim --home` brings it home), `click_ui` only with `--window` or `--mark`. Everything else
+(`pointer`, `keyboard`, `hypr`, `use_bind`, `sequence`, `clipboard`, no verb) is refused with exit 1:
+it takes the user's pointer, keyboard or focus, and `click` and `type` do that work without taking
+them. hypruse's own exit 4 ("no result": a `launch` or `wait_for` that timed out) becomes 6, since 4
+here means not started from a tapestry; its other codes (2 usage, 3 refused) pass through.
+
+`claim --home` claims the window, then moves it to the home workspace with Hyprland's own silent
+move (`hl.dsp.window.move` with `follow = false`, the request hypruse sends), so the user's view
+stays put; a window already home is only claimed. It is how an agent brings home a window hypruse
+launched in the background: hypruse's own `move_window` refuses a workspace on screen under
+`HYPRUSE_BACKGROUND=1`.
+
+**The skill.** `tapestry enable` links the `tapestry-agent` skill
+(`/usr/share/omarchy-tapestry/skills/tapestry-agent`, from `agents/skills/tapestry-agent` in the
+repo) into `~/.claude/skills`, `~/.codex/skills` and `~/.agents/skills`, each only when the agent's
+own folder (`~/.claude`, `~/.codex`, `~/.agents`) is there, so Claude Code, Codex and other agents
+load it for computer use. It teaches the steps: check `tapestry agent home` first (and use hypruse
+as usual on exit 4), look with `tapestry agent hypruse`, claim a window the app already has or
+launch one in the background and `claim --home` it, then click and type only through
+`tapestry agent`. It has Codex ask once for the `["tapestry", "agent"]` prefix outside the
+sandbox, and, when Codex's approval policy rejects that request outright, ask the user to choose
+**Ask for approval** in `/permissions` (or start Codex with `-a on-request`).
+`tapestry refresh` (the post-update hook) links it for an agent installed since, puts back a
+missing link and follows dev mode to the checkout's copy; an entry there that isn't tapestry's
+link is left alone. A link that can't be made is a note on stderr, never a failure.
+`tapestry disable` removes only tapestry's links.
+
+`ADDR` is a window's address from `hyprctl clients`; `X Y` are logical pixels from the window's
+top-left corner. `click` and `type` mark the window (its ring) before and after the action, send
+it in deskpilot's hidden mode, and refuse an XWayland window, which only the X server's own input
+reaches. While the window shows on a monitor and no Map is open, the agent's cursor glides to a
+click first. A long text is sent in parts and queued as one action, so nothing lands in between.
+
+**The home.** Every verb first finds the workspace the agent was started from, and refuses unless
+it uses the tapestry layout (`hyprctl workspaces`, `tiledLayout`), before it reads its own
+arguments. First hit wins:
+
+1. `TAPESTRY_AGENT_WORKSPACE=<id>` in the agent's environment.
+2. The window of the nearest ancestor process that has one. A detached multiplexer server (a
+   windowless ancestor whose parent is pid 1 or `systemd --user`: tmux, herdr, zellij) leads on, one
+   hop and no further, to the processes connected to its Unix sockets (`ss -xp`), its attached
+   clients, and their terminals. A tmux server is asked which of its clients show the session of the
+   walk's pane (`TMUX` and `TMUX_PANE` from the start's environment, asked with the server's own
+   binary, two seconds at most; a grouped session, `tmux new -t`, counts as its group): only those,
+   the most recently focused of them if several. When no client shows it (switched away from, or
+   started detached) or tmux can't tell, all its clients count, as before. Hyprland itself (its pid
+   from the instance's `hyprland.lock`) is never walked through: it is connected to every app.
+
+   Codex runs its sessions' commands in a shared background app server (`codex app-server --listen
+   unix://...`), not under the terminal each session runs in. The server is a child of the session
+   that started it while that session lives (later, of a daemon under `systemd --user`), so the walk
+   up from a command never looks above it: it ends there, and each Codex client connected to the
+   server (a session's terminal UI, any `codex` process that isn't `app-server`), and the session
+   that started it (its parent, or that parent's Codex children when the parent is a launcher), is
+   walked as above: its ancestors, and past tmux, herdr or zellij one hop to their clients. A
+   session's workspace is the home kept for its terminal session, if any and no other session
+   reached that terminal session; else unknown when another session reached one of its window owners
+   and those windows are on several workspaces (one Ghostty process for both, or a tmux server
+   attached from terminals on several workspaces that can't say which shows which session); else its
+   most recently focused window's. An editor extension's private app server (over stdio, no Codex
+   client connected) is walked past like any process, to the editor's window. When every session is
+   on one known workspace, that is the home. Otherwise the sessions in the thread's folder decide:
+   the command's `CODEX_THREAD_ID` looked up, read-only, in the `threads` table of the newest
+   `${CODEX_HOME:-~/.codex}/state_*.sqlite` (with `sqlite3`), matched exactly (not a subfolder)
+   against the folder each session's `-C`/`--cd` names, or else its working folder. If they are on
+   one known workspace, that is the home; if none of them has a window, exit 4; else (several, or
+   one with a window and one without) exit 1, saying why: the thread's folder couldn't be read, or
+   no session or several run in it. Running the sessions in different folders, or closing the
+   others, settles it; so does naming the workspace inline, `TAPESTRY_AGENT_WORKSPACE=N tapestry
+   agent ...`. The app server keeps the environment of the session that started it, so
+   `TAPESTRY_AGENT_WORKSPACE` set in a Codex session's terminal may not reach its commands. When
+   `ss` fails or shows no socket's process, the sessions can't be found: exit 5 (or 1 without `ss`).
+3. The host table, for agents a background service starts: rows `ENV_VAR window_class`, the first
+   whose variable is set in the agent's environment names the window. Rows in
+   `~/.config/tapestry/agent-hosts` (`#` comments) come first, then the built-in
+   `T3CODE_HOME com.t3tools.T3Code`.
+
+Several windows: the most recently focused. A home found through a window is kept for that
+terminal session, in `$XDG_RUNTIME_DIR/tapestry/agent-home/<pid>-<start time>`, keyed on the shell
+(or other process) just below the window's owner. A terminal that runs every window from one
+process (Ghostty) would otherwise answer with whichever of its windows was focused last. The kept
+home holds while that process lives, its workspace is still a tapestry and the window's owner
+still has a window there. One found through several Codex sessions, or through a terminal session
+another Codex session reached too, isn't kept: which session ran the command isn't known. Without
+`HYPRLAND_INSTANCE_SIGNATURE` (a service's environment) the live Hyprland instance with the newest
+`hyprland.lock` is used.
+
+| Exit | Meaning |
+| --- | --- |
+| 4 | Not started from a tapestry |
+| 5 | Run `tapestry agent` outside the agent's sandbox: Hyprland can't be reached, or the sandbox has a process list of its own |
+| 6 | `hypruse` only: hypruse found no result (its own exit 4), e.g. a `launch` or `wait_for` timed out |
+| 1 | Anything else refused: the reason is on stderr |
+
+**deskpilot** is installed per user with `uv tool install`, pinned to one commit (`DESKPILOT_PIN`
+in `bin/tapestry`), the first time a verb needs it, and again whenever the installed one is at
+another commit. uv, git, gcc, make and pkgconf are the package's optional dependencies for this.
+Its plugin is built for the running Hyprland and loaded on first use, and stays loaded. `click`
+and `type` refuse with uv's error if the install fails, and give up on an action still pending
+after 60 seconds. A deskpilot plugin of another build already loaded may answer `usage:`:
+`tapestry agent` says so, and `$(uv tool dir --bin)/deskpilot plugin load` replaces it.
+
 ## Layout
 
 | Path | What |
@@ -591,6 +808,7 @@ checkout is deleted).
 | `config/tapestry-glasses.lua` | Defaults for Working mode on XREAL glasses, copied to `~/.config/hypr/` |
 | `bin/` | `tapestry` and the four-way `tapestry-layout-toggle` |
 | `libexec/` | `xreal-ultrawide`, the one-shot that switches XREAL glasses to ultrawide |
+| `agents/skills/` | The `tapestry-agent` skill for coding agents, installed to `/usr/share/omarchy-tapestry/skills/` and linked by `tapestry enable` (see [Agents](#agents)) |
 | `passkey-push/` | The `passkey-push` package: the script, its user service, launcher entry, Chromium extension and pairing panel |
 | `packaging/` | The split PKGBUILD (`omarchy-tapestry`, `passkey-push`) and their install scripts |
 | `install.sh` | The installer and updater: prebuilt packages from the latest release, or a source build |

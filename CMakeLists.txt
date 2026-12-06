@@ -74,6 +74,7 @@ if(OMARCHY_CANVAS_BUILD_PLUGIN)
   add_library(omarchy-canvas SHARED
     src/runtime.cpp
     src/session.cpp
+    src/agent_dialogs.cpp
     src/dispatch.cpp
     src/input.cpp
     src/render_native.cpp
@@ -140,6 +141,9 @@ if(OMARCHY_CANVAS_BUILD_PLUGIN)
           shell/omnibar/BarWidget.qml shell/omnibar/glow-bridge.py
           DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-tapestry/omnibar")
   install(FILES shell/omnibar/i18n/en.json DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-tapestry/omnibar/i18n")
+  # The coding agents' skill for `tapestry agent`; `tapestry enable` links it into their skills folders.
+  install(FILES agents/skills/tapestry-agent/SKILL.md
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-tapestry/skills/tapestry-agent")
   install(PROGRAMS bin/tapestry bin/tapestry-layout-toggle
     DESTINATION "${CMAKE_INSTALL_BINDIR}")
   # Started by the plugin when XREAL One-family glasses arrive in their regular mode.

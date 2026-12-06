@@ -212,7 +212,8 @@ ships as its own package, `passkey-push`, which `omarchy-tapestry` depends on an
 PKGBUILD builds. When a site asks for a passkey, [cable-uhid-bridge](https://github.com/baseman70/cable-uhid-bridge)
 (a virtual USB security key) makes the phone's `FIDO:/` link, and `passkey-push` sends it to your
 phone through [ntfy](https://ntfy.sh), [Bark](https://github.com/Finb/Bark) (iPhone), or both.
-On Omarchy stable it sends through ntfy only: Bark is off until stable serves OpenSSL 4 (Omarchy 4.6).
+On Omarchy 4.5 it sends through ntfy only: Bark needs OpenSSL 4, which Omarchy 4.6 (stable since
+2026-12-05) serves.
 
 Installing it sets nothing up. Each user who wants it runs:
 

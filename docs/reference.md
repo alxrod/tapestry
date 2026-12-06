@@ -466,6 +466,7 @@ for every window while the plugin is still running, so unloading the plugin touc
 A coding agent that works in an app window claims it, and the window gets the agent ring: a mint
 (`#7CF0B0`) border, focused or not. While it is claimed the window doesn't take focus when its app
 activates it, and keeps drawing while it is hidden, so the agent's work never pulls the user away.
+These are the plugin's requests; an agent uses them through `tapestry agent` (see [Agents](#agents)).
 
 ```sh
 hyprctl tapestry-agent claim 0x55d0c3a1b2c0 claude   # address as `hyprctl clients` prints it
@@ -501,7 +502,7 @@ under `agent_claims`, with each one's age and time since its last action.
 The agent's windows stay in the Map and off the user's focus:
 
 - **A claimed window brought onto a tapestry from a workspace no monitor shows** (where agent
-  tools open apps, `movetoworkspacesilent` from workspace 99, say) arrives Map-only: its card
+  tools open apps, brought home with `tapestry agent claim --home`, say) arrives Map-only: its card
   joins the Map, the working set doesn't change, and a Map open there stays open. A window the
   user moves from a workspace on screen tiles as usual, claimed or not.
 - **Where its card goes.** A window that arrives Map-only (either way here) gets its card beside
@@ -582,7 +583,7 @@ tapestry dev off                                             # back to the packa
 
 A checkout must have `bin/tapestry`, `lua/tapestry.lua` and `passkey-push/passkey-push`, and its
 `bin/tapestry` must have the `dev` command (so a branch from before it needs a rebase onto `main`),
-and Tapestry must be enabled. Four things are redirected, each a user-level override:
+and Tapestry must be enabled. Five things are redirected, each a user-level override:
 
 - **tapestry.lua.** The stub `enable` writes, `~/.local/state/omarchy/toggles/hypr/tapestry.lua`,
   loads the checkout's `lua/tapestry.lua` instead of `/usr/share/omarchy-tapestry/tapestry.lua`.
@@ -608,6 +609,10 @@ and Tapestry must be enabled. Four things are redirected, each a user-level over
   every load). Only plugins already installed are copied, and the shell reloads a plugin whose
   files change. A checkout without one of them, or one deleted, leaves the packaged copy.
   `tapestry dev off` copies the packaged ones back.
+- **The agent skill.** Its links in `~/.claude/skills`, `~/.codex/skills` and `~/.agents/skills`
+  (see "The skill" under Agents) point at the checkout's `agents/skills/tapestry-agent` instead
+  of `/usr/share/omarchy-tapestry/skills/tapestry-agent`: by `dev` itself, `enable` and `refresh`.
+  A checkout without it keeps the packaged one; `tapestry dev off` points them back.
 
 The checkout is recorded in `~/.local/state/tapestry/dev`; `tapestry status` shows a
 `dev mode:` line while it is on, and says so if the checkout has been deleted. Turning it on,
@@ -635,17 +640,37 @@ A coding agent started from a tapestry workspace (Claude Code or Codex in a term
 thread) can act on the app windows there through the `tapestry agent` verbs. Input goes through
 [deskpilot](https://github.com/agent-labs-dev/deskpilot)'s Hyprland plugin straight to the target
 window's own pointer and keyboard, so your cursor and focus never move; the tapestry plugin rings
-the windows the agent is working in.
+the windows the agent is working in (see [Windows an agent is using](#windows-an-agent-is-using)
+for the ring, claims and where the agent's windows go).
 
 ```sh
 tapestry agent home                          # the tapestry workspace the agent was started from
 tapestry agent claim ADDR [NAME]             # ring a window as the agent's
+tapestry agent claim --home ADDR [NAME]      # ...and move it to the agent's home, silently
 tapestry agent claim --pid PID               # ...or the next window that process opens, there
 tapestry agent release ADDR                  # stop
 tapestry agent click ADDR X Y [--button left|right|middle]
 tapestry agent type ADDR TEXT                # each character on your own keymap
 tapestry agent type ADDR --key COMBO         # ctrl+shift+t, Return, alt+F4 (deskpilot's chords)
 ```
+
+`claim --home` claims the window, then moves it to the home workspace with Hyprland's own silent
+move (`hl.dsp.window.move` with `follow = false`, the request hypruse sends), so the user's view
+stays put; a window already home is only claimed. It is how an agent brings home a window hypruse
+launched in the background: hypruse's own `move_window` refuses a workspace on screen under
+`HYPRUSE_BACKGROUND=1`.
+
+**The skill.** `tapestry enable` links the `tapestry-agent` skill
+(`/usr/share/omarchy-tapestry/skills/tapestry-agent`, from `agents/skills/tapestry-agent` in the
+repo) into `~/.claude/skills`, `~/.codex/skills` and `~/.agents/skills`, each only when the agent's
+own folder (`~/.claude`, `~/.codex`, `~/.agents`) is there, so Claude Code, Codex and other agents
+load it for computer use. It teaches the steps: check `tapestry agent home` first (and use hypruse
+as usual on exit 4), look with hypruse, claim a window the app already has or launch one in the
+background and `claim --home` it, then click and type only through `tapestry agent`.
+`tapestry refresh` (the post-update hook) links it for an agent installed since, puts back a
+missing link and follows dev mode to the checkout's copy; an entry there that isn't tapestry's
+link is left alone. A link that can't be made is a note on stderr, never a failure.
+`tapestry disable` removes only tapestry's links.
 
 `ADDR` is a window's address from `hyprctl clients`; `X Y` are logical pixels from the window's
 top-left corner. `click` and `type` mark the window (its ring) before and after the action, send
@@ -703,6 +728,7 @@ after 60 seconds. A deskpilot plugin of another build already loaded may answer 
 | `config/tapestry-glasses.lua` | Defaults for Working mode on XREAL glasses, copied to `~/.config/hypr/` |
 | `bin/` | `tapestry` and the four-way `tapestry-layout-toggle` |
 | `libexec/` | `xreal-ultrawide`, the one-shot that switches XREAL glasses to ultrawide |
+| `agents/skills/` | The `tapestry-agent` skill for coding agents, installed to `/usr/share/omarchy-tapestry/skills/` and linked by `tapestry enable` (see [Agents](#agents)) |
 | `passkey-push/` | The `passkey-push` package: the script, its user service, launcher entry, Chromium extension and pairing panel |
 | `packaging/` | The split PKGBUILD (`omarchy-tapestry`, `passkey-push`) and their install scripts |
 | `install.sh` | The installer and updater: prebuilt packages from the latest release, or a source build |

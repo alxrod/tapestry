@@ -40,6 +40,23 @@ echo '{}' >"$tmp/glasses-time/i18n/en.json"
 export OMARCHY_CANVAS_GLASSES_TIME="$tmp/glasses-time"
 glasses_time="$HOME/.config/omarchy/plugins/tapestry.glasses-time"
 island="$HOME/.config/omarchy/plugins/tapestry.island"
+mkdir -p "$tmp/skill"
+echo '# tapestry-agent' >"$tmp/skill/SKILL.md"
+export OMARCHY_CANVAS_SKILL="$tmp/skill"
+skill_links=("$HOME/.claude/skills/tapestry-agent" "$HOME/.codex/skills/tapestry-agent" "$HOME/.agents/skills/tapestry-agent")
+# links_to TARGET: every agent's skill entry is a link to TARGET.
+links_to() {
+  local link
+  for link in "${skill_links[@]}"; do
+    [[ -L $link && $(readlink "$link") == "$1" ]] || return 1
+  done
+}
+no_links() {
+  local link
+  for link in "${skill_links[@]}"; do
+    [[ ! -L $link ]] || return 1
+  done
+}
 mkdir -p "$tmp/omnibar/i18n"
 for f in MenuSwitch.qml Omnibar.qml BarWidget.qml glow-bridge.py i18n/en.json; do echo "$f" >"$tmp/omnibar/$f"; done
 echo '{"id":"tapestry.omnibar","omarchy":{"clonedFrom":"omarchy.menu"}}' >"$tmp/omnibar/manifest.json"
@@ -397,6 +414,49 @@ OMARCHY_PLUGIN_FAILS=1 "$cli" enable >/dev/null 2>&1 && enable_rc=0 || enable_rc
 check "enable fails when the shell can't enable its plugins" '[[ $enable_rc == 1 ]]'
 "$cli" disable >/dev/null
 
+# The agent skill: enable links it into the skills folder of each agent whose own folder is there,
+# making the skills folder; never into an agent's that isn't, and nothing stops enable.
+rm -rf "$HOME/.claude" "$HOME/.codex" "$HOME/.agents"
+mkdir -p "$HOME/.claude"
+echo 'not a folder' >"$HOME/.codex"
+"$cli" enable >/dev/null 2>"$tmp/skill-err" && skill_rc=0 || skill_rc=$?
+check "enable links the agent skill only for agents that are there" \
+  '[[ $skill_rc == 0 && $(readlink "${skill_links[0]}") == "$OMARCHY_CANVAS_SKILL" && ! -e $HOME/.agents && $(<"$HOME/.codex") == "not a folder" ]]'
+rm -f "$HOME/.codex"
+mkdir -p "$HOME/.agents"
+echo 'not a folder' >"$HOME/.agents/skills"
+"$cli" refresh 2>"$tmp/skill-err" && skill_rc=0 || skill_rc=$?
+check "  a link that can't be made is a note, not a failure" \
+  '[[ $skill_rc == 0 && $(<"$HOME/.agents/skills") == "not a folder" ]] && grep -q "couldn.t link the agent skill at $HOME/.agents/skills/tapestry-agent" "$tmp/skill-err"'
+rm -f "$HOME/.agents/skills"
+mkdir -p "$HOME/.codex"
+"$cli" refresh
+check "  refresh links it for agents installed since" 'links_to "$OMARCHY_CANVAS_SKILL"'
+# A stale link of ours (a checkout's, from dev mode) is replaced; a missing one comes back.
+ln -sfn "$tmp/old checkout/agents/skills/tapestry-agent" "${skill_links[0]}"
+rm "${skill_links[1]}"
+"$cli" refresh
+check "refresh replaces a stale link of ours and restores a missing one" 'links_to "$OMARCHY_CANVAS_SKILL"'
+# The user's own entries: a folder, and a link to their own copy.
+rm "${skill_links[1]}" "${skill_links[2]}"
+mkdir -p "${skill_links[1]}"
+echo mine >"${skill_links[1]}/SKILL.md"
+ln -s "$tmp/my-skill" "${skill_links[2]}"
+users_kept() {
+  [[ -d ${skill_links[1]} && ! -L ${skill_links[1]} && $(<"${skill_links[1]}/SKILL.md") == mine &&
+    $(readlink "${skill_links[2]}") == "$tmp/my-skill" ]]
+}
+"$cli" enable >/dev/null 2>"$tmp/skill-err"
+check "enable leaves the user's own skill entries alone, and says so" \
+  'users_kept && [[ $(grep -c "isn.t a link tapestry made" "$tmp/skill-err") == 2 ]]'
+"$cli" refresh 2>"$tmp/skill-err"
+check "  refresh too, quietly (it runs from the post-update hook)" 'users_kept && ! grep -q "isn.t a link tapestry made" "$tmp/skill-err"'
+"$cli" disable >/dev/null
+check "disable removes only tapestry's skill links" '[[ ! -e ${skill_links[0]} && ! -L ${skill_links[0]} ]] && users_kept'
+"$cli" refresh
+check "refresh while disabled links nothing" '[[ ! -e ${skill_links[0]} && ! -L ${skill_links[0]} ]]'
+rm -rf "${skill_links[1]}" "${skill_links[2]}"
+
 # Moving over from omarchy-canvas: a HOME as the old package left it, then enable.
 old_home="$tmp/old-home"
 old_state="$old_home/.local/state"
@@ -616,6 +676,7 @@ check "dev on says what runs from where" \
   'grep -q "^Dev mode on, from $ck_a:" "$tmp/dev-out" && grep -q "passkey-push .*$ck_a/passkey-push/passkey-push watch (restarted)" "$tmp/dev-out" && grep -q "still packaged .*plugin (.so)" "$tmp/dev-out"'
 check "dev on copies the checkout's shell plugins over the installed ones" 'plugins_from "$ck_a"'
 check "  and says so" 'grep -q "shell plugins .*$ck_a/shell/" "$tmp/dev-out"'
+check "dev on points the agent skill's links at the checkout's" 'links_to "$ck_a/agents/skills/tapestry-agent"'
 check "dev with no argument names the checkout" '[[ $("$cli" dev) == "Dev mode is on, from $ck_a." ]]'
 # grep without -q: one that stops at an early line would fail the pipe under pipefail.
 check "status shows dev mode" '"$cli" status | grep -x "dev mode:  $ck_a" >/dev/null'
@@ -662,6 +723,7 @@ check "  the drop-in quotes a path with a space and escapes %" 'grep -qxF "ExecS
 check "  the watcher restarts again" 'grep -q "systemctl --user try-restart passkey-push.service" "$log"'
 check "  and it says so" 'grep -q "^Dev mode switched from $ck_a to $ck_b:" "$tmp/dev-out"'
 check "  the shell plugins follow it" 'plugins_from "$ck_b" && grep -q "checkout b" "$notifications/Service.qml"'
+check "  the skill's links go to the packaged one, as that checkout has none" 'links_to "$OMARCHY_CANVAS_SKILL"'
 
 # A refused foreign file in the links folder.
 : >"$log"
@@ -704,6 +766,7 @@ check "  the shell plugins included" 'plugins_from "$ck_a"'
 "$cli" dev off >"$tmp/dev-out"
 check "  off again" 'cmp -s "$stub" "$tmp/stub.enabled" && [[ ! -e $dev_state ]]'
 check "dev off copies the packaged shell plugins back" 'plugins_packaged && grep -q "the shell plugins" "$tmp/dev-out"'
+check "  and points the skill's links at the packaged one" 'links_to "$OMARCHY_CANVAS_SKILL"'
 
 # A stopped watcher isn't started (try-restart), and the summary says when it takes effect.
 PASSKEY_ACTIVE=no "$cli" dev "$ck_a" >"$tmp/dev-out"
@@ -714,6 +777,7 @@ check "dev with the watcher stopped leaves it stopped" '! grep -q "systemctl --u
 "$cli" disable >/dev/null
 check "disable turns dev mode off" '[[ ! -e $dev_state && ! -e $dev_bin && ! -e $dropin && ! -e $stub ]]'
 check "  and puts the watcher back on the package" 'grep -q "systemctl --user try-restart passkey-push.service" "$log"'
+check "  and removes the skill's links to the checkout" 'no_links'
 "$cli" enable >/dev/null
 check "enable after disable writes the packaged stub" 'cmp -s "$stub" "$tmp/stub.enabled"'
 "$cli" disable >/dev/null
@@ -819,6 +883,7 @@ case "$1 ${2:-}" in
   "monitors -j") cat "$AGENT_FIX/monitors.json" ;;
   tapestry-status*) printf '{"any_map_open":%s,"workspaces":[]}\n' "${MAP_OPEN:-false}" ;;
   tapestry-agent*) echo "${AGENT_REPLY:-ok}" ;;
+  dispatch*) echo "${DISPATCH_REPLY:-ok}" ;;
   "deskpilot status")
     if [[ -n ${DP_STATUS:-} ]]; then echo "$DP_STATUS"
     elif [[ -f $AGENT_FIX/dp-loaded ]]; then echo '{"ok":true,"version":"x","path":"/x.so","busy":false,"queued":0}'
@@ -961,8 +1026,30 @@ TAPESTRY_AGENT_WORKSPACE=3 agent_rc claim --pid 4242
 check "agent claim --pid: the next window the process opens, on the agent's home" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim-pid 4242 3" "$log"'
 OMARCHY_CANVAS_AGENT_PID=103 agent_rc claim --pid 4242
 check "  the home as found, not only an override" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim-pid 4242 5" "$log"'
+: >"$log"
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc claim --home 0xA2 -codex
+move='hyprctl -- dispatch hl.dsp.window.move({ workspace = "3", window = "address:0xa2", follow = false })'
+check "agent claim --home: claims, then moves the window home without following it" \
+  '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim 0xa2 -codex" "$log" && grep -qxF "$move" "$log" && before "tapestry-agent claim 0xa2" "dispatch"'
+: >"$log"
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc claim --home 0xe1
+check "  a window already home is claimed, not moved" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim 0xe1" "$log" && ! grep -q dispatch "$log"'
+: >"$log"
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc claim --home 0x99
+check "  no such window: refused before anything is asked" '[[ $rc == 1 && $err == *"no window 0x99"* ]] && ! grep -q "tapestry-agent\|dispatch" "$log"'
+: >"$log"
+AGENT_REPLY="no" TAPESTRY_AGENT_WORKSPACE=3 agent_rc claim --home 0xa2
+check "  a refused claim doesn't move it" '[[ $rc == 1 ]] && ! grep -q dispatch "$log"'
+DISPATCH_REPLY="invalid workspace" TAPESTRY_AGENT_WORKSPACE=3 agent_rc claim --home 0xa2
+check "  a failed move fails, with Hyprland's answer" '[[ $rc == 1 && $err == *"invalid workspace"* ]]'
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc claim --home
+check "  without an address: usage" '[[ $rc == 1 ]]'
 TAPESTRY_AGENT_WORKSPACE=3 agent_rc release 0xe1
 check "agent release" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent release 0xe1" "$log"'
+AGENT_REPLY="no such window" TAPESTRY_AGENT_WORKSPACE=3 agent_rc release 0x99
+check "  of a window that closed (its claim went with it): done, quietly" '[[ $rc == 0 && -z $out && -z $err ]]'
+AGENT_REPLY="usage: release ADDR" TAPESTRY_AGENT_WORKSPACE=3 agent_rc release 0x99
+check "  any other answer still fails" '[[ $rc == 1 && $err == *"usage: release"* ]]'
 AGENT_REPLY="no such window" TAPESTRY_AGENT_WORKSPACE=3 agent_rc claim 0x99
 check "  a reply other than ok fails, with the reply" '[[ $rc == 1 && $err == *"no such window"* ]]'
 : >"$log"

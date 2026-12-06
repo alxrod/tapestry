@@ -1,0 +1,146 @@
+---
+name: tapestry-agent
+description: >
+  Computer use inside the Tapestry workspace you were started from, on
+  Hyprland (Omarchy with omarchy-tapestry). Load it before any computer use
+  on Hyprland — opening an app, clicking, typing, reading or screenshotting
+  an app window with hypruse — whenever you might have been started from a
+  Tapestry workspace. Your first command, `tapestry agent home`, says whether
+  it applies. When it does, the windows you work in stay out of the user's
+  working set (they show as cards in the Map), and your clicks and typing go
+  through `tapestry agent click|type` into the target window without taking
+  the user's pointer or keyboard. When it doesn't, use hypruse as usual.
+license: MIT
+compatibility: Hyprland with omarchy-tapestry installed (the tapestry command on PATH) and hypruse for looking and launching.
+allowed-tools: Bash(tapestry agent:*)
+---
+
+# tapestry-agent: computer use in your own tapestry
+
+The user works in the same tapestry you were started from. Everything here
+keeps your work out of their way: windows you use are **Map-only** (hidden
+from their working set, shown as cards in the Map with your ring on them),
+and your input goes straight into the target window. Their pointer, focus
+and keyboard never move.
+
+## 1. Does this apply?
+
+```bash
+tapestry agent home      # prints the home workspace id, e.g. 3
+```
+
+| exit | meaning | do |
+|---|---|---|
+| 0 | you are in a tapestry; the output is your home workspace | follow this skill |
+| 4 | not started from a tapestry | ignore this skill; use hypruse as usual |
+| 5 | you ran it inside your sandbox | rerun it outside (below); never fall back to stock hypruse |
+| 1 | refused or failed; stderr (or the usage text) says why | fix the call, or tell the user what it asks for |
+
+Every `tapestry agent` command has to run outside your sandbox (it talks to
+Hyprland and reads the process list):
+
+- **Codex**: run it with `sandbox_permissions: "require_escalated"` and a
+  short justification, and propose the prefix `["tapestry", "agent"]`
+  (`prefix_rule`) so the user approves it once.
+- **Claude Code** with its sandbox on: run it with
+  `dangerouslyDisableSandbox: true`.
+
+Every `tapestry agent` verb answers 4 and 5 the same way. When `home` exits
+0, this skill overrides the hypruse skill's advice on acting: from hypruse,
+use only what this list allows.
+
+**Allowed hypruse:** `desktop`, `ui`, `screenshot`, `zoom`, `marks`,
+`wait_for` (observing); `launch --background`; `click_ui ... --background`
+on an XWayland window you claimed. Nothing else.
+
+## 2. Look with hypruse
+
+```bash
+hypruse desktop                     # windows: address, class, title, at, size, flags
+hypruse ui --window ADDR            # named controls, with global points @x,y
+hypruse screenshot --window ADDR    # line 2: {"geometry":[x,y,w,h],"scale":S,"image":[w,h]}
+```
+
+A window marked `hidden` is Map-only: it is fine to read and act on. When
+hypruse says it is "not on screen" and suggests focusing it, bringing it
+forward or pressing controls with `click_ui`, ignore that: act through
+`tapestry agent` (step 5), and never focus it (step 6). A hidden app may draw
+late: after an action, capture again rather than trusting an old frame.
+
+## 3. The app already has a window: use it where it is
+
+If the app has a window on **any** workspace, use that one. Don't launch
+another, don't move it, don't ask the user:
+
+```bash
+tapestry agent claim ADDR           # your ring on it; it is yours to act on
+```
+
+## 4. Otherwise launch it into your home
+
+```bash
+pgrep -x NAME                                   # is the app's process already running?
+tapestry agent claim --pid PID                  # if so, and it has no window: right before launch
+hypruse launch --background -- APP [ARGS...]    # (MCP: background=true); no --workspace
+tapestry agent claim --home ADDR                # the address launch printed
+```
+
+`claim --home` claims the window and moves it to your home workspace without
+taking the user's view along; it arrives Map-only. Don't move it with
+hypruse: with `HYPRUSE_BACKGROUND=1` its `move_window` refuses the user's
+workspaces. `claim --pid` holds for 30 seconds, so run it just before the
+launch. If `launch` times out (exit 4), find the window with `desktop`, then
+`claim --home` it.
+
+## 5. Act through tapestry agent
+
+```bash
+tapestry agent click ADDR X Y [--button left|right|middle]
+tapestry agent type ADDR 'some text'
+tapestry agent type ADDR --key ctrl+l      # Return, Tab, Escape, ctrl+shift+t, alt+F4
+```
+
+The first click or type installs deskpilot with uv and builds its plugin,
+which can take a minute or two; later ones are quick.
+
+`X Y` are **window-local logical pixels** from the window's top-left, rounded
+down to whole pixels:
+
+- from `screenshot --window ADDR`: `X = image_x / scale`, `Y = image_y / scale`
+  (the scale on its line 2);
+- from `ui`'s global `@gx,gy`: `X = gx - at_x`, `Y = gy - at_y` (the window's
+  `at` from `desktop`).
+
+Never use `hypruse keyboard` (type or key), `pointer`, `use_bind`, or their
+steps in a `sequence`: they move the user's focus with every key or take
+their cursor. Verify each action with `ui` or a fresh screenshot.
+
+- **XWayland windows** (`xwayland` in `desktop`): `tapestry agent click` and
+  `type` refuse them. Claim the window, then use
+  `hypruse click_ui NAME --window ADDR --background` (`--text TEXT` to set a
+  field's whole text). With `HYPRUSE_BACKGROUND=1`, hypruse confines
+  `click_ui` to its own agent workspaces too, so it may refuse a window in
+  your home: tell the user.
+- **New windows** the app opens from your clicks (dialogs, file choosers)
+  land Map-only and are claimed for you, unless the user is in that app:
+  find them with `desktop` and carry on.
+- **Menus** work. Some apps close a menu as soon as they lose focus (a page's
+  dropdown in Chrome): there, prefer the keyboard (`--key Down`, `--key Return`,
+  or type the option's text).
+
+## 6. Never
+
+- Never `hypruse hypr focus_window`, or anything else that focuses or
+  activates a Map-only window: it pulls the window into the user's working
+  set and closes their Map.
+- Never `deskpilot launch` or any other `deskpilot` command: tapestry drives
+  deskpilot for you, and apps deskpilot launches close when you stop.
+
+## 7. Done with a window
+
+```bash
+tapestry agent release ADDR
+```
+
+A claim also lapses after 2 minutes without an action; any click or type
+claims the window again.

@@ -30,6 +30,12 @@
 //   after a plug.
 // - Should the panel light anyway, it goes back off when the glasses return, as long as Omarchy's
 //   "laptop display off" toggle is still on: turning the panel on from Omarchy's menu clears it.
+// - With the lid closed, the panel can't be seen, so it never takes over: off the head, the
+//   glasses go dark instead (black, which leaves their pixels unlit; their output stays on, so the
+//   workspaces stay where they are), and back on they show again. Opening the lid while they are
+//   dark hands over to the panel as above; closing it while the panel has taken over brings the
+//   glasses back, dark. Closing the lid never suspends while the glasses are plugged in: the plugin
+//   holds a logind lid-switch block from the plug to the unplug (xreal.cpp).
 // - The glasses stand in for the panel, so they share its workspaces: Omarchy gives each monitor
 //   a block of ten workspace numbers, and the glasses get the panel's (shareBlock). Workspace 2
 //   stays 2, with its saved layout, and SUPER+2 means the same on both. The workspace that was
@@ -45,6 +51,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace omarchy::canvas::xreal {
@@ -165,6 +172,8 @@ struct Actions {
   bool park = false;           // off the head: their output off, the panel on
   bool unpark = false;         // back on: their output on, the panel off
   bool forget_park = false;    // unplugged while parked: their output rule goes, the panel stays
+  bool darken = false;         // off the head with the lid closed: the glasses black, output on
+  bool undarken = false;       // show them again
 };
 
 // Whether glasses showing as `a` should be at the ultrawide scale. The plugin sets it when they
@@ -232,7 +241,19 @@ class Connection {
   // The wear watcher decided the glasses are on (true) or off the head.
   Actions worn(bool on, const Settings& s, int64_t now_ms) {
     Actions out;
-    if (on && parked_) {
+    if (!on && lid_closed_) {
+      // The panel can't be seen under the lid: nothing takes over, the glasses just go black.
+      // Only that: the watcher says "off" again every few seconds, and a repeat must not fall
+      // through to the park below.
+      if (connected_ && present_ && !parked_ && !dark_ && s.wear_switch) {
+        dark_ = true;
+        out.darken = true;
+      }
+    } else if (on && dark_) {
+      // Never parked at the same time: a closed lid unparks, and dark only comes under one.
+      dark_ = false;
+      out.undarken = true;
+    } else if (on && parked_) {
       parked_ = false;
       out.unpark = true;
       // The glasses come back as from a plug: black until they have settled in ultrawide.
@@ -262,6 +283,31 @@ class Connection {
     if (parked_) {
       parked_ = false;
       out.forget_park = true;
+    }
+    out.undarken = std::exchange(dark_, false);
+    return out;
+  }
+
+  // The lid closed (true) or opened. Closed, the panel can't be seen: glasses the panel took over
+  // from come back, dark until they are worn again. Opened, dark glasses hand over to the panel as
+  // they would have with the lid open.
+  Actions lid(bool closed, const Settings& s, int64_t now_ms) {
+    Actions out;
+    if (closed == lid_closed_) return out;
+    lid_closed_ = closed;
+    if (closed && parked_) {
+      parked_ = false;
+      out.unpark = true;
+      dark_ = true;
+      out.darken = true;
+      // The panel's veil, if it is still up, goes with the panel; the dark covers the glasses.
+      out.unveil = unveil().unveil;
+    } else if (!closed && dark_) {
+      dark_ = false;
+      out.undarken = true;
+      const Actions park = worn(false, s, now_ms);
+      out.park = park.park;
+      out.veil = park.veil;
     }
     return out;
   }
@@ -324,6 +370,7 @@ class Connection {
       out.end_hold = true;
     }
     out.unveil = unveil().unveil;
+    out.undarken = std::exchange(dark_, false);
     return out;
   }
 
@@ -344,10 +391,17 @@ class Connection {
     out.end_hold = true;
     out.recover_panel = true;
     out.unveil = unveil().unveil;
+    out.undarken = std::exchange(dark_, false);
     return out;
   }
 
   bool connected() const { return connected_; }
+  // Plugged in: showing, or switched off for the panel while not worn. Closing the lid mustn't
+  // suspend the laptop while this holds.
+  bool pluggedIn() const { return connected_ || parked_; }
+  // Off the head with the lid closed: black, their output still on.
+  bool dark() const { return dark_; }
+  bool lidClosed() const { return lid_closed_; }
   bool holding() const { return hold_deadline_ms_.has_value(); }
   bool veiled() const { return veil_deadline_ms_.has_value(); }
   bool settling() const { return settling_; }
@@ -365,7 +419,15 @@ class Connection {
   bool settling_ = false;
   bool parked_ = false;
   bool veil_panel_ = false;
+  bool dark_ = false;
+  // The lid outlasts any one connection: it is the laptop's, not the glasses'.
+  bool lid_closed_ = false;
 };
+
+// /proc/acpi/button/lid/*/state, "state:      closed" or "state:      open".
+inline bool lidStateClosed(std::string_view text) {
+  return text.find("closed") != std::string_view::npos;
+}
 
 // The panel taking over from parked glasses lights under the veil, so its first frames are black,
 // and it has to show what Hyprland draws after that. Once it didn't (2026-12-03, the glasses

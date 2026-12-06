@@ -21,7 +21,8 @@ Needs Omarchy, on any channel (Hyprland 0.56 or newer). Site: https://tapestry.a
 - **Glasses mode**: on XREAL glasses the bar becomes an island at the clock, the theme switches to
   Omarchy's light Lupine, and the ground goes black with dots. Black is see-through on the glasses.
 - **XREAL support**: One, One Pro and 1S switch to 32:9 ultrawide when plugged in. With wear
-  detection on (`tapestry wear on`), take them off and the laptop screen takes over.
+  detection on (`tapestry wear on`), take them off and the laptop screen takes over. Closing the
+  lid with the glasses plugged in keeps the laptop awake and showing on them.
 - **Omnibar**: `SUPER+SPACE` on a tapestry opens one search line instead of Omarchy's menu.
 - **passkey-push**: sign in with your phone's passkeys by tapping a notification. On the glasses
   the QR window stays hidden and a notification (with Cancel sign-in) takes its place.

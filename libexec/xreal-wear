@@ -33,12 +33,13 @@ The decision (WearClassifier):
   (older software) go by motion both ways, so set down the right way up they
   stay on until worn again or turned over.
 
-It starts from what the plugin shows: the panel standing in for the glasses
-means off, anything else on (`hyprctl tapestry-xreal-worn status`). The plugin
-starts it again if it stops while it should run. Every second's numbers and the
-state go to ~/.local/state/tapestry/xreal-wear.log (the last two hours
-or so), so a wrong decision can be looked at afterwards. It only reads from the
-glasses; it never sends them anything.
+It starts from what the plugin shows: the panel standing in for the glasses,
+or the glasses dark under a closed lid, means off, anything else on (`hyprctl
+tapestry-xreal-worn status`). The plugin starts it again if it stops while it
+should run. Every second's numbers and the state go to
+~/.local/state/tapestry/xreal-wear.log (the last two hours or so), so a wrong
+decision can be looked at afterwards. It only reads from the glasses; it never
+sends them anything.
 """
 from collections import deque
 import fcntl

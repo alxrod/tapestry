@@ -11,12 +11,18 @@ code says "canvas" only in internal names (see "The rename" below).
   there; port anything in flight with `git format-patch` / `git am` (the trees match).
 - **One worktree and a short PR per change**, branched from `main`:
   `git -C ~/git/tapestry worktree add ~/git/tapestry-<topic> -b <topic> origin/main`.
-- **Plans never go in this repo.** Plan documents (rstack registers, diagrams, question-round
-  dossiers, spike evidence, rendered views) name the owner's machines and accounts, and this repo
-  is public. They live in the private repo `alxrod/tapestry-plan` (`package-and-tapestry/package/`
-  for the AUR plan, `omnibar/` for the omnibar's). Write and commit plans there; reference a
-  requirement in a commit message as "plan R12", never a path in this repo. `plan/` and
-  `shell/omnibar/plan/` are gitignored here, and `ci/check.sh` fails if either is tracked.
+- **Git history is the record, not plan documents.** Read the code to learn how something works.
+  Every decision a change makes goes in its commit messages and PR description, in words: what
+  the owner chose and what was turned down, why, the live-test evidence and the known limits.
+  Write them so `git log` and `git blame` explain the code with nothing else. Merge with the PR
+  description as the merge commit's body (`gh pr merge N --merge --body-file <description>`), so
+  it lands in git too. Don't cite requirement numbers such as "R12"; they point at nothing here.
+- **This repo is public.** Code, commit messages and PR descriptions never name the owner's
+  machines, accounts or personal paths: say "a Hyprland laptop" or "the build machine".
+- **Design scratch stays local.** Registers, question rounds and diagrams for a design under way
+  may sit in the gitignored `plan/` or `shell/omnibar/plan/`. They are never committed
+  (`ci/check.sh` fails if either is tracked), and whatever should outlast the work goes into the
+  commits that build it.
 
 ## passkey-push lives here now
 

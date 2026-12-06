@@ -876,10 +876,11 @@ bool MapSession::openMap(PHLMONITOR mon) {
   if (!st->engine().RefitNativeCards())
     Log::logger->log(Log::WARN, "tapestry: a Map card doesn't match its window's size: {}",
                      st->engine().notice().empty() ? "a gesture holds the layout" : st->engine().notice());
-  // The working set's cards sit together the way dwindle tiles them, others pushed aside, and the
-  // Map opens scrolled to them: centered on the average of their cards, wherever it was before.
+  // The working set's cards sit together the way dwindle tiles them, others pushed aside; bare
+  // ground wider than a window between cards closes up; and the Map opens scrolled to the working
+  // set: centered on the average of its cards, wherever it was before.
   arrangeWorkingSet(ws_id, *st, now, /*force=*/false);
-  st->centerOnWorkingSet(now);
+  st->openOnWorkingSet(now);
   if (auto* algo = canvasAlgorithmFor(mon->m_activeWorkspace)) algo->setFrozen(true);
   st->setMapOpen(true);
   // The edge markers' icons, looked up now so a Map frame only decodes a known file, and before

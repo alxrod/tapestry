@@ -277,11 +277,11 @@ void TestMapOpensOnWorkingSet() {
   far.camera_x = expected + 5000;
   CHECK(ws.engine().ObserveLayout(far, 20, holodesk::canvas::MotionReason::kTile));
   ws.engine().AdvanceCamera(10000);
-  CHECK(ws.centerOnWorkingSet(30));
+  CHECK(ws.openOnWorkingSet(30));
   ws.engine().AdvanceCamera(20000);
   CHECK(std::abs(ws.engine().layout().camera_x - expected) < 1.0);
   // Already there: nothing to do.
-  CHECK(!ws.centerOnWorkingSet(40));
+  CHECK(!ws.openOnWorkingSet(40));
 }
 
 void TestMapOnlyCardsLandBesideTheWorkingSet() {
@@ -312,13 +312,57 @@ void TestMapOnlyCardsLandBesideTheWorkingSet() {
   const double open_x = (a.x + a.width / 2 + b.x + b.width / 2) / 2 - view_w / 2;
   CHECK(m.x >= open_x - 1e-6 && m.right() <= open_x + view_w + 1e-6);
   CHECK(!holodesk::canvas::Intersects(m, a, gap - 1e-6) && !holodesk::canvas::Intersects(m, b, gap - 1e-6));
-  CHECK(ws.centerOnWorkingSet(40));  // opening the Map shows it with the working set
+  CHECK(ws.openOnWorkingSet(40));  // opening the Map shows it with the working set
   ws.engine().AdvanceCamera(20000);
   const double cam = ws.engine().layout().camera_x;
   CHECK(m.x >= cam - 1e-6 && m.right() <= cam + view_w + 1e-6);
   // The next one takes the next free spot, clear of the first.
   CHECK(ws.admitWindow(3002, /*tiled=*/false, 50, std::pair{900.0, 600.0}));
   CHECK(!holodesk::canvas::Intersects(card_of(3002), card_of(3001), gap - 1e-6));
+}
+
+void TestMapOpensCompacted() {
+  using holodesk::canvas::Bounds;
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  CHECK(ws.admitWindow(2001, /*tiled=*/true, 10));
+  CHECK(ws.admitWindow(3001, /*tiled=*/false, 20, std::pair{900.0, 600.0}));
+  const auto card_of = [&](WindowId w) {
+    const auto* card = holodesk::canvas::WindowCard(ws.engine().layout(), w);
+    return card ? card->bounds : Bounds{};
+  };
+  // The Map-only card dragged off many screens to the right.
+  auto far = ws.engine().layout();
+  for (auto& c : far.cards)
+    if (holodesk::canvas::Top(c) == 3001) c.bounds.x += 50000;
+  CHECK(ws.engine().ObserveLayout(far, 30, holodesk::canvas::MotionReason::kTile));
+  const Bounds working = card_of(2001);
+  CHECK(ws.openOnWorkingSet(40));
+  CHECK(card_of(2001) == working);  // the working set stays put
+  CHECK(std::abs(card_of(3001).x - working.right() - holodesk::canvas::kNewWindowWidth) < 1e-6);
+  ws.engine().AdvanceCamera(20000);
+  CHECK(!ws.openOnWorkingSet(50));  // compacted and centred: nothing left to do
+}
+
+void TestMapOpensCompactedWithoutWorkingSet() {
+  using holodesk::canvas::Bounds;
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  CHECK(ws.admitWindow(3001, /*tiled=*/false, 10, std::pair{900.0, 600.0}));
+  CHECK(ws.admitWindow(3002, /*tiled=*/false, 20, std::pair{900.0, 600.0}));
+  const auto card_of = [&](WindowId w) {
+    const auto* card = holodesk::canvas::WindowCard(ws.engine().layout(), w);
+    return card ? card->bounds : Bounds{};
+  };
+  // One card dragged off many screens to the right.
+  auto far = ws.engine().layout();
+  for (auto& c : far.cards)
+    if (holodesk::canvas::Top(c) == 3002) c.bounds.x += 50000;
+  CHECK(ws.engine().ObserveLayout(far, 30, holodesk::canvas::MotionReason::kTile));
+  const Bounds near_card = card_of(3001);
+  ws.openOnWorkingSet(40);
+  CHECK(card_of(3001) == near_card);  // the card in the middle of the screen stays put
+  CHECK(std::abs(card_of(3002).x - near_card.right() - holodesk::canvas::kNewWindowWidth) < 1e-6);
 }
 
 void TestMapOnlyCardBounds() {
@@ -1280,6 +1324,119 @@ void TestXrealWear() {
   air.kind = Kind::kGlasses;
   Connection airs;
   CHECK(!airs.arrived(air, on, 0).start_wear_watch);
+}
+
+// The lid closed with the glasses in: the laptop mustn't suspend while they are plugged in, and
+// off the head the glasses go dark instead of handing over to a panel no one can see.
+void TestXrealLid() {
+  using namespace omarchy::canvas::xreal;
+  const Settings on = wearOn();
+  Arrival wide;
+  wide.kind = Kind::kUltrawideGlasses;
+  wide.offers_ultrawide = wide.showing_ultrawide = true;
+  wide.scale = 1.25;
+
+  // The lid block covers the whole plug, parked included, and ends with the unplug.
+  Connection c;
+  CHECK(!c.pluggedIn());
+  c.arrived(wide, on, 0);
+  CHECK(c.pluggedIn());
+  c.worn(false, on, 100);
+  c.removed(true, 200);  // parked: their output off
+  CHECK(!c.connected() && c.pluggedIn());
+  c.gone();
+  CHECK(!c.pluggedIn());
+
+  // The same lid twice is nothing.
+  Connection d;
+  d.arrived(wide, on, 0);
+  Actions a = d.lid(true, on, 0);
+  CHECK(!a.darken && !a.unpark && d.lidClosed());
+  CHECK(!d.lid(true, on, 0).darken);
+  // Off the head with the lid closed: dark, not parked; said twice, once.
+  a = d.worn(false, on, 100);
+  CHECK(a.darken && d.dark() && !a.park && !d.parked() && !a.veil && d.connected());
+  // The watcher says its word again every few seconds: still dark, never handed to the panel.
+  for (int64_t t : {200, 210, 220}) {
+    a = d.worn(false, on, t);
+    CHECK(!a.darken && !a.park && !a.veil && d.dark() && !d.parked());
+  }
+  // Back on: shown again.
+  a = d.worn(true, on, 300);
+  CHECK(a.undarken && !d.dark() && !a.unpark && !a.veil);
+  CHECK(!d.worn(true, on, 400).undarken);
+
+  // Lid opened while dark: the panel takes over as it would have with the lid open.
+  d.worn(false, on, 500);
+  a = d.lid(false, on, 600);
+  CHECK(a.undarken && !d.dark() && a.park && d.parked() && a.veil && d.veilOnPanel());
+  d.removed(true, 700);  // their output off
+  CHECK(d.settled().unveil);
+  // Lid closed while the panel stands in: the glasses come back, dark, and the panel goes off.
+  a = d.lid(true, on, 800);
+  CHECK(a.unpark && a.darken && d.dark() && !d.parked() && !a.veil);
+  a = d.arrived(wide, on, 900);
+  CHECK(d.connected() && d.dark() && !a.veil);
+  // Put back on: shown.
+  CHECK(d.worn(true, on, 1000).undarken && !d.dark());
+
+  // Lid closed while the panel was still taking over, under its veil: the veil goes too.
+  Connection quick;
+  quick.arrived(wide, on, 0);
+  quick.worn(false, on, 100);
+  CHECK(quick.veiled() && quick.veilOnPanel());
+  a = quick.lid(true, on, 200);
+  CHECK(a.unpark && a.darken && a.unveil && !quick.veiled() && !quick.veilOnPanel());
+
+  // A mode change's re-plug keeps them dark; an unplug doesn't.
+  Connection replug;
+  replug.lid(true, on, 0);
+  replug.arrived(wide, on, 0);
+  replug.worn(false, on, 100);
+  CHECK(replug.dark());
+  a = replug.removed(/*usb_attached=*/true, 200);
+  CHECK(!a.undarken && replug.dark() && replug.holding());
+  a = replug.tick(/*usb_attached=*/false, 300);
+  CHECK(a.undarken && !replug.dark() && !replug.pluggedIn());
+  Connection unplug;
+  unplug.lid(true, on, 0);
+  unplug.arrived(wide, on, 0);
+  unplug.worn(false, on, 100);
+  a = unplug.removed(/*usb_attached=*/false, 200);
+  CHECK(a.undarken && !unplug.dark() && !unplug.pluggedIn());
+  // The wear watcher saying the glasses went also clears it.
+  Connection went;
+  went.lid(true, on, 0);
+  went.arrived(wide, on, 0);
+  went.worn(false, on, 100);
+  CHECK(went.gone().undarken && !went.dark());
+
+  // Wear detection off: the glasses keep showing with the lid closed, off the head or not.
+  Settings off;
+  off.wear_switch = false;
+  Connection plain;
+  plain.lid(true, off, 0);
+  plain.arrived(wide, off, 0);
+  a = plain.worn(false, off, 100);
+  CHECK(!a.darken && !a.park && !plain.dark());
+  // Wear detection turned off while dark: the plugin says "worn" to show them again.
+  Connection switched;
+  switched.lid(true, on, 0);
+  switched.arrived(wide, on, 0);
+  switched.worn(false, on, 100);
+  CHECK(switched.worn(true, off, 200).undarken);
+  // Opening the lid with wear detection turned off meanwhile shows them, without a park.
+  Connection opened;
+  opened.lid(true, on, 0);
+  opened.arrived(wide, on, 0);
+  opened.worn(false, on, 100);
+  a = opened.lid(false, off, 200);
+  CHECK(a.undarken && !a.park && !opened.parked());
+
+  // The kernel's lid state.
+  CHECK(lidStateClosed("state:      closed\n"));
+  CHECK(!lidStateClosed("state:      open\n"));
+  CHECK(!lidStateClosed(""));
 }
 
 void TestXrealSavedScale() {
@@ -2869,6 +3026,7 @@ int main() {
   TestXrealConnection();
   TestXrealVeil();
   TestXrealWear();
+  TestXrealLid();
   TestXrealSavedScale();
   TestXrealEdgeFade();
   TestXrealPanelWatch();
@@ -2894,6 +3052,8 @@ int main() {
   TestMapMarqueeFromContentPicksAnyOverlap();
   TestMapPushedGapsAreEven();
   TestMapPushFlipsToTheNearSide();
+  TestMapOpensCompacted();
+  TestMapOpensCompactedWithoutWorkingSet();
   if (failures != 0) {
     std::fprintf(stderr, "plugin_core_tests: %d failure(s)\n", failures);
     return 1;

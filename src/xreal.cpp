@@ -11,8 +11,14 @@
 // - during the mode-change re-plug: Omarchy's watcher lock, $XDG_RUNTIME_DIR/
 //   omarchy-monitor-clamshell.lock, which its watcher only ever tries (flock -n), so it skips
 //   relighting the panel while the glasses are away. The one-shot asks for it first with
-//   `hyprctl tapestry-xreal-hold` and waits for "held". A logind lid-switch inhibitor covers the
-//   same gap, when no external display is lit and a closed lid would otherwise suspend;
+//   `hyprctl tapestry-xreal-hold` and waits for "held";
+// - the lid: from the plug to the unplug (parked included), the plugin holds a logind
+//   lid-switch block, so closing the lid doesn't suspend the laptop (and with it lock it, as
+//   Omarchy locks before sleep). logind would only skip the suspend on its own while it counts an
+//   external display as lit, which the glasses aren't while parked or blinking out for a mode
+//   change. The block lasts exactly as long as the plugin wants it, or Hyprland runs: it ends
+//   when the plugin closes its end of a pipe. Unplugged with the lid closed, the laptop suspends
+//   as a closed laptop does. The idle lock and screen-off are left as they are;
 // - a panel lit anyway while Omarchy's toggle still says off is turned off directly, with the
 //   same hl.monitor rule the toggle file holds;
 // - workspaces: the glasses are put on the panel's block of ten workspace numbers in Omarchy's
@@ -37,6 +43,7 @@
 #include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
 #include <hyprland/src/managers/eventLoop/EventLoopTimer.hpp>
 #include <hyprland/src/managers/SessionLockManager.hpp>
+#include <hyprland/src/managers/input/InputManager.hpp>
 #include <hyprland/src/output/Monitor.hpp>
 #include <hyprland/src/pointer/PointerManager.hpp>
 #include <hyprland/src/render/Renderer.hpp>
@@ -47,6 +54,7 @@
 #include <hyprland/src/workspace/HLWorkspace.hpp>
 #include <hyprutils/os/Process.hpp>
 
+#include <aquamarine/input/Input.hpp>
 #include <aquamarine/output/Output.hpp>
 #include <cairo/cairo.h>
 
@@ -70,6 +78,7 @@
 
 #include <fcntl.h>
 #include <sys/file.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 extern "C" {
@@ -177,6 +186,14 @@ struct XrealState {
   // The scale the glasses settle at, when the plugin set one on their return in ultrawide.
   std::optional<double> settleScale;
   int watcherLock = -1;
+  // The write end of the pipe whose reader holds the logind lid-switch block; -1 without one.
+  int lidBlock = -1;
+  // Listening to every lid switch Hyprland has (a laptop has one; tablet-mode switches are skipped).
+  struct LidSwitch {
+    WP<Aquamarine::ISwitch> device;
+    CHyprSignalListener fire;
+  };
+  std::vector<LidSwitch> lidSwitches;
   SP<CEventLoopTimer> startupTimer;
   SP<CEventLoopTimer> focusTimer;
   // The workspace itself, not its number: Omarchy may renumber it on the way (2 to 32 and back).
@@ -328,6 +345,69 @@ void releaseWatcherLock() {
   if (g_xreal.watcherLock < 0) return;
   close(g_xreal.watcherLock);
   g_xreal.watcherLock = -1;
+}
+
+// --- The lid: closing it doesn't suspend while the glasses are in --------------------------
+
+// `systemd-inhibit --what=handle-lid-switch --mode=block ... cat`, with cat reading a pipe whose
+// write end only the plugin has (close-on-exec, so no other child inherits it). The block ends when
+// the plugin closes that end, or when Hyprland goes, as the kernel closes it then: cat reads EOF and
+// exits, and systemd-inhibit with it. A block left behind by a crash would keep a closed laptop
+// awake for good. Started detached (forked twice), so nothing here has to wait on it later.
+bool holdLidBlock() {
+  if (g_xreal.lidBlock >= 0) return true;
+  // Everything the child needs, made before the fork: after it, only async-signal-safe calls.
+  std::vector<std::string> args = {"systemd-inhibit", "--what=handle-lid-switch", "--mode=block",
+                                   "--who=tapestry",  "--why=XREAL glasses plugged in", "cat"};
+  std::vector<char*> argv;
+  for (auto& a : args) argv.push_back(a.data());
+  argv.push_back(nullptr);
+  int fds[2];
+  if (pipe2(fds, O_CLOEXEC) != 0) return false;
+  const pid_t child = fork();
+  if (child < 0) {
+    close(fds[0]);
+    close(fds[1]);
+    return false;
+  }
+  if (child == 0) {
+    if (fork() == 0) {
+      setsid();
+      dup2(fds[0], STDIN_FILENO);  // dup2 leaves the copy without close-on-exec
+      close_range(3, ~0U, 0);      // none of Hyprland's other files
+      execvp(argv[0], argv.data());
+      _exit(127);
+    }
+    _exit(0);
+  }
+  close(fds[0]);
+  waitpid(child, nullptr, 0);
+  g_xreal.lidBlock = fds[1];
+  return true;
+}
+
+void releaseLidBlock() {
+  if (g_xreal.lidBlock < 0) return;
+  close(g_xreal.lidBlock);
+  g_xreal.lidBlock = -1;
+}
+
+// Held exactly while the glasses are plugged in, parked or not. Looked at after every change the
+// connection makes (apply).
+void updateLidBlock() {
+  const bool want = g_xreal.connection.pluggedIn();
+  if (want == (g_xreal.lidBlock >= 0)) return;
+  if (want) {
+    const bool held = holdLidBlock();
+    // Started, not yet granted: `systemd-inhibit --list` shows whether logind took it.
+    xrealTrace(held ? "lid: lid-switch block started (systemd-inhibit, who: tapestry)"
+                    : "lid: could not start systemd-inhibit; closing the lid may suspend",
+               false, true);
+    if (!held) LOG(Hyprutils::CLI::LOG_WARN, "tapestry: xreal: could not hold the lid-switch block");
+  } else {
+    releaseLidBlock();
+    xrealTrace("lid: glasses gone; the lid does what logind says again", false, true);
+  }
 }
 
 void apply(const xreal::Actions& act, const PHLMONITOR& mon);
@@ -501,9 +581,7 @@ void onHoldTick() {
 
 void beginHold() {
   takeWatcherLock();
-  spawn({"systemd-inhibit", "--what=handle-lid-switch", "--mode=block", "--who=tapestry",
-         "--why=XREAL glasses changing mode", "sleep",
-         std::to_string(xreal::kReplugHoldMs / 1000 + 1)});
+  // The lid needs nothing here: its block lasts the whole plug (updateLidBlock).
   if (!g_xreal.holdTimer && g_pEventLoopManager) {
     g_xreal.holdTimer = makeShared<CEventLoopTimer>(
         kHoldTick, [](SP<CEventLoopTimer>, void*) { onHoldTick(); }, nullptr);
@@ -528,7 +606,10 @@ bool blackedOut(const PHLMONITOR& mon) {
 }
 
 bool veiledMonitor(const PHLMONITOR& mon) {
-  if (mon && g_xreal.parkBlackout && g_xreal.glasses.contains(mon->m_name)) return true;
+  // Going off for the panel, or dark off the head with the lid closed: black, cursor included.
+  if (mon && (g_xreal.parkBlackout || g_xreal.connection.dark()) && g_xreal.glasses.contains(mon->m_name)) {
+    return true;
+  }
   if (!mon || !g_xreal.connection.veiled()) return false;
   if (g_xreal.connection.veilOnPanel()) return xreal::builtInConnector(mon->m_name);
   return g_xreal.glasses.contains(mon->m_name) ||
@@ -982,7 +1063,7 @@ bool wearWatcherRunning() {
 void onWearCheck() {
   // Wear detection turned off (`tapestry wear off`) while the glasses were off the head:
   // they come back as if put on, and stay on from then.
-  if (g_xreal.connection.parked() && !settings().wear_switch) {
+  if ((g_xreal.connection.parked() || g_xreal.connection.dark()) && !settings().wear_switch) {
     xrealTrace("wear detection off: unparking", false, true);
     apply(g_xreal.connection.worn(true, settings(), nowMs()), nullptr);
   }
@@ -1003,7 +1084,22 @@ void clearStalePark() {
   if (fs::remove(togglesDir() / kGlassesOffToggle, ec)) spawn({"omarchy-restart-hyprctl"});
 }
 
+void applyActions(const xreal::Actions& act, const PHLMONITOR& mon);
+
 void apply(const xreal::Actions& act, const PHLMONITOR& mon) {
+  applyActions(act, mon);
+  updateLidBlock();
+}
+
+void applyActions(const xreal::Actions& act, const PHLMONITOR& mon) {
+  // First: the unpark below can return early, and a lid closing over the panel unparks into dark.
+  if (act.darken || act.undarken) {
+    xrealTrace(act.darken ? "dark: off the head with the lid closed" : "dark: shown again", false, true);
+    // Cursors locked for what is still black stay so; the rest are given back.
+    showCursors();
+    hideCursors();
+    damageAll();
+  }
   if (act.park) {
     g_xreal.parkedConnectors.clear();
     for (const auto& [name, kind] : g_xreal.glasses) g_xreal.parkedConnectors.push_back(name);
@@ -1054,6 +1150,7 @@ void apply(const xreal::Actions& act, const PHLMONITOR& mon) {
     scheduleVeil();
     if (act.unveil) {
       showCursors();
+      hideCursors();  // still black for another reason (dark glasses)
       g_xreal.settleScale.reset();
     } else {
       hideCursors();
@@ -1191,12 +1288,47 @@ void onConfigPreReload() {
   }
 }
 
+// --- The lid's state: closed, the panel can't take over -------------------------------------
+
+void onLid(bool closed) {
+  if (closed == g_xreal.connection.lidClosed()) return;
+  xrealTrace(closed ? "lid closed" : "lid opened", false, g_xreal.connection.pluggedIn());
+  apply(g_xreal.connection.lid(closed, settings(), nowMs()), nullptr);
+}
+
+// The lid as the kernel has it, for when the plugin loads: Hyprland's switches only say when it
+// changes. Open when there is no lid to read.
+bool lidClosedNow() {
+  std::error_code ec;
+  for (const auto& entry : fs::directory_iterator("/proc/acpi/button/lid", ec)) {
+    if (xreal::lidStateClosed(readFile(entry.path() / "state"))) return true;
+  }
+  return false;
+}
+
+// Listen to each lid switch Hyprland has. Looked at again on every reload, in case one came later.
+void listenToLids() {
+  std::erase_if(g_xreal.lidSwitches, [](const XrealState::LidSwitch& s) { return s.device.expired(); });
+  if (!g_pInputManager) return;
+  for (const auto& sw : g_pInputManager->m_switches) {
+    const auto dev = sw.pDevice.lock();
+    if (!dev) continue;
+    if (std::ranges::any_of(g_xreal.lidSwitches, [&](const auto& s) { return s.device.lock() == dev; })) continue;
+    g_xreal.lidSwitches.push_back(
+        {dev, dev->events.fire.listen([](const Aquamarine::ISwitch::SFireEvent& e) {
+           // On is closed, as in Hyprland's switch:on:Lid Switch binds.
+           if (e.type == Aquamarine::ISwitch::AQ_SWITCH_TYPE_LID) onLid(e.enable);
+         })});
+  }
+}
+
 // A reload re-applies the monitor rules, which puts the glasses back at Omarchy's scale.
 void onConfigReloaded() {
+  listenToLids();
   if (g_xreal.connection.veiled()) xrealTrace("config reloaded");
   if (std::exchange(g_xreal.watchPanelAfterReload, false)) watchPanel("the reload after the unplug");
   // Not from inside the reload: bringing the glasses back reloads the config again.
-  if (g_xreal.connection.parked() && !settings().wear_switch && g_xreal.wearTimer) {
+  if ((g_xreal.connection.parked() || g_xreal.connection.dark()) && !settings().wear_switch && g_xreal.wearTimer) {
     g_xreal.wearTimer->updateTimeout(std::chrono::milliseconds(50));
   }
 
@@ -1341,10 +1473,16 @@ void installXreal(HANDLE handle) {
                     } else {
                       return std::string("usage: tapestry-xreal-worn <on|off|gone|status>");
                     }
-                    return std::string(g_xreal.connection.parked() ? "parked" : "shown");
+                    // xreal-wear starts from this: "parked" (the panel stands in, or the glasses
+                    // are dark under a closed lid) means off the head.
+                    const bool off = g_xreal.connection.parked() || g_xreal.connection.dark();
+                    return std::string(off ? "parked" : "shown");
                   },
               });
   clearStalePark();
+  // The lid as it is now; Hyprland's lid switch says when it changes from here.
+  g_xreal.connection.lid(lidClosedNow(), settings(), nowMs());
+  listenToLids();
   if (g_pEventLoopManager) {
     g_xreal.wearTimer = makeShared<CEventLoopTimer>(
         kWearCheck, [](SP<CEventLoopTimer>, void*) { onWearCheck(); }, nullptr);
@@ -1400,6 +1538,7 @@ void removeXreal(HANDLE handle) {
   if (g_xreal.holdTimer && g_pEventLoopManager) g_pEventLoopManager->removeTimer(g_xreal.holdTimer);
   if (g_xreal.focusTimer && g_pEventLoopManager) g_pEventLoopManager->removeTimer(g_xreal.focusTimer);
   releaseWatcherLock();
+  releaseLidBlock();
   g_xreal = {};
 }
 

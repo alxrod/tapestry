@@ -6854,11 +6854,63 @@ void LinkingIsParkedByDefault() {
   CHECK(ordinary.layout().map_docks.empty());
   CHECK(Windows(ordinary.layout()) == windows);
 }
+void MapGapsCloseToTheCap() {
+  const double cap = 500;
+  // A and B 20 apart (under the cap, kept); C 7000 past B.
+  std::vector<Card> cards = {{1, {0, 100, 1000, 800}, {11}},
+                             {2, {1020, 100, 980, 800}, {12}},
+                             {3, {9000, 1200, 1000, 800}, {13}}};
+  auto out = CompactMapGaps(cards, cap, 500);  // anchored on A
+  CHECK(out[0].bounds == cards[0].bounds);
+  CHECK(out[1].bounds == cards[1].bounds);
+  CHECK(Near(out[2].bounds.x, 2000 + cap));
+  CHECK(out[2].bounds.y == cards[2].bounds.y);
+  // A compacted Map recompacts to an identical layout.
+  CHECK(CompactMapGaps(out, cap, 500) == out);
+  // Anchored on C: C stays, A and B close in toward it together.
+  out = CompactMapGaps(cards, cap, 9500);
+  CHECK(out[2].bounds == cards[2].bounds);
+  CHECK(Near(out[1].bounds.right(), 9000 - cap));
+  CHECK(Near(out[1].bounds.x - out[0].bounds.right(), 20));
+  CHECK(CompactMapGaps(out, cap, 9500) == out);
+  // No anchor (-inf): the leftmost run stays.
+  out = CompactMapGaps(cards, cap, -std::numeric_limits<double>::infinity());
+  CHECK(out[0].bounds == cards[0].bounds);
+  CHECK(Near(out[2].bounds.x, 2000 + cap));
+  CHECK(CompactMapGaps(out, cap, -std::numeric_limits<double>::infinity()) == out);
+  // A card in another row spanning the stretch bridges it: nothing moves.
+  auto bridged = cards;
+  bridged.push_back({4, {1500, 2000, 8000, 600}, {14}});
+  out = CompactMapGaps(bridged, cap, 500);
+  for (std::size_t i = 0; i < bridged.size(); ++i) CHECK(out[i].bounds == bridged[i].bounds);
+  // Compacting never crowds cards that were clear.
+  CHECK(!MapCardsCrowded(CompactMapGaps(cards, cap, 500), 20));
+  // A stretch a hair over the cap is within tolerance and stays.
+  std::vector<Card> hair = {{1, {0, 100, 1000, 800}, {11}},
+                            {2, {1000 + cap + 1e-9, 100, 1000, 800}, {12}}};
+  out = CompactMapGaps(hair, cap, 500);
+  for (std::size_t i = 0; i < hair.size(); ++i) CHECK(out[i].bounds == hair[i].bounds);
+  // Mid-anchor: stretches either side close toward the anchored run, each
+  // by its own excess, so the shifts accumulate outward.
+  std::vector<Card> four = {{1, {0, 100, 1000, 800}, {11}},
+                            {2, {3000, 1200, 1000, 800}, {12}},
+                            {3, {6000, 100, 1000, 800}, {13}},
+                            {4, {9000, 1200, 1000, 800}, {14}}};
+  out = CompactMapGaps(four, cap, 3500);
+  CHECK(out[1].bounds == four[1].bounds);
+  CHECK(Near(out[0].bounds.x, 3000 - cap - 1000));
+  CHECK(Near(out[2].bounds.x, 3000 + 1000 + cap));
+  CHECK(Near(out[3].bounds.x, 3000 + 2 * (1000 + cap)));
+  for (std::size_t i = 0; i < four.size(); ++i) CHECK(out[i].bounds.y == four[i].bounds.y);
+  CHECK(CompactMapGaps(out, cap, 3500) == out);
+}
+
 int main() {
   LinkingIsParkedByDefault();
   Geometry();
   MapCardsKeepAVisibleGapWithoutChangingWorldLayout();
   MapDragPushesWithoutOverlap();
+  MapGapsCloseToTheCap();
   MapCanvasMargins();
   MapHUDFloatsAboveWindows();
   MapViewportTileControls();

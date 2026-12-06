@@ -1,0 +1,227 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "omarchy-vm: a small Coder server that launches throwaway Omarchy test machines (tools/omarchy-vm in the tapestry repo). Delete with `omarchy-vm server down`.",
+  "Parameters": {
+    "VpcId": { "Type": "AWS::EC2::VPC::Id", "Description": "VPC for the server and its workspaces (the default VPC)." },
+    "SubnetId": { "Type": "AWS::EC2::Subnet::Id", "Description": "Public subnet for the server." },
+    "ServerInstanceType": { "Type": "String", "Default": "t4g.small", "AllowedValues": ["t4g.small", "t4g.medium"] },
+    "ServerImageId": {
+      "Type": "AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>",
+      "Default": "/aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id"
+    },
+    "MaxWorkspaceVolumeGiB": { "Type": "Number", "Default": 60 },
+    "BudgetEmail": { "Type": "String", "Default": "", "Description": "Optional: email for a monthly AWS Budget alert on the whole account." },
+    "BudgetUsd": { "Type": "Number", "Default": 25 }
+  },
+  "Conditions": {
+    "HasBudget": { "Fn::Not": [{ "Fn::Equals": [{ "Ref": "BudgetEmail" }, ""] }] }
+  },
+  "Resources": {
+    "ServerRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "Description": "omarchy-vm Coder server: launches and removes only its own tagged workspace machines.",
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [{ "Effect": "Allow", "Principal": { "Service": "ec2.amazonaws.com" }, "Action": "sts:AssumeRole" }]
+        },
+        "ManagedPolicyArns": [{ "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore" }],
+        "Tags": [{ "Key": "TapestryOmarchyVm", "Value": { "Ref": "AWS::StackName" } }],
+        "Policies": [{
+          "PolicyName": "omarchy-vm-workspaces",
+          "PolicyDocument": {
+            "Version": "2012-10-17",
+            "Statement": [
+              {
+                "Sid": "Describe",
+                "Effect": "Allow",
+                "Resource": "*",
+                "Action": [
+                  "ec2:DescribeImages", "ec2:DescribeInstances", "ec2:DescribeInstanceAttribute",
+                  "ec2:DescribeInstanceStatus", "ec2:DescribeInstanceTypes", "ec2:DescribeInstanceTypeOfferings",
+                  "ec2:DescribeAvailabilityZones", "ec2:DescribeVolumes", "ec2:DescribeSubnets", "ec2:DescribeVpcs",
+                  "ec2:DescribeVpcAttribute", "ec2:DescribeAccountAttributes",
+                  "ec2:DescribeSecurityGroups", "ec2:DescribeSecurityGroupRules", "ec2:DescribeNetworkInterfaces",
+                  "ec2:DescribeTags", "ec2:DescribeSpotInstanceRequests", "ec2:DescribeInstanceCreditSpecifications",
+                  "ec2:DescribeLaunchTemplates", "ec2:DescribeLaunchTemplateVersions"
+                ]
+              },
+              {
+                "Sid": "LaunchOnlyTaggedTestMachines",
+                "Effect": "Allow",
+                "Action": "ec2:RunInstances",
+                "Resource": { "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*" },
+                "Condition": {
+                  "StringEquals": {
+                    "aws:RequestTag/TapestryOmarchyVm": { "Ref": "AWS::StackName" },
+                    "aws:RequestTag/OmarchyVmRole": "workspace",
+                    "ec2:InstanceType": ["c7i-flex.xlarge", "c7i.xlarge"],
+                    "ec2:MetadataHttpTokens": "required"
+                  },
+                  "NumericLessThanEquals": { "ec2:MetadataHttpPutResponseHopLimit": 1 }
+                }
+              },
+              {
+                "Sid": "LaunchBoundedVolumes",
+                "Effect": "Allow",
+                "Action": "ec2:RunInstances",
+                "Resource": { "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:volume/*" },
+                "Condition": {
+                  "StringEquals": { "aws:RequestTag/TapestryOmarchyVm": { "Ref": "AWS::StackName" }, "ec2:VolumeType": "gp3" },
+                  "NumericLessThanEquals": { "ec2:VolumeSize": { "Ref": "MaxWorkspaceVolumeGiB" } },
+                  "Bool": { "ec2:Encrypted": "true" }
+                }
+              },
+              {
+                "Sid": "LaunchWithStockImagesAndNetwork",
+                "Effect": "Allow",
+                "Action": "ec2:RunInstances",
+                "Resource": [
+                  { "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}::image/*" },
+                  { "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:subnet/*" },
+                  { "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:network-interface/*" },
+                  { "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:spot-instances-request/*" }
+                ]
+              },
+              {
+                "Sid": "LaunchWithOwnSecurityGroup",
+                "Effect": "Allow",
+                "Action": "ec2:RunInstances",
+                "Resource": { "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group/*" },
+                "Condition": { "StringEquals": { "ec2:ResourceTag/TapestryOmarchyVm": { "Ref": "AWS::StackName" } } }
+              },
+              {
+                "Sid": "CreateSecurityGroupInVpc",
+                "Effect": "Allow",
+                "Action": "ec2:CreateSecurityGroup",
+                "Resource": { "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:vpc/${VpcId}" }
+              },
+              {
+                "Sid": "CreateTaggedSecurityGroup",
+                "Effect": "Allow",
+                "Action": "ec2:CreateSecurityGroup",
+                "Resource": { "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group/*" },
+                "Condition": { "StringEquals": { "aws:RequestTag/TapestryOmarchyVm": { "Ref": "AWS::StackName" } } }
+              },
+              {
+                "Sid": "ManageOwnSecurityGroups",
+                "Effect": "Allow",
+                "Action": ["ec2:AuthorizeSecurityGroupEgress", "ec2:RevokeSecurityGroupEgress", "ec2:DeleteSecurityGroup"],
+                "Resource": { "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group/*" },
+                "Condition": { "StringEquals": { "ec2:ResourceTag/TapestryOmarchyVm": { "Ref": "AWS::StackName" } } }
+              },
+              {
+                "Sid": "TagOnlyAtCreation",
+                "Effect": "Allow",
+                "Action": "ec2:CreateTags",
+                "Resource": [
+                  { "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*" },
+                  { "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:volume/*" },
+                  { "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:network-interface/*" },
+                  { "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:spot-instances-request/*" },
+                  { "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group/*" }
+                ],
+                "Condition": { "StringEquals": { "ec2:CreateAction": ["RunInstances", "CreateSecurityGroup"] } }
+              },
+              {
+                "Sid": "StopAndTerminateOwnMachines",
+                "Effect": "Allow",
+                "Action": ["ec2:StopInstances", "ec2:StartInstances", "ec2:TerminateInstances", "ec2:ModifyInstanceAttribute"],
+                "Resource": { "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*" },
+                "Condition": {
+                  "StringEquals": { "ec2:ResourceTag/TapestryOmarchyVm": { "Ref": "AWS::StackName" }, "ec2:ResourceTag/OmarchyVmRole": "workspace" }
+                }
+              },
+              {
+                "Sid": "CancelSpotRequests",
+                "Effect": "Allow",
+                "Action": "ec2:CancelSpotInstanceRequests",
+                "Resource": { "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:spot-instances-request/*" }
+              },
+              {
+                "Sid": "SpotServiceRoleOnce",
+                "Effect": "Allow",
+                "Action": "iam:CreateServiceLinkedRole",
+                "Resource": "*",
+                "Condition": { "StringEquals": { "iam:AWSServiceName": "spot.amazonaws.com" } }
+              },
+              {
+                "Sid": "ReadUbuntuImageId",
+                "Effect": "Allow",
+                "Action": ["ssm:GetParameter", "ssm:GetParameters"],
+                "Resource": { "Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}::parameter/aws/service/canonical/*" }
+              },
+              {
+                "Sid": "PublishOwnParameters",
+                "Effect": "Allow",
+                "Action": ["ssm:PutParameter", "ssm:GetParameter"],
+                "Resource": { "Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/*" }
+              }
+            ]
+          }
+        }]
+      }
+    },
+    "ServerProfile": {
+      "Type": "AWS::IAM::InstanceProfile",
+      "Properties": { "Roles": [{ "Ref": "ServerRole" }] }
+    },
+    "ServerSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "omarchy-vm Coder server: no inbound ports, reached through the Coder tunnel",
+        "VpcId": { "Ref": "VpcId" },
+        "SecurityGroupEgress": [{ "IpProtocol": "-1", "CidrIp": "0.0.0.0/0", "Description": "Coder tunnel, GitHub, package mirrors, AWS APIs" }],
+        "Tags": [{ "Key": "TapestryOmarchyVm", "Value": { "Ref": "AWS::StackName" } }, { "Key": "OmarchyVmRole", "Value": "server" }]
+      }
+    },
+    "Server": {
+      "Type": "AWS::EC2::Instance",
+      "Properties": {
+        "ImageId": { "Ref": "ServerImageId" },
+        "InstanceType": { "Ref": "ServerInstanceType" },
+        "IamInstanceProfile": { "Ref": "ServerProfile" },
+        "SubnetId": { "Ref": "SubnetId" },
+        "SecurityGroupIds": [{ "Ref": "ServerSecurityGroup" }],
+        "InstanceInitiatedShutdownBehavior": "stop",
+        "MetadataOptions": { "HttpTokens": "required", "HttpPutResponseHopLimit": 1, "HttpEndpoint": "enabled" },
+        "BlockDeviceMappings": [{
+          "DeviceName": "/dev/sda1",
+          "Ebs": { "VolumeSize": 20, "VolumeType": "gp3", "Encrypted": true, "DeleteOnTermination": true }
+        }],
+        "UserData": "filled in by omarchy-vm: base64 of the gzipped server/bootstrap.sh",
+        "Tags": [
+          { "Key": "Name", "Value": { "Fn::Sub": "${AWS::StackName}-server" } },
+          { "Key": "TapestryOmarchyVm", "Value": { "Ref": "AWS::StackName" } },
+          { "Key": "OmarchyVmRole", "Value": "server" }
+        ]
+      }
+    },
+    "Budget": {
+      "Type": "AWS::Budgets::Budget",
+      "Condition": "HasBudget",
+      "Properties": {
+        "Budget": {
+          "BudgetName": { "Fn::Sub": "${AWS::StackName}-monthly" },
+          "BudgetType": "COST",
+          "TimeUnit": "MONTHLY",
+          "BudgetLimit": { "Amount": { "Ref": "BudgetUsd" }, "Unit": "USD" }
+        },
+        "NotificationsWithSubscribers": [
+          {
+            "Notification": { "NotificationType": "ACTUAL", "ComparisonOperator": "GREATER_THAN", "Threshold": 80, "ThresholdType": "PERCENTAGE" },
+            "Subscribers": [{ "SubscriptionType": "EMAIL", "Address": { "Ref": "BudgetEmail" } }]
+          },
+          {
+            "Notification": { "NotificationType": "FORECASTED", "ComparisonOperator": "GREATER_THAN", "Threshold": 100, "ThresholdType": "PERCENTAGE" },
+            "Subscribers": [{ "SubscriptionType": "EMAIL", "Address": { "Ref": "BudgetEmail" } }]
+          }
+        ]
+      }
+    }
+  },
+  "Outputs": {
+    "InstanceId": { "Value": { "Ref": "Server" } },
+    "ParameterPrefix": { "Value": { "Fn::Sub": "/${AWS::StackName}" } }
+  }
+}

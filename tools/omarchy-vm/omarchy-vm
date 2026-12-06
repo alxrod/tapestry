@@ -1,0 +1,482 @@
+#!/usr/bin/env bash
+# omarchy-vm: throwaway cloud machines running real Omarchy with this checkout's Tapestry, driven
+# with a real keyboard and mouse and screen-recorded as proof. Each person runs everything in their
+# own AWS account: a small Coder server (one CloudFormation stack) launches the test machines.
+# docs/omarchy-vm.md has the setup, the costs and the clean-up.
+#
+# Setup (once per AWS account):
+#   omarchy-vm server up [--profile P] [--region R] [--budget-email E] [--budget-usd N] [--idle-minutes M]
+#   omarchy-vm server status | start | stop | password | down
+#   omarchy-vm template push          push template/ after changing it
+#   omarchy-vm doctor                 check tools, account limits, the server and leftover machines
+#
+# Testing (agents):
+#   omarchy-vm up <name> [--channel edge|stable] [--on-demand] [--type c7i.xlarge] [--checkout DIR]
+#   omarchy-vm reinstall <name> [--checkout DIR]     rebuild and reinstall after changing the branch
+#   omarchy-vm sh <name> <command...>                run in the guest with the desktop session's env
+#   omarchy-vm key <name> <chord>...                 super+e, super+shift+return, esc, ...
+#   omarchy-vm type <name> <text>
+#   omarchy-vm mouse <name> move X Y | click X Y [right] | drag X1 Y1 X2 Y2 | wheel up|down [N]
+#                            | hold KEY | release KEY
+#   omarchy-vm play <name> [FILE]                    run a script of key/type/mouse/sleep lines
+#   omarchy-vm shot <name> [OUT.png]
+#   omarchy-vm record <name> start | stop [--out DIR]   stop saves the mp4 and its receipt here
+#   omarchy-vm down <name>                           delete the workspace (terminates the machine)
+#   omarchy-vm list
+#   omarchy-vm host <name> [command...]              a shell on the workspace machine itself
+#
+# Cloud agents without AWS credentials can use a running server: set OMARCHY_VM_CODER_URL and
+# OMARCHY_VM_CODER_TOKEN (`omarchy-vm server status --show-token` prints them).
+# Single-quoted strings passed to `coder ssh` are commands for the remote shell, expanded there.
+# shellcheck disable=SC2016
+set -euo pipefail
+
+((BASH_VERSINFO[0] >= 4)) || { echo "omarchy-vm needs bash 4 or newer (macOS: brew install bash)" >&2; exit 2; }
+
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+repo=$(cd -- "$here/../.." && pwd -P)
+home=${OMARCHY_VM_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}/tapestry/omarchy-vm}
+TEMPLATE=omarchy-vm
+
+die() { echo "omarchy-vm: $*" >&2; exit 1; }
+say() { echo "omarchy-vm: $*" >&2; }
+need() { local c; for c in "$@"; do command -v "$c" >/dev/null || die "needs $c on PATH (see docs/omarchy-vm.md)"; done; }
+usage() { awk 'NR > 1 && /^#/ && !/^# (shellcheck|Single-quoted)/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0" >&2; exit 2; }
+
+PROFILE="" REGION="" STACK=""
+load_config() {
+  # shellcheck disable=SC1091
+  [[ -f $home/config ]] && . "$home/config"
+  PROFILE=${OMARCHY_VM_PROFILE:-$PROFILE}
+  REGION=${OMARCHY_VM_REGION:-$REGION}
+  STACK=${OMARCHY_VM_STACK:-${STACK:-omarchy-vm}}
+}
+save_config() {
+  mkdir -p "$home"
+  printf 'PROFILE=%q\nREGION=%q\nSTACK=%q\n' "$PROFILE" "$REGION" "$STACK" >"$home/config"
+}
+awsc() {
+  local args=()
+  [[ -n $PROFILE ]] && args+=(--profile "$PROFILE")
+  [[ -n $REGION ]] && args+=(--region "$REGION")
+  aws "${args[@]}" "$@"
+}
+param() { awsc ssm get-parameter --name "/$STACK/$1" --with-decryption --query Parameter.Value --output text 2>/dev/null; }
+server_instance() {
+  awsc cloudformation describe-stacks --stack-name "$STACK" \
+    --query "Stacks[0].Outputs[?OutputKey=='InstanceId'].OutputValue" --output text 2>/dev/null
+}
+
+# --- the Coder session -----------------------------------------------------------------------
+# The CLI keeps its own Coder config (never the user's own `coder login`), and the server's URL
+# and token in $home/session, mode 0600.
+URL="" TOKEN=""
+coderc() { CODER_CONFIG_DIR=$home/coder CODER_URL=$URL CODER_SESSION_TOKEN=$TOKEN coder "$@"; }
+healthy() { [[ -n $URL ]] && curl -fsS --max-time 10 "$URL/healthz" >/dev/null 2>&1; }
+save_session() {
+  mkdir -p "$home"
+  (umask 077 && printf 'URL=%q\nTOKEN=%q\n' "$URL" "$TOKEN" >"$home/session")
+}
+session() {
+  need coder curl
+  if [[ -n ${OMARCHY_VM_CODER_URL:-} ]]; then
+    URL=$OMARCHY_VM_CODER_URL TOKEN=${OMARCHY_VM_CODER_TOKEN:?set OMARCHY_VM_CODER_TOKEN too}
+    healthy || die "the Coder server at $URL doesn't answer (it may be stopped; someone with AWS access runs \`omarchy-vm server start\`)"
+    return
+  fi
+  load_config
+  # shellcheck disable=SC1091
+  [[ -f $home/session ]] && . "$home/session"
+  healthy && return
+  [[ -n $REGION ]] || die "no server set up here; run \`omarchy-vm server up\` (docs/omarchy-vm.md)"
+  need aws jq
+  wake_server
+}
+
+# Starts a stopped server (it powers itself off when idle) and waits for its address.
+wake_server() {
+  local id state boot
+  id=$(server_instance)
+  [[ -n $id && $id != None ]] || die "no server stack \"$STACK\" in $REGION; run \`omarchy-vm server up\`"
+  state=$(awsc ec2 describe-instances --instance-ids "$id" --query 'Reservations[0].Instances[0].State.Name' --output text)
+  case $state in
+    stopping) say "server is stopping; waiting to start it again"; awsc ec2 wait instance-stopped --instance-ids "$id"; state=stopped ;;
+  esac
+  boot=$(param boot-id || true)
+  if [[ $state == stopped ]]; then
+    say "starting the server (it stops itself when idle); about a minute"
+    awsc ec2 start-instances --instance-ids "$id" >/dev/null
+    awsc ec2 wait instance-running --instance-ids "$id"
+  fi
+  local i
+  for ((i = 0; i < 120; i++)); do
+    if [[ $state != stopped ]] || [[ $(param boot-id || true) != "$boot" ]]; then
+      URL=$(param url || true) TOKEN=$(param token || true)
+      if [[ -n $TOKEN ]] && healthy; then save_session; return; fi
+    fi
+    sleep 5
+  done
+  die "the server didn't come up in 10 minutes; \`omarchy-vm server status\` and docs/omarchy-vm.md"
+}
+
+# --- server ----------------------------------------------------------------------------------
+template_hash() { (cd "$here/template" && cat main.tf .terraform.lock.hcl agent.service hard-stop.service hard-stop.timer setup.sh) | shasum -a 256 | cut -c1-12; }
+active_template_name() {
+  coderc templates versions list "$TEMPLATE" -o json 2>/dev/null |
+    jq -r '.[] | select(.active == true) | .TemplateVersion.name' 2>/dev/null | head -n 1
+}
+template_push() {
+  local name
+  name=tmpl-$(template_hash)
+  if coderc templates versions list "$TEMPLATE" -o json 2>/dev/null | jq -e --arg n "$name" 'any(.[]; .TemplateVersion.name == $n)' >/dev/null; then
+    say "template $TEMPLATE $name is already pushed"
+    return
+  fi
+  say "pushing template $TEMPLATE ($name)"
+  mkdir -p "$home/logs"
+  coderc templates push "$TEMPLATE" -d "$here/template" --name "$name" --yes \
+    --variable "region=$REGION" --variable "stack=$STACK" >"$home/logs/template-push.log" 2>&1 ||
+    { grep -E 'Error|error' "$home/logs/template-push.log" | tail -n 5 >&2; die "template push failed (log: $home/logs/template-push.log)"; }
+}
+
+server_up() {
+  local budget_email="" budget_usd=25 idle=60
+  load_config
+  while (($#)); do
+    case $1 in
+      --profile) PROFILE=$2; shift 2 ;;
+      --region) REGION=$2; shift 2 ;;
+      --stack) STACK=$2; shift 2 ;;
+      --budget-email) budget_email=$2; shift 2 ;;
+      --budget-usd) budget_usd=$2; shift 2 ;;
+      --idle-minutes) idle=$2; shift 2 ;;
+      *) die "server up: unknown option $1" ;;
+    esac
+  done
+  need aws coder jq curl gzip base64 shasum
+  [[ $STACK =~ ^[a-zA-Z][a-zA-Z0-9-]{0,30}$ ]] || die "bad stack name $STACK"
+  [[ $idle =~ ^[0-9]+$ ]] || die "--idle-minutes takes a number"
+  [[ -n $REGION ]] || REGION=$(aws ${PROFILE:+--profile "$PROFILE"} configure get region || true)
+  [[ -n $REGION ]] || die "no region: pass --region (for example us-east-2)"
+  say "account $(awsc sts get-caller-identity --query Arn --output text), region $REGION"
+
+  local nested
+  nested=$(awsc ec2 describe-instance-types --instance-types c7i-flex.xlarge \
+    --query 'InstanceTypes[0].ProcessorInfo.SupportedFeatures' --output text 2>/dev/null || true)
+  [[ $nested == *nested-virtualization* ]] || die "$REGION doesn't offer c7i-flex.xlarge with nested virtualization; try us-east-1, us-east-2, us-west-2 or eu-west-1"
+
+  local vpc subnet
+  vpc=$(awsc ec2 describe-vpcs --filters Name=is-default,Values=true --query 'Vpcs[0].VpcId' --output text)
+  [[ $vpc == vpc-* ]] || die "$REGION has no default VPC; create one with \`aws ec2 create-default-vpc --region $REGION\`"
+  subnet=$(awsc ec2 describe-subnets --filters "Name=vpc-id,Values=$vpc" Name=default-for-az,Values=true \
+    "Name=availability-zone,Values=$(awsc ec2 describe-instance-type-offerings --location-type availability-zone \
+      --filters Name=instance-type,Values=t4g.small --query 'InstanceTypeOfferings[].Location' --output text | tr '\t' ',')" \
+    --query 'sort_by(Subnets,&AvailabilityZone)[0].SubnetId' --output text)
+  [[ $subnet == subnet-* ]] || die "no default subnet in $REGION offers t4g.small"
+
+  # A first create that failed leaves the stack in ROLLBACK_COMPLETE, which can't be updated.
+  if [[ $(awsc cloudformation describe-stacks --stack-name "$STACK" --query 'Stacks[0].StackStatus' --output text 2>/dev/null) == ROLLBACK_COMPLETE ]]; then
+    say "removing the failed first attempt at stack $STACK"
+    awsc cloudformation delete-stack --stack-name "$STACK"
+    awsc cloudformation wait stack-delete-complete --stack-name "$STACK"
+  fi
+  local rendered userdata
+  rendered=$(mktemp)
+  userdata=$({ echo '#!/bin/bash'; printf 'STACK=%q\nIDLE_MINUTES=%q\n' "$STACK" "$idle"; tail -n +2 "$here/server/bootstrap.sh"; } |
+    gzip -9c | base64 | tr -d '\n')
+  jq --arg ud "$userdata" '.Resources.Server.Properties.UserData = $ud' "$here/server/stack.json" >"$rendered"
+  say "deploying CloudFormation stack $STACK (a t4g.small Coder server, its IAM role and security group)"
+  awsc cloudformation deploy --stack-name "$STACK" --template-file "$rendered" --capabilities CAPABILITY_IAM \
+    --no-fail-on-empty-changeset --tags "TapestryOmarchyVm=$STACK" \
+    --parameter-overrides "VpcId=$vpc" "SubnetId=$subnet" "BudgetEmail=$budget_email" "BudgetUsd=$budget_usd" >&2 || {
+    awsc cloudformation describe-stack-events --stack-name "$STACK" \
+      --query 'StackEvents[?ends_with(ResourceStatus, `FAILED`)].[LogicalResourceId, ResourceStatusReason]' --output text >&2 || true
+    rm -f "$rendered"
+    die "the stack didn't deploy (reasons above)"
+  }
+  rm -f "$rendered"
+  save_config
+
+  say "waiting for Coder to start and publish its address (3 to 5 minutes the first time)"
+  local i
+  for ((i = 0; i < 120; i++)); do
+    URL=$(param url || true) TOKEN=$(param token || true)
+    [[ -n $URL && -n $TOKEN ]] && healthy && break
+    sleep 5
+  done
+  healthy || die "the server didn't publish a healthy address in 10 minutes; see \`omarchy-vm server status\`"
+  save_session
+  template_push
+  say "ready: $URL"
+  say "next: omarchy-vm up <name>   (docs/omarchy-vm.md)"
+}
+
+server_status() {
+  load_config
+  need aws jq
+  [[ -n $REGION ]] || die "no server set up here (omarchy-vm server up)"
+  local id state
+  echo "stack:    $STACK in $REGION ($(awsc cloudformation describe-stacks --stack-name "$STACK" --query 'Stacks[0].StackStatus' --output text 2>/dev/null || echo missing))"
+  id=$(server_instance || true)
+  if [[ -n $id && $id != None ]]; then
+    state=$(awsc ec2 describe-instances --instance-ids "$id" --query 'Reservations[0].Instances[0].State.Name' --output text)
+    echo "server:   $id $state"
+  fi
+  URL=$(param url || true)
+  echo "address:  ${URL:-none yet}$(healthy && echo " (healthy)" || echo " (not answering)")"
+  if [[ ${1:-} == --show-token ]]; then
+    echo "OMARCHY_VM_CODER_URL=$URL"
+    echo "OMARCHY_VM_CODER_TOKEN=$(param token)"
+  fi
+  if healthy; then
+    TOKEN=$(param token)
+    echo "template: $(active_template_name || true) (this checkout: tmpl-$(template_hash))"
+    echo "workspaces:"
+    coderc list -o json | jq -r '.[] | "  \(.name)  \(.latest_build.status)  since \(.created_at[0:16])"'
+  fi
+}
+
+server_power() {
+  load_config
+  need aws
+  local id
+  id=$(server_instance)
+  [[ -n $id && $id != None ]] || die "no server stack $STACK"
+  case $1 in
+    start) session; say "server is up: $URL" ;;
+    stop) awsc ec2 stop-instances --instance-ids "$id" >/dev/null; say "stopping the server (workspace machines keep running until their own limit)" ;;
+  esac
+}
+
+server_down() {
+  load_config
+  need aws jq
+  [[ -n $REGION ]] || die "nothing set up here"
+  say "removing everything omarchy-vm made in $REGION (stack $STACK)"
+  # shellcheck disable=SC1091
+  [[ -f $home/session ]] && . "$home/session"
+  if healthy; then
+    local ws
+    for ws in $(coderc list -o json | jq -r '.[].name'); do
+      say "deleting workspace $ws"
+      coderc delete "$ws" --yes >&2 || true
+    done
+  fi
+  local ids sgs sg
+  ids=$(awsc ec2 describe-instances --filters "Name=tag:TapestryOmarchyVm,Values=$STACK" Name=tag:OmarchyVmRole,Values=workspace \
+    Name=instance-state-name,Values=pending,running,stopping,stopped --query 'Reservations[].Instances[].InstanceId' --output text)
+  if [[ -n $ids ]]; then
+    say "terminating leftover machines: $ids"
+    # shellcheck disable=SC2086
+    awsc ec2 terminate-instances --instance-ids $ids >/dev/null
+    # shellcheck disable=SC2086
+    awsc ec2 wait instance-terminated --instance-ids $ids
+  fi
+  sgs=$(awsc ec2 describe-security-groups --filters "Name=tag:TapestryOmarchyVm,Values=$STACK" Name=tag:OmarchyVmRole,Values=workspace \
+    --query 'SecurityGroups[].GroupId' --output text)
+  for sg in $sgs; do
+    say "deleting leftover security group $sg"
+    awsc ec2 delete-security-group --group-id "$sg" || true
+  done
+  local names
+  names=$(awsc ssm get-parameters-by-path --path "/$STACK" --query 'Parameters[].Name' --output text)
+  # shellcheck disable=SC2086
+  [[ -n $names ]] && awsc ssm delete-parameters --names $names >/dev/null
+  say "deleting stack $STACK"
+  awsc cloudformation delete-stack --stack-name "$STACK"
+  awsc cloudformation wait stack-delete-complete --stack-name "$STACK"
+  rm -rf "$home/session" "$home/coder"
+  say "done: nothing tagged TapestryOmarchyVm=$STACK is left (check with \`omarchy-vm doctor\`)"
+}
+
+server_password() {
+  load_config
+  need aws
+  echo "address:  $(param url)"
+  echo "username: admin"
+  echo "password: $(param admin-password)"
+}
+
+doctor() {
+  local bad=0
+  load_config
+  for c in aws coder jq curl gzip base64 shasum git; do
+    if command -v "$c" >/dev/null; then echo "ok    $c"; else echo "MISSING $c"; bad=1; fi
+  done
+  command -v coder >/dev/null && echo "      coder $(coder version 2>/dev/null | head -n 1 | awk '{print $2}') (the server runs v2.38.10)"
+  if [[ -z $REGION ]]; then echo "--    no server set up here (omarchy-vm server up)"; return "$bad"; fi
+  local arn
+  arn=$(awsc sts get-caller-identity --query Arn --output text 2>/dev/null) || { echo "FAIL  AWS credentials for profile '${PROFILE:-default}'"; return 1; }
+  echo "ok    AWS: ${arn##*:} in $REGION"
+  [[ $arn == *:root ]] && echo "note  these are the account's root credentials; a non-root profile is safer for day-to-day use"
+  local q
+  for q in L-1216C47A:on-demand L-34B43A08:spot; do
+    local v
+    v=$(awsc service-quotas get-service-quota --service-code ec2 --quota-code "${q%%:*}" --query Quota.Value --output text 2>/dev/null || echo "?")
+    echo "      ${q#*:} standard vCPU quota: ${v%.*} (each test machine uses 4; the server 2)"
+  done
+  server_status || bad=1
+  local running
+  running=$(awsc ec2 describe-instances --filters "Name=tag:TapestryOmarchyVm,Values=$STACK" Name=tag:OmarchyVmRole,Values=workspace \
+    Name=instance-state-name,Values=pending,running --query 'Reservations[].Instances[].[InstanceId,InstanceType,LaunchTime]' --output text)
+  echo "machines running: ${running:-none}"
+  return "$bad"
+}
+
+# --- workspaces ------------------------------------------------------------------------------
+valid_name() { [[ $1 =~ ^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$ ]] || die "workspace names are lowercase letters, digits and dashes, up to 32"; }
+
+# Runs omvm-host on the workspace machine. Arguments are quoted for its bash.
+hostc() {
+  local name=$1
+  shift
+  coderc ssh "$name" -- "\"\$HOME/bin/omvm-host\" $(printf '%q ' "$@")"
+}
+
+# The checkout as it is on disk, tracked and untracked files alike (not .gitignored ones), and the
+# git tree object that names exactly that content.
+SRC_TREE="" SRC_HEAD="" SRC_BRANCH="" SRC_DIRTY=""
+source_tree() {
+  local dir=$1 idx
+  git -C "$dir" rev-parse --git-dir >/dev/null 2>&1 || die "$dir is not a git checkout"
+  idx=$(mktemp)
+  cp "$(git -C "$dir" rev-parse --path-format=absolute --git-path index)" "$idx"
+  GIT_INDEX_FILE=$idx git -C "$dir" add -A
+  SRC_TREE=$(GIT_INDEX_FILE=$idx git -C "$dir" write-tree)
+  rm -f "$idx"
+  SRC_HEAD=$(git -C "$dir" rev-parse HEAD)
+  SRC_BRANCH=$(git -C "$dir" rev-parse --abbrev-ref HEAD)
+  [[ $SRC_TREE == "$(git -C "$dir" rev-parse 'HEAD^{tree}')" ]] && SRC_DIRTY=false || SRC_DIRTY=true
+}
+
+install_source() {
+  local name=$1 dir=$2
+  source_tree "$dir"
+  say "building $SRC_BRANCH at ${SRC_HEAD:0:12}$([[ $SRC_DIRTY == true ]] && echo " plus uncommitted changes (tree ${SRC_TREE:0:12})") in the VM"
+  jq -n --arg head "$SRC_HEAD" --arg tree "$SRC_TREE" --arg branch "$SRC_BRANCH" --argjson dirty "$SRC_DIRTY" \
+    '{commit: $head, tree: $tree, branch: $branch, uncommitted_changes: $dirty}' |
+    coderc ssh "$name" -- 'mkdir -p "$HOME/vm" && cat > "$HOME/vm/source.json"'
+  git -C "$dir" archive --format=tar.gz "$SRC_TREE" | hostc "$name" install
+}
+
+ws_up() {
+  local name=${1:-} channel=edge market=spot type=c7i-flex.xlarge checkout=$repo
+  [[ -n $name ]] || usage
+  valid_name "$name"
+  shift
+  while (($#)); do
+    case $1 in
+      --channel) channel=$2; shift 2 ;;
+      --on-demand) market=on-demand; shift ;;
+      --type) type=$2; shift 2 ;;
+      --checkout) checkout=$2; shift 2 ;;
+      *) die "up: unknown option $1" ;;
+    esac
+  done
+  [[ $channel =~ ^(stable|edge)$ ]] || die "--channel is stable or edge"
+  need git
+  session
+  local active want
+  active=$(active_template_name || true) want=tmpl-$(template_hash)
+  [[ $active == "$want" ]] || say "note: the server's template is ${active:-unknown}, this checkout's is $want (\`omarchy-vm template push\` if template/ changed)"
+  local t0=$SECONDS
+  say "creating workspace $name ($type, $market)"
+  mkdir -p "$home/logs"
+  coderc create "$name" --template "$TEMPLATE" --parameter "instance_type=$type" --parameter "market=$market" --yes \
+    >"$home/logs/$name-create.log" 2>&1 || {
+    grep -E 'Error|error' "$home/logs/$name-create.log" | tail -n 5 >&2
+    die "creating $name failed (log: $home/logs/$name-create.log); run \`omarchy-vm down $name\` before trying again"
+  }
+  coderc ssh "$name" -- 'mkdir -p "$HOME/bin" && cat > "$HOME/bin/omvm-host" && chmod +x "$HOME/bin/omvm-host"' <"$here/host/omvm-host"
+  hostc "$name" fetch "$channel"
+  hostc "$name" boot
+  install_source "$name" "$checkout"
+  say "ready in $(((SECONDS - t0) / 60))m$(((SECONDS - t0) % 60))s: omarchy-vm record $name start, then key/type/mouse/play, then record $name stop"
+}
+
+ws_record() {
+  local name=$1 op=${2:-}
+  case $op in
+    start) hostc "$name" record start ;;
+    stop)
+      shift 2
+      local out
+      if [[ $(uname) == Darwin ]]; then out=$HOME/Movies/omarchy-vm; else out=${XDG_VIDEOS_DIR:-$HOME/Videos}/omarchy-vm; fi
+      while (($#)); do
+        case $1 in
+          --out) out=$2; shift 2 ;;
+          *) die "record stop: unknown option $1" ;;
+        esac
+      done
+      mkdir -p "$out"
+      local remote base receipt
+      remote=$(hostc "$name" record stop)
+      base=$out/$(date +%Y-%m-%d-%H%M%S)-$name
+      coderc ssh "$name" -- "cat $(printf '%q' "$remote")" >"$base.mp4"
+      receipt=$(hostc "$name" receipt "$remote")
+      jq --arg ws "$name" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg tmpl "$(active_template_name || true)" \
+        --argjson source "$(coderc ssh "$name" -- 'cat "$HOME/vm/source.json"')" \
+        --arg local_sha "$(shasum -a 256 "$base.mp4" | cut -d' ' -f1)" \
+        '{workspace: $ws, recorded_at: $at, source: $source} + . + {template: $tmpl}
+         | if .video.sha256 != $local_sha then error("the copied video does not match the recording") else . end' \
+        <<<"$receipt" >"$base.json"
+      echo "$base.mp4"
+      echo "$base.json" ;;
+    *) die "usage: record <name> start | stop [--out DIR]" ;;
+  esac
+}
+
+ws_shot() {
+  local name=$1 out=${2:-}
+  [[ -n $out ]] || out=$PWD/omarchy-vm-$name-$(date +%H%M%S).png
+  hostc "$name" shot >"$out"
+  echo "$out"
+}
+
+cmd=${1:-}
+shift || true
+case $cmd in
+  server)
+    sub=${1:-}
+    shift || true
+    case $sub in
+      up) server_up "$@" ;;
+      status) server_status "$@" ;;
+      start | stop) server_power "$sub" ;;
+      password) server_password ;;
+      down) server_down ;;
+      *) usage ;;
+    esac ;;
+  template)
+    [[ ${1:-} == push ]] || usage
+    session; template_push ;;
+  doctor) doctor ;;
+  up) ws_up "$@" ;;
+  reinstall)
+    name=${1:-}; [[ -n $name ]] || usage; valid_name "$name"; shift
+    dir=$repo
+    [[ ${1:-} == --checkout ]] && dir=$2
+    session; install_source "$name" "$dir" ;;
+  sh)
+    (($# >= 2)) || usage
+    name=$1; shift; valid_name "$name"; session; hostc "$name" gsh "$*" ;;
+  key | type | mouse)
+    (($# >= 2)) || usage
+    name=$1; shift; valid_name "$name"; session; hostc "$name" "$cmd" "$@" ;;
+  play)
+    name=${1:-}; [[ -n $name ]] || usage; valid_name "$name"; session
+    if [[ -n ${2:-} ]]; then hostc "$name" play <"$2"; else hostc "$name" play; fi ;;
+  shot) name=${1:-}; [[ -n $name ]] || usage; valid_name "$name"; session; ws_shot "$@" ;;
+  record) (($# >= 2)) || usage; valid_name "$1"; session; ws_record "$@" ;;
+  down)
+    name=${1:-}; [[ -n $name ]] || usage; valid_name "$name"; session
+    mkdir -p "$home/logs"
+    coderc delete "$name" --yes >"$home/logs/$name-delete.log" 2>&1 ||
+      { tail -n 5 "$home/logs/$name-delete.log" >&2; die "deleting $name failed (log: $home/logs/$name-delete.log)"; }
+    say "deleted $name (its machine is terminated)" ;;
+  list) session; coderc list -o json | jq -r '.[] | "\(.name)\t\(.latest_build.status)\t\(.created_at[0:16])"' ;;
+  host)
+    name=${1:-}; [[ -n $name ]] || usage; valid_name "$name"; shift; session
+    if (($#)); then coderc ssh "$name" -- "$*"; else coderc ssh "$name"; fi ;;
+  *) usage ;;
+esac

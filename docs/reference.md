@@ -13,7 +13,10 @@ checks. Contributors and agents working on the code: see [AGENTS.md](../AGENTS.m
   is nearest, so a card it passed more than halfway goes to the far side). Once settled, cards
   never overlap and stay at least 24 px apart on screen at any zoom. The selected cards have
   Omarchy's window border; the rest a 1 px hairline. Leave
-  it with a three-finger swipe straight down, `SUPER+E`, Esc, or by picking a card.
+  it with a three-finger swipe straight down, `SUPER+E`, Esc, or by picking a card. A window
+  whose card is off screen shows as its app's icon on that edge, at the card's height, with an
+  arrow pointing out (past five on one side, the farthest share a "+N"); clicking one scrolls the
+  Map to that window.
   `SUPER+Q` or `SUPER+W` closes the window whose card is under the pointer (its title bar
   counts); with the pointer over the bare ground, the bar or a dialog, they close nothing.
   To take windows that aren't next to each other, hold Shift and click each card (click again

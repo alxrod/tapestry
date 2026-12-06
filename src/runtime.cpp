@@ -10,6 +10,7 @@
 // g_*Hook it calls through is set whenever it runs.
 
 #include "runtime.hpp"
+#include "agent_claims.hpp"
 #include "build_identity.hpp"
 #include "dispatch.hpp"
 #include "input.hpp"
@@ -280,6 +281,7 @@ void PluginRuntime::install(HANDLE h) {
   installCanvasRounding(handle);
   installAspectLock(handle);
   installGlassesTime();
+  installAgentClaims();
 
   // Once, after everything else loaded: which features are off, and why.
   if (!hookStatus.allInstalled()) {
@@ -289,6 +291,8 @@ void PluginRuntime::install(HANDLE h) {
 }
 
 void PluginRuntime::uninstall() {
+  // First, while the Map and the rest are still up: no window keeps the agent ring.
+  removeAgentClaims();
   removeGlassesTime();
   removeAspectLock(handle);
   removeCanvasRounding();

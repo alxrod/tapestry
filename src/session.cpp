@@ -4,6 +4,8 @@
 // frame loop, and polite Wayland/X11 close.
 
 #include "session.hpp"
+#include "agent_claims.hpp"
+#include "json_escape.hpp"
 #include "input.hpp"
 #include "aspect_lock.hpp"
 #include "canvas_algorithm.hpp"
@@ -1466,25 +1468,6 @@ std::string MapSession::focusedWorkspaceMode() const {
   return isMapOpenOn(mon) ? "map" : "working";
 }
 
-namespace {
-
-std::string jsonEscape(std::string_view in) {
-  std::string out;
-  for (char c : in) {
-    if (c == '"' || c == '\\') {
-      out += '\\';
-      out += c;
-    } else if (static_cast<unsigned char>(c) < 0x20) {
-      out += ' ';
-    } else {
-      out += c;
-    }
-  }
-  return out;
-}
-
-}  // namespace
-
 std::string MapSession::debugJson() const {
   std::string out = "{\"workspaces\":[";
   bool first_ws = true;
@@ -1575,8 +1558,10 @@ std::string MapSession::statusJson() const {
     }
   }
   rows += ']';
-  return std::format("{{\"any_map_open\":{},\"workspaces\":{},\"carried_layouts\":{},\"rows\":{}}}",
-                     anyMapOpen() ? "true" : "false", ws_arr, carried, rows);
+  // Windows a coding agent has claimed (agent_claims.hpp).
+  return std::format(
+      "{{\"any_map_open\":{},\"workspaces\":{},\"carried_layouts\":{},\"rows\":{},\"agent_claims\":{}}}",
+      anyMapOpen() ? "true" : "false", ws_arr, carried, rows, agentClaimsJson());
 }
 
 }  // namespace omarchy::canvas

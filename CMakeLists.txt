@@ -86,6 +86,7 @@ if(OMARCHY_CANVAS_BUILD_PLUGIN)
     src/aspect_lock.cpp
     src/load_log.cpp
     src/glasses_time.cpp
+    src/agent_claims.cpp
   )
   set_target_properties(omarchy-canvas PROPERTIES
     PREFIX ""

@@ -2,6 +2,7 @@
 // Hyprland 0.56 and 0.57 Lua API, Socket1 hyprctl commands, and config values.
 
 #include "dispatch.hpp"
+#include "agent_claims.hpp"
 #include "glasses_row.hpp"
 #include "session.hpp"
 
@@ -174,6 +175,18 @@ void installDispatch(HANDLE handle) {
                     if (arg.starts_with("tapestry-action")) arg.remove_prefix(15);
                     const std::string cmd = trim(arg);
                     return g_session.performAction(cmd) ? "ok" : "ignored";
+                  },
+              }));
+
+  // tapestry-agent claim ADDR [agent] | claim-pid PID | release ADDR | mark ADDR [x y] (agent_claims.hpp)
+  g_s1_cmds.push_back(HyprlandAPI::registerHyprCtlCommand(
+      handle, IPC::Socket1::SCommand{
+                  "tapestry-agent",
+                  IPC::Socket1::COMMAND_MATCH_PREFIX,
+                  [](const IPC::Socket1::SRequest& req) -> IPC::Socket1::SResponse {
+                    std::string_view arg = req.command;
+                    if (arg.starts_with("tapestry-agent")) arg.remove_prefix(14);
+                    return agentCommand(arg);
                   },
               }));
 }

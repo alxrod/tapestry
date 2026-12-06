@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: MIT
+// Claimed windows and the agent ring (agent_claims.hpp, plan R25).
+//
+// The ring is the window's own border: a claim sets the agent gradient as its active and inactive
+// border colour, so Hyprland draws and damages it like any border, in working mode and on every
+// monitor. The claim also keeps the window from taking focus when the agent's app activates it,
+// and keeps it drawing frames while it is hidden (an agent works in windows the user isn't
+// looking at). All four go in tapestry's own override slot, PRIORITY_LAYOUT, which Hyprland
+// 0.57.2 doesn't use: window rule rechecks reset only PRIORITY_WINDOW_RULE, and `set_prop` users
+// (hypruse, the user) own PRIORITY_SET_PROP, so neither clears it and releasing a claim leaves
+// theirs alone. No window tag is involved.
+//
+// PRIORITY_LAYOUT is the lowest slot, so a window rule or a set_prop value on the same property
+// wins over a claim: on such a window the ring may not show, and focus on activate may not be
+// held off.
+//
+// Hyprland's render-unfocused list is protected: a released window stays in it (drawing at its
+// unfocused frame rate) until some window in the list closes and the timer prunes it. Harmless.
+//
+// claim-pid only records the mark here; the placement code takes it (takeAgentPidMark) when the
+// process opens its next window.
+
+#include "agent_claims.hpp"
+
+#include "json_escape.hpp"
+#include "session.hpp"
+
+#include <hyprland/src/config/shared/complex/ComplexDataTypes.hpp>
+#include <hyprland/src/desktop/rule/windowRule/WindowRuleApplicator.hpp>
+#include <hyprland/src/desktop/state/WindowState.hpp>
+#include <hyprland/src/desktop/view/window/Window.hpp>
+#include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
+#include <hyprland/src/event/EventBus.hpp>
+#include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
+#include <hyprland/src/managers/eventLoop/EventLoopTimer.hpp>
+#include <hyprland/src/render/Renderer.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <format>
+#include <vector>
+
+namespace omarchy::canvas {
+namespace {
+
+using Desktop::Types::PRIORITY_LAYOUT;
+
+struct AgentClaims {
+  agent::ClaimStore store;
+  SP<CEventLoopTimer> expiryTimer;
+  std::vector<CHyprSignalListener> listeners;
+};
+
+AgentClaims g_agent;
+
+agent::Address addressOf(const PHLWINDOW& w) {
+  return static_cast<agent::Address>(reinterpret_cast<uintptr_t>(w.get()));
+}
+
+// The window object at `addr`, mapped or not.
+PHLWINDOW findAnyWindow(agent::Address addr) {
+  if (!Desktop::windowState()) return nullptr;
+  for (const auto& w : Desktop::windowState()->windows()) {
+    if (w && addressOf(w) == addr) return w;
+  }
+  return nullptr;
+}
+
+// A window an agent can claim: one that is mapped.
+PHLWINDOW findWindow(agent::Address addr) {
+  const auto w = findAnyWindow(addr);
+  return w && w->mapped() ? w : nullptr;
+}
+
+Config::CGradientValueData ringGradient() {
+  constexpr uint32_t c = agent::kRingRgba;
+  return Config::CGradientValueData(CHyprColor(((c >> 24) & 0xFF) / 255.F, ((c >> 16) & 0xFF) / 255.F,
+                                               ((c >> 8) & 0xFF) / 255.F, (c & 0xFF) / 255.F));
+}
+
+// The Map draws claimed windows' cards (and, later, the agent's cursor) itself.
+void damageMap(const PHLWINDOW& w) {
+  if (!g_session.anyMapOpen()) return;
+  if (const auto mon = g_session.mapMonitorForWindow(w)) g_session.damageMapViewport(mon);
+}
+
+void ring(const PHLWINDOW& w) {
+  if (!w || !w->m_ruleApplicator) return;
+  auto& rules = *w->m_ruleApplicator;
+  rules.focusOnActivate().set(false, PRIORITY_LAYOUT);
+  rules.renderUnfocused().set(true, PRIORITY_LAYOUT);
+  rules.activeBorderColor().set(ringGradient(), PRIORITY_LAYOUT);
+  rules.inactiveBorderColor().set(ringGradient(), PRIORITY_LAYOUT);
+  // A rule or set_prop can't enroll a hidden window in the unfocused-render timer; this does.
+  if (g_pHyprRenderer) g_pHyprRenderer->addWindowToRenderUnfocused(w);
+  w->presentation().refreshValues();
+  damageMap(w);
+}
+
+// Only tapestry's slot: hypruse's and the user's set_prop values stay.
+void unsetOverrides(const PHLWINDOW& w) {
+  if (!w || !w->m_ruleApplicator) return;
+  auto& rules = *w->m_ruleApplicator;
+  rules.focusOnActivate().unset(PRIORITY_LAYOUT);
+  rules.renderUnfocused().unset(PRIORITY_LAYOUT);
+  rules.activeBorderColor().unset(PRIORITY_LAYOUT);
+  rules.inactiveBorderColor().unset(PRIORITY_LAYOUT);
+}
+
+// A claim on `w` was dropped: tapestry's slot always goes, and a mapped window draws without it.
+void unring(const PHLWINDOW& w) {
+  if (!w || !w->m_ruleApplicator) return;
+  unsetOverrides(w);
+  if (!w->mapped()) return;
+  w->presentation().refreshValues();
+  damageMap(w);
+}
+
+void expireClaims(double now) {
+  for (const auto addr : g_agent.store.expire(now)) unring(findAnyWindow(addr));
+}
+
+void scheduleExpiry();
+
+void expireNow() {
+  expireClaims(g_session.nowMs());
+  scheduleExpiry();
+}
+
+// One timer, set for the next claim to run out of idle time.
+void scheduleExpiry() {
+  if (!g_pEventLoopManager) return;
+  const auto next = g_agent.store.nextExpiry();
+  if (!next) {
+    if (g_agent.expiryTimer) g_agent.expiryTimer->updateTimeout(std::nullopt);
+    return;
+  }
+  // A few ms late, so the claim has certainly run out when the timer fires.
+  const auto wait = std::chrono::milliseconds(
+      static_cast<int64_t>(std::max(0.0, *next - g_session.nowMs())) + 5);
+  if (!g_agent.expiryTimer) {
+    g_agent.expiryTimer =
+        makeShared<CEventLoopTimer>(wait, [](SP<CEventLoopTimer>, void*) { expireNow(); }, nullptr);
+    g_pEventLoopManager->addTimer(g_agent.expiryTimer);
+  } else {
+    g_agent.expiryTimer->updateTimeout(wait);
+  }
+}
+
+}  // namespace
+
+std::string agentCommand(std::string_view args) {
+  const auto cmd = agent::parseCommand(args);
+  if (!cmd) return std::string(agent::kUsage);
+  const double now = g_session.nowMs();
+  // Claims that ran out while the timer waited end before this command counts.
+  expireClaims(now);
+
+  std::string reply = "ok";
+  switch (cmd->verb) {
+    case agent::Verb::kClaimPid:
+      g_agent.store.claimPid(cmd->pid, now);
+      break;
+    case agent::Verb::kClaim:
+      if (const auto w = findWindow(cmd->address)) {
+        g_agent.store.claim(cmd->address, cmd->agent, now);
+        ring(w);  // again on a repeat claim too: puts back anything that cleared it
+      } else {
+        reply = "no such window";
+      }
+      break;
+    case agent::Verb::kMark:
+      if (const auto w = findWindow(cmd->address)) {
+        if (g_agent.store.mark(cmd->address, cmd->point, now)) {
+          ring(w);
+        } else {
+          damageMap(w);  // the Map's cursor moved
+        }
+      } else {
+        reply = "no such window";
+      }
+      break;
+    case agent::Verb::kRelease: {
+      const auto w = findAnyWindow(cmd->address);
+      if (g_agent.store.release(cmd->address)) unring(w);
+      if (!w) reply = "no such window";
+      break;
+    }
+  }
+  scheduleExpiry();
+  return reply;
+}
+
+std::string agentClaimsJson() {
+  const double now = g_session.nowMs();
+  std::string out = "[";
+  for (const auto& [addr, c] : g_agent.store.claims()) {
+    if (out.size() > 1) out += ',';
+    out += std::format("{{\"address\":\"0x{:x}\",\"agent\":\"{}\",\"age_s\":{:.1f},\"idle_s\":{:.1f}}}", addr,
+                       jsonEscape(c.agent), (now - c.claimed_ms) / 1000.0,
+                       (now - c.last_action_ms) / 1000.0);
+  }
+  return out + "]";
+}
+
+const agent::ClaimStore& agentClaims() { return g_agent.store; }
+
+bool takeAgentPidMark(int pid) { return g_agent.store.takePidMark(pid, g_session.nowMs()); }
+
+void installAgentClaims() {
+  g_agent.store = {};
+  // A closed window's claim ends with it, so a new window at the same address starts unclaimed,
+  // and an X11 window mapped again later comes back without the ring.
+  g_agent.listeners.push_back(Event::bus()->m_events.window.close.listen([](PHLWINDOW w) {
+    if (!w || !g_agent.store.release(addressOf(w))) return;
+    unsetOverrides(w);  // it is going away: nothing to draw again
+    scheduleExpiry();
+  }));
+}
+
+void removeAgentClaims() {
+  g_agent.listeners.clear();
+  if (g_agent.expiryTimer && g_pEventLoopManager) g_pEventLoopManager->removeTimer(g_agent.expiryTimer);
+  g_agent.expiryTimer.reset();
+  for (const auto addr : g_agent.store.releaseAll()) unring(findAnyWindow(addr));
+}
+
+}  // namespace omarchy::canvas

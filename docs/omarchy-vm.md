@@ -43,18 +43,42 @@ monthly amount (`--budget-usd`, default 25) and when the forecast passes it.
 
 ## Setup, once per AWS account
 
-You need bash 4 or newer, `git`, `jq`, `curl`, the AWS CLI v2 with a profile that can create
-CloudFormation stacks, IAM roles and EC2 instances, and the Coder CLI (`coder`, any v2.38 build;
-https://coder.com/docs/install/cli).
+You need bash 4 or newer, `git`, `jq`, `curl`, the AWS CLI v2 with an admin profile (one that
+can create CloudFormation stacks, IAM users and roles, and EC2 instances), and the Coder CLI
+(`coder`, any v2.38 build; https://coder.com/docs/install/cli).
 
 ```sh
-tools/omarchy-vm/omarchy-vm server up --profile <profile> --region us-east-2
+tools/omarchy-vm/omarchy-vm server up --profile <admin profile> --region us-east-2
 ```
 
 This checks that the region offers `c7i-flex.xlarge` with nested virtualization and has a default
 VPC, deploys the stack, waits for Coder (3 to 5 minutes the first time) and pushes the workspace
-template. Settings are kept in `~/.config/tapestry/omarchy-vm/`; the Coder token there is mode
-0600 and is a separate login from any `coder login` of your own.
+template. Run it again after pulling changes to `server/`; it updates the stack in place.
+
+### Your admin profile is used only for setup
+
+The stack includes an **operator** IAM user, and `server up` saves a key for it in
+`~/.config/tapestry/omarchy-vm/aws-operator` (mode 0600). Every command except `server up`,
+`server down` and `server rotate-key` runs as that user, and never reads your own AWS profiles or
+`AWS_*` environment variables. Those three commands need `--profile` every time; the admin
+profile is never saved. So agents running tests never hold credentials that can change your
+account, even when your only profile is an admin one.
+
+The operator user can only:
+- read the stack and its parameters (the server's address and Coder token)
+- start and stop the server instance, and no other
+- read instances and vCPU quotas (for `doctor`)
+
+It can't launch, terminate or delete anything. Test machines are launched by the server's own
+IAM role through Coder.
+
+`server rotate-key --profile <admin profile>` replaces the key; copies elsewhere stop working. To
+use the same server from a second computer, run `server up --profile <admin profile>` there with
+the same region: it finds the stack and adds a key for that computer (AWS allows two per user;
+a third replaces the oldest).
+
+The Coder token kept next to it (`session`, mode 0600) is a separate login from any
+`coder login` of your own.
 
 `omarchy-vm doctor` checks the tools, your vCPU quotas (each test machine needs 4 vCPUs; new or
 quiet accounts sometimes allow fewer than 16 for spot or on-demand), the server and any machines
@@ -85,22 +109,25 @@ export OMARCHY_VM_CODER_URL=... OMARCHY_VM_CODER_TOKEN=...
 ```
 
 That token is the server's admin token: give it only to agents you trust with your account's test
-machines. If the server has stopped itself, someone with AWS access runs `omarchy-vm server start`.
+machines. If the server has stopped itself, someone with the operator key runs
+`omarchy-vm server start`.
 
 ## Removing everything
 
 ```sh
-tools/omarchy-vm/omarchy-vm server down
+tools/omarchy-vm/omarchy-vm server down --profile <admin profile>
 ```
 
 It deletes the workspaces, terminates any test machine still tagged
-`TapestryOmarchyVm=<stack>`, deletes their security groups and the server's SSM parameters,
-then deletes the stack (the server, its disk, IAM role, security group and the budget). Your
+`TapestryOmarchyVm=<stack>`, deletes their security groups, the server's SSM parameters and the
+operator's keys, then deletes the stack (the server, its disk, IAM role, security group, the
+operator user and the budget). Your
 account is left as it was. `omarchy-vm server stop` only stops the server, if you'd rather keep
 it.
 
 ## Security
 
+- Everyday commands run as the operator user (above), not your admin profile.
 - The server's IAM role can launch only the two allowed instance types, only with the stack's
   tag, IMDSv2 and encrypted gp3 disks of at most 60 GiB, and can stop or terminate only machines
   carrying that tag. It can't touch anything else in the account.

@@ -5,8 +5,12 @@
 # docs/omarchy-vm.md has the setup, the costs and the clean-up.
 #
 # Setup (once per AWS account):
-#   omarchy-vm server up [--profile P] [--region R] [--budget-email E] [--budget-usd N] [--idle-minutes M]
-#   omarchy-vm server status | start | stop | password | down
+#   omarchy-vm server up --profile ADMIN [--region R] [--budget-email E] [--budget-usd N] [--idle-minutes M]
+#   omarchy-vm server status | start | stop | password
+#   omarchy-vm server down --profile ADMIN           remove everything omarchy-vm made in the account
+#   omarchy-vm server rotate-key --profile ADMIN     replace the operator key (old copies stop working)
+#   ADMIN is an AWS profile that can create IAM users, stacks and instances; only these three use
+#   it. Everything else runs as the stack's operator user, whose key is in ~/.config/tapestry/omarchy-vm.
 #   omarchy-vm template push          push template/ after changing it
 #   omarchy-vm doctor                 check tools, account limits, the server and leftover machines
 #
@@ -43,23 +47,85 @@ say() { echo "omarchy-vm: $*" >&2; }
 need() { local c; for c in "$@"; do command -v "$c" >/dev/null || die "needs $c on PATH (see docs/omarchy-vm.md)"; done; }
 usage() { awk 'NR > 1 && /^#/ && !/^# (shellcheck|Single-quoted)/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0" >&2; exit 2; }
 
-PROFILE="" REGION="" STACK=""
+REGION="" STACK="" ADMIN=""
 load_config() {
   # shellcheck disable=SC1091
   [[ -f $home/config ]] && . "$home/config"
-  PROFILE=${OMARCHY_VM_PROFILE:-$PROFILE}
   REGION=${OMARCHY_VM_REGION:-$REGION}
   STACK=${OMARCHY_VM_STACK:-${STACK:-omarchy-vm}}
 }
 save_config() {
   mkdir -p "$home"
-  printf 'PROFILE=%q\nREGION=%q\nSTACK=%q\n' "$PROFILE" "$REGION" "$STACK" >"$home/config"
+  printf 'REGION=%q\nSTACK=%q\n' "$REGION" "$STACK" >"$home/config"
+}
+
+# Two AWS identities. Everyday commands run as the stack's operator user, whose key lives in
+# $home/aws-operator (mode 0600) and may only read the stack and its parameters, start or stop
+# the server, and read instances and quotas: the user's own AWS profiles and environment are never
+# read. `server up`, `server down` and `server rotate-key` run as the admin profile named with
+# --profile, and nothing else does; it is never saved.
+OPERATOR_FILE=$home/aws-operator
+need_operator() {
+  [[ -f $OPERATOR_FILE ]] || die "no operator key in $OPERATOR_FILE; someone with admin access to the AWS account runs \`omarchy-vm server up --profile <admin profile>\`, or \`server rotate-key\` for a server that is already up"
 }
 awsc() {
-  local args=()
-  [[ -n $PROFILE ]] && args+=(--profile "$PROFILE")
-  [[ -n $REGION ]] && args+=(--region "$REGION")
-  aws "${args[@]}" "$@"
+  need_operator
+  env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN -u AWS_PROFILE -u AWS_DEFAULT_PROFILE \
+    AWS_CONFIG_FILE="$OPERATOR_FILE" AWS_SHARED_CREDENTIALS_FILE=/dev/null \
+    aws --profile omarchy-vm ${REGION:+--region "$REGION"} "$@"
+}
+adminc() { aws --profile "$ADMIN" ${REGION:+--region "$REGION"} "$@"; }
+admin_profile() {
+  # Takes --profile out of the arguments; the rest are left in ARGS.
+  ARGS=()
+  while (($#)); do
+    case $1 in
+      --profile) ADMIN=${2:?--profile needs a name}; shift 2 ;;
+      *) ARGS+=("$1"); shift ;;
+    esac
+  done
+  [[ -n $ADMIN ]] || die "this command needs your admin AWS profile: --profile <name> (\`default\` for the default one). Everyday commands use the stack's narrow operator key instead."
+}
+
+# Gives this machine a key for the stack's operator user. `server up` keeps a working key and
+# otherwise adds one (removing the oldest when the user already has AWS's limit of two);
+# `rotate` deletes every key first, so copies elsewhere stop working.
+operator_key() {
+  local user current keys k pair i
+  user=$(adminc cloudformation describe-stacks --stack-name "$STACK" \
+    --query "Stacks[0].Outputs[?OutputKey=='OperatorUser'].OutputValue" --output text)
+  [[ -n $user && $user != None ]] || die "stack $STACK has no operator user"
+  keys=$(adminc iam list-access-keys --user-name "$user" --query 'sort_by(AccessKeyMetadata,&CreateDate)[].AccessKeyId' --output text)
+  if [[ ${1:-} == rotate ]]; then
+    for k in $keys; do adminc iam delete-access-key --user-name "$user" --access-key-id "$k"; done
+    keys=""
+  elif [[ -f $OPERATOR_FILE ]]; then
+    current=$(sed -n 's/^aws_access_key_id = //p' "$OPERATOR_FILE")
+    if [[ -n $current && " $keys " == *[[:space:]]"$current"[[:space:]]* ]]; then
+      say "keeping this machine's operator key ($OPERATOR_FILE)"
+      return
+    fi
+  fi
+  # shellcheck disable=SC2086
+  set -- $keys
+  (($# >= 2)) && adminc iam delete-access-key --user-name "$user" --access-key-id "$1"
+  pair=$(adminc iam create-access-key --user-name "$user" --query 'AccessKey.[AccessKeyId,SecretAccessKey]' --output text)
+  mkdir -p "$home"
+  (umask 077 && printf '[profile omarchy-vm]\naws_access_key_id = %s\naws_secret_access_key = %s\n' \
+    "${pair%%[[:space:]]*}" "${pair##*[[:space:]]}" >"$OPERATOR_FILE")
+  say "made an operator key for $user ($OPERATOR_FILE, mode 0600)"
+  # A new key takes a few seconds to work everywhere in AWS.
+  for ((i = 0; i < 30; i++)); do awsc sts get-caller-identity >/dev/null 2>&1 && return; sleep 2; done
+  die "the new operator key doesn't work yet; try \`omarchy-vm doctor\` in a minute"
+}
+delete_operator_keys() {
+  local user k
+  user=$(adminc cloudformation describe-stacks --stack-name "$STACK" \
+    --query "Stacks[0].Outputs[?OutputKey=='OperatorUser'].OutputValue" --output text 2>/dev/null || true)
+  [[ -n $user && $user != None ]] || return 0
+  for k in $(adminc iam list-access-keys --user-name "$user" --query 'AccessKeyMetadata[].AccessKeyId' --output text); do
+    adminc iam delete-access-key --user-name "$user" --access-key-id "$k"
+  done
 }
 param() { awsc ssm get-parameter --name "/$STACK/$1" --with-decryption --query Parameter.Value --output text 2>/dev/null; }
 server_instance() {
@@ -96,6 +162,7 @@ session() {
 # Starts a stopped server (it powers itself off when idle) and waits for its address.
 wake_server() {
   local id state boot
+  need_operator
   id=$(server_instance)
   [[ -n $id && $id != None ]] || die "no server stack \"$STACK\" in $REGION; run \`omarchy-vm server up\`"
   state=$(awsc ec2 describe-instances --instance-ids "$id" --query 'Reservations[0].Instances[0].State.Name' --output text)
@@ -144,7 +211,7 @@ server_up() {
   load_config
   while (($#)); do
     case $1 in
-      --profile) PROFILE=$2; shift 2 ;;
+      --profile) ADMIN=$2; shift 2 ;;
       --region) REGION=$2; shift 2 ;;
       --stack) STACK=$2; shift 2 ;;
       --budget-email) budget_email=$2; shift 2 ;;
@@ -154,58 +221,55 @@ server_up() {
     esac
   done
   need aws coder jq curl gzip base64 shasum
+  admin_profile
   [[ $STACK =~ ^[a-zA-Z][a-zA-Z0-9-]{0,30}$ ]] || die "bad stack name $STACK"
   [[ $idle =~ ^[0-9]+$ ]] || die "--idle-minutes takes a number"
-  [[ -n $REGION ]] || REGION=$(aws ${PROFILE:+--profile "$PROFILE"} configure get region || true)
+  [[ -n $REGION ]] || REGION=$(aws --profile "$ADMIN" configure get region || true)
   [[ -n $REGION ]] || die "no region: pass --region (for example us-east-2)"
-  say "account $(awsc sts get-caller-identity --query Arn --output text), region $REGION"
+  say "account $(adminc sts get-caller-identity --query Arn --output text), region $REGION"
 
   local nested
-  nested=$(awsc ec2 describe-instance-types --instance-types c7i-flex.xlarge \
+  nested=$(adminc ec2 describe-instance-types --instance-types c7i-flex.xlarge \
     --query 'InstanceTypes[0].ProcessorInfo.SupportedFeatures' --output text 2>/dev/null || true)
   [[ $nested == *nested-virtualization* ]] || die "$REGION doesn't offer c7i-flex.xlarge with nested virtualization; try us-east-1, us-east-2, us-west-2 or eu-west-1"
 
   local vpc subnet
-  vpc=$(awsc ec2 describe-vpcs --filters Name=is-default,Values=true --query 'Vpcs[0].VpcId' --output text)
+  vpc=$(adminc ec2 describe-vpcs --filters Name=is-default,Values=true --query 'Vpcs[0].VpcId' --output text)
   [[ $vpc == vpc-* ]] || die "$REGION has no default VPC; create one with \`aws ec2 create-default-vpc --region $REGION\`"
-  subnet=$(awsc ec2 describe-subnets --filters "Name=vpc-id,Values=$vpc" Name=default-for-az,Values=true \
-    "Name=availability-zone,Values=$(awsc ec2 describe-instance-type-offerings --location-type availability-zone \
+  subnet=$(adminc ec2 describe-subnets --filters "Name=vpc-id,Values=$vpc" Name=default-for-az,Values=true \
+    "Name=availability-zone,Values=$(adminc ec2 describe-instance-type-offerings --location-type availability-zone \
       --filters Name=instance-type,Values=t4g.small --query 'InstanceTypeOfferings[].Location' --output text | tr '\t' ',')" \
     --query 'sort_by(Subnets,&AvailabilityZone)[0].SubnetId' --output text)
   [[ $subnet == subnet-* ]] || die "no default subnet in $REGION offers t4g.small"
 
   # A first create that failed leaves the stack in ROLLBACK_COMPLETE, which can't be updated.
-  if [[ $(awsc cloudformation describe-stacks --stack-name "$STACK" --query 'Stacks[0].StackStatus' --output text 2>/dev/null) == ROLLBACK_COMPLETE ]]; then
+  if [[ $(adminc cloudformation describe-stacks --stack-name "$STACK" --query 'Stacks[0].StackStatus' --output text 2>/dev/null) == ROLLBACK_COMPLETE ]]; then
     say "removing the failed first attempt at stack $STACK"
-    awsc cloudformation delete-stack --stack-name "$STACK"
-    awsc cloudformation wait stack-delete-complete --stack-name "$STACK"
+    adminc cloudformation delete-stack --stack-name "$STACK"
+    adminc cloudformation wait stack-delete-complete --stack-name "$STACK"
   fi
   local rendered userdata
   rendered=$(mktemp)
   userdata=$({ echo '#!/bin/bash'; printf 'STACK=%q\nIDLE_MINUTES=%q\n' "$STACK" "$idle"; tail -n +2 "$here/server/bootstrap.sh"; } |
     gzip -9c | base64 | tr -d '\n')
   jq --arg ud "$userdata" '.Resources.Server.Properties.UserData = $ud' "$here/server/stack.json" >"$rendered"
-  say "deploying CloudFormation stack $STACK (a t4g.small Coder server, its IAM role and security group)"
-  awsc cloudformation deploy --stack-name "$STACK" --template-file "$rendered" --capabilities CAPABILITY_IAM \
+  say "deploying CloudFormation stack $STACK (a t4g.small Coder server, its IAM role and security group, and the operator user)"
+  adminc cloudformation deploy --stack-name "$STACK" --template-file "$rendered" --capabilities CAPABILITY_IAM \
     --no-fail-on-empty-changeset --tags "TapestryOmarchyVm=$STACK" \
     --parameter-overrides "VpcId=$vpc" "SubnetId=$subnet" "BudgetEmail=$budget_email" "BudgetUsd=$budget_usd" >&2 || {
-    awsc cloudformation describe-stack-events --stack-name "$STACK" \
+    adminc cloudformation describe-stack-events --stack-name "$STACK" \
       --query 'StackEvents[?ends_with(ResourceStatus, `FAILED`)].[LogicalResourceId, ResourceStatusReason]' --output text >&2 || true
     rm -f "$rendered"
     die "the stack didn't deploy (reasons above)"
   }
   rm -f "$rendered"
   save_config
+  operator_key
 
+  # From here on as the operator, which also proves its key works. A server that stopped itself
+  # is started again.
   say "waiting for Coder to start and publish its address (3 to 5 minutes the first time)"
-  local i
-  for ((i = 0; i < 120; i++)); do
-    URL=$(param url || true) TOKEN=$(param token || true)
-    [[ -n $URL && -n $TOKEN ]] && healthy && break
-    sleep 5
-  done
-  healthy || die "the server didn't publish a healthy address in 10 minutes; see \`omarchy-vm server status\`"
-  save_session
+  wake_server
   template_push
   say "ready: $URL"
   say "next: omarchy-vm up <name>   (docs/omarchy-vm.md)"
@@ -215,6 +279,7 @@ server_status() {
   load_config
   need aws jq
   [[ -n $REGION ]] || die "no server set up here (omarchy-vm server up)"
+  need_operator
   local id state
   echo "stack:    $STACK in $REGION ($(awsc cloudformation describe-stacks --stack-name "$STACK" --query 'Stacks[0].StackStatus' --output text 2>/dev/null || echo missing))"
   id=$(server_instance || true)
@@ -239,6 +304,7 @@ server_status() {
 server_power() {
   load_config
   need aws
+  need_operator
   local id
   id=$(server_instance)
   [[ -n $id && $id != None ]] || die "no server stack $STACK"
@@ -251,6 +317,8 @@ server_power() {
 server_down() {
   load_config
   need aws jq
+  admin_profile "$@"
+  ((${#ARGS[@]} == 0)) || die "server down: unknown option ${ARGS[0]}"
   [[ -n $REGION ]] || die "nothing set up here"
   say "removing everything omarchy-vm made in $REGION (stack $STACK)"
   # shellcheck disable=SC1091
@@ -263,35 +331,46 @@ server_down() {
     done
   fi
   local ids sgs sg
-  ids=$(awsc ec2 describe-instances --filters "Name=tag:TapestryOmarchyVm,Values=$STACK" Name=tag:OmarchyVmRole,Values=workspace \
+  ids=$(adminc ec2 describe-instances --filters "Name=tag:TapestryOmarchyVm,Values=$STACK" Name=tag:OmarchyVmRole,Values=workspace \
     Name=instance-state-name,Values=pending,running,stopping,stopped --query 'Reservations[].Instances[].InstanceId' --output text)
   if [[ -n $ids ]]; then
     say "terminating leftover machines: $ids"
     # shellcheck disable=SC2086
-    awsc ec2 terminate-instances --instance-ids $ids >/dev/null
+    adminc ec2 terminate-instances --instance-ids $ids >/dev/null
     # shellcheck disable=SC2086
-    awsc ec2 wait instance-terminated --instance-ids $ids
+    adminc ec2 wait instance-terminated --instance-ids $ids
   fi
-  sgs=$(awsc ec2 describe-security-groups --filters "Name=tag:TapestryOmarchyVm,Values=$STACK" Name=tag:OmarchyVmRole,Values=workspace \
+  sgs=$(adminc ec2 describe-security-groups --filters "Name=tag:TapestryOmarchyVm,Values=$STACK" Name=tag:OmarchyVmRole,Values=workspace \
     --query 'SecurityGroups[].GroupId' --output text)
   for sg in $sgs; do
     say "deleting leftover security group $sg"
-    awsc ec2 delete-security-group --group-id "$sg" || true
+    adminc ec2 delete-security-group --group-id "$sg" || true
   done
   local names
-  names=$(awsc ssm get-parameters-by-path --path "/$STACK" --query 'Parameters[].Name' --output text)
+  names=$(adminc ssm get-parameters-by-path --path "/$STACK" --query 'Parameters[].Name' --output text)
   # shellcheck disable=SC2086
-  [[ -n $names ]] && awsc ssm delete-parameters --names $names >/dev/null
+  [[ -n $names ]] && adminc ssm delete-parameters --names $names >/dev/null
+  delete_operator_keys
   say "deleting stack $STACK"
-  awsc cloudformation delete-stack --stack-name "$STACK"
-  awsc cloudformation wait stack-delete-complete --stack-name "$STACK"
-  rm -rf "$home/session" "$home/coder"
+  adminc cloudformation delete-stack --stack-name "$STACK"
+  adminc cloudformation wait stack-delete-complete --stack-name "$STACK"
+  rm -rf "$home/session" "$home/coder" "$OPERATOR_FILE"
   say "done: nothing tagged TapestryOmarchyVm=$STACK is left (check with \`omarchy-vm doctor\`)"
+}
+
+server_rotate_key() {
+  load_config
+  need aws
+  admin_profile "$@"
+  ((${#ARGS[@]} == 0)) || die "server rotate-key: unknown option ${ARGS[0]}"
+  [[ -n $REGION ]] || die "no server set up here (omarchy-vm server up)"
+  operator_key rotate
 }
 
 server_password() {
   load_config
   need aws
+  need_operator
   echo "address:  $(param url)"
   echo "username: admin"
   echo "password: $(param admin-password)"
@@ -306,9 +385,9 @@ doctor() {
   command -v coder >/dev/null && echo "      coder $(coder version 2>/dev/null | head -n 1 | awk '{print $2}') (the server runs v2.38.10)"
   if [[ -z $REGION ]]; then echo "--    no server set up here (omarchy-vm server up)"; return "$bad"; fi
   local arn
-  arn=$(awsc sts get-caller-identity --query Arn --output text 2>/dev/null) || { echo "FAIL  AWS credentials for profile '${PROFILE:-default}'"; return 1; }
-  echo "ok    AWS: ${arn##*:} in $REGION"
-  [[ $arn == *:root ]] && echo "note  these are the account's root credentials; a non-root profile is safer for day-to-day use"
+  [[ -f $OPERATOR_FILE ]] || { echo "FAIL  no operator key in $OPERATOR_FILE (admin: omarchy-vm server rotate-key --profile <admin profile>)"; return 1; }
+  arn=$(awsc sts get-caller-identity --query Arn --output text 2>/dev/null) || { echo "FAIL  the operator key in $OPERATOR_FILE doesn't work (admin: omarchy-vm server rotate-key --profile <admin profile>)"; return 1; }
+  echo "ok    AWS: ${arn##*:} in $REGION (the stack's operator key; your own AWS profiles aren't used)"
   local q
   for q in L-1216C47A:on-demand L-34B43A08:spot; do
     local v
@@ -444,7 +523,8 @@ case $cmd in
       status) server_status "$@" ;;
       start | stop) server_power "$sub" ;;
       password) server_password ;;
-      down) server_down ;;
+      down) server_down "$@" ;;
+      rotate-key) server_rotate_key "$@" ;;
       *) usage ;;
     esac ;;
   template)

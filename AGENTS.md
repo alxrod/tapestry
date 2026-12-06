@@ -63,7 +63,8 @@ passkey-push UI) needs a screen recording of it working in real Omarchy before i
 with `tools/omarchy-vm/omarchy-vm`, following `.agents/skills/omarchy-vm/SKILL.md`: embed the video
 in your reply and put the receipt's facts in the PR description. Don't commit videos or receipts.
 Always `omarchy-vm down` your workspace, even after a failure. The server is the owner's: never
-run `omarchy-vm server up`, `stop` or `down` unless asked. Setup and costs: docs/omarchy-vm.md.
+run `omarchy-vm server up`, `stop`, `down` or `rotate-key` unless asked, and never pass it an AWS
+`--profile`: tests run on the stack's narrow operator key. Setup and costs: docs/omarchy-vm.md.
 
 ## Builds and installs
 

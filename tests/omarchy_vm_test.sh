@@ -110,5 +110,50 @@ check "the receipt carries the workspace and the source" \
 vm down tap-test 2>/dev/null
 check "down deletes the workspace" 'grep -qx "delete tap-test --yes" "$log"'
 
+# --- the two AWS identities (a fake `aws`) --------------------------------------------------------
+# The operator user may do only what everyday commands need, and nothing that launches, terminates
+# or deletes.
+ops=$(jq -r '[.Resources.OperatorPolicy.Properties.PolicyDocument.Statement[].Action] | flatten | sort | join(" ")' "$tool/server/stack.json")
+check "the operator policy allows only reads and starting or stopping the server: $ops" \
+  '[[ $ops == "cloudformation:DescribeStacks ec2:DescribeInstances ec2:StartInstances ec2:StopInstances servicequotas:GetServiceQuota ssm:GetParameter" ]]'
+check "the operator may start and stop only the server instance" \
+  '[[ $(jq -r ".Resources.OperatorPolicy.Properties.PolicyDocument.Statement[] | select(.Sid == \"StartAndStopOnlyTheServer\") | .Resource[\"Fn::Sub\"]" "$tool/server/stack.json") == *":instance/\${Server}" ]]'
+
+awslog=$scratch/aws.log
+cat >"$bin/aws" <<'EOF'
+#!/usr/bin/env bash
+printf '%s|%s|%s|%s\n' "${AWS_CONFIG_FILE-unset}" "${AWS_PROFILE-unset}" "${AWS_ACCESS_KEY_ID-unset}" "$*" >>"$FAKE_AWS_LOG"
+case $* in
+  *describe-stacks*OperatorUser*) echo omarchy-vm-Operator-TEST ;;
+  *list-access-keys*) printf 'AKIAOLDKEYONE\tAKIAOLDKEYTWO\n' ;;
+  *create-access-key*) printf 'AKIANEWKEY\tnew-secret\n' ;;
+  *get-parameter*) echo value ;;
+esac
+EOF
+chmod +x "$bin/aws"
+ovm=$scratch/home/ovm
+mkdir -p "$ovm" && printf 'REGION=us-east-2\nSTACK=omarchy-vm\n' >"$ovm/config"
+vmaws() {
+  PATH=$bin:$PATH HOME=$scratch/home FAKE_AWS_LOG=$awslog OMARCHY_VM_HOME=$ovm \
+    AWS_PROFILE=everyday AWS_ACCESS_KEY_ID=AKIAFROMENV "$tool/omarchy-vm" "$@"
+}
+
+: >"$awslog"
+check "server down without --profile is refused before any AWS call" '! vmaws server down 2>/dev/null && [[ ! -s $awslog ]]'
+check "everyday commands refuse to run without the operator key" '! vmaws server password 2>"$scratch/pw.err" && grep -q rotate-key "$scratch/pw.err"'
+
+vmaws server rotate-key --profile admin 2>/dev/null
+check "rotate-key runs as the named admin profile, then tries the new key as the operator" \
+  '[[ -s $awslog ]] && ! grep -v "^unset|everyday|AKIAFROMENV|--profile admin --region us-east-2 " "$awslog" | grep -vx "$ovm/aws-operator|unset|unset|--profile omarchy-vm --region us-east-2 sts get-caller-identity" | grep -q .'
+check "rotate-key deletes every old key, then makes one" \
+  '[[ $(grep -oE "(delete|create)-access-key( --user-name omarchy-vm-Operator-TEST)?( --access-key-id [A-Z]+)?" "$awslog" | tr "\n" ,) == "delete-access-key --user-name omarchy-vm-Operator-TEST --access-key-id AKIAOLDKEYONE,delete-access-key --user-name omarchy-vm-Operator-TEST --access-key-id AKIAOLDKEYTWO,create-access-key --user-name omarchy-vm-Operator-TEST," ]]'
+check "the operator key is saved mode 0600" \
+  '[[ $(stat -c %a "$ovm/aws-operator" 2>/dev/null || stat -f %Lp "$ovm/aws-operator") == 600 ]] && grep -qx "aws_access_key_id = AKIANEWKEY" "$ovm/aws-operator"'
+
+: >"$awslog"
+vmaws server password >/dev/null 2>&1
+check "everyday commands run as the operator key and ignore the user's AWS profile and environment" \
+  '[[ -s $awslog ]] && ! grep -v "^$ovm/aws-operator|unset|unset|--profile omarchy-vm --region us-east-2 " "$awslog" | grep -q .'
+
 echo "omarchy-vm: $passed passed, $failed failed"
 ((failed == 0))

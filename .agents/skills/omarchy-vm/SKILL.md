@@ -12,9 +12,10 @@ it (`makepkg`, so the plugin is built against that VM's exact Hyprland), install
 
 ## Before you start
 
-1. `tools/omarchy-vm/omarchy-vm doctor`. If it says no server is set up, or AWS credentials are
+1. `tools/omarchy-vm/omarchy-vm doctor`. If it says no server is set up, or the operator key is
    missing, stop and tell the owner: `server up` creates resources in their AWS account, and only
-   they start it. Never run `server up`, `server down` or `server stop` yourself unless asked.
+   they start it. Never run `server up`, `server down`, `server stop` or `server rotate-key`
+   yourself unless asked, and never pass `--profile`: everything you need runs on the operator key.
 2. Pick a workspace name from your branch: `tap-<topic>`, lowercase, at most 32 characters.
    Several agents can run at once (default limit: 3 machines per account).
 

@@ -197,6 +197,49 @@
         ]
       }
     },
+    "Operator": {
+      "Type": "AWS::IAM::User",
+      "Properties": {
+        "Path": "/omarchy-vm/",
+        "Tags": [{ "Key": "TapestryOmarchyVm", "Value": { "Ref": "AWS::StackName" } }]
+      }
+    },
+    "OperatorPolicy": {
+      "Type": "AWS::IAM::Policy",
+      "Properties": {
+        "PolicyName": "omarchy-vm-operator",
+        "Users": [{ "Ref": "Operator" }],
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "ReadOwnStack",
+              "Effect": "Allow",
+              "Action": "cloudformation:DescribeStacks",
+              "Resource": { "Fn::Sub": "arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AWS::StackName}/*" }
+            },
+            {
+              "Sid": "ReadOwnParameters",
+              "Effect": "Allow",
+              "Action": "ssm:GetParameter",
+              "Resource": { "Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${AWS::StackName}/*" }
+            },
+            {
+              "Sid": "StartAndStopOnlyTheServer",
+              "Effect": "Allow",
+              "Action": ["ec2:StartInstances", "ec2:StopInstances"],
+              "Resource": { "Fn::Sub": "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Server}" }
+            },
+            {
+              "Sid": "ReadInstancesAndQuotas",
+              "Effect": "Allow",
+              "Action": ["ec2:DescribeInstances", "servicequotas:GetServiceQuota"],
+              "Resource": "*"
+            }
+          ]
+        }
+      }
+    },
     "Budget": {
       "Type": "AWS::Budgets::Budget",
       "Condition": "HasBudget",
@@ -222,6 +265,7 @@
   },
   "Outputs": {
     "InstanceId": { "Value": { "Ref": "Server" } },
+    "OperatorUser": { "Value": { "Ref": "Operator" } },
     "ParameterPrefix": { "Value": { "Fn::Sub": "/${AWS::StackName}" } }
   }
 }

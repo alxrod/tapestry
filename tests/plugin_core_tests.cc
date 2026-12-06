@@ -2,6 +2,7 @@
 // Portable unit tests for dot_ground, chrome_layout, working_set, build_identity, and agent claims.
 
 #include "agent.hpp"
+#include "app_icons.hpp"
 #include "aspect.hpp"
 #include "build_identity.hpp"
 #include "chrome_layout.hpp"
@@ -21,6 +22,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <set>
@@ -29,6 +32,8 @@
 #include <string_view>
 #include <tuple>
 #include <vector>
+
+#include <unistd.h>
 
 namespace {
 
@@ -139,6 +144,58 @@ void TestChromeLayoutAndControlHits() {
   CHECK(quantizeTextMaxWidthPx(100.0, 2.0) == 192);
   CHECK(quantizeTextMaxWidthPx(103.0, 2.0) == 192);
   CHECK(quantizeTextMaxWidthPx(0.0, 2.0) == 0);
+}
+
+void TestAppIcons() {
+  namespace ai = omarchy::canvas::app_icons;
+  namespace fs = std::filesystem;
+  const fs::path root = fs::temp_directory_path() / ("tapestry-app-icons-test-" + std::to_string(::getpid()));
+  std::error_code rm_ec;
+  fs::remove_all(root, rm_ec);
+  const auto write = [&](const fs::path& p, const std::string& text) {
+    fs::create_directories(p.parent_path());
+    std::ofstream(p) << text;
+  };
+  const fs::path local = root / "local", sys = root / "usr";
+  write(sys / "applications/org.gnome.Nautilus.desktop", "[Desktop Entry]\nIcon=org.gnome.Nautilus\n");
+  write(sys / "applications/signal-desktop.desktop",
+        "[Desktop Entry]\nIcon=signal-desktop\nStartupWMClass=Signal\n[Desktop Action new]\nIcon=other\n");
+  // A web app: named for the app, found by its window class.
+  write(local / "applications/HEY.desktop",
+        "[Desktop Entry]\nIcon=HEY\nStartupWMClass=chrome-app.hey.com__-Default\n");
+  write(local / "icons/hicolor/256x256/apps/HEY.png", "png");
+  write(sys / "icons/hicolor/48x48/apps/signal-desktop.png", "png");
+  write(sys / "icons/hicolor/scalable/apps/org.gnome.Nautilus.svg", "svg");
+  // The user's own icon (where Omarchy links its themed ones) wins over the packaged one.
+  write(local / "icons/hicolor/scalable/apps/signal-desktop.svg", "svg");
+  write(sys / "pixmaps/oldapp.png", "png");
+  write(local / "abs/icon.png", "png");
+  write(sys / "pixmaps/legacy.png", "png");
+  write(sys / "applications/crlf.desktop", "[Desktop Entry]\r\nIcon=crlf\r\n");
+  const std::vector<fs::path> dirs{local, sys, root / "missing"};
+  const auto entries = ai::readEntries(dirs);
+
+  CHECK(ai::iconName(entries, "org.gnome.Nautilus") == "org.gnome.Nautilus");  // by file name
+  CHECK(ai::iconName(entries, "signal") == "signal-desktop");                  // by StartupWMClass
+  CHECK(ai::iconName(entries, "chrome-app.hey.com__-Default") == "HEY");
+  CHECK(ai::iconName(entries, "ORG.GNOME.NAUTILUS") == "org.gnome.Nautilus");  // ignoring case
+  CHECK(ai::iconName(entries, "crlf") == "crlf");                              // CRLF line ends
+  CHECK(ai::iconName(entries, "nothing").empty());
+
+  CHECK(ai::iconFile("signal-desktop", dirs) == local / "icons/hicolor/scalable/apps/signal-desktop.svg");
+  CHECK(ai::iconFile("HEY", dirs) == local / "icons/hicolor/256x256/apps/HEY.png");
+  CHECK(ai::iconFile("org.gnome.Nautilus", dirs) == sys / "icons/hicolor/scalable/apps/org.gnome.Nautilus.svg");
+  CHECK(ai::iconFile("oldapp", dirs) == sys / "pixmaps/oldapp.png");
+  CHECK(ai::iconFile((local / "abs/icon.png").string(), dirs) == local / "abs/icon.png");
+  CHECK(ai::iconFile((local / "abs/gone.png").string(), dirs).empty());
+  CHECK(ai::iconFile("legacy.png", dirs) == sys / "pixmaps/legacy.png");  // extension already there
+  CHECK(ai::iconFile("missing", dirs).empty());
+  CHECK(ai::iconFile("", dirs).empty());
+
+  CHECK(ai::initial("org.gnome.Nautilus") == "N");
+  CHECK(ai::initial("firefox") == "F");
+  CHECK(ai::initial("").empty());
+  fs::remove_all(root, rm_ec);
 }
 
 void TestEdgeMarkers() {
@@ -2791,6 +2848,7 @@ int main() {
   TestGlassesScaleRule();
   TestMapOpensOnWorkingSet();
   TestEdgeMarkers();
+  TestAppIcons();
   TestSwipeAxis();
   TestRowEverywhereKeepsWidths();
   TestIslandReportsAndCut();

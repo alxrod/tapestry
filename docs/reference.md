@@ -20,6 +20,11 @@ checks. Contributors and agents working on the code: see [AGENTS.md](../AGENTS.m
   to take one back out; a Shift marquee adds what it touches): the picked cards get the border,
   the rest dim, and letting go of Shift leaves the Map with just those, laid out the way their
   cards sit. Esc with Shift still held drops the pick.
+  An app launched from the omnibar while the Map is open comes up on its own in Working mode. If
+  the app already has a window on this workspace, the omnibar doesn't launch it again: the Map
+  glides to the card of the app's window you used last, then leaves the Map with just that
+  window. This applies to apps that open a new window for each launch, such as a terminal or a
+  browser, as well (`hyprctl tapestry-map app ID...`, with the window classes the app can have).
 - **Working mode**: the windows you select in Map are laid out as a row of columns that scrolls
   sideways with three fingers (below); the rest stay on the workspace, hidden, until you pick them
   in Map again. Three fingers up opens the Map; three fingers down do nothing on a
@@ -315,7 +320,18 @@ where they were measured on a One Pro.
   so the panel doesn't flash on in between. The ultrawide switch asks for that hold first
   (`hyprctl tapestry-xreal-hold`), since the watcher is often still busy with the plug itself. If the
   panel lights anyway, it goes back off when the glasses return, as long as Omarchy's "laptop
-  display off" toggle is still on. A logind lid-switch inhibitor covers the same gap.
+  display off" toggle is still on.
+- **Lid closed**: while the glasses are plugged in, closing the lid doesn't suspend the laptop (nor
+  lock it, since Omarchy locks only on the way to sleep), so the glasses carry on showing. The
+  plugin holds a logind lid-switch block (`systemd-inhibit --list` shows it, from `tapestry`) from
+  the plug to the unplug, also while wear detection has the glasses switched off. It goes when the
+  glasses are unplugged, and with Hyprland if Hyprland goes: unplugged with the lid closed, the
+  laptop suspends as usual. Omarchy's idle screensaver, lock and screen-off still come at their
+  times. With wear detection on, the laptop's screen can't take over under a closed lid, so taking
+  the glasses off turns them black instead (their pixels unlit; their output stays on, so every
+  workspace stays where it is), and putting them on shows them again. Opening the lid while they
+  are black lets the laptop take over as usual; closing it while the laptop has taken over brings
+  the glasses back, black until they are put on. Each step is in `xreal-plug.log`.
 - **Off the head, the laptop takes over** (with wear detection on, below):
   `/usr/lib/omarchy-tapestry/xreal-wear`, started by the plugin while One-family glasses are in,
   reads the glasses' wear sensor (on their control port) and motion sensor (TCP 52998, which streams

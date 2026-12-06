@@ -2,6 +2,7 @@
 // Portable unit tests for dot_ground, chrome_layout, working_set, build_identity, and agent claims.
 
 #include "agent.hpp"
+#include "app_windows.hpp"
 #include "aspect.hpp"
 #include "build_identity.hpp"
 #include "chrome_layout.hpp"
@@ -164,6 +165,55 @@ void TestMapOpensOnWorkingSet() {
   CHECK(std::abs(ws.engine().layout().camera_x - expected) < 1.0);
   // Already there: nothing to do.
   CHECK(!ws.centerOnWorkingSet(40));
+}
+
+// The omnibar launching an app that is open in the Map: its window of that app focused last,
+// its card centred, then Working mode with only it.
+void TestRelaunchBringsTheAppsWindow() {
+  using omarchy::canvas::appIdNamed;
+  using omarchy::canvas::appIdWords;
+  using omarchy::canvas::mostRecentlyFocused;
+  CHECK((appIdWords("  spotify\tcom.spotify.Client  ") == std::vector<std::string>{"spotify", "com.spotify.Client"}));
+  CHECK(appIdWords("").empty() && appIdWords(" \t ").empty());
+  const std::vector<std::string> names{"spotify", "org.omarchy.btop"};
+  CHECK(appIdNamed("Spotify", names));
+  CHECK(appIdNamed("org.omarchy.btop", names));
+  CHECK(!appIdNamed("spotify-launcher", names));
+  CHECK(!appIdNamed("", names));
+  CHECK(!appIdNamed("", std::vector<std::string>{""}));
+
+  const std::vector<WindowId> candidates{11, 12, 13}, history{12, 40, 13, 41};
+  CHECK(mostRecentlyFocused<WindowId>(candidates, history) == std::optional<WindowId>(13));
+  CHECK(mostRecentlyFocused<WindowId>(candidates, std::vector<WindowId>{40, 41}) ==
+        std::optional<WindowId>(11));
+  CHECK(!mostRecentlyFocused<WindowId>(std::vector<WindowId>{}, history).has_value());
+
+  // Scrolled away from the app's card in an open Map: framing it glides the camera until the card
+  // is in the middle of the screen, and leaving makes it the whole working set.
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  for (WindowId w : {2001, 2002}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
+  CHECK(ws.admitWindow(2003, /*tiled=*/false, 20));
+  ws.setMapOpen(true);
+  auto far = ws.engine().layout();
+  far.camera_x += 20000;
+  CHECK(ws.engine().ObserveLayout(far, 30, holodesk::canvas::MotionReason::kTile));
+  ws.engine().AdvanceCamera(10000);
+  CHECK(ws.engine().FrameWindow(2003, 10000));
+  CHECK(ws.engine().animating(10001));
+  ws.engine().AdvanceCamera(20000);
+  const auto view = ws.engine().viewport();
+  const auto* card = holodesk::canvas::WindowCard(ws.engine().layout(), 2003);
+  CHECK(card != nullptr);
+  if (card) {
+    const double centre = card->bounds.x + card->bounds.width / 2;
+    const double expected = centre - view.width / 2 / holodesk::canvas::MapScale(view);
+    CHECK(std::abs(ws.engine().layout().camera_x - expected) < 1.0);
+  }
+  const auto diff = ws.selectOnly(2003, 20010);
+  CHECK(diff.selection_committed && !ws.mapOpen());
+  CHECK(ws.activeWindows() == std::set<WindowId>({2003}));
+  CHECK(diff.to_show == std::vector<WindowId>{2003});
 }
 
 void TestMapOnlyCardsLandBesideTheWorkingSet() {
@@ -1162,6 +1212,119 @@ void TestXrealWear() {
   air.kind = Kind::kGlasses;
   Connection airs;
   CHECK(!airs.arrived(air, on, 0).start_wear_watch);
+}
+
+// The lid closed with the glasses in: the laptop mustn't suspend while they are plugged in, and
+// off the head the glasses go dark instead of handing over to a panel no one can see.
+void TestXrealLid() {
+  using namespace omarchy::canvas::xreal;
+  const Settings on = wearOn();
+  Arrival wide;
+  wide.kind = Kind::kUltrawideGlasses;
+  wide.offers_ultrawide = wide.showing_ultrawide = true;
+  wide.scale = 1.25;
+
+  // The lid block covers the whole plug, parked included, and ends with the unplug.
+  Connection c;
+  CHECK(!c.pluggedIn());
+  c.arrived(wide, on, 0);
+  CHECK(c.pluggedIn());
+  c.worn(false, on, 100);
+  c.removed(true, 200);  // parked: their output off
+  CHECK(!c.connected() && c.pluggedIn());
+  c.gone();
+  CHECK(!c.pluggedIn());
+
+  // The same lid twice is nothing.
+  Connection d;
+  d.arrived(wide, on, 0);
+  Actions a = d.lid(true, on, 0);
+  CHECK(!a.darken && !a.unpark && d.lidClosed());
+  CHECK(!d.lid(true, on, 0).darken);
+  // Off the head with the lid closed: dark, not parked; said twice, once.
+  a = d.worn(false, on, 100);
+  CHECK(a.darken && d.dark() && !a.park && !d.parked() && !a.veil && d.connected());
+  // The watcher says its word again every few seconds: still dark, never handed to the panel.
+  for (int64_t t : {200, 210, 220}) {
+    a = d.worn(false, on, t);
+    CHECK(!a.darken && !a.park && !a.veil && d.dark() && !d.parked());
+  }
+  // Back on: shown again.
+  a = d.worn(true, on, 300);
+  CHECK(a.undarken && !d.dark() && !a.unpark && !a.veil);
+  CHECK(!d.worn(true, on, 400).undarken);
+
+  // Lid opened while dark: the panel takes over as it would have with the lid open.
+  d.worn(false, on, 500);
+  a = d.lid(false, on, 600);
+  CHECK(a.undarken && !d.dark() && a.park && d.parked() && a.veil && d.veilOnPanel());
+  d.removed(true, 700);  // their output off
+  CHECK(d.settled().unveil);
+  // Lid closed while the panel stands in: the glasses come back, dark, and the panel goes off.
+  a = d.lid(true, on, 800);
+  CHECK(a.unpark && a.darken && d.dark() && !d.parked() && !a.veil);
+  a = d.arrived(wide, on, 900);
+  CHECK(d.connected() && d.dark() && !a.veil);
+  // Put back on: shown.
+  CHECK(d.worn(true, on, 1000).undarken && !d.dark());
+
+  // Lid closed while the panel was still taking over, under its veil: the veil goes too.
+  Connection quick;
+  quick.arrived(wide, on, 0);
+  quick.worn(false, on, 100);
+  CHECK(quick.veiled() && quick.veilOnPanel());
+  a = quick.lid(true, on, 200);
+  CHECK(a.unpark && a.darken && a.unveil && !quick.veiled() && !quick.veilOnPanel());
+
+  // A mode change's re-plug keeps them dark; an unplug doesn't.
+  Connection replug;
+  replug.lid(true, on, 0);
+  replug.arrived(wide, on, 0);
+  replug.worn(false, on, 100);
+  CHECK(replug.dark());
+  a = replug.removed(/*usb_attached=*/true, 200);
+  CHECK(!a.undarken && replug.dark() && replug.holding());
+  a = replug.tick(/*usb_attached=*/false, 300);
+  CHECK(a.undarken && !replug.dark() && !replug.pluggedIn());
+  Connection unplug;
+  unplug.lid(true, on, 0);
+  unplug.arrived(wide, on, 0);
+  unplug.worn(false, on, 100);
+  a = unplug.removed(/*usb_attached=*/false, 200);
+  CHECK(a.undarken && !unplug.dark() && !unplug.pluggedIn());
+  // The wear watcher saying the glasses went also clears it.
+  Connection went;
+  went.lid(true, on, 0);
+  went.arrived(wide, on, 0);
+  went.worn(false, on, 100);
+  CHECK(went.gone().undarken && !went.dark());
+
+  // Wear detection off: the glasses keep showing with the lid closed, off the head or not.
+  Settings off;
+  off.wear_switch = false;
+  Connection plain;
+  plain.lid(true, off, 0);
+  plain.arrived(wide, off, 0);
+  a = plain.worn(false, off, 100);
+  CHECK(!a.darken && !a.park && !plain.dark());
+  // Wear detection turned off while dark: the plugin says "worn" to show them again.
+  Connection switched;
+  switched.lid(true, on, 0);
+  switched.arrived(wide, on, 0);
+  switched.worn(false, on, 100);
+  CHECK(switched.worn(true, off, 200).undarken);
+  // Opening the lid with wear detection turned off meanwhile shows them, without a park.
+  Connection opened;
+  opened.lid(true, on, 0);
+  opened.arrived(wide, on, 0);
+  opened.worn(false, on, 100);
+  a = opened.lid(false, off, 200);
+  CHECK(a.undarken && !a.park && !opened.parked());
+
+  // The kernel's lid state.
+  CHECK(lidStateClosed("state:      closed\n"));
+  CHECK(!lidStateClosed("state:      open\n"));
+  CHECK(!lidStateClosed(""));
 }
 
 void TestXrealSavedScale() {
@@ -2762,6 +2925,7 @@ int main() {
   TestBarStateFollowsTheGlasses();
   TestGlassesScaleRule();
   TestMapOpensOnWorkingSet();
+  TestRelaunchBringsTheAppsWindow();
   TestSwipeAxis();
   TestRowEverywhereKeepsWidths();
   TestIslandReportsAndCut();
@@ -2782,6 +2946,7 @@ int main() {
   TestXrealConnection();
   TestXrealVeil();
   TestXrealWear();
+  TestXrealLid();
   TestXrealSavedScale();
   TestXrealEdgeFade();
   TestXrealPanelWatch();

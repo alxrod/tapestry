@@ -6,6 +6,7 @@
 #include "session.hpp"
 #include "session_internal.hpp"
 #include "agent_claims.hpp"
+#include "app_windows.hpp"
 #include "floating_policy.hpp"
 #include "json_escape.hpp"
 #include "input.hpp"
@@ -213,6 +214,9 @@ void MapSession::uninstall() {
     g_pEventLoopManager->removeDoLater(pending_dialog_focus_seq_);
     pending_dialog_focus_seq_ = 0;
   }
+  if (bring_timer_ && g_pEventLoopManager) g_pEventLoopManager->removeTimer(bring_timer_);
+  bring_timer_.reset();
+  pending_bring_.reset();
   // Windows keep no state of tapestry's after it unloads.
   for (const auto& ref : agent_no_initial_focus_) {
     if (const auto w = ref.lock()) hc::setNoInitialFocus(w, false);
@@ -1435,6 +1439,71 @@ void MapSession::leaveMapWithOnly(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCa
   if (diff.arrangement) st.markArranged(*diff.arrangement);
   applyWorkingSetDiff(ws_id, mon, diff);
   restoreFullscreen(ws_id, diff.selected);
+}
+
+bool MapSession::bringAppWindow(std::span<const std::string> app_ids, PHLMONITOR mon) {
+  if (!mon) mon = focusedMonitor();
+  if (!mon || app_ids.empty()) return false;
+  const auto ws_id = activeNumberedWorkspaceId(mon);
+  auto* st = activeMapStateForMonitor(mon);
+  if (!ws_id || !st || !st->mapOpen()) return false;
+  // That app's windows with a card in this Map. An agent's are the agent's: with only those, the
+  // app opens as usual.
+  std::vector<WindowId> candidates;
+  for (const auto& [wid, ref] : windows_by_id_) {
+    const auto w = ref.lock();
+    if (!w || !hc::mapped(w) || !st->ownsWindow(wid) ||
+        !holodesk::canvas::WindowCard(st->engine().layout(), wid) ||
+        agentClaims().find(windowAddress(w)) || !appIdNamed(hc::appID(w), app_ids))
+      continue;
+    candidates.push_back(wid);
+  }
+  std::vector<WindowId> history;
+  if (Desktop::History::windowTracker()) {
+    for (const auto& ref : Desktop::History::windowTracker()->fullHistory()) {
+      if (const auto w = ref.lock()) history.push_back(stableWindowId(w));
+    }
+  }
+  const auto wid = mostRecentlyFocused<WindowId>(candidates, history);
+  if (!wid) return false;
+
+  LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: an app launched from the Map is open there; bringing its window");
+  const double now = nowMs();
+  st->engine().FrameWindow(*wid, now);
+  damageMapViewport(mon);
+  mon->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_ANIMATION);
+  pending_bring_ = PendingBring{.monitor = mon, .workspace = *ws_id, .window = *wid};
+  // Already in the middle (or reduced motion): straight to Working mode. Else once the camera
+  // has glided there.
+  if (!st->engine().animating(now) || !g_pEventLoopManager) {
+    finishBring();
+    return true;
+  }
+  const auto glide = std::chrono::milliseconds(static_cast<int>(holodesk::canvas::kMapFrameWindowMs));
+  if (bring_timer_) {
+    bring_timer_->updateTimeout(glide);
+  } else {
+    bring_timer_ = makeShared<CEventLoopTimer>(
+        glide, [this](SP<CEventLoopTimer>, void*) { finishBring(); }, nullptr);
+    g_pEventLoopManager->addTimer(bring_timer_);
+  }
+  return true;
+}
+
+// The camera is at the window bringAppWindow centred: Working mode with only it, unless the Map
+// closed, the screen moved to another workspace, or the window went in the meantime.
+void MapSession::finishBring() {
+  if (bring_timer_) bring_timer_->updateTimeout(std::nullopt);
+  const auto bring = std::exchange(pending_bring_, std::nullopt);
+  if (!bring) return;
+  const auto mon = bring->monitor.lock();
+  if (!mon || activeNumberedWorkspaceId(mon) != bring->workspace) return;
+  auto* st = activeMapStateForMonitor(mon);
+  const auto w = findWindowById(bring->window);
+  if (!st || !st->mapOpen() || !st->ownsWindow(bring->window) || !w || !hc::mapped(w)) return;
+  if (auto* algo = canvasAlgorithmFor(mon->m_activeWorkspace)) algo->setFrozen(false);
+  leaveMapWithOnly(mon, bring->workspace, *st, bring->window);
+  refreshMonitor(mon);
 }
 
 void MapSession::onWindowClose(PHLWINDOW w) {

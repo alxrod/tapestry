@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Zero-hook Event::bus() Map input router (R10'', R11).
+// Zero-hook Event::bus() Map input router.
 // 100% pass-through when Map is closed; zero function hooks; leaves stock dwindle binds untouched.
 
 #include "input.hpp"

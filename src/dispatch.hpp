@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Lua plugin functions (addLuaFunction), Socket1 hyprctl commands, and addConfigValueV2 options (R9'').
+// Lua plugin functions (addLuaFunction), Socket1 hyprctl commands, and addConfigValueV2 options.
 #pragma once
 
 #include <hyprland/src/plugins/PluginAPI.hpp>

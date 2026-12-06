@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Map-only scrolling black dotted ground (9 KB 1-tile GL_REPEAT) + native Omarchy chrome (R12'', R14').
+// Map-only scrolling black dotted ground (9 KB 1-tile GL_REPEAT) + native Omarchy chrome.
 #pragma once
 
 #include "island.hpp"

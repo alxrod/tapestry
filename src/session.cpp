@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // MapSession implementation: per-workspace CanvasEngines on `canvas` layout workspaces,
 // working-set hide/show through CCanvasAlgorithm, the RENDER_PRE/RENDER_PRE_WINDOWS/RENDER_POST
-// frame loop, and polite Wayland/X11 close (R8'').
+// frame loop, and polite Wayland/X11 close.
 
 #include "session.hpp"
 #include "input.hpp"

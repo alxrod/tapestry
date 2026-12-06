@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Plugin entrypoints & 4 Map-only render hooks (R7'), one layout-safety hook, one that keeps
+// Plugin entrypoints & 4 Map-only render hooks, one layout-safety hook, one that keeps
 // tagged windows at their shape in fullscreen (aspect_lock.cpp), and one that draws the glasses'
 // bar island (glasses_island.cpp).
 // 0 configure hooks, 0 input hooks; working mode is Hyprland's own dwindle.
@@ -188,10 +188,10 @@ void hookRecheckSolitary(Monitor::CMonitor* mon) noexcept {
 }
 
 // Each hook pinned to the Hyprland member it replaces, on whichever Hyprland this builds against
-// (plan R34): the trampoline's parameters, after `self`, must be exactly the member's, and the
-// pointer type it calls the original through must match the trampoline. A wrong trampoline then
-// fails the build instead of corrupting the compositor's stack. Explicit instantiation skips
-// access checks, so protected members can be named.
+// (stable and git builds differ): the trampoline's parameters, after `self`, must be exactly the
+// member's, and the pointer type it calls the original through must match the trampoline. A
+// wrong trampoline then fails the build instead of corrupting the compositor's stack. Explicit
+// instantiation skips access checks, so protected members can be named.
 template <typename F> struct HookShape;
 template <typename R, typename C, typename... A> struct HookShape<R (*)(C*, A...) noexcept> {
   using Member = R (C::*)(A...);

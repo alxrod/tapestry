@@ -3,12 +3,14 @@
 
 #include "render_chrome.hpp"
 #include "agent_claims.hpp"
+#include "app_icons.hpp"
 #include "canvas_rounding.hpp"
 #include "chrome_layout.hpp"
 #include "dot_ground.hpp"
 #include "render_native.hpp"
 
 #include <cairo/cairo.h>
+#include <hyprgraphics/image/Image.hpp>
 #include <hyprland/src/config/ConfigValue.hpp>
 #include <hyprland/src/config/shared/complex/ComplexDataTypes.hpp>
 #include <hyprland/src/desktop/rule/windowRule/WindowRuleApplicator.hpp>
@@ -24,6 +26,7 @@
 #include <cmath>
 #include <list>
 #include <optional>
+#include <set>
 #include <string>
 #include <tuple>
 #include <unordered_map>
@@ -427,6 +430,23 @@ void emitText(Render::CRenderContext& ctx, const std::string& text,
   hc::addPass(ctx, makeUnique<CTexPassElement>(td));
 }
 
+// Window class -> icon file, from warmAppIcons; decoded icons by file and pixel size.
+std::unordered_map<std::string, std::string> g_icon_files;
+std::unordered_map<std::string, SP<Render::ITexture>> g_icon_textures;
+
+SP<Render::ITexture> appIcon(const std::string& app_class, int px) {
+  const auto file = g_icon_files.find(app_class);
+  if (file == g_icon_files.end() || file->second.empty() || !g_pHyprRenderer) return nullptr;
+  const std::string key = file->second + '@' + std::to_string(px);
+  if (const auto it = g_icon_textures.find(key); it != g_icon_textures.end()) return it->second;
+  SP<Render::ITexture> tex;
+  Hyprgraphics::CImage image(file->second, Vector2D{static_cast<double>(px), static_cast<double>(px)});
+  if (image.success())
+    if (const auto surface = image.cairoSurface(); surface && surface->cairo())
+      tex = g_pHyprRenderer->createTexture(surface->cairo());
+  return g_icon_textures[key] = tex;
+}
+
 }  // namespace
 
 void renderDotGroundPass(Render::CRenderContext& ctx, PHLMONITOR mon, const MonitorMapFrame& frame,
@@ -626,6 +646,56 @@ void renderMapOverlays(Render::CRenderContext& ctx, PHLMONITOR mon, const Monito
   }
 }
 
+void warmAppIcons(const std::vector<std::string>& classes) {
+  const auto dirs = app_icons::dataDirs();
+  const auto entries = app_icons::readEntries(dirs);
+  // Only these classes are looked up again: another monitor's open Map keeps its icons.
+  const std::set<std::string> unique(classes.begin(), classes.end());
+  for (const auto& app_class : unique)
+    g_icon_files[app_class] =
+        app_icons::iconFile(app_icons::iconName(entries, app_class), dirs).string();
+}
+
+void renderEdgeMarkers(Render::CRenderContext& ctx, PHLMONITOR mon, const MonitorMapFrame& frame,
+                       const CanvasTheme& theme, float alpha) {
+  if (!mon || !g_pHyprRenderer || !(alpha > 0.0f)) return;
+  const double scale = mon->m_scale;
+  const CBox clip_px = toMonitorPxBox(frame.draw_box, scale);
+  constexpr double kChevron = 14;
+  for (const auto& m : frame.markers) {
+    const auto& b = m.box;
+    emitRect(ctx, b, clip_px, scale, rgbaToHyprColor(theme.titlebar_bg, 0.92f * alpha),
+             static_cast<int>(std::llround(b.height / 2 * scale)));
+    // The chevron on the side the window is out past; the app on the other.
+    const holodesk::canvas::Bounds chevron{m.left ? b.x + 2 : b.right() - kChevron - 2, b.y,
+                                           kChevron, b.height};
+    const holodesk::canvas::Bounds face{m.left ? b.x + kChevron : b.x + 6, b.y + 4,
+                                        b.width - kChevron - 6, b.height - 8};
+    emitText(ctx, m.left ? "‹" : "›", chevron, clip_px, scale, theme.titlebar_fg, 13, true, alpha);
+    if (m.more) {
+      emitText(ctx, "+" + std::to_string(m.more), face, clip_px, scale, theme.titlebar_fg, 11, true,
+               alpha);
+      continue;
+    }
+    const auto w = g_session.findWindowById(m.window);
+    const std::string app_class = w ? hc::appID(w) : std::string{};
+    const double side = std::min(face.width, face.height);
+    const holodesk::canvas::Bounds icon{face.x + (face.width - side) / 2,
+                                        face.y + (face.height - side) / 2, side, side};
+    if (auto tex = appIcon(app_class, static_cast<int>(std::llround(side * scale)))) {
+      CTexPassElement::SRenderData td;
+      td.tex = std::move(tex);
+      td.box = toMonitorPxBox(icon, scale);
+      td.a = std::clamp(alpha, 0.0f, 1.0f);
+      td.clipRegion = CRegion{clip_px};
+      hc::addPass(ctx, makeUnique<CTexPassElement>(td));
+    } else {
+      emitText(ctx, app_icons::initial(app_class), face, clip_px, scale, theme.titlebar_fg, 12, true,
+               alpha);
+    }
+  }
+}
+
 void renderIslandStrip(Render::CRenderContext& ctx, PHLMONITOR mon, const MonitorMapFrame& phase,
                        const island::Cut& cut, const CanvasTheme& theme, float alpha) {
   if (!mon || !g_pHyprRenderer || !(alpha > 0.0f)) return;
@@ -672,6 +742,8 @@ void resetChromeCaches() noexcept {
   for (auto& c : g_cap_cache) c.tex.reset();
   g_edge_fade = {};
   g_text_lru.clear();
+  g_icon_files.clear();
+  g_icon_textures.clear();
 }
 
 }  // namespace omarchy::canvas

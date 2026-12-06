@@ -62,6 +62,10 @@ class MapSession {
   bool isCanvasWorkspace(WorkspaceId ws_id) const noexcept;
   // `w` is on a tapestry workspace (its own workspace's layout, no workspace lookup).
   bool onTapestry(const PHLWINDOW& w) const noexcept;
+  // `w` stays tiled however it comes to float: an app window on a tapestry (floating_policy.hpp).
+  bool keepsTiled(const PHLWINDOW& w) const noexcept;
+  // A window's first commit, before it maps (runtime.cpp's commitWindow hook).
+  void onInitialCommit(PHLWINDOW w);
   bool isHiddenByCanvas(PHLWINDOW w) const noexcept;
 
   // Map controls (called by dispatch.cpp / input.cpp).
@@ -132,6 +136,8 @@ class MapSession {
   void onWindowClose(PHLWINDOW w);
   void onWindowMoveToWorkspace(PHLWINDOW w, PHLWORKSPACE ws);
   void onWindowFloating(PHLWINDOW w);
+  void tileAtOpen(PHLWINDOW w);
+  void floatLateDialog(PHLWINDOW w);
   void onWindowActive(PHLWINDOW w, Desktop::eFocusReason reason);
   bool keepFocusFromAgent(PHLWINDOW w, Desktop::eFocusReason reason);
   void onWorkspaceActive(PHLWORKSPACE ws);
@@ -192,6 +198,9 @@ class MapSession {
   // (agent::kLateParentMs): one whose parent comes in that time is decided again with it
   // (onToplevelParentSet).
   agent::RecentOpens<PHLWINDOWREF> recent_opens_;
+  // Windows a rule floated that tileAtOpen tiled, until they close: one that names its parent
+  // later is a dialog, and floats again (floatLateDialog).
+  std::vector<PHLWINDOWREF> tiled_at_open_;
   // Dialogs an agent's app opened floating, a file chooser say, each following the
   // window it belongs to, its anchor. While the anchor is on the dialog's workspace and in the Map
   // (Map-only, or any card while a Map is open there) the dialog is hidden too and drawn on the

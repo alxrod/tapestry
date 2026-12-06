@@ -7,6 +7,7 @@
 #include "build_identity.hpp"
 #include "chrome_layout.hpp"
 #include "dot_ground.hpp"
+#include "floating_policy.hpp"
 #include "focus_reason.hpp"
 #include "glasses_time_log.hpp"
 #include "hook_status.hpp"
@@ -1885,16 +1886,18 @@ void TestHookStatus() {
   CHECK(!none.installed("renderWindow") && !none.installed(Hook::kSetPositionGlobal));
   CHECK((none.disabledFeatures() == V{"Map", "glasses island", "aspect lock in fullscreen",
                                       "rounded corners", "monitor hotplug crash guard",
-                                      "agent dialogs parented late"}));
+                                      "agent dialogs parented late",
+                                      "no floating windows on a tapestry"}));
   CHECK(none.missingHooks().size() == kHookCount);
   CHECK(stateFileContents(none) ==
         "# Written by the tapestry plugin at load: features off because Hyprland function "
         "hooks didn't install.\n"
         "reason=no hooks on this CPU\n"
         "features=Map, glasses island, aspect lock in fullscreen, rounded corners, monitor hotplug "
-        "crash guard, agent dialogs parented late\n"
+        "crash guard, agent dialogs parented late, "
+        "no floating windows on a tapestry\n"
         "hooks=renderWindow damageSurface damageWindow recheckSolitary invalidateMonitorGeometries "
-        "setPositionGlobal renderLayer setNewParent\n");
+        "setPositionGlobal renderLayer setNewParent changeFloatingMode commitWindow\n");
   const auto note = loadNotification(none);
   CHECK(note.find("Hyprland can't install function hooks on this CPU") != std::string::npos);
   CHECK(note.find("Map, glasses island") != std::string::npos);
@@ -1907,7 +1910,7 @@ void TestHookStatus() {
   CHECK(!some.available(Feature::kMap));
   CHECK(some.available(Feature::kRoundedCorners) && some.available(Feature::kGlassesIsland) &&
         some.available(Feature::kAspectLockFullscreen) && some.available(Feature::kHotplugCrashGuard) &&
-        some.available(Feature::kAgentLateDialogs));
+        some.available(Feature::kAgentLateDialogs) && some.available(Feature::kTiledOnly));
   CHECK((some.disabledFeatures() == V{"Map"}) && (some.missingHooks() == V{"damageWindow"}));
   HookStatus noLayer;
   for (const auto& spec : kHooks) {
@@ -1923,8 +1926,21 @@ void TestHookStatus() {
   for (const auto& spec : kHooks) {
     if (spec.id != Hook::kSetNewParent) noParent.markInstalled(spec.id);
   }
-  CHECK((noParent.disabledFeatures() == V{"agent dialogs parented late"}) &&
+  // A tapestry tiles a rule-floated window only when it can float it again once its parent comes.
+  CHECK((noParent.disabledFeatures() ==
+         V{"agent dialogs parented late", "no floating windows on a tapestry"}) &&
         (noParent.missingHooks() == V{"setNewParent"}));
+  HookStatus noToggle;
+  for (const auto& spec : kHooks) {
+    if (spec.id != Hook::kChangeFloatingMode) noToggle.markInstalled(spec.id);
+  }
+  CHECK((noToggle.disabledFeatures() == V{"no floating windows on a tapestry"}) &&
+        (noToggle.missingHooks() == V{"changeFloatingMode"}));
+  HookStatus noCommit;
+  for (const auto& spec : kHooks) {
+    if (spec.id != Hook::kCommitWindow) noCommit.markInstalled(spec.id);
+  }
+  CHECK((noCommit.disabledFeatures() == V{"no floating windows on a tapestry"}));
 
   // reset() forgets an earlier load.
   all.setReason(Reason::kRefused);
@@ -2648,6 +2664,23 @@ enum Reason : uint8_t {
 };
 }
 
+void TestTapestryKeepsWindowsTiled() {
+  using omarchy::canvas::FloatFacts;
+  using omarchy::canvas::keepsTiled;
+  // An app window on a tapestry tiles, however it came to float: a window rule (Omarchy floats
+  // its own TUIs by class) or the float toggle.
+  constexpr FloatFacts app{.on_tapestry = true};
+  CHECK(keepsTiled(app));
+  // Off a tapestry, floating is Hyprland's as usual.
+  CHECK(!keepsTiled({.on_tapestry = false}));
+  // A real dialog keeps floating: one with a parent, a fixed size, an X11 dialog type, modal.
+  CHECK(!keepsTiled({.on_tapestry = true, .dialog = true}));
+  // A pinned window (a pin rule, picture-in-picture) stays above everything, so floating.
+  CHECK(!keepsTiled({.on_tapestry = true, .pinned = true}));
+  // Hyprland floats a tiled window while the mouse drags it, then tiles it on release.
+  CHECK(!keepsTiled({.on_tapestry = true, .dragged = true}));
+}
+
 void TestFocusReasonSets() {
   using omarchy::canvas::focusReasonIn;
   {
@@ -2883,6 +2916,7 @@ int main() {
   TestAgentWindowsKeepFocus();
   TestRecentOpens();
   TestFocusReasonSets();
+  TestTapestryKeepsWindowsTiled();
   TestArriveHiddenMarks();
   TestAgentCursor();
   TestAgentDialogOnCard();

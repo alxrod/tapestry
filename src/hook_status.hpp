@@ -28,8 +28,10 @@ enum class Hook : uint8_t {
   kSetPositionGlobal,
   kRenderLayer,
   kSetNewParent,
+  kChangeFloatingMode,
+  kCommitWindow,
 };
-inline constexpr std::size_t kHookCount = 8;
+inline constexpr std::size_t kHookCount = 10;
 
 struct HookSpec {
   Hook id;
@@ -52,6 +54,8 @@ inline constexpr std::array<HookSpec, kHookCount> kHooks{{
      "Layout::STargetBox const&"},
     {Hook::kRenderLayer, "renderLayer", "Render::IHyprRenderer::renderLayer", ""},
     {Hook::kSetNewParent, "setNewParent", "CXDGToplevelResource::setNewParent", ""},
+    {Hook::kChangeFloatingMode, "changeFloatingMode", "Layout::CLayoutManager::changeFloatingMode", ""},
+    {Hook::kCommitWindow, "commitWindow", "Desktop::View::CWindow::commitWindow", ""},
 }};
 
 // runtime.cpp looks a hook's spec up by its enum value.
@@ -83,6 +87,13 @@ enum class Feature : uint8_t {
   // the agent's when that parent is: without the hook it stays where it opened, over the user's
   // windows, with their keyboard.
   kAgentLateDialogs,
+  // On a tapestry an app window a rule floats as it opens tiles instead, and the float toggle
+  // (keybind, dispatch, gesture) leaves it tiled. It needs setNewParent as well: a dialog whose
+  // app names its parent only after it opens (folio's file chooser) floats again then. Without
+  // both, windows float on a tapestry as anywhere else. commitWindow asks such a window for its
+  // tile's size before it first draws, as Hyprland does for a tiled one; without it the window
+  // draws its first frames at its own size inside a full tile.
+  kTiledOnly,
 };
 
 struct FeatureSpec {
@@ -92,7 +103,7 @@ struct FeatureSpec {
 };
 
 // In the order `tapestry status` lists them.
-inline constexpr std::array<FeatureSpec, 6> kFeatures{{
+inline constexpr std::array<FeatureSpec, 7> kFeatures{{
     {Feature::kMap, "Map",
      bit(Hook::kRenderWindow) | bit(Hook::kDamageSurface) | bit(Hook::kDamageWindow) |
          bit(Hook::kRecheckSolitary)},
@@ -102,6 +113,8 @@ inline constexpr std::array<FeatureSpec, 6> kFeatures{{
     {Feature::kHotplugCrashGuard, "monitor hotplug crash guard",
      bit(Hook::kInvalidateMonitorGeometries)},
     {Feature::kAgentLateDialogs, "agent dialogs parented late", bit(Hook::kSetNewParent)},
+    {Feature::kTiledOnly, "no floating windows on a tapestry",
+     bit(Hook::kChangeFloatingMode) | bit(Hook::kSetNewParent) | bit(Hook::kCommitWindow)},
 }};
 
 // Why hooks are missing.

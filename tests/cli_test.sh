@@ -311,11 +311,11 @@ mkdir -p "$(dirname "$disabled_file")"
 cat >"$disabled_file" <<'EOF'
 # Written by the tapestry plugin at load: features off because Hyprland function hooks didn't install.
 reason=no hooks on this CPU
-features=Map, glasses island, aspect lock in fullscreen, rounded corners, monitor hotplug crash guard, agent dialogs parented late
-hooks=renderWindow damageSurface damageWindow recheckSolitary invalidateMonitorGeometries setPositionGlobal renderLayer setNewParent
+features=Map, glasses island, aspect lock in fullscreen, rounded corners, monitor hotplug crash guard, agent dialogs parented late, no floating windows on a tapestry
+hooks=renderWindow damageSurface damageWindow recheckSolitary invalidateMonitorGeometries setPositionGlobal renderLayer setNewParent changeFloatingMode
 EOF
 HYPR_PLUGINS=$loaded_list "$cli" status >"$tmp/status-no-hooks"
-check "status lists the features off and why" 'grep -qx "disabled (no hooks on this CPU): Map, glasses island, aspect lock in fullscreen, rounded corners, monitor hotplug crash guard, agent dialogs parented late" "$tmp/status-no-hooks"'
+check "status lists the features off and why" 'grep -qx "disabled (no hooks on this CPU): Map, glasses island, aspect lock in fullscreen, rounded corners, monitor hotplug crash guard, agent dialogs parented late, no floating windows on a tapestry" "$tmp/status-no-hooks"'
 check "status keeps its other lines" '[[ $(grep -v "^disabled" "$tmp/status-no-hooks") == "$(cat "$tmp/status-all-hooks")" ]]'
 check "the disabled line matches neither the enabled nor the loaded grep" '[[ $(grep -c "enabled[^a-z]*yes" "$tmp/status-no-hooks") == 1 && $(grep -c "loaded" "$tmp/status-no-hooks") == 1 ]]'
 "$cli" status >"$tmp/status-unloaded"

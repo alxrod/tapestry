@@ -28,8 +28,9 @@ enum class Hook : uint8_t {
   kSetPositionGlobal,
   kRenderLayer,
   kSetNewParent,
+  kChangeFloatingMode,
 };
-inline constexpr std::size_t kHookCount = 8;
+inline constexpr std::size_t kHookCount = 9;
 
 struct HookSpec {
   Hook id;
@@ -52,6 +53,7 @@ inline constexpr std::array<HookSpec, kHookCount> kHooks{{
      "Layout::STargetBox const&"},
     {Hook::kRenderLayer, "renderLayer", "Render::IHyprRenderer::renderLayer", ""},
     {Hook::kSetNewParent, "setNewParent", "CXDGToplevelResource::setNewParent", ""},
+    {Hook::kChangeFloatingMode, "changeFloatingMode", "Layout::CLayoutManager::changeFloatingMode", ""},
 }};
 
 // runtime.cpp looks a hook's spec up by its enum value.
@@ -83,6 +85,11 @@ enum class Feature : uint8_t {
   // the agent's when that parent is: without the hook it stays where it opened, over the user's
   // windows, with their keyboard.
   kAgentLateDialogs,
+  // On a tapestry an app window a rule floats as it opens tiles instead, and the float toggle
+  // (keybind, dispatch, gesture) leaves it tiled. It needs setNewParent as well: a dialog whose
+  // app names its parent only after it opens (folio's file chooser) floats again then. Without
+  // both, windows float on a tapestry as anywhere else.
+  kTiledOnly,
 };
 
 struct FeatureSpec {
@@ -92,7 +99,7 @@ struct FeatureSpec {
 };
 
 // In the order `tapestry status` lists them.
-inline constexpr std::array<FeatureSpec, 6> kFeatures{{
+inline constexpr std::array<FeatureSpec, 7> kFeatures{{
     {Feature::kMap, "Map",
      bit(Hook::kRenderWindow) | bit(Hook::kDamageSurface) | bit(Hook::kDamageWindow) |
          bit(Hook::kRecheckSolitary)},
@@ -102,6 +109,8 @@ inline constexpr std::array<FeatureSpec, 6> kFeatures{{
     {Feature::kHotplugCrashGuard, "monitor hotplug crash guard",
      bit(Hook::kInvalidateMonitorGeometries)},
     {Feature::kAgentLateDialogs, "agent dialogs parented late", bit(Hook::kSetNewParent)},
+    {Feature::kTiledOnly, "no floating windows on a tapestry",
+     bit(Hook::kChangeFloatingMode) | bit(Hook::kSetNewParent)},
 }};
 
 // Why hooks are missing.

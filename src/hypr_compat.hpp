@@ -22,6 +22,7 @@
 #include <hyprland/src/state/WorkspaceState.hpp>
 #if OMARCHY_CANVAS_HYPRLAND_MINOR >= 57
 #include <hyprland/src/ipc/s2/S2.hpp>
+#include <hyprland/src/layout/target/WindowTarget.hpp>
 #include <hyprland/src/state/workspace/Resolver.hpp>
 #else
 #include <hyprland/src/helpers/MiscFunctions.hpp>
@@ -77,6 +78,12 @@ inline std::string appID(const PHLWINDOW& w) { return w->metadata().appID(); }
 inline uint64_t stableID(const PHLWINDOW& w) { return w->metadata().stableID(); }
 inline void updateDecorations(const PHLWINDOW& w) { w->presentation().updateDecorations(); }
 inline bool pinned(const PHLWINDOW& w) { return static_cast<bool>(w->m_state & Desktop::View::WINDOW_STATE_PINNED); }
+// Floats by its own nature, before any window rule (Hyprland's suggestsFloat: a parent, a fixed
+// size, an X11 dialog type), or is modal, transient or override-redirect.
+inline bool floatsByNature(const PHLWINDOW& w) { return w->suggestsFloat() || unmanagedLike(w); }
+// Tiled after all, before Hyprland hands the window to the layout (between window.openEarly and
+// CLayoutManager::newTarget): what a `float = false` window rule does there.
+inline void tileAtOpen(const PHLWINDOW& w) { w->windowTarget()->setFloatingInitial(false); }
 inline bool exclusiveKeyboardLayer() { return !g_pInputManager->m_exclusiveKeyboardLSes.empty(); }
 template <class WS> std::optional<uint32_t> numberedID(const WS& ws) { return ws->numberedID(); }
 template <class WS> auto space(const WS& ws) { return ws->space(); }
@@ -150,6 +157,9 @@ inline std::string appID(const PHLWINDOW& w) { return w->m_class; }
 inline uint64_t stableID(const PHLWINDOW& w) { return w->m_stableID; }
 inline void updateDecorations(const PHLWINDOW& w) { w->updateWindowDecos(); }
 inline bool pinned(const PHLWINDOW& w) { return w->m_pinned; }
+// m_requestsFloat is what CHyprXWaylandManager::shouldBeFloated said as the window mapped.
+inline bool floatsByNature(const PHLWINDOW& w) { return w->m_requestsFloat || unmanagedLike(w); }
+inline void tileAtOpen(const PHLWINDOW& w) { w->m_isFloating = false; }
 inline bool exclusiveKeyboardLayer() { return !g_pInputManager->m_exclusiveLSes.empty(); }
 template <class WS> std::optional<uint32_t> numberedID(const WS& ws) {
   return ws && ws->m_id > 0 && !ws->m_isSpecialWorkspace ? std::optional<uint32_t>(ws->m_id) : std::nullopt;

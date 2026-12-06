@@ -6,6 +6,7 @@
 #include "session.hpp"
 #include "session_internal.hpp"
 #include "agent_claims.hpp"
+#include "floating_policy.hpp"
 #include "json_escape.hpp"
 #include "input.hpp"
 #include "aspect_lock.hpp"
@@ -33,6 +34,7 @@
 #include <hyprland/src/render/Renderer.hpp>
 #include <hyprland/src/state/MonitorState.hpp>
 #include <hyprland/src/state/WorkspaceState.hpp>
+#include <hyprland/src/desktop/rule/windowRule/WindowRuleApplicator.hpp>
 #include <hyprland/src/layout/LayoutManager.hpp>
 #include <hyprland/src/layout/algorithm/Algorithm.hpp>
 #include <hyprland/src/layout/space/Space.hpp>
@@ -119,6 +121,17 @@ bool MapSession::isHiddenByCanvas(PHLWINDOW w) const noexcept {
 
 bool MapSession::onTapestry(const PHLWINDOW& w) const noexcept {
   return canvasAlgorithmForWindow(w) != nullptr;
+}
+
+bool MapSession::keepsTiled(const PHLWINDOW& w) const noexcept {
+  if (!w) return false;
+  const auto* drag = g_layoutManager ? g_layoutManager->dragController().get() : nullptr;
+  return omarchy::canvas::keepsTiled({
+      .on_tapestry = onTapestry(w),
+      .dialog = hc::floatsByNature(w) || hc::parent(w) != nullptr,
+      .pinned = hc::pinned(w),
+      .dragged = drag && drag->target() && drag->target() == w->layoutTarget(),
+  });
 }
 
 bool MapSession::isCanvasWorkspace(WorkspaceId ws_id) const noexcept {
@@ -1180,6 +1193,7 @@ void MapSession::onWindowOpenEarly(PHLWINDOW w) {
   if (!decision.belongs_to_agent) {
     if (!agentClaims().claims().empty())
       recent_opens_.remember(w, {.opened_ms = nowMs(), .focused = windowAddress(focused), .focused_pid = focused_pid});
+    tileAtOpen(w);
     return;
   }
   std::erase_if(agent_opens_, [](const AgentOpen& o) { return !o.window.lock(); });
@@ -1214,7 +1228,10 @@ void MapSession::onWindowOpenEarly(PHLWINDOW w) {
   // Nowhere to send it (a mark without a workspace, the followed window gone): where it opens.
   if (!ws || !ws->m_monitor.lock()) ws = w->m_workspace;
   const auto mon = ws ? ws->m_monitor.lock() : nullptr;
-  if (!mon) return;
+  if (!mon) {
+    tileAtOpen(w);
+    return;
+  }
   if (ws != w->m_workspace) {
     LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: an agent's window opens on workspace {}", hc::workspaceName(ws));
     w->m_workspace = ws;
@@ -1223,9 +1240,49 @@ void MapSession::onWindowOpenEarly(PHLWINDOW w) {
     // event-driven clients where it is now, as CWindow::moveToWorkspace does.
     hc::postWindowMoved(w, ws);
   }
+  // Where it opens is settled: on a tapestry it tiles (and so can arrive Map-only).
+  tileAtOpen(w);
   const auto target = w->layoutTarget();
   if (auto* algo = canvasAlgorithmFor(ws); algo && target && !target->floating())
     algo->markArriveHidden(target);
+}
+
+// A window rule floated an app window opening on a tapestry (Omarchy floats its own TUIs by
+// class): it tiles there instead, as a card like any other. The rules have run by now, and
+// Hyprland hands the window to the layout right after this, so it never floats at all.
+// Only with both hooks (hooks::Feature::kTiledOnly): a window tiled here may turn out to be a
+// dialog once its parent comes (floatLateDialog), and only the setNewParent hook says when.
+void MapSession::tileAtOpen(PHLWINDOW w) {
+  if (!g_runtime.featureAvailable(hooks::Feature::kTiledOnly)) return;
+  if (!hc::isFloating(w) || !keepsTiled(w)) return;
+  LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: {} opens tiled, not floating, on a tapestry",
+      hc::appID(w));
+  hc::tileAtOpen(w);
+  std::erase_if(tiled_at_open_, [&](const PHLWINDOWREF& ref) { return !ref.lock() || ref.lock() == w; });
+  tiled_at_open_.emplace_back(w);
+}
+
+// A window tiled as it opened names its parent now: it is a dialog after all, one whose app sets
+// the parent only once the window has mapped (folio's file chooser, Omarchy's default, imports the
+// app window's xdg-foreign handle then). It floats again as its window rule asked: at the rule's
+// size (Omarchy's 875x600), centred. Hyprland applies those only as a window first maps, which has
+// passed, so they are applied here the way its floating layout does then.
+void MapSession::floatLateDialog(PHLWINDOW w) {
+  if (std::erase_if(tiled_at_open_, [&](const PHLWINDOWREF& ref) { return ref.lock() == w; }) == 0)
+    return;
+  if (!hc::mapped(w) || hc::isFloating(w) || !hc::parent(w) || !g_layoutManager) return;
+  const auto target = w->layoutTarget();
+  if (!target) return;
+  LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: {} names its parent after it opened; it floats",
+      hc::appID(w));
+  std::optional<Vector2D> size;
+  if (const auto& rule = w->m_ruleApplicator->static_.size) size = w->calculateExpression(*rule);
+  if (size) target->rememberFloatingSize(*size);
+  g_layoutManager->changeFloatingMode(target);  // a dialog now, so the hook lets it float
+  const auto space = target->space();
+  if (!target->floating() || !space) return;
+  const auto box = size.value_or(target->position().size());
+  target->setPositionGlobal(CBox{space->workArea(/*floating=*/true).middle() - box / 2.0, box});
 }
 
 void MapSession::onWindowOpen(PHLWINDOW w) {
@@ -1298,7 +1355,10 @@ void MapSession::onWindowOpen(PHLWINDOW w) {
 // is looking at now would leave a gap. A parent set before the open (gtk's chooser) never gets
 // here: that window was decided with it.
 void MapSession::onToplevelParentSet(PHLWINDOW w) {
-  if (!w || recent_opens_.empty()) return;
+  if (!w) return;
+  // First, so the agent's check below sees the dialog floating.
+  floatLateDialog(w);
+  if (recent_opens_.empty()) return;
   const auto opened = recent_opens_.take(w, nowMs());
   if (!opened || !hc::mapped(w) || hc::overrideRedirect(w) || agentClaims().find(windowAddress(w)))
     return;
@@ -1363,6 +1423,7 @@ void MapSession::onWindowClose(PHLWINDOW w) {
   if (std::erase_if(agent_no_initial_focus_,
                     [&](const PHLWINDOWREF& ref) { return !ref.lock() || ref.lock() == w; }) != 0)
     hc::setNoInitialFocus(w, false);
+  std::erase_if(tiled_at_open_, [&](const PHLWINDOWREF& ref) { return !ref.lock() || ref.lock() == w; });
   // A dialog closing stops following its window, and so do the dialogs of a window closing: each
   // shows again if tapestry hid it. Hyprland keeps a window's hidden flag across an unmap, so a
   // portal's chooser mapped again later would otherwise come back hidden.

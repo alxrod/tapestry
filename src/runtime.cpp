@@ -59,6 +59,7 @@ CFunctionHook* g_invalidateGeometriesHook = nullptr;
 CFunctionHook* g_setWindowPositionHook = nullptr;
 CFunctionHook* g_renderLayerHook = nullptr;
 CFunctionHook* g_setParentHook = nullptr;
+CFunctionHook* g_changeFloatingModeHook = nullptr;
 
 
 #if OMARCHY_CANVAS_HYPRLAND_MINOR >= 57
@@ -75,6 +76,7 @@ using DamageWindowFn = void (*)(Render::IHyprRenderer*, PHLWINDOW, bool);
 using RecheckSolitaryFn = void (*)(Monitor::CMonitor*);
 using SetWindowPositionFn = void (*)(Layout::CWindowTarget*, const Layout::STargetBox&, uint8_t);
 using SetNewParentFn = void (*)(CXDGToplevelResource*, SP<CXDGToplevelResource>);
+using ChangeFloatingModeFn = void (*)(Layout::CLayoutManager*, SP<Layout::ITarget>);
 #if OMARCHY_CANVAS_HYPRLAND_MINOR >= 57
 using RenderLayerFn = void (*)(Render::IHyprRenderer*, Render::CRenderContext&, PHLLS, PHLMONITOR,
                                const Time::steady_tp&, bool, bool, bool);
@@ -194,6 +196,15 @@ void hookSetNewParent(CXDGToplevelResource* self, SP<CXDGToplevelResource> paren
   if (const auto w = self->m_window.lock()) g_session.onToplevelParentSet(w);
 }
 
+// Every float toggle goes through here: the keybind, `hl.dsp.window.float`, the float gesture and
+// a mouse drag of a tiled window. On a tapestry an app window stays tiled, so the toggle does
+// nothing to it; a dialog, a pinned window and the drag (keepsTiled) toggle as usual, and so does
+// tiling a window that floats.
+void hookChangeFloatingMode(Layout::CLayoutManager* self, SP<Layout::ITarget> target) noexcept {
+  if (target && !target->floating() && g_session.keepsTiled(target->window())) return;
+  reinterpret_cast<ChangeFloatingModeFn>(g_changeFloatingModeHook->m_original)(self, target);
+}
+
 void hookRecheckSolitary(Monitor::CMonitor* mon) noexcept {
   reinterpret_cast<RecheckSolitaryFn>(g_solitaryHook->m_original)(mon);
   if (!mon) return;
@@ -227,6 +238,8 @@ template struct PinnedHook<&hookInvalidateMonitorGeometries, &Layout::CLayoutMan
 template struct PinnedHook<&hookSetWindowPosition, &Layout::CWindowTarget::setPositionGlobal, SetWindowPositionFn>;
 template struct PinnedHook<&hookRenderLayer, &Render::IHyprRenderer::renderLayer, RenderLayerFn>;
 template struct PinnedHook<&hookSetNewParent, &CXDGToplevelResource::setNewParent, SetNewParentFn>;
+template struct PinnedHook<&hookChangeFloatingMode, &Layout::CLayoutManager::changeFloatingMode,
+                           ChangeFloatingModeFn>;
 
 }  // namespace
 
@@ -280,6 +293,8 @@ void PluginRuntime::install(HANDLE h) {
       hook(hooks::Hook::kSetPositionGlobal, reinterpret_cast<void*>(hookSetWindowPosition));
   g_renderLayerHook = hook(hooks::Hook::kRenderLayer, reinterpret_cast<void*>(hookRenderLayer));
   g_setParentHook = hook(hooks::Hook::kSetNewParent, reinterpret_cast<void*>(hookSetNewParent));
+  g_changeFloatingModeHook =
+      hook(hooks::Hook::kChangeFloatingMode, reinterpret_cast<void*>(hookChangeFloatingMode));
   if (!hookStatus.allInstalled()) {
 #if defined(__x86_64__)
     constexpr bool x86_64 = true;
@@ -334,6 +349,7 @@ void PluginRuntime::uninstall() {
   installedHooks.clear();
   g_renderWindowHook = g_damageSurfaceHook = g_damageWindowHook = g_solitaryHook = nullptr;
   g_invalidateGeometriesHook = g_setWindowPositionHook = g_renderLayerHook = g_setParentHook = nullptr;
+  g_changeFloatingModeHook = nullptr;
   hookStatus.reset();
 
   // Swaps canvas workspaces back to dwindle; Hyprland unhides every window on the way.

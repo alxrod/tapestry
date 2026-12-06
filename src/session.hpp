@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Per-workspace MapSession on `canvas` layout workspaces, working-set hide/show,
-// RENDER_PRE/POST loop, and polite close (R8'').
+// RENDER_PRE/POST loop, and polite close.
 #pragma once
 
 #include "dot_ground.hpp"

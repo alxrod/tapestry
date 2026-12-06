@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Map-only 9 KB 1-tile GL_REPEAT scrolling dotted ground + native Omarchy chrome (R12'', R14').
+// Map-only 9 KB 1-tile GL_REPEAT scrolling dotted ground + native Omarchy chrome.
 
 #include "render_chrome.hpp"
 #include "canvas_rounding.hpp"
@@ -247,7 +247,7 @@ SP<Render::ITexture> islandCap(int w_px, int h_px, uint32_t desk, bool left) {
   return c.tex;
 }
 
-// Custom pass element for the 1-tile GL_REPEAT dotted ground (R12'').
+// Custom pass element for the 1-tile GL_REPEAT dotted ground.
 // Overrides BOTH boundingBox(ctx) and opaqueRegion(ctx) so Pass.cpp:55-59 culls occluded wallpaper.
 class CDotGroundPassElement final : public IPassElement {
  public:
@@ -291,7 +291,7 @@ class CDotGroundPassElement final : public IPassElement {
   SData m_data;
 };
 
-// Custom clipped border pass element (R14'): wraps g_pHyprOpenGL->renderBorder with a scoped
+// Custom clipped border pass element: wraps g_pHyprOpenGL->renderBorder with a scoped
 // ctx.m_data.clipBox since stock CBorderPassElement has no clipBox field.
 class CClippedBorderPassElement final : public IPassElement {
  public:

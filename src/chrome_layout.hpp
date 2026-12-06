@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Shared Map chrome geometry & host-drawn badge hit tests (R4', R10'', R14').
+// Shared Map chrome geometry & host-drawn badge hit tests.
 // Single source of truth used by both input.cpp and render_chrome.cpp.
 #pragma once
 
@@ -75,7 +75,7 @@ inline CardControlHit hitCardControl(const holodesk::canvas::PresentedCard& card
 }
 
 // Quantize renderText maxWidth to 16 px physical buckets so resizing/zooming doesn't
-// thrash Hyprland's synchronous Pango+Cairo+GL text upload every frame (R14').
+// thrash Hyprland's synchronous Pango+Cairo+GL text upload every frame.
 inline int quantizeTextMaxWidthPx(double logical_width, double mon_scale) noexcept {
   if (!(logical_width > 0.0) || !(mon_scale > 0.0)) return 0;
   const int raw_px = static_cast<int>(std::floor(logical_width * mon_scale));

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Plugin entrypoints & 4 Map-only render hooks (R7'), one layout-safety hook, one that keeps
+// Plugin entrypoints & 4 Map-only render hooks, one layout-safety hook, one that keeps
 // tagged windows at their shape in fullscreen (aspect_lock.cpp), and one that draws the glasses'
 // bar island (glasses_island.cpp).
 // 0 configure hooks, 0 input hooks; working mode is Hyprland's own dwindle.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Zero-hook Map-only EventBus router for pointer, axis/finger-lift, and Map keys (R10'', R11).
+// Zero-hook Map-only EventBus router for pointer, axis/finger-lift, and Map keys.
 #pragma once
 
 #include <hyprland/src/plugins/PluginAPI.hpp>

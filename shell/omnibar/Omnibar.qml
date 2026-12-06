@@ -67,6 +67,14 @@ Stock.Menu {
   // altVariantFor and altHeld guards, and shownRows()'s model copy (keep shownRows() as a one-line
   // alias for bar.displayRows, or replace its calls with bar.displayRows).
   readonly property bool hasDisplayRows: bar.displayRows !== undefined   // false on 4.5 (stable)
+  // The row standing in for an action row under the modifiers held now. Omarchy 4.6 asks
+  // altVariantFor while altHeld (Alt only); edge renamed them heldVariantFor and heldModifiers
+  // (Alt, then Ctrl). 4.5 (stable) has neither: altHeld is undefined, so nothing is called.
+  readonly property bool hasHeldVariants: typeof bar.heldVariantFor === "function"
+  function variantFor(itemId) {
+    if (bar.hasHeldVariants) return bar.heldVariantFor(itemId)
+    return bar.altHeld ? bar.altVariantFor(itemId) : null
+  }
   // rows: the array about to be shown; changed in place. Returns false when shape() failed and
   // rows were left alone (read only on 4.5 (stable)).
   function reshape(rows) {
@@ -445,7 +453,7 @@ Stock.Menu {
     var column = card && child(card.children, "spacing"), header = column && column.children[0]
     var input = header && child(header.children, "keyHandler"), list = column && child(column.children[1].children, "positionViewAtIndex")
     var api = ["activateIndex", "selectFromPointer", "labelFor", "rowHeightForDetail", "select", "rebuildDisplay", "rowListHeight", "dmenuRowListHeight"]
-      .concat(bar.hasDisplayRows ? ["altVariantFor"] : [])   // 4.5 (stable) has no Alt variants
+      .concat(bar.hasDisplayRows ? [bar.hasHeldVariants ? "heldVariantFor" : "altVariantFor"] : [])   // 4.5 (stable) has no Alt variants
       .every(function(f) { return typeof bar[f] === "function" })
     if (!list || !input || !api) { console.warn("omnibar: stock menu changed; showing the stock look"); return }
     bar.cardWidth = Qt.binding(function() { return Math.min(bar.widthSpec <= 1 ? Math.round(panel.width * bar.widthSpec) : bar.widthSpec, panel.width - Style.gapsOut * 2) })
@@ -538,7 +546,7 @@ Stock.Menu {
       required property string detail
       required property bool disabled
       readonly property bool cur: bar.cursorActive && index === bar.selectedIndex
-      readonly property var alt: bar.altHeld && kind === "action" ? bar.altVariantFor(itemId) : null   // 4.5 (stable): altHeld is undefined, so never called
+      readonly property var alt: kind === "action" ? bar.variantFor(itemId) : null
       width: ListView.view.width
       height: bar.rowHeight(itemId, detail)
       radius: Math.max(0, bar.radius - 4)
@@ -574,7 +582,8 @@ Stock.Menu {
         onPositionChanged: function(m) { bar.selectFromPointer(row.index, row, m) }
         onClicked: function(m) {
           if (row.disabled) return
-          if (bar.altHeld !== undefined) bar.altHeld = (m.modifiers & Qt.AltModifier) !== 0   // 4.5 (stable) has no Alt variants
+          if (bar.hasHeldVariants) bar.heldModifiers = m.modifiers
+          else if (bar.altHeld !== undefined) bar.altHeld = (m.modifiers & Qt.AltModifier) !== 0   // 4.5 (stable) has no Alt variants
           bar.cursorActive = true; bar.selectedIndex = row.index
           bar.activateIndex(row.index, ma.mapToItem(null, m.x, m.y))
         }

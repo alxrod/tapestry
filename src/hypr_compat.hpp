@@ -111,6 +111,10 @@ inline void postWindowMoved(const PHLWINDOW& w, const PHLWORKSPACE& ws) {
   IPC::Socket2::sock()->postEvent(
       {.event = "movewindowv2", .data = std::format("{},{},{}", addr, ws->addressableName(), ws->displayName())});
 }
+// An event of our own on Hyprland's event socket (socket2): `EVENT>>DATA`.
+inline void postEvent(const std::string& event, const std::string& data) {
+  if (auto& socket = IPC::Socket2::sock()) socket->postEvent({.event = event, .data = data});
+}
 inline PHLWORKSPACE createNumberedWorkspace(uint32_t id, const PHLMONITOR& on) {
   if (!on || !State::workspaceState() || !State::Workspace::resolver()) return nullptr;
   const auto target = State::Workspace::resolver()->getWorkspaceTargetFromString(std::to_string(id));
@@ -202,6 +206,10 @@ inline void postWindowMoved(const PHLWINDOW& w, const PHLWORKSPACE& ws) {
   g_pEventManager->postEvent(SHyprIPCEvent{.event = "movewindow", .data = std::format("{},{}", addr, ws->m_name)});
   g_pEventManager->postEvent(
       SHyprIPCEvent{.event = "movewindowv2", .data = std::format("{},{},{}", addr, ws->m_id, ws->m_name)});
+}
+// An event of our own on Hyprland's event socket (socket2): `EVENT>>DATA`.
+inline void postEvent(const std::string& event, const std::string& data) {
+  if (g_pEventManager) g_pEventManager->postEvent(SHyprIPCEvent{.event = event, .data = data});
 }
 // Numbered workspace `id`, made the way a window rule's workspace is (CWindow::mapWindow): on its
 // bound monitor if a workspace rule gives one, else on `on`. 0.57 resolves a workspace target and

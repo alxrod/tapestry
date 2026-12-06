@@ -26,7 +26,6 @@
 #include <hyprland/src/desktop/state/WindowState.hpp>
 #include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
 #include <hyprland/src/event/EventBus.hpp>
-#include <hyprland/src/ipc/s2/S2.hpp>
 #include <hyprland/src/managers/SessionLockManager.hpp>
 #include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
 #include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
@@ -1051,8 +1050,7 @@ void MapSession::commitMapPicks() {
 }
 
 void MapSession::postTourEvent(std::string_view kind, WorkspaceId ws, std::vector<std::string> extra) {
-  if (auto& socket = IPC::Socket2::sock())
-    socket->postEvent({"tapestry", tour::eventData(kind, static_cast<std::int64_t>(ws), extra)});
+  hc::postEvent("tapestry", tour::eventData(kind, static_cast<std::int64_t>(ws), extra));
 }
 
 void MapSession::postMapLeft(WorkspaceId ws, const WorkspaceCanvasState& st, tour::Leave how) {

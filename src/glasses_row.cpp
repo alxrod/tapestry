@@ -147,7 +147,7 @@ void onSwipeEnd(IPointer::SSwipeEndEvent /*e*/, Event::SCallbackInfo& /*info*/) 
       algo->settleRow();
       // The onboarding tour's "scroll the row" step.
       if (const auto ws = algo->rowWorkspace()) {
-        if (const auto id = ws->numberedID()) g_session.postTourEvent("row-scroll", *id);
+        if (const auto id = hc::numberedID(ws)) g_session.postTourEvent("row-scroll", *id);
       }
     }
   }
@@ -170,7 +170,7 @@ void onWindowActive(PHLWINDOW w, Desktop::eFocusReason reason) {
   // step counts it, like a swipe.
   if (algo->rowOffset() != before) {
     if (const auto ws = algo->rowWorkspace()) {
-      if (const auto id = ws->numberedID()) g_session.postTourEvent("row-scroll", *id);
+      if (const auto id = hc::numberedID(ws)) g_session.postTourEvent("row-scroll", *id);
     }
   }
 }

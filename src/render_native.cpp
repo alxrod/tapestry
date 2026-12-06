@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Zero-draw-hook stock CSurfacePassElement Map card renderer (R13').
+// Zero-draw-hook stock CSurfacePassElement Map card renderer.
 
 #include "render_native.hpp"
 #include "canvas_rounding.hpp"
@@ -94,7 +94,7 @@ void renderNativeCardSurface(Render::CRenderContext& ctx, PHLMONITOR mon, PHLWIN
         const auto emit = [&](const CBox& clip, int rounding, bool round) {
           CSurfacePassElement::SRenderData data;
           data.pMonitor = mon;
-          data.pWindow = nullptr;  // prevents calculateUVForSurface RATIO < 1 cropping (R13')
+          data.pWindow = nullptr;  // prevents calculateUVForSurface RATIO < 1 cropping
           data.surface = surf;
           data.texture = surf->m_current.texture;
           data.pos = root_global + Vector2D{offset.x * scale_x, offset.y * scale_y} / unit_scale;

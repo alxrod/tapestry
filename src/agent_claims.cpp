@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Claimed windows and the agent ring (agent_claims.hpp, plan R25).
+// Claimed windows and the agent ring (agent_claims.hpp).
 //
 // The ring is the window's own border: a claim sets the agent gradient as its active and inactive
 // border colour, so Hyprland draws and damages it like any border, in working mode and on every

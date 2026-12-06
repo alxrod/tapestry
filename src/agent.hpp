@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Coding agents acting on app windows (agent computer use): which windows an agent has claimed,
-// where it last acted on each, and which processes it just started (plan R25); which new windows
-// are the agent's (plan R44); and which layout targets arrive Map-only (plan R15, R44).
+// where it last acted on each, and which processes it just started; which new windows
+// are the agent's; and which layout targets arrive Map-only.
 //
 // `hyprctl tapestry-agent claim ADDR [agent] | claim-pid PID [WORKSPACE] | release ADDR |
 // mark ADDR [x y]` drives it (agent_claims.cpp). A claim lasts until it is released or goes two
@@ -68,7 +68,7 @@ struct Claim {
   double claimed_ms = 0;
   double last_action_ms = 0;
   std::optional<Mark> mark;
-  // When the window opened as the agent's (plan R44), for a claim made as it opened.
+  // When the window opened as the agent's, for a claim made as it opened.
   std::optional<double> opened_ms;
 };
 
@@ -186,7 +186,7 @@ inline bool markShowing(const Claim& c, double now_ms) {
   return c.mark && now_ms - c.mark->at_ms < kMarkFadeMs;
 }
 
-// The Map's cursor for a mark at a point (plan R26): a ring this far from its centre to the middle
+// The Map's cursor for a mark at a point: a ring this far from its centre to the middle
 // of its stroke, in logical px on screen (deskpilot's agent cursor), whatever the Map's zoom.
 inline constexpr double kCursorRadius = 5.5;
 inline constexpr double kCursorStroke = 2.0;
@@ -325,7 +325,7 @@ inline std::optional<Command> parseCommand(std::string_view args) {
   return std::nullopt;
 }
 
-// --- New windows that are the agent's (plan R44) ---
+// --- New windows that are the agent's ---
 
 // A claimed window and the process that owns it.
 struct ClaimedWindow {
@@ -390,7 +390,7 @@ inline OpenDecision decideOpen(ClaimStore& store, int pid, Address parent,
   return d;
 }
 
-// --- Keeping the user's focus (plan R44) ---
+// --- Keeping the user's focus ---
 
 // Why a window took keyboard focus, as far as an agent's window cares (the plugin sorts
 // Hyprland's focus reasons into these).
@@ -416,7 +416,7 @@ inline bool refuseAgentFocus(FocusCause cause, const Claim& claim, double now_ms
   return claim.opened_ms && now_ms - *claim.opened_ms < kOpenFocusGraceMs;
 }
 
-// --- Arriving Map-only (plan R15, R44) ---
+// --- Arriving Map-only ---
 
 // The clock marks are timed on: steady, in ms (MapSession::nowMs reads the same one).
 inline double steadyNowMs() {

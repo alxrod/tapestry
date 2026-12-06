@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Portable per-workspace CanvasEngine and working-set state: which windows dwindle tiles
-// and which the canvas layout hides (R2', R8'').
+// and which the canvas layout hides.
 #pragma once
 
 #include "canvas_core/canvas_engine.h"
@@ -53,7 +53,7 @@ inline void setMapTitleReserve(const holodesk::canvas::Bounds& work_area,
       zoom > 0 ? holodesk::canvas::MapTitleHeight(1e9, policy) / zoom : 0;
 }
 
-// Where a window that arrives Map-only gets its card (plan R15, R44): beside the working set, in
+// Where a window that arrives Map-only gets its card: beside the working set, in
 // the view the Map opens on (WorkspaceCanvasState::centerOnWorkingSet: the working set's average
 // card centre in the middle), so the user finds it there. `working` holds the working set's card
 // bounds (not empty); the card is `w` x `h` world units; `view_width` is the Map's width in world

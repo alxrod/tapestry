@@ -2377,7 +2377,7 @@ void TestArriveHiddenMarks() {
   CHECK(marks.empty());
 }
 
-// The Map's agent cursor (plan R26): where a window-local mark lands on its card, and its fade.
+// The Map's agent cursor: where a window-local mark lands on its card, and its fade.
 void TestAgentCursor() {
   using omarchy::canvas::fitWindowInCard;
   using omarchy::canvas::windowPointOnCard;
@@ -2440,7 +2440,7 @@ void TestAgentCursor() {
   CHECK(agent::markCursorAlpha(*s.find(0xb), 9500) == 0.0);
 }
 
-// A dialog an agent's app opens, drawn on its Map-only window's card (plan R48).
+// A dialog an agent's app opens, drawn on its Map-only window's card.
 void TestAgentDialogOnCard() {
   using omarchy::canvas::CardFit;
   using omarchy::canvas::dialogBoxOnCard;
@@ -2502,7 +2502,7 @@ void TestAgentDialogOnCard() {
   }
 }
 
-// Whether an agent dialog's window is in view, and where the dialog sits on its tile (plan R48).
+// Whether an agent dialog's window is in view, and where the dialog sits on its tile.
 void TestAgentDialogOnTile() {
   using holodesk::canvas::Bounds;
   using omarchy::canvas::centredInArea;

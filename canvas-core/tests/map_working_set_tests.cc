@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Contract tests for Omarchy's Map-only CanvasEngine + native dwindle working-set handoff (R6').
+// Contract tests for Omarchy's Map-only CanvasEngine + native dwindle working-set handoff.
 
 #include "canvas_core/canvas_engine.h"
 #include "canvas_core/workspace_layout.h"

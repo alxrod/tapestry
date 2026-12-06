@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Per-workspace MapSession on `canvas` layout workspaces, working-set hide/show,
-// RENDER_PRE/POST loop, and polite close (R8'').
+// RENDER_PRE/POST loop, and polite close.
 #pragma once
 
 #include "dot_ground.hpp"
@@ -80,7 +80,7 @@ class MapSession {
   bool isCanvasEligibleWindow(PHLWINDOW w) const noexcept;
   // The monitor whose open Map draws `w`: on its own card, or a dialog on its anchor's card.
   PHLMONITOR mapMonitorForWindow(PHLWINDOW w) const noexcept;
-  // The window `w` stands for: for an agent dialog tapestry hid (plan R48), its anchor, whose card
+  // The window `w` stands for: for an agent dialog tapestry hid, its anchor, whose card
   // the Map draws it on and whose keys and damage it takes (on a card or out of view); else `w`.
   PHLWINDOW mapCardWindowFor(PHLWINDOW w) const noexcept;
   PHLWINDOW findWindowById(WindowId id) const noexcept;
@@ -175,7 +175,7 @@ class MapSession {
     PHLWINDOWREF followed;
   };
   std::vector<AgentOpen> agent_opens_;
-  // Dialogs an agent's app opened floating (plan R48), a file chooser say, each following the
+  // Dialogs an agent's app opened floating, a file chooser say, each following the
   // window it belongs to, its anchor. While the anchor is on the dialog's workspace and in the Map
   // (Map-only, or any card while a Map is open there) the dialog is hidden too and drawn on the
   // anchor's card; it shows again with the anchor, centred on its tile. While that tile is
@@ -254,7 +254,7 @@ class MapSession {
     WorkspaceId workspace = 0;
     double deadline_ms = 0;
     MonitorMapFrame frame;
-    // Dialogs hidden with their windows when it began (plan R48): one shown as its window is
+    // Dialogs hidden with their windows when it began: one shown as its window is
     // picked waits with it, not appearing over the held Map before that window's tile.
     std::vector<PHLWINDOWREF> waiting_dialogs;
     bool waits(const PHLWINDOW& w) const {

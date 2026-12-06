@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Dialogs an agent's app opens follow the window they belong to (plan R48): hidden with it while it
+// Dialogs an agent's app opens follow the window they belong to: hidden with it while it
 // is Map-only, drawn on its card in the Map, centred on its tile in the working set, hidden while
 // that tile is out of view, and never taking a key while hidden.
 

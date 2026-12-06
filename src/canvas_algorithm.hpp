@@ -211,7 +211,7 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
   }
 
   // `target` is about to reach this layout (a window an agent's app opens, or a claimed window moved
-  // here from a workspace no monitor shows; plan R15, R44): when it does, in newTarget or
+  // here from a workspace no monitor shows): when it does, in newTarget or
   // movedTarget, it goes straight to the Map, hidden, instead of tiling. The caller marks it just
   // before Hyprland hands it over; a mark not used then lapses (agent::ArriveHiddenMarks).
   void markArriveHidden(const SP<Layout::ITarget>& target) {

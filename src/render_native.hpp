@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Zero-draw-hook Map native card rendering via stock CSurfacePassElement (R13').
+// Zero-draw-hook Map native card rendering via stock CSurfacePassElement.
 #pragma once
 
 #include "canvas_core/layout_types.h"

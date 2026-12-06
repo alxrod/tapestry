@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // MapSession implementation: per-workspace CanvasEngines on `canvas` layout workspaces,
 // working-set hide/show through CCanvasAlgorithm, the RENDER_PRE/RENDER_PRE_WINDOWS/RENDER_POST
-// frame loop, and polite Wayland/X11 close (R8'').
+// frame loop, and polite Wayland/X11 close.
 
 #include "session.hpp"
 #include "session_internal.hpp"
@@ -1146,7 +1146,7 @@ void MapSession::damageNativeSurfaceInMap(PHLMONITOR mon, PHLWINDOW w,
     damageMapViewport(mon);
     return;
   }
-  // A dialog drawn on its window's card (plan R48) damages that card.
+  // A dialog drawn on its window's card damages that card.
   const WindowId wid = stableWindowId(mapCardWindowFor(w));
   for (const auto& card : frame->presentation.cards) {
     if (card.window != wid) continue;
@@ -1158,7 +1158,7 @@ void MapSession::damageNativeSurfaceInMap(PHLMONITOR mon, PHLWINDOW w,
   }
 }
 
-// A window an agent's app opens (plan R44) is the agent's when agent::decideOpen says so: it opens
+// A window an agent's app opens is the agent's when agent::decideOpen says so: it opens
 // where the agent is working, the window it came from or the workspace of the agent's pid mark
 // (else where it was opening), and on a tapestry it goes straight to the Map
 // (CCanvasAlgorithm::markArriveHidden). This runs before Hyprland hands the window to the layout
@@ -1246,7 +1246,7 @@ void MapSession::onWindowOpen(PHLWINDOW w) {
   if (agent) {
     w->m_state |= Desktop::View::WINDOW_STATE_NO_INITIAL_FOCUS;
     if (agent->created) agent->created->ready();
-    // A dialog can't be Map-only itself, so it follows the window it belongs to (plan R48): hidden
+    // A dialog can't be Map-only itself, so it follows the window it belongs to: hidden
     // now if it belongs on that window's card or the window's tile is out of view, else centred on
     // the tile (syncAgentDialogs). Floating is only final here, after the window rules. Only a
     // floating one: hiding a window that holds a tile would leave a gap in the working set.
@@ -1268,7 +1268,7 @@ void MapSession::onWindowOpen(PHLWINDOW w) {
   windows_by_id_[wid] = w;
   auto& st = manager_.ensureState(*ws_id, workingAreaLocal(w->m_monitor.lock()));
   attachWorkspaceIdListener(w->m_workspace);
-  // Already hidden by the layout: it arrived Map-only (an agent's window, plan R44).
+  // Already hidden by the layout: it arrived Map-only (an agent's window).
   const bool map_only = isHiddenByCanvas(w);
   // A static `size` window rule shows the window again after the layout hid it (CWindow::mapWindow
   // calls setHidden(false) for it); hide it the way the layout does.
@@ -1364,7 +1364,7 @@ void MapSession::onWindowMoveToWorkspace(PHLWINDOW w, PHLWORKSPACE dst_ws) {
 
   // A window the agent claimed, brought here from a workspace no monitor shows (where the agent's
   // tools open apps), arrives Map-only: the agent works in it without it joining the user's working
-  // set (plan R15). One the user moves from a workspace on screen tiles as usual, claimed or not.
+  // set. One the user moves from a workspace on screen tiles as usual, claimed or not.
   // Hyprland emits this event from CWindow::moveToWorkspace before it hands the window's layout
   // target to this workspace's layout, so the target still names the workspace it came from, and
   // the window isn't on this layout yet: that is why the hidden check of isCanvasEligibleWindow,
@@ -1459,7 +1459,7 @@ bool MapSession::keepFocusFromAgent(PHLWINDOW w, Desktop::eFocusReason reason) {
 
 void MapSession::onWindowActive(PHLWINDOW w, Desktop::eFocusReason reason) {
   if (w && keepFocusFromAgent(w, reason)) return;
-  // Focus on a dialog hidden with its Map-only window (plan R48) is focus on that window: it comes
+  // Focus on a dialog hidden with its Map-only window is focus on that window: it comes
   // into the working set the same way, and the dialog shows with it.
   if (w) {
     const auto card_window = mapCardWindowFor(w);
@@ -1650,8 +1650,8 @@ void MapSession::onRenderStage(Event::SRenderStageEvent event) {
     frame.presentation = next_pres;
     frame.camera_x = cam_x;
     frame.camera_y = cam_y;
-    // An agent's cursor on a card fades out over the frames after its mark (plan R26).
-    // So does one on a dialog drawn on a card (plan R48).
+    // An agent's cursor on a card fades out over the frames after its mark.
+    // So does one on a dialog drawn on a card.
     const auto cursor_on = [&](const PHLWINDOW& w) {
       const auto* claim = agentClaimOn(w);
       return claim && agent::markCursorAlpha(*claim, now) > 0.0;

@@ -1162,9 +1162,14 @@ AGENT_BUILTIN_HOSTS='T3CODE_HOME com.t3tools.T3Code'
 # window (the tab's or window's shell), holding the home workspace found through it.
 AGENT_HOME_CACHE="$AGENT_RUNTIME/tapestry/agent-home"
 # deskpilot at one commit, the only one whose requests this file speaks. Installed per user by uv,
-# which builds its Hyprland plugin for the running Hyprland when it is first loaded.
-DESKPILOT_PIN=f2ce00729730e8ff5a56c54a912a1ff3f8c647ab
-DESKPILOT_SPEC="deskpilot @ git+https://github.com/agent-labs-dev/deskpilot@$DESKPILOT_PIN"
+# which builds its Hyprland plugin for the running Hyprland when it is first loaded. It comes from
+# tapestry's fork: upstream f2ce007 plus two fixes, until upstream releases them; then pin upstream
+# again. Typing works while a virtual keyboard with a partial keymap (wtype, dictation) is the seat's
+# keyboard (agent-labs-dev/deskpilot#182). A hidden window counts as out of view, so a menu the
+# agent opens in a Map-only window takes no grab: the user's keys stay theirs and their clicks
+# elsewhere leave it open.
+DESKPILOT_PIN=f22ef8a3bb179da6069ddf03e212254974ea0a65
+DESKPILOT_SPEC="deskpilot @ git+https://github.com/alxrod/deskpilot@$DESKPILOT_PIN"
 # deskpilot's REQUEST_BYTES: the longest request Hyprland reads in one piece. A longer key sequence
 # is staged ahead in parts that size (deskpilot's Plugin._keys).
 DESKPILOT_REQUEST_BYTES=32768

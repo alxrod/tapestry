@@ -970,7 +970,7 @@ agent() {
 }
 # agent_rc ARGS...: runs it with its output in $out, its errors in $err, its exit code in $rc.
 agent_rc() { out=$(agent "$@" 2>"$tmp/agent-err") && rc=0 || rc=$?; err=$(<"$tmp/agent-err"); }
-pin=f2ce00729730e8ff5a56c54a912a1ff3f8c647ab
+pin=f22ef8a3bb179da6069ddf03e212254974ea0a65
 before() { (($(grep -nF -- "$1" "$log" | head -1 | cut -d: -f1) < $(grep -nF -- "$2" "$log" | tail -1 | cut -d: -f1))); }
 home_cache="$fix/run/tapestry/agent-home"
 
@@ -1609,7 +1609,7 @@ check "  and sandboxed (exit 5)" '[[ $rc == 5 ]]'
 : >"$log"
 TAPESTRY_AGENT_WORKSPACE=3 agent_rc click 0xe1 10 20 --button right
 check "agent click: deskpilot missing: uv installs it at the pin" \
-  'grep -qxF "uv tool install --force deskpilot @ git+https://github.com/agent-labs-dev/deskpilot@$pin" "$log" && grep -qF "$pin" "$fix/uv-tools/deskpilot/uv-receipt.toml"'
+  'grep -qxF "uv tool install --force deskpilot @ git+https://github.com/alxrod/deskpilot@$pin" "$log" && grep -qF "$pin" "$fix/uv-tools/deskpilot/uv-receipt.toml"'
 check "  uv's warnings on stderr aren't part of its paths" '[[ $rc == 0 ]] && [[ -f $fix/dp-loaded ]]'
 check "  its plugin not loaded: deskpilot plugin load" 'grep -qx "deskpilot plugin load" "$log" && before "deskpilot plugin load" "hyprctl -- deskpilot path"'
 check "  a hidden path at the global point (window at + local) with the button's code" \
@@ -1672,7 +1672,7 @@ check "  every character once, each request within 32 KiB" \
   '[[ $(grep "^hyprctl -- deskpilot \(stage\|keys\)" "$log" | tr " " "\n" | grep -cx t61) == 9000 ]] && ! grep "^hyprctl -- deskpilot" "$log" | awk "length(\$0) - 10 > 32768" | grep -q .'
 
 # The receipt names another commit: reinstalled at the pin. uv failing says why.
-sed -i.bak 's/f2ce0072[0-9a-f]*/0000000000000000000000000000000000000000/' "$fix/uv-tools/deskpilot/uv-receipt.toml"
+sed -i.bak 's/f22ef8a3[0-9a-f]*/0000000000000000000000000000000000000000/' "$fix/uv-tools/deskpilot/uv-receipt.toml"
 : >"$log"
 TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 x
 check "agent: deskpilot at another commit is reinstalled at the pin" '[[ $rc == 0 ]] && grep -q "uv tool install --force deskpilot @ .*@$pin" "$log"'

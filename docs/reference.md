@@ -788,7 +788,12 @@ another Codex session reached too, isn't kept: which session ran the command isn
 | 1 | Anything else refused: the reason is on stderr |
 
 **deskpilot** is installed per user with `uv tool install`, pinned to one commit (`DESKPILOT_PIN`
-in `bin/tapestry`), the first time a verb needs it, and again whenever the installed one is at
+in `bin/tapestry`) of tapestry's fork, `alxrod/deskpilot`: upstream plus two fixes, until upstream
+releases them. One makes typing work while a virtual keyboard such as `wtype`'s is the seat's
+keyboard. The other makes a menu the agent opens in a Map-only window take no grab, so the user's
+typing never goes into it and their clicks elsewhere don't close it (deskpilot took a hidden window
+on the workspace in view as on screen). It is
+installed the first time a verb needs it, and again whenever the installed one is at
 another commit. uv, git, gcc, make and pkgconf are the package's optional dependencies for this.
 Its plugin is built for the running Hyprland and loaded on first use, and stays loaded. `click`
 and `type` refuse with uv's error if the install fails, and give up on an action still pending

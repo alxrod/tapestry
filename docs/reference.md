@@ -20,6 +20,11 @@ checks. Contributors and agents working on the code: see [AGENTS.md](../AGENTS.m
   to take one back out; a Shift marquee adds what it touches): the picked cards get the border,
   the rest dim, and letting go of Shift leaves the Map with just those, laid out the way their
   cards sit. Esc with Shift still held drops the pick.
+  An app launched from the omnibar while the Map is open comes up on its own in Working mode. If
+  the app already has a window on this workspace, the omnibar doesn't launch it again: the Map
+  glides to the card of the app's window you used last, then leaves the Map with just that
+  window. This applies to apps that open a new window for each launch, such as a terminal or a
+  browser, as well (`hyprctl tapestry-map app ID...`, with the window classes the app can have).
 - **Working mode**: the windows you select in Map are laid out as a row of columns that scrolls
   sideways with three fingers (below); the rest stay on the workspace, hidden, until you pick them
   in Map again. Three fingers up opens the Map; three fingers down do nothing on a

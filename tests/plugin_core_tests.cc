@@ -2,6 +2,7 @@
 // Portable unit tests for dot_ground, chrome_layout, working_set, build_identity, and agent claims.
 
 #include "agent.hpp"
+#include "app_windows.hpp"
 #include "aspect.hpp"
 #include "build_identity.hpp"
 #include "chrome_layout.hpp"
@@ -163,6 +164,55 @@ void TestMapOpensOnWorkingSet() {
   CHECK(std::abs(ws.engine().layout().camera_x - expected) < 1.0);
   // Already there: nothing to do.
   CHECK(!ws.centerOnWorkingSet(40));
+}
+
+// The omnibar launching an app that is open in the Map: its window of that app focused last,
+// its card centred, then Working mode with only it.
+void TestRelaunchBringsTheAppsWindow() {
+  using omarchy::canvas::appIdNamed;
+  using omarchy::canvas::appIdWords;
+  using omarchy::canvas::mostRecentlyFocused;
+  CHECK((appIdWords("  spotify\tcom.spotify.Client  ") == std::vector<std::string>{"spotify", "com.spotify.Client"}));
+  CHECK(appIdWords("").empty() && appIdWords(" \t ").empty());
+  const std::vector<std::string> names{"spotify", "org.omarchy.btop"};
+  CHECK(appIdNamed("Spotify", names));
+  CHECK(appIdNamed("org.omarchy.btop", names));
+  CHECK(!appIdNamed("spotify-launcher", names));
+  CHECK(!appIdNamed("", names));
+  CHECK(!appIdNamed("", std::vector<std::string>{""}));
+
+  const std::vector<WindowId> candidates{11, 12, 13}, history{12, 40, 13, 41};
+  CHECK(mostRecentlyFocused<WindowId>(candidates, history) == std::optional<WindowId>(13));
+  CHECK(mostRecentlyFocused<WindowId>(candidates, std::vector<WindowId>{40, 41}) ==
+        std::optional<WindowId>(11));
+  CHECK(!mostRecentlyFocused<WindowId>(std::vector<WindowId>{}, history).has_value());
+
+  // Scrolled away from the app's card in an open Map: framing it glides the camera until the card
+  // is in the middle of the screen, and leaving makes it the whole working set.
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  for (WindowId w : {2001, 2002}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
+  CHECK(ws.admitWindow(2003, /*tiled=*/false, 20));
+  ws.setMapOpen(true);
+  auto far = ws.engine().layout();
+  far.camera_x += 20000;
+  CHECK(ws.engine().ObserveLayout(far, 30, holodesk::canvas::MotionReason::kTile));
+  ws.engine().AdvanceCamera(10000);
+  CHECK(ws.engine().FrameWindow(2003, 10000));
+  CHECK(ws.engine().animating(10001));
+  ws.engine().AdvanceCamera(20000);
+  const auto view = ws.engine().viewport();
+  const auto* card = holodesk::canvas::WindowCard(ws.engine().layout(), 2003);
+  CHECK(card != nullptr);
+  if (card) {
+    const double centre = card->bounds.x + card->bounds.width / 2;
+    const double expected = centre - view.width / 2 / holodesk::canvas::MapScale(view);
+    CHECK(std::abs(ws.engine().layout().camera_x - expected) < 1.0);
+  }
+  const auto diff = ws.selectOnly(2003, 20010);
+  CHECK(diff.selection_committed && !ws.mapOpen());
+  CHECK(ws.activeWindows() == std::set<WindowId>({2003}));
+  CHECK(diff.to_show == std::vector<WindowId>{2003});
 }
 
 void TestMapOnlyCardsLandBesideTheWorkingSet() {
@@ -2728,6 +2778,7 @@ int main() {
   TestBarStateFollowsTheGlasses();
   TestGlassesScaleRule();
   TestMapOpensOnWorkingSet();
+  TestRelaunchBringsTheAppsWindow();
   TestSwipeAxis();
   TestRowEverywhereKeepsWidths();
   TestIslandReportsAndCut();

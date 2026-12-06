@@ -15,6 +15,7 @@
 #include <hyprland/src/desktop/view/window/Window.hpp>
 #include <hyprland/src/output/Monitor.hpp>
 #include <hyprland/src/plugins/PluginAPI.hpp>
+#include <hyprland/src/managers/eventLoop/EventLoopTimer.hpp>
 #include <hyprland/src/managers/fullscreen/FullscreenTypes.hpp>
 #include <hyprland/src/render/Context.hpp>
 
@@ -23,6 +24,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -67,6 +69,11 @@ class MapSession {
   bool openMap(PHLMONITOR mon = nullptr);
   bool closeMap(PHLMONITOR mon = nullptr);
   bool performAction(const std::string& action, PHLMONITOR mon = nullptr);
+  // The omnibar launching an app that is open in this Map (`tapestry-map app ID...`): the app's
+  // window focused last, among those whose app id is one of `app_ids`, has its card centred, then
+  // goes to Working mode on its own. False, and the omnibar launches the app as usual, with no
+  // Map open on `mon` or no such window there.
+  bool bringAppWindow(std::span<const std::string> app_ids, PHLMONITOR mon = nullptr);
   std::string statusJson() const;
   // Per-window detail for every canvas workspace (live window, Hyprland vs. drawn sizes).
   std::string debugJson() const;
@@ -300,6 +307,15 @@ class MapSession {
   void drawCloseFade(Render::CRenderContext& ctx, PHLMONITOR mon);
   uint64_t pending_focus_fix_seq_ = 0;
   uint64_t pending_agent_focus_seq_ = 0;
+  // A window bringAppWindow centred in the Map, until the camera reaches it.
+  struct PendingBring {
+    PHLMONITORREF monitor;
+    WorkspaceId workspace = 0;
+    WindowId window = 0;
+  };
+  std::optional<PendingBring> pending_bring_;
+  SP<CEventLoopTimer> bring_timer_;
+  void finishBring();
   // Windows tapestry gave no initial focus (an agent's; hc::setNoInitialFocus), to take it back on unmap.
   std::vector<PHLWINDOWREF> agent_no_initial_focus_;
 

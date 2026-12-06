@@ -1,0 +1,20 @@
+[Unit]
+Description=Coder agent for the omarchy-vm workspace
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=coder
+Group=coder
+WorkingDirectory=/home/coder
+Environment=HOME=/home/coder
+Environment=USER=coder
+Environment=LOGNAME=coder
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/bin/sh /etc/omarchy-vm/agent-init
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

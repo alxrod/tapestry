@@ -14,22 +14,24 @@ The decision (WearClassifier):
 - The glasses' own wear sensor, message 0x273D on their control port (TCP
   52999): `18 01` put on, `18 02` taken off. On a One Pro with software 2.1.0
   both came as the glasses went on and off (dev laptop, December 1, 2026). Put on
-  counts at once; taken off after SENSOR_OFF_S, unless put on comes first (it
-  has been seen flicker around menu use).
-- The motion sensor, from one-second windows: off once the gyroscope's RMS has
-  been below STILL_RADS for STILL_S in a row, or the glasses turned over (more
-  than FLIPPED_DEG from upright) for FLIPPED_S. Worn, even sitting still, a head
-  is never that still: the quietest worn second measured 0.013 rad/s, glasses on
-  a desk 0.004. On once roughly upright (within WORN_DEG) and moving a little
-  (at least WORN_RADS) for WORN_S in a row.
+  counts at once. Taken off waits SENSOR_OFF_S, in case put on comes first (it
+  has been seen flicker around menu use), and then counts only beside a removal:
+  a second, from REMOVAL_BEFORE_S before the word to REMOVAL_AFTER_S after, with
+  the gyroscope's RMS at REMOVAL_RADS or more (taken off quickly) or the glasses
+  REMOVAL_DEG or more from the angle the head held them at over the HEAD_S
+  seconds before (taken off slowly). Without one the word is let go: the sensor
+  has said taken off with the wearer sitting still (December 6, 2026).
+- Stillness is never off. Worn and sitting still, the gyroscope's RMS reads as
+  low as 0.005 rad/s, as still as glasses on a desk (0.004 to 0.006), and has
+  stayed under 0.008 for 47 s in a row. So the motion sensor alone says off
+  only when the glasses turned over (more than FLIPPED_DEG from upright) for
+  FLIPPED_S, which takes taking them off. On once roughly upright (within
+  WORN_DEG) and moving a little (at least WORN_RADS) for WORN_S in a row.
 - Once the wear sensor has spoken, it says on (handling glasses the right way
-  up would look like a head), and the motion sensor is a slower safety net in
-  case the sensor misses one: off after STILL_WITH_SENSOR_S of stillness or the
-  glasses turned over, on after WORN_WITH_SENSOR_S upright and moving.
-  Glasses whose sensor never speaks (older software) go by motion both ways.
-- With the laptop's lid closed, stillness counts only after STILL_LID_CLOSED_S:
-  that is someone watching something with the laptop shut, as still as a head
-  gets. Glasses set down on a desk still go off, a minute later.
+  up would look like a head), and motion is slower to say on: after
+  WORN_WITH_SENSOR_S upright and moving. Glasses whose sensor never speaks
+  (older software) go by motion both ways, so set down the right way up they
+  stay on until worn again or turned over.
 
 It starts from what the plugin shows: the panel standing in for the glasses,
 or the glasses dark under a closed lid, means off, anything else on (`hyprctl
@@ -39,13 +41,14 @@ should run. Every second's numbers and the state go to
 decision can be looked at afterwards. It only reads from the glasses; it never
 sends them anything.
 """
+from collections import deque
 import fcntl
-import glob
 import math
 import os
 from pathlib import Path
 import select
 import socket
+import statistics
 import struct
 import subprocess
 import sys
@@ -57,17 +60,21 @@ CONTROL_PORT = 52999
 IMU_RECORD = 0x0B      # gyroscope (rad/s) and accelerometer (m/s^2), six floats at offset 34
 WEAR_NOTICE = 0x273D   # the glasses' wear sensor: 18 01 put on, 18 02 taken off
 
-STILL_RADS = 0.008
-STILL_S = 10
 FLIPPED_DEG = 100.0
 FLIPPED_S = 2
 WORN_DEG = 60.0
 WORN_RADS = 0.010
 WORN_S = 3
-STILL_WITH_SENSOR_S = 60
 WORN_WITH_SENSOR_S = 20
 SENSOR_OFF_S = 1.0
-STILL_LID_CLOSED_S = 60
+# Measured against every "taken off" the sensor sent from December 1 to 6, 2026: these keep all
+# 170 removals (the slowest at 0.29 rad/s, but moved 33 deg) and drop the two said to a still head
+# (0.08 and 0.20 rad/s, under 2 deg). Worn, 10% of seconds pass 0.35 rad/s, so speed alone can't.
+REMOVAL_RADS = 0.5
+REMOVAL_DEG = 15.0
+REMOVAL_BEFORE_S = 3   # seconds before the one the word came in, which counts too
+REMOVAL_AFTER_S = 4
+HEAD_S = 4
 
 CONNECT_WAIT = 20.0
 STREAM_TIMEOUT = 5.0
@@ -85,9 +92,10 @@ class WearClassifier:
 
     def __init__(self, worn=True):
         self.worn = worn
-        self.still = self.flipped = self.upright = 0
+        self.flipped = self.upright = 0
         self.sensor = False  # the glasses' wear sensor has spoken
-        self.lid_closed = False  # the laptop's lid, looked at every second
+        self.recent = deque(maxlen=HEAD_S + REMOVAL_BEFORE_S + 1)  # the last seconds' (rms, tilt)
+        self.waiting = None  # [head's tilt, seconds left] while a "taken off" waits for a removal
 
     @staticmethod
     def features(samples):
@@ -100,45 +108,72 @@ class WearClassifier:
         tilt = math.degrees(math.acos(max(-1.0, min(1.0, -ay / norm))))
         return rms, tilt
 
+    @staticmethod
+    def removal(rms, tilt, head):
+        """Why this second looks like the glasses coming off a head held at `head` deg, or None."""
+        if rms >= REMOVAL_RADS:
+            return f'gyro {rms:.2f} rad/s'
+        if head is not None and abs(tilt - head) >= REMOVAL_DEG:
+            return f'tilt {tilt:.0f} deg, the head held them at {head:.0f}'
+        return None
+
+    def off(self, reason):
+        self.worn = False
+        self.upright = 0
+        self.waiting = None
+        return 'off', reason
+
     def second(self, rms, tilt):
-        """Feed one second; returns 'on', 'off' or None (no change), with the reason."""
-        self.still = self.still + 1 if rms < STILL_RADS else 0
+        """Feed one second; returns 'on', 'off' or None (no change), with the reason.
+        None with a reason is a note for the trace."""
+        self.recent.append((rms, tilt))
         self.flipped = self.flipped + 1 if tilt > FLIPPED_DEG else 0
         self.upright = self.upright + 1 if tilt < WORN_DEG and rms >= WORN_RADS else 0
         if self.worn:
             if self.flipped >= FLIPPED_S:
-                self.worn = False
-                return 'off', f'turned over ({tilt:.0f} deg) for {self.flipped} s'
-            if self.still >= self.still_limit():
-                self.worn = False
-                return 'off', f'still (gyro under {STILL_RADS} rad/s) for {self.still} s'
+                return self.off(f'turned over ({tilt:.0f} deg) for {self.flipped} s')
+            if self.waiting:
+                head = self.waiting[0]
+                why = self.removal(rms, tilt, head)
+                if why:
+                    return self.off(f'the glasses\' wear sensor, and a removal: {why}')
+                self.waiting[1] -= 1
+                if self.waiting[1] <= 0:
+                    self.waiting = None
+                    return None, ('the glasses\' wear sensor said taken off, but no removal '
+                                  'moved them: still on')
         elif self.upright >= (WORN_WITH_SENSOR_S if self.sensor else WORN_S):
             self.worn = True
             return 'on', f'upright and moving for {self.upright} s'
         return None, None
 
-    def still_limit(self):
-        """Seconds of stillness that count as off."""
-        limit = STILL_WITH_SENSOR_S if self.sensor else STILL_S
-        return max(limit, STILL_LID_CLOSED_S) if self.lid_closed else limit
-
     def put_on(self):
         """The glasses' wear sensor saw them go on."""
         self.sensor = True
+        self.waiting = None
         if self.worn:
             return None, None
         self.worn = True
-        self.still = self.flipped = 0
+        self.flipped = 0
         return 'on', 'the glasses\' wear sensor'
 
     def taken_off(self):
-        """The glasses' wear sensor saw them come off (and nothing undid it since)."""
+        """The glasses' wear sensor saw them come off SENSOR_OFF_S ago (and nothing undid it since),
+        so the last second fed is the one its word came in. Off if that second or the
+        REMOVAL_BEFORE_S before it show a removal; otherwise it waits REMOVAL_AFTER_S for one."""
         self.sensor = True
         if not self.worn:
             return None, None
-        self.worn = False
-        self.upright = 0
-        return 'off', 'the glasses\' wear sensor'
+        seconds = list(self.recent)
+        around = REMOVAL_BEFORE_S + 1
+        held = [tilt for _, tilt in seconds[:-around]]
+        head = statistics.median(held) if held else None
+        for rms, tilt in seconds[-around:]:
+            why = self.removal(rms, tilt, head)
+            if why:
+                return self.off(f'the glasses\' wear sensor, and a removal: {why}')
+        self.waiting = [head, REMOVAL_AFTER_S]
+        return None, None
 
 
 class Trace:
@@ -156,16 +191,6 @@ class Trace:
             self.out = open(self.path, 'a')
         self.out.write(time.strftime('%H:%M:%S ') + line + '\n')
         self.out.flush()
-
-
-def lid_closed():
-    """Whether the laptop's lid is closed; False without a lid to read."""
-    for path in glob.glob('/proc/acpi/button/lid/*/state'):
-        try:
-            return 'closed' in Path(path).read_text()
-        except OSError:
-            continue
-    return False
 
 
 def plugin_status():
@@ -264,8 +289,7 @@ def watch(trace):
                 for message, frame in notices:
                     if message != WEAR_NOTICE:
                         continue
-                    # Every reading goes in the trace: whether "taken off" comes reliably on
-                    # this firmware is still being found out; only "put on" is acted on.
+                    # Every reading goes in the trace, so a decision can be checked against them.
                     value = frame[6:8]
                     trace.write('wear sensor: ' + {b'\x18\x01': 'put on', b'\x18\x02': 'taken off'}
                                 .get(value, 'reading ' + value.hex(' ')))
@@ -297,14 +321,17 @@ def watch(trace):
             state, reason = classifier.taken_off()
             if state:
                 decided(state, reason)
+            elif classifier.waiting:
+                trace.write('wear sensor\'s taken off: waiting for a removal')
         if now - window_start >= 1.0:
             if window:
                 rms, tilt = WearClassifier.features(window)
-                classifier.lid_closed = lid_closed()
                 state, reason = classifier.second(rms, tilt)
                 trace.write(f'{"on " if classifier.worn else "off"} gyro {rms:.4f} tilt {tilt:5.1f}')
                 if state:
                     decided(state, reason)
+                elif reason:
+                    trace.write(reason)
             window, window_start = [], now
 
 

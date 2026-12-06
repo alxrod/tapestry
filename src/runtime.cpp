@@ -60,6 +60,7 @@ CFunctionHook* g_setWindowPositionHook = nullptr;
 CFunctionHook* g_renderLayerHook = nullptr;
 CFunctionHook* g_setParentHook = nullptr;
 CFunctionHook* g_changeFloatingModeHook = nullptr;
+CFunctionHook* g_commitWindowHook = nullptr;
 
 
 #if OMARCHY_CANVAS_HYPRLAND_MINOR >= 57
@@ -77,6 +78,11 @@ using RecheckSolitaryFn = void (*)(Monitor::CMonitor*);
 using SetWindowPositionFn = void (*)(Layout::CWindowTarget*, const Layout::STargetBox&, uint8_t);
 using SetNewParentFn = void (*)(CXDGToplevelResource*, SP<CXDGToplevelResource>);
 using ChangeFloatingModeFn = void (*)(Layout::CLayoutManager*, SP<Layout::ITarget>);
+#if OMARCHY_CANVAS_HYPRLAND_MINOR >= 57
+using CommitWindowFn = void (*)(Desktop::View::CWindow*, bool);
+#else
+using CommitWindowFn = void (*)(Desktop::View::CWindow*);
+#endif
 #if OMARCHY_CANVAS_HYPRLAND_MINOR >= 57
 using RenderLayerFn = void (*)(Render::IHyprRenderer*, Render::CRenderContext&, PHLLS, PHLMONITOR,
                                const Time::steady_tp&, bool, bool, bool);
@@ -205,6 +211,21 @@ void hookChangeFloatingMode(Layout::CLayoutManager* self, SP<Layout::ITarget> ta
   reinterpret_cast<ChangeFloatingModeFn>(g_changeFloatingModeHook->m_original)(self, target);
 }
 
+// Every commit of every window comes through here, so only a first commit (before the window
+// maps, when Hyprland sends the size it asks the client for) goes any further.
+#if OMARCHY_CANVAS_HYPRLAND_MINOR >= 57
+void hookCommitWindow(Desktop::View::CWindow* self, bool initialCommit) noexcept {
+  reinterpret_cast<CommitWindowFn>(g_commitWindowHook->m_original)(self, initialCommit);
+  if (initialCommit && self) g_session.onInitialCommit(self->m_self.lock());
+}
+#else
+void hookCommitWindow(Desktop::View::CWindow* self) noexcept {
+  const bool initial = self && !self->m_isX11 && self->m_xdgSurface && self->m_xdgSurface->m_initialCommit;
+  reinterpret_cast<CommitWindowFn>(g_commitWindowHook->m_original)(self);
+  if (initial) g_session.onInitialCommit(self->m_self.lock());
+}
+#endif
+
 void hookRecheckSolitary(Monitor::CMonitor* mon) noexcept {
   reinterpret_cast<RecheckSolitaryFn>(g_solitaryHook->m_original)(mon);
   if (!mon) return;
@@ -240,6 +261,7 @@ template struct PinnedHook<&hookRenderLayer, &Render::IHyprRenderer::renderLayer
 template struct PinnedHook<&hookSetNewParent, &CXDGToplevelResource::setNewParent, SetNewParentFn>;
 template struct PinnedHook<&hookChangeFloatingMode, &Layout::CLayoutManager::changeFloatingMode,
                            ChangeFloatingModeFn>;
+template struct PinnedHook<&hookCommitWindow, &Desktop::View::CWindow::commitWindow, CommitWindowFn>;
 
 }  // namespace
 
@@ -295,6 +317,7 @@ void PluginRuntime::install(HANDLE h) {
   g_setParentHook = hook(hooks::Hook::kSetNewParent, reinterpret_cast<void*>(hookSetNewParent));
   g_changeFloatingModeHook =
       hook(hooks::Hook::kChangeFloatingMode, reinterpret_cast<void*>(hookChangeFloatingMode));
+  g_commitWindowHook = hook(hooks::Hook::kCommitWindow, reinterpret_cast<void*>(hookCommitWindow));
   if (!hookStatus.allInstalled()) {
 #if defined(__x86_64__)
     constexpr bool x86_64 = true;
@@ -349,7 +372,7 @@ void PluginRuntime::uninstall() {
   installedHooks.clear();
   g_renderWindowHook = g_damageSurfaceHook = g_damageWindowHook = g_solitaryHook = nullptr;
   g_invalidateGeometriesHook = g_setWindowPositionHook = g_renderLayerHook = g_setParentHook = nullptr;
-  g_changeFloatingModeHook = nullptr;
+  g_changeFloatingModeHook = g_commitWindowHook = nullptr;
   hookStatus.reset();
 
   // Swaps canvas workspaces back to dwindle; Hyprland unhides every window on the way.

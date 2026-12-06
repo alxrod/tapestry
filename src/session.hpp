@@ -62,6 +62,8 @@ class MapSession {
   bool onTapestry(const PHLWINDOW& w) const noexcept;
   // `w` stays tiled however it comes to float: an app window on a tapestry (floating_policy.hpp).
   bool keepsTiled(const PHLWINDOW& w) const noexcept;
+  // A window's first commit, before it maps (runtime.cpp's commitWindow hook).
+  void onInitialCommit(PHLWINDOW w);
   bool isHiddenByCanvas(PHLWINDOW w) const noexcept;
 
   // Map controls (called by dispatch.cpp / input.cpp).

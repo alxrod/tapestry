@@ -66,7 +66,7 @@ package for each channel's Hyprland build. On an older Hyprland, update Omarchy 
 The plugin builds and loads on aarch64 (Asahi on Apple Silicon), but Hyprland can install function
 hooks only on x86_64: on any other CPU its `CFunctionHook::hook()` returns false without trying
 ([upstream issue draft](upstream-hyprland-aarch64-hooks.md)). The plugin then loads without
-its eight hooks, and only what needs them is off:
+its ten hooks, and only what needs them is off:
 
 | Off | Hook it needs | Without it |
 | --- | --- | --- |
@@ -76,7 +76,7 @@ its eight hooks, and only what needs them is off:
 | Rounded corners | `renderWindow` | Windows on tapestries keep Omarchy's own corners. |
 | Monitor hotplug crash guard | `invalidateMonitorGeometries` | Hyprland's own code runs, including the crash it guards against (unplugging XREAL glasses with the laptop panel off). |
 | Agent dialogs parented late | `setNewParent` | A dialog whose app names its parent only just after it opens (folio's file chooser, Omarchy's default) doesn't become the agent's by that parent: it stays where it opened, over the user's windows, with their keyboard. A chooser parented before it opens (gtk's) is still the agent's. |
-| No floating windows on a tapestry | `changeFloatingMode`, `setNewParent` | Windows float on a tapestry as on any other workspace: a window rule's float and the float toggle work as Omarchy sets them. |
+| No floating windows on a tapestry | `changeFloatingMode`, `setNewParent`, `commitWindow` | Windows float on a tapestry as on any other workspace: a window rule's float and the float toggle work as Omarchy sets them. |
 
 Everything else works: the `tapestry` layout, `SUPER+L`, Working mode as a row, XREAL glasses,
 the dock and the notifications. At load the plugin shows one notification naming what's off, and

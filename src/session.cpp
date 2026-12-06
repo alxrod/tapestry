@@ -1262,6 +1262,28 @@ void MapSession::tileAtOpen(PHLWINDOW w) {
   tiled_at_open_.emplace_back(w);
 }
 
+// A window a rule floats, which tileAtOpen will tile as it maps. At its first commit Hyprland asks
+// the client to pick its own size, as for any floating window, and the client then draws its first
+// frames at that size inside a full tile, jumping to fill it a moment later. Ask for the tile's
+// size instead, as Hyprland does for a window it tiles. The window opens where new windows go: on
+// the focused monitor's workspace, unless a rule sends it elsewhere (those are left alone).
+void MapSession::onInitialCommit(PHLWINDOW w) {
+  if (!w || !g_runtime.featureAvailable(hooks::Feature::kTiledOnly) || !g_layoutManager) return;
+  const auto& rules = w->m_ruleApplicator->static_;
+  if (!rules.floating.value_or(false) || !rules.workspace.empty()) return;
+  const auto mon = focusedMonitor();
+  if (!mon || mon->m_activeSpecialWorkspace) return;
+  if (!omarchy::canvas::keepsTiled({
+          .on_tapestry = canvasAlgorithmFor(mon->m_activeWorkspace) != nullptr,
+          .dialog = hc::parent(w) != nullptr || hc::floatsByNatureAtCommit(w),
+          .pinned = rules.pin.value_or(false),
+      }))
+    return;
+  const auto size = g_layoutManager->predictSizeForNewTiledTarget();
+  if (!size || size->x <= 0 || size->y <= 0) return;
+  hc::configureInitialSize(w, *size);
+}
+
 // A window tiled as it opened names its parent now: it is a dialog after all, one whose app sets
 // the parent only once the window has mapped (folio's file chooser, Omarchy's default, imports the
 // app window's xdg-foreign handle then). It floats again as its window rule asked: at the rule's

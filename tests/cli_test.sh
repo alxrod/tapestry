@@ -312,7 +312,7 @@ cat >"$disabled_file" <<'EOF'
 # Written by the tapestry plugin at load: features off because Hyprland function hooks didn't install.
 reason=no hooks on this CPU
 features=Map, glasses island, aspect lock in fullscreen, rounded corners, monitor hotplug crash guard, agent dialogs parented late, no floating windows on a tapestry
-hooks=renderWindow damageSurface damageWindow recheckSolitary invalidateMonitorGeometries setPositionGlobal renderLayer setNewParent changeFloatingMode
+hooks=renderWindow damageSurface damageWindow recheckSolitary invalidateMonitorGeometries setPositionGlobal renderLayer setNewParent changeFloatingMode commitWindow
 EOF
 HYPR_PLUGINS=$loaded_list "$cli" status >"$tmp/status-no-hooks"
 check "status lists the features off and why" 'grep -qx "disabled (no hooks on this CPU): Map, glasses island, aspect lock in fullscreen, rounded corners, monitor hotplug crash guard, agent dialogs parented late, no floating windows on a tapestry" "$tmp/status-no-hooks"'

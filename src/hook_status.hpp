@@ -29,8 +29,9 @@ enum class Hook : uint8_t {
   kRenderLayer,
   kSetNewParent,
   kChangeFloatingMode,
+  kCommitWindow,
 };
-inline constexpr std::size_t kHookCount = 9;
+inline constexpr std::size_t kHookCount = 10;
 
 struct HookSpec {
   Hook id;
@@ -54,6 +55,7 @@ inline constexpr std::array<HookSpec, kHookCount> kHooks{{
     {Hook::kRenderLayer, "renderLayer", "Render::IHyprRenderer::renderLayer", ""},
     {Hook::kSetNewParent, "setNewParent", "CXDGToplevelResource::setNewParent", ""},
     {Hook::kChangeFloatingMode, "changeFloatingMode", "Layout::CLayoutManager::changeFloatingMode", ""},
+    {Hook::kCommitWindow, "commitWindow", "Desktop::View::CWindow::commitWindow", ""},
 }};
 
 // runtime.cpp looks a hook's spec up by its enum value.
@@ -88,7 +90,9 @@ enum class Feature : uint8_t {
   // On a tapestry an app window a rule floats as it opens tiles instead, and the float toggle
   // (keybind, dispatch, gesture) leaves it tiled. It needs setNewParent as well: a dialog whose
   // app names its parent only after it opens (folio's file chooser) floats again then. Without
-  // both, windows float on a tapestry as anywhere else.
+  // both, windows float on a tapestry as anywhere else. commitWindow asks such a window for its
+  // tile's size before it first draws, as Hyprland does for a tiled one; without it the window
+  // draws its first frames at its own size inside a full tile.
   kTiledOnly,
 };
 
@@ -110,7 +114,7 @@ inline constexpr std::array<FeatureSpec, 7> kFeatures{{
      bit(Hook::kInvalidateMonitorGeometries)},
     {Feature::kAgentLateDialogs, "agent dialogs parented late", bit(Hook::kSetNewParent)},
     {Feature::kTiledOnly, "no floating windows on a tapestry",
-     bit(Hook::kChangeFloatingMode) | bit(Hook::kSetNewParent)},
+     bit(Hook::kChangeFloatingMode) | bit(Hook::kSetNewParent) | bit(Hook::kCommitWindow)},
 }};
 
 // Why hooks are missing.

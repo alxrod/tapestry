@@ -1734,7 +1734,7 @@ void TestHookStatus() {
         "crash guard, agent dialogs parented late, "
         "no floating windows on a tapestry\n"
         "hooks=renderWindow damageSurface damageWindow recheckSolitary invalidateMonitorGeometries "
-        "setPositionGlobal renderLayer setNewParent changeFloatingMode\n");
+        "setPositionGlobal renderLayer setNewParent changeFloatingMode commitWindow\n");
   const auto note = loadNotification(none);
   CHECK(note.find("Hyprland can't install function hooks on this CPU") != std::string::npos);
   CHECK(note.find("Map, glasses island") != std::string::npos);
@@ -1773,6 +1773,11 @@ void TestHookStatus() {
   }
   CHECK((noToggle.disabledFeatures() == V{"no floating windows on a tapestry"}) &&
         (noToggle.missingHooks() == V{"changeFloatingMode"}));
+  HookStatus noCommit;
+  for (const auto& spec : kHooks) {
+    if (spec.id != Hook::kCommitWindow) noCommit.markInstalled(spec.id);
+  }
+  CHECK((noCommit.disabledFeatures() == V{"no floating windows on a tapestry"}));
 
   // reset() forgets an earlier load.
   all.setReason(Reason::kRefused);

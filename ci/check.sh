@@ -45,6 +45,9 @@ ctest --test-dir build-portable --output-on-failure --no-tests=error | tail -n 3
 echo "== host: CLI scripts"
 bash tests/cli_test.sh ${omarchy_bin:+"$omarchy_bin"} | tail -n 1
 
+echo "== host: welcome tour logic"
+node tests/welcome_tour_test.mjs | { grep -v '^ok ' || true; }
+
 [[ ${1:-} == "--host" ]] && exit 0
 
 failed=()

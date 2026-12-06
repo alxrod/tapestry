@@ -4,6 +4,7 @@
 #pragma once
 
 #include "dot_ground.hpp"
+#include "tour_events.hpp"
 #include "working_set.hpp"
 
 #include "hypr_compat.hpp"
@@ -23,6 +24,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace omarchy::canvas {
@@ -95,8 +97,17 @@ class MapSession {
   // which sends each one to Working mode.
   bool anyMapPick() const noexcept;
   void commitMapPicks();
+  // The onboarding tour's events on Hyprland's event socket (tour_events.hpp): tapestry>>KIND,WS,...
+  void postTourEvent(std::string_view kind, WorkspaceId ws, std::vector<std::string> extra = {});
+  // A pan of the Map on this monitor ended (or, for a wheel, happened).
+  void postMapPan(PHLMONITOR mon);
+  // A Map card's drag ended with the card somewhere new.
+  void postCardMoved(PHLMONITOR mon, WindowId window);
+  // `hyprctl tapestry-cards`: the focused monitor's Map cards.
+  std::string cardsJson();
   void applyWorkingSetDiff(WorkspaceId ws_id, PHLMONITOR mon, const WorkingSetDiff& diff);
-  void leaveMapWithOnly(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanvasState& st, WindowId wid);
+  void leaveMapWithOnly(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanvasState& st, WindowId wid,
+                        tour::Leave how);
   void damageMapViewport(PHLMONITOR mon);
   void damageNativeSurfaceInMap(PHLMONITOR mon, PHLWINDOW w, SP<Desktop::View::CWLSurface> hl,
                                 SP<CWLSurfaceResource> surface);
@@ -116,6 +127,11 @@ class MapSession {
 
  private:
   void onWindowOpenEarly(PHLWINDOW w);
+  // Posts map-close with how it was left and the working set it left with.
+  void postMapLeft(WorkspaceId ws, const WorkspaceCanvasState& st, tour::Leave how);
+  // True while commitMapPicks runs, so the Map's leave says it was a Shift pick.
+  bool committing_picks_ = false;
+
   void onWindowOpen(PHLWINDOW w);
   void onWindowClose(PHLWINDOW w);
   void onWindowMoveToWorkspace(PHLWINDOW w, PHLWORKSPACE ws);

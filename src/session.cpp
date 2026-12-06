@@ -890,6 +890,7 @@ bool MapSession::openMap(PHLMONITOR mon) {
   if (g_pInputManager && State::monitorState() &&
       State::monitorState()->query().vec(g_pInputManager->getMouseCoordsInternal()).run() == mon)
     takeMapCursor();
+  postTourEvent("map-open", ws_id);
   return true;
 }
 
@@ -907,7 +908,7 @@ bool MapSession::closeMap(PHLMONITOR mon) {
     const auto ws_id = activeNumberedWorkspaceId(mon);
     const auto pick = ws_id ? st->nearestHiddenWindow(st->last_closed_centre) : std::nullopt;
     if (!pick) return false;
-    leaveMapWithOnly(mon, *ws_id, *st, *pick);
+    leaveMapWithOnly(mon, *ws_id, *st, *pick, tour::Leave::kDismiss);
     return true;
   }
 
@@ -947,6 +948,7 @@ bool MapSession::closeMap(PHLMONITOR mon) {
   // The window under the pointer gets pointer focus again, and with it its own cursor.
   if (!anyMapOpen()) releaseMapCursor();
   if (g_pInputManager) g_pInputManager->simulateMouseMovement();
+  if (const auto ws_id = activeNumberedWorkspaceId(mon)) postMapLeft(*ws_id, *st, tour::Leave::kDismiss);
   return true;
 }
 
@@ -1011,8 +1013,15 @@ void MapSession::onMapInputMutated(PHLMONITOR mon, WorkspaceCanvasState& state, 
       // Picking only the window that was fullscreen returns to it fullscreen; any other
       // pick is a new arrangement.
       restoreFullscreen(*ws_id, diff.selected);
+      if (was_open && !state.mapOpen()) {
+        postMapLeft(*ws_id, state, committing_picks_           ? tour::Leave::kShiftPick
+                                   : diff.selected.size() == 1 ? tour::Leave::kPick
+                                                               : tour::Leave::kMarquee);
+      }
       return;
     }
+    // The Map closed with nothing picked: a dismiss, for the tour (the branch above returned).
+    if (was_open && !state.mapOpen()) postMapLeft(*ws_id, state, tour::Leave::kDismiss);
   }
   damageMapViewport(mon);
   mon->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_ANIMATION);
@@ -1033,9 +1042,51 @@ void MapSession::commitMapPicks() {
     if (!st || !st->picking()) continue;
     const double now = nowMs();
     // A pick that can't share the screen leaves the Map open with nothing picked.
+    committing_picks_ = true;
     st->commitPick(now);
     onMapInputMutated(mon, *st, now);
+    committing_picks_ = false;
   }
+}
+
+void MapSession::postTourEvent(std::string_view kind, WorkspaceId ws, std::vector<std::string> extra) {
+  hc::postEvent("tapestry", tour::eventData(kind, static_cast<std::int64_t>(ws), extra));
+}
+
+void MapSession::postMapLeft(WorkspaceId ws, const WorkspaceCanvasState& st, tour::Leave how) {
+  std::vector<std::string> extra{std::string(tour::leaveName(how))};
+  for (WindowId wid : st.activeWindows()) {
+    if (auto w = findWindowById(wid)) extra.push_back(tour::address(reinterpret_cast<std::uintptr_t>(w.get())));
+  }
+  postTourEvent("map-close", ws, std::move(extra));
+}
+
+void MapSession::postMapPan(PHLMONITOR mon) {
+  if (const auto ws = activeNumberedWorkspaceId(mon)) postTourEvent("map-pan", *ws);
+}
+
+void MapSession::postCardMoved(PHLMONITOR mon, WindowId window) {
+  const auto ws = activeNumberedWorkspaceId(mon);
+  const auto w = findWindowById(window);
+  if (!ws || !w) return;
+  postTourEvent("card-moved", *ws, {tour::address(reinterpret_cast<std::uintptr_t>(w.get()))});
+}
+
+std::string MapSession::cardsJson() {
+  const auto mon = focusedMonitor();
+  if (!mon) return tour::cardsJson("", false, {});
+  auto* st = activeMapStateForMonitor(mon);
+  if (!st || !st->mapOpen()) return tour::cardsJson(mon->m_name, false, {});
+  const auto view = st->engine().Project(nowMs());
+  std::vector<tour::CardRect> cards;
+  for (const auto& card : view.cards) {
+    if (card.retiring || !card.window) continue;
+    const auto w = findWindowById(card.window);
+    if (!w) continue;
+    cards.push_back({tour::address(reinterpret_cast<std::uintptr_t>(w.get())), card.bounds.x,
+                     card.bounds.y, card.bounds.width, card.bounds.height, card.selected});
+  }
+  return tour::cardsJson(mon->m_name, true, cards);
 }
 
 void MapSession::politeCloseWindow(PHLWINDOW w) {
@@ -1272,7 +1323,7 @@ void MapSession::onWindowOpen(PHLWINDOW w) {
     // not, only adds its card; the Map stays open.
     if (auto mon = w->m_monitor.lock(); !agent && mon && activeNumberedWorkspaceId(mon) == ws_id) {
       if (auto* algo = canvasAlgorithmFor(mon->m_activeWorkspace)) algo->setFrozen(false);
-      leaveMapWithOnly(mon, *ws_id, st, wid);
+      leaveMapWithOnly(mon, *ws_id, st, wid, tour::Leave::kLaunch);
       refreshMonitor(mon);
     } else if (mon) {
       damageMapViewport(mon);
@@ -1282,7 +1333,7 @@ void MapSession::onWindowOpen(PHLWINDOW w) {
 
 // Leave the Map with `wid` as the whole working set, like double-clicking its card.
 void MapSession::leaveMapWithOnly(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanvasState& st,
-                                  WindowId wid) {
+                                  WindowId wid, tour::Leave how) {
   map_dialog_focus_.erase(ws_id);  // focus goes to `wid`
   beginCloseHold(mon, ws_id);
   frames_.erase(mon.get());
@@ -1290,6 +1341,7 @@ void MapSession::leaveMapWithOnly(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCa
   if (diff.arrangement) st.markArranged(*diff.arrangement);
   applyWorkingSetDiff(ws_id, mon, diff);
   restoreFullscreen(ws_id, diff.selected);
+  if (!st.mapOpen()) postMapLeft(ws_id, st, how);
 }
 
 void MapSession::onWindowClose(PHLWINDOW w) {

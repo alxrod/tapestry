@@ -291,6 +291,20 @@ check "wear off clears the flag" '[[ ! -e $wear_flag && $("$cli" wear) == off ]]
 check "wear rejects other values" '! "$cli" wear maybe >/dev/null 2>&1'
 check "the menu offers On while it is off" 'grep -q "\"trigger.toggle.xreal-wear-on\".*! -f ~/.local/state/tapestry/wear-switch-on" "$menu"'
 check "the menu offers Off while it is on" 'grep -q "\"trigger.toggle.xreal-wear-off\".*&& -f ~/.local/state/tapestry/wear-switch-on" "$menu"'
+# SPIKE: the 3D viewer. A path arms it without a picker; off disarms; both reload.
+viewer_state="$HOME/.local/state/tapestry/viewer"
+cp "$root/spikes/stereo-viewer/models/knot.glb" "$tmp/Knot Model.GLB"
+knot=$(cd -- "$tmp" && pwd -P)/"Knot Model.GLB"  # as readlink -f has it (macOS: /private/var)
+check "viewer is off by default" '[[ $("$cli" viewer status) == off ]]'
+: >"$log"
+check "viewer with a model arms it" '"$cli" viewer "$tmp/Knot Model.GLB" 2>/dev/null | grep -q "^armed, waiting for glasses"'
+check "viewer writes the model and the flag, and reloads" '[[ -f $viewer_state/armed && $(cat "$viewer_state/model") == "$knot" ]] && grep -q "omarchy-restart-hyprctl" "$log"'
+check "viewer status names the model" '[[ $("$cli" viewer status) == "armed: $knot" ]]'
+check "viewer refuses other files" '! "$cli" viewer "$tmp/tapestry.lua" >/dev/null 2>&1 && [[ $(cat "$viewer_state/model") == "$knot" ]]'
+check "viewer refuses a missing model" '! "$cli" viewer "$tmp/missing.obj" >/dev/null 2>&1'
+check "viewer stop with nothing running is quiet" '"$cli" viewer stop'
+"$cli" viewer off >/dev/null
+check "viewer off disarms and keeps the model" '[[ ! -e $viewer_state/armed && -f $viewer_state/model && $("$cli" viewer status) == off ]]'
 old_off="$HOME/.local/state/tapestry/wear-switch-off"
 : >"$old_off"
 "$cli" enable >/dev/null

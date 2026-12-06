@@ -1,0 +1,8 @@
+# CC0 1.0: made by tools/make_models.py for the stereo viewer spike.
+newmtl stone
+Kd 0.80 0.74 0.62
+d 1.0
+
+newmtl glow
+Kd 0.25 0.70 0.95
+d 1.0

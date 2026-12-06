@@ -83,6 +83,10 @@ inline constexpr int64_t kVeilSettleMs = 3000;
 inline constexpr int64_t kIslandQuietMs = 600;
 // How often to look whether the desktop has settled.
 inline constexpr int64_t kSettleCheckMs = 100;
+// SPIKE (the 3D viewer): the longest the glasses stay black from the plug until the viewer's first
+// frame. Longer than kVeilMs: the side-by-side switch waits for the glasses to start (about 3 s),
+// re-plugs them (1.6 s), and only then does the viewer start.
+inline constexpr int64_t kViewerVeilMs = 20000;
 
 struct Edid {
   std::string manufacturer;
@@ -146,6 +150,10 @@ struct Settings {
   bool share_workspaces = true;
   bool veil = true;  // black from the plug until ultrawide
   bool wear_switch = false;  // the panel while the glasses are off the head (tapestry wear on)
+  // SPIKE: `tapestry viewer` armed the 3D viewer. X1-chip glasses plugged in then show it, side
+  // by side, instead of the canvas: no ultrawide switch, no 125% scale, no edge fade, no glasses
+  // bar or theme, no wear watcher. The panel still goes off, the hold and the veil still apply.
+  bool viewer = false;
 };
 
 // Glasses as Hyprland shows them when they arrive or the config reloads.
@@ -174,15 +182,18 @@ struct Actions {
   bool forget_park = false;    // unplugged while parked: their output rule goes, the panel stays
   bool darken = false;         // off the head with the lid closed: the glasses black, output on
   bool undarken = false;       // show them again
+  bool start_viewer = false;   // SPIKE: run the 3D viewer's launcher on these glasses
+  bool stop_viewer = false;    // SPIKE: the glasses went: stop it
 };
 
 // Whether glasses showing as `a` should be at the ultrawide scale. The plugin sets it when they
 // arrive, and tapestry.lua says it again on every config pass (hl.plugin.tapestry.xreal_monitor_rules),
 // since a reload otherwise puts them back at Hyprland's own scale for a moment. Not when Omarchy's
 // monitor panel saved a scale for them (that one wins), nor while parked: their output is off then.
-inline bool scaleRuleWanted(const Arrival& a, const Settings& s, bool parked) {
+// Nor while the 3D viewer shows (SPIKE): it wants the glasses' pixels one to one.
+inline bool scaleRuleWanted(const Arrival& a, const Settings& s, bool parked, bool viewing = false) {
   return a.kind == Kind::kUltrawideGlasses && a.showing_ultrawide && !a.scale_saved &&
-         s.ultrawide_scale > 0 && !parked;
+         s.ultrawide_scale > 0 && !parked && !viewing;
 }
 
 // One connection of glasses, from plug to unplug, spanning their mode-change re-plugs.
@@ -204,8 +215,20 @@ class Connection {
     if (plugged) {
       connected_ = true;
       panel_handled_ = false;
+      // SPIKE: armed, these glasses show the 3D viewer until they are unplugged, whatever the flag
+      // says meanwhile. Started once per plug: the side-by-side switch's re-plug comes back here
+      // still connected. Its first frame lifts the veil (tapestry-xreal-unveil).
+      viewing_ = s.viewer && a.kind == Kind::kUltrawideGlasses;
+      if (viewing_) {
+        out.start_viewer = true;
+        if (s.veil) {
+          veil_deadline_ms_ = now_ms + kViewerVeilMs;
+          out.veil = true;
+        }
+      }
       // Watched even with the switch off: the time with the glasses counts only while they are worn.
-      if (a.kind == Kind::kUltrawideGlasses) out.start_wear_watch = true;
+      // Not under the viewer, which reads the same motion stream for the head.
+      if (a.kind == Kind::kUltrawideGlasses && !viewing_) out.start_wear_watch = true;
     }
     parked_ = false;
     present_ = true;
@@ -215,7 +238,7 @@ class Connection {
       out.disable_panel = !panel_handled_ || a.panel_off_toggle;
     }
     if (s.panel_off) panel_handled_ = true;
-    if (a.kind == Kind::kUltrawideGlasses && s.ultrawide && !a.offers_ultrawide) {
+    if (a.kind == Kind::kUltrawideGlasses && s.ultrawide && !a.offers_ultrawide && !viewing_) {
       out.start_ultrawide_switch = true;  // the one-shot itself runs once per USB attach
       // Only on the plug: a later return to regular mode is the wearer's, from their menu.
       if (plugged && s.veil) {
@@ -223,8 +246,9 @@ class Connection {
         out.veil = true;
       }
     }
-    out.apply_ultrawide_scale = wantsScale(a, s);
-    if (veil_deadline_ms_ && a.showing_ultrawide && !settling_) {
+    out.apply_ultrawide_scale = !viewing_ && wantsScale(a, s);
+    // The viewer's veil waits for its first frame, not for the canvas to settle.
+    if (veil_deadline_ms_ && a.showing_ultrawide && !settling_ && !viewing_) {
       veil_deadline_ms_ = now_ms + kVeilSettleMs;
       settling_ = true;
       out.veil = true;
@@ -241,6 +265,7 @@ class Connection {
   // The wear watcher decided the glasses are on (true) or off the head.
   Actions worn(bool on, const Settings& s, int64_t now_ms) {
     Actions out;
+    if (viewing_) return out;  // SPIKE: no wear watcher runs under the viewer; a stale one is ignored
     if (!on && lid_closed_) {
       // The panel can't be seen under the lid: nothing takes over, the glasses just go black.
       // Only that: the watcher says "off" again every few seconds, and a repeat must not fall
@@ -371,6 +396,7 @@ class Connection {
     }
     out.unveil = unveil().unveil;
     out.undarken = std::exchange(dark_, false);
+    out.stop_viewer = std::exchange(viewing_, false);
     return out;
   }
 
@@ -392,6 +418,7 @@ class Connection {
     out.recover_panel = true;
     out.unveil = unveil().unveil;
     out.undarken = std::exchange(dark_, false);
+    out.stop_viewer = std::exchange(viewing_, false);
     return out;
   }
 
@@ -406,6 +433,8 @@ class Connection {
   bool veiled() const { return veil_deadline_ms_.has_value(); }
   bool settling() const { return settling_; }
   bool parked() const { return parked_; }
+  // SPIKE: these glasses show the 3D viewer, from the plug to the unplug.
+  bool viewing() const { return viewing_; }
   // The veil is on the panel taking over (parking), not on the glasses.
   bool veilOnPanel() const { return veil_panel_; }
   std::optional<int64_t> veilDeadline() const { return veil_deadline_ms_; }
@@ -420,6 +449,7 @@ class Connection {
   bool parked_ = false;
   bool veil_panel_ = false;
   bool dark_ = false;
+  bool viewing_ = false;
   // The lid outlasts any one connection: it is the laptop's, not the glasses'.
   bool lid_closed_ = false;
 };

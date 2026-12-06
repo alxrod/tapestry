@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# The viewer's launcher: the plugin starts it, through `tapestry viewer launch CONNECTOR`, when
+# armed XREAL glasses are plugged in. It
+#   1. runs once per attach of the glasses (a stamp per USB bus and device number, as the
+#      ultrawide one-shot keeps), and one at a time (a lock);
+#   2. asks the glasses for side by side (xreal_ctl.py sbs-on). Refused, or no change: the viewer
+#      runs flat (--mono) and a notification says so;
+#   3. runs the viewer fullscreen on the glasses' output. Its first frame lifts the plugin's veil
+#      (hyprctl tapestry-xreal-unveil); every way out before that lifts it too;
+#   4. when the viewer ends (Esc/Q, a crash) or this is told to stop (`tapestry viewer stop`, which
+#      the plugin runs on the unplug): the viewer goes and, if this turned side by side on,
+#      sbs-off puts the glasses back. Unplugged, sbs-off finds no glasses and keeps the
+#      before-state file for the next one.
+# Output goes to the journal (the plugin starts it under systemd-cat -t tapestry-xreal).
+set -uo pipefail
+
+here=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
+connector=${1:?usage: launch CONNECTOR MODEL}
+model=${2:?usage: launch CONNECTOR MODEL}
+run="${XDG_RUNTIME_DIR:?no XDG_RUNTIME_DIR}/omarchy-canvas/stereo-viewer"
+# Replaceable for tests/launch_test.sh, which runs this against fakes.
+viewer=${STEREO_VIEWER_BIN:-$here/build/stereo-viewer}
+sysfs=${STEREO_VIEWER_SYSFS:-/sys}
+if [[ -n ${STEREO_VIEWER_CTL:-} ]]; then
+  ctl=("$STEREO_VIEWER_CTL")
+else
+  ctl=(python3 -B -I "$here/xreal_ctl.py")
+fi
+
+log() { echo "stereo-viewer launch: $*" >&2; }
+unveil() { hyprctl tapestry-xreal-unveil >/dev/null 2>&1 || true; }
+notify() { notify-send -a Tapestry "3D viewer" "$1" >/dev/null 2>&1 || true; }
+
+mkdir -p "$run"
+exec 9>"$run/lock"
+if ! flock -n 9; then
+  log "another launch is running"
+  exit 0
+fi
+
+# Once per attach: the glasses re-plug their DisplayPort side for the mode change (and the plugin
+# replays every monitor when it loads), but their USB device stays, with the same numbers.
+stamp=""
+for dev in "$sysfs"/bus/usb/devices/*; do
+  [[ $(cat "$dev/idVendor" 2>/dev/null) == 3318 && -r $dev/devnum ]] || continue
+  stamp="$run/attach-${dev##*/}-$(cat "$dev/busnum")-$(cat "$dev/devnum")"
+  break
+done
+if [[ -z $stamp ]]; then
+  log "no XREAL glasses on USB"
+  unveil
+  exit 0
+fi
+if [[ -e $stamp ]]; then
+  log "already ran for this attach ($stamp)"
+  unveil
+  exit 0
+fi
+rm -f "$run"/attach-*
+: >"$stamp"
+
+if [[ ! -x $viewer ]]; then
+  log "no viewer at $viewer (build it: see spikes/stereo-viewer/README.md)"
+  notify "The viewer isn't built yet: see spikes/stereo-viewer/README.md"
+  unveil
+  exit 1
+fi
+if [[ ! -r $model ]]; then
+  log "can't read the model $model"
+  notify "Can't read the model: $model"
+  unveil
+  exit 1
+fi
+
+sbs=0
+child=""
+# shellcheck disable=SC2329  # the EXIT trap runs it
+cleanup() {
+  trap - EXIT TERM INT
+  if [[ -n $child ]] && kill -0 "$child" 2>/dev/null; then
+    kill -TERM "$child" 2>/dev/null
+    wait "$child" 2>/dev/null
+  fi
+  if ((sbs)); then
+    log "putting the glasses back (sbs-off)"
+    "${ctl[@]}" sbs-off >/dev/null
+  fi
+  rm -f "$run/pid"
+  unveil
+}
+trap cleanup EXIT
+trap 'exit 143' TERM INT
+echo $$ >"$run/pid"
+
+outcome=$("${ctl[@]}" sbs-on)
+rc=$?
+mode=()
+case $rc in
+  0) sbs=1 ;;
+  3)
+    log "the glasses went before sbs-on"
+    exit 0
+    ;;
+  *)
+    log "sbs-on: ${outcome:-failed} (exit $rc); showing the model flat"
+    notify "The glasses didn't switch to 3D (${outcome:-failed}): showing the model flat"
+    mode=(--mono)
+    ;;
+esac
+
+log "starting the viewer on $connector: $model ${mode[*]}"
+"$viewer" "$model" --output "$connector" "${mode[@]}" --first-frame-cmd "hyprctl tapestry-xreal-unveil" &
+child=$!
+wait "$child"
+rc=$?
+log "viewer exited ($rc)"
+child=""
+exit 0

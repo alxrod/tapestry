@@ -179,6 +179,12 @@ hl.config({ plugin = { tapestry = {
   xreal_wear_switch = exists(xdg_dir("XDG_STATE_HOME", ".local/state") .. "/tapestry/wear-switch-on"),
 } } })
 
+-- SPIKE: the 3D viewer (spikes/stereo-viewer). `tapestry viewer` arms it with this flag; only set
+-- when armed, so a plugin without the setting never sees it.
+if exists(xdg_dir("XDG_STATE_HOME", ".local/state") .. "/tapestry/viewer/armed") then
+  hl.config({ plugin = { tapestry = { xreal_viewer = true } } })
+end
+
 -- passkey-push on the glasses. cable-uhid-bridge shows a QR code window (app id cable-uhid-bridge)
 -- for a passkey sign-in, and passkey-push sends the same link to the phone. On the glasses the QR
 -- code is no use, so while they show (`tapestry bar glasses` wrote "glasses" to the screen file)

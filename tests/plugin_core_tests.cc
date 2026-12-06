@@ -1228,6 +1228,85 @@ void TestXrealConnection() {
   CHECK(a.disable_panel && !a.start_ultrawide_switch);
 }
 
+// SPIKE: the 3D viewer. Armed, X1 glasses get the viewer instead of the canvas, once per plug,
+// through the side-by-side switch's re-plug, and it stops when they go.
+void TestXrealViewer() {
+  using namespace omarchy::canvas::xreal;
+  Settings armed;
+  armed.viewer = true;
+  Arrival regular;
+  regular.kind = Kind::kUltrawideGlasses;
+  regular.panel_enabled = true;
+  Arrival sbs = regular;  // back from the switch: 3840x1080, side by side
+  sbs.offers_ultrawide = sbs.showing_ultrawide = true;
+  sbs.panel_enabled = false;
+
+  // The plug: the viewer and the veil, the panel off; no ultrawide switch, scale or wear watcher.
+  Connection c;
+  Actions a = c.arrived(regular, armed, 0);
+  CHECK(a.start_viewer && a.veil && a.disable_panel);
+  CHECK(!a.start_ultrawide_switch && !a.apply_ultrawide_scale && !a.start_wear_watch);
+  CHECK(c.viewing() && c.veiled() && c.veilDeadline() == kViewerVeilMs);
+
+  // sbs-on arms the hold, and the re-plug keeps the panel off; the viewer isn't started again,
+  // the canvas scale isn't applied, and the veil stays for the viewer's first frame (no settling).
+  CHECK(c.arm(3000).begin_hold);
+  a = c.removed(true, 3500);
+  CHECK(!a.stop_viewer && !a.unveil && c.holding() && c.viewing());
+  a = c.arrived(sbs, armed, 5000);
+  CHECK(a.end_hold && !a.start_viewer && !a.apply_ultrawide_scale && !a.start_ultrawide_switch);
+  CHECK(!a.veil && !c.settling() && c.veiled());
+  CHECK(!scaleRuleWanted(sbs, armed, false, c.viewing()));
+  // A reload replays the arrival: nothing new.
+  a = c.arrived(sbs, armed, 6000);
+  CHECK(!a.start_viewer && !a.veil && !a.apply_ultrawide_scale);
+  // The first frame lifts the veil.
+  CHECK(c.unveil().unveil && !c.veiled());
+  // A stray wear watcher can't park the viewer.
+  Settings wear = armed;
+  wear.wear_switch = true;
+  CHECK(!c.worn(false, wear, 7000).park && !c.parked());
+
+  // Disarmed while showing: it stays until the unplug, which stops it.
+  Settings off;
+  a = c.arrived(sbs, off, 8000);
+  CHECK(c.viewing() && !a.start_viewer && !a.apply_ultrawide_scale);
+  a = c.removed(false, 9000);
+  CHECK(a.stop_viewer && !c.viewing() && !c.connected());
+  // The next plug, disarmed: the canvas as before.
+  a = c.arrived(regular, off, 10000);
+  CHECK(!a.start_viewer && a.start_ultrawide_switch && a.start_wear_watch && !c.viewing());
+
+  // Unplugged during the switch's re-plug: the hold runs out without them and stops the viewer.
+  Connection gone;
+  gone.arrived(regular, armed, 0);
+  gone.removed(true, 1000);
+  a = gone.tick(false, 1100);
+  CHECK(a.stop_viewer && a.recover_panel && a.unveil && !gone.viewing());
+
+  // The glasses refused side by side: no re-plug, the viewer runs flat; its first frame unveils,
+  // or the deadline does.
+  Connection refused;
+  refused.arrived(regular, armed, 0);
+  CHECK(!refused.veilTick(kViewerVeilMs - 1).unveil);
+  CHECK(refused.veilTick(kViewerVeilMs).unveil);
+  CHECK(refused.viewing());
+
+  // Not for the Air line: no side-by-side switch of theirs is known here.
+  Arrival air = regular;
+  air.kind = Kind::kGlasses;
+  Connection airs;
+  a = airs.arrived(air, armed, 0);
+  CHECK(!a.start_viewer && !airs.viewing());
+
+  // Without the veil setting: the viewer, nothing kept black.
+  Settings plain = armed;
+  plain.veil = false;
+  Connection bare;
+  a = bare.arrived(regular, plain, 0);
+  CHECK(a.start_viewer && !a.veil && !bare.veiled());
+}
+
 void TestXrealVeil() {
   using namespace omarchy::canvas::xreal;
   const Settings on;
@@ -3109,6 +3188,7 @@ int main() {
   TestXrealSharesThePanelsWorkspaces();
   TestXrealGlassesAreRecognised();
   TestXrealConnection();
+  TestXrealViewer();
   TestXrealVeil();
   TestXrealWear();
   TestXrealLid();

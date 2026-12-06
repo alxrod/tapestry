@@ -28,7 +28,8 @@
 #   tapestry dev             Say whether dev mode is on, and from which checkout
 #   tapestry agent home      For a coding agent: the tapestry workspace it was started from.
 #                            Every agent verb exits 4 when the agent wasn't started from a
-#                            tapestry, and 5 when it must run outside the agent's sandbox
+#                            tapestry, and 5 when it must run outside the agent's sandbox.
+#                            Agent verbs need Omarchy 4.6 or newer (Hyprland 0.57)
 #   tapestry agent claim ADDR [NAME] | claim --home ADDR [NAME] | claim --pid PID | release ADDR
 #                            Show a window as the agent's (--home: and move it to the home
 #                            workspace, silently; --pid: the next window PID opens, there), or stop
@@ -86,6 +87,15 @@ GLASSES_TIME_DIR="$HOME/.config/omarchy/plugins/tapestry.glasses-time"
 SKILL_SRC=${OMARCHY_CANVAS_SKILL:-/usr/share/omarchy-tapestry/skills/tapestry-agent}
 SKILL_CHECKOUT_DIR=agents/skills/tapestry-agent
 SKILL_AGENT_DIRS=("$HOME/.claude" "$HOME/.codex" "$HOME/.agents")
+# Agent computer use (every `tapestry agent` verb, and the skill that teaches it) needs Hyprland
+# 0.57, which Omarchy 4.6 ships: deskpilot's Hyprland plugin, which carries an agent's clicks and
+# keys, doesn't build against 0.56 (Omarchy 4.5). There the verbs refuse, the skill isn't linked,
+# and the tapestry plugin built for 0.56 takes no claims (kAgentSupported in agent_claims.hpp).
+AGENT_HYPRLAND_MINOR=57
+AGENT_UNSUPPORTED="agent computer use needs Omarchy 4.6 or newer (Hyprland 0.57)"
+# The installed Hyprland's pkg-config file, shipped with its headers by the package (and by a git
+# build's install): its Version line is the Hyprland the next session runs.
+HYPRLAND_PC=${OMARCHY_CANVAS_HYPRLAND_PC:-/usr/share/pkgconfig/hyprland.pc}
 STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
 STUB="$STATE_HOME/omarchy/toggles/hypr/tapestry.lua"
 # Run by `omarchy update` after system packages (before AUR updates): refreshes the copied shell
@@ -453,10 +463,78 @@ skill_unlink() {
   done
 }
 
+# hyprland_supports_agents VERSION: 0 when that Hyprland has agent computer use (0.57 or newer), 1
+# when it is older, 2 when VERSION isn't a version. Read as Hyprland writes it: 0.57.2 (hyprctl's
+# version field, hyprland.pc), v0.57.2 (hyprctl's tag), v0.57.0-12-gabc1234 (a git build's tag, git
+# describe's). Only major.minor counts: a 0.57 git build between releases has agent support too.
+hyprland_supports_agents() {
+  local v=${1:-}
+  v=${v#v}
+  [[ $v =~ ^([0-9]+)\.([0-9]+)($|[^0-9]) ]] || return 2
+  ((10#${BASH_REMATCH[1]} > 0 || 10#${BASH_REMATCH[2]} >= AGENT_HYPRLAND_MINOR)) || return 1
+}
+
+# The running Hyprland's version, read once per command into HYPRLAND_RUNNING_VERSION ("" when it
+# can't be read): `hyprctl version -j`'s version field (0.56.2 and 0.57.2 on Arch's and Omarchy's
+# builds, both of which have it), else its tag (v0.57.2, or a git build's v0.57.0-12-gabc1234),
+# the first of them that starts with a number. Not `hyprctl version`'s text, whose layout changes.
+HYPRLAND_RUNNING_VERSION=""
+HYPRLAND_RUNNING_READ=""
+hyprland_running_version() {
+  [[ -z $HYPRLAND_RUNNING_READ ]] || return 0
+  HYPRLAND_RUNNING_READ=1
+  HYPRLAND_RUNNING_VERSION=$(hyprctl version -j 2>/dev/null | jq -r '
+    [.version?, .tag?] | map(select(type == "string" and test("^v?[0-9]+\\.[0-9]+"))) | first // empty
+  ' 2>/dev/null) || HYPRLAND_RUNNING_VERSION=""
+}
+
+# The running Hyprland's version (0.56.2) when it can't have agent computer use, for `status` and
+# the refusal; nothing when it can, or when its version can't be read.
+agent_unsupported_here() {
+  local rc=0
+  hyprland_running_version
+  hyprland_supports_agents "$HYPRLAND_RUNNING_VERSION" || rc=$?
+  ((rc != 1)) || echo "${HYPRLAND_RUNNING_VERSION#v}"
+}
+
+# Whether to link the agent skill: by the installed Hyprland (hyprland.pc), the one the next
+# session runs. The post-update hook's refresh runs after `omarchy update` installed Omarchy 4.6's
+# Hyprland but before Hyprland restarts into it: it links the skill then, and the verbs work once
+# Hyprland restarts. Without a readable hyprland.pc, by the running Hyprland; with neither, linked,
+# as before (the verbs and the plugin still refuse on 0.56).
+# The installed Hyprland's version, from hyprland.pc ("" when it can't be read).
+hyprland_installed_version() {
+  sed -n 's/^Version:[[:space:]]*//p' "$HYPRLAND_PC" 2>/dev/null | head -n 1 || true
+}
+
+skill_wanted() {
+  local v rc=0
+  v=$(hyprland_installed_version)
+  hyprland_supports_agents "$v" || rc=$?
+  if ((rc == 2)); then
+    rc=0
+    hyprland_running_version
+    hyprland_supports_agents "$HYPRLAND_RUNNING_VERSION" || rc=$?
+  fi
+  ((rc != 1))
+}
+
+# The skill's links where the installed Hyprland has agent computer use (skill_wanted); where it
+# hasn't, the links tapestry made earlier go, so agents aren't taught verbs that refuse. --say
+# (enable): say so either way, as skill_link does for an entry it leaves.
+skill_sync() {
+  if skill_wanted; then
+    skill_link "$@"
+  else
+    skill_unlink
+    [[ ${1:-} != --say ]] || echo "tapestry: the agent skill isn't linked: $AGENT_UNSUPPORTED" >&2
+  fi
+}
+
 # Refresh: the copies, and the skill's links while tapestry is enabled.
 cmd_refresh() {
   refresh_copies
-  if [[ -f $STUB ]]; then skill_link; fi
+  if [[ -f $STUB ]]; then skill_sync; fi
 }
 
 # prebuilt or source (install.sh), aur (yay lists it as foreign) or manual (built by hand).
@@ -621,7 +699,7 @@ cmd_enable() {
   clone_add "$(plugin_src "$OMNIBAR_SRC" shell/omnibar)" "$OMNIBAR_ID" "${OMNIBAR_FILES[@]}"
   island_add
   glasses_time_add
-  skill_link --say
+  skill_sync --say
   # The island's ends for a bar gathered for the glasses; the layout only. Which screen shows, and
   # so the theme, is the plugin's to say (it runs `bar` after every load): a bar still gathered
   # may be on its way back to the laptop's.
@@ -718,6 +796,10 @@ cmd_status() {
     echo "plugin: $(hyprctl tapestry-status 2>/dev/null)"
     disabled_features
   fi
+  # Worded as the plugin's line above: why, then what is off.
+  local old
+  old=$(agent_unsupported_here)
+  if [[ -n $old ]]; then echo "disabled (Hyprland $old; needs Omarchy 4.6 or newer, Hyprland 0.57): agent computer use"; fi
 }
 
 # One line naming the features the loaded plugin switched off; nothing when all are on.
@@ -2084,12 +2166,35 @@ agent_hypruse() {
   exit "$rc"
 }
 
+# Refuses, before anything else, on a Hyprland without agent computer use (Omarchy 4.5's 0.56):
+# claims and the ring would work there, but every click and type would fail building deskpilot's
+# plugin. Exit 1, "anything else refused", with the reason and the fix on stderr: the skill's row
+# for 1 already says to tell the user what it asks for, and an agent can do nothing else about it.
+# A running Hyprland whose version can't be read is let through (fail open). Unreadable mostly
+# means hyprctl can't reach Hyprland: an agent's sandbox, which agent_home must still answer with
+# exit 5 so the agent reruns outside it, where it is read; telling a sandboxed agent on a current
+# Omarchy to update would be wrong. Otherwise it is a build with no number in its version or tag,
+# likelier a new one than an old one. And on 0.56 the tapestry plugin is built to refuse every
+# claim (kAgentSupported), so click and type stop at their first mark either way.
+agent_require_hyprland() {
+  agent_hypr_env
+  local old
+  old=$(agent_unsupported_here)
+  [[ -n $old ]] || return 0
+  # Between `omarchy update` and the next login, the update is in but the session still runs 0.56.
+  if hyprland_supports_agents "$(hyprland_installed_version)"; then
+    agent_fail 1 "$AGENT_UNSUPPORTED, and this session still runs Hyprland $old: log out and back in to start the updated one"
+  fi
+  agent_fail 1 "$AGENT_UNSUPPORTED, and this is Hyprland $old: run \`omarchy update\`"
+}
+
 cmd_agent() {
   local verb=${1:-}
   shift || true
-  # The home check comes first, before the arguments: a sandboxed agent always learns it is one.
+  # The Hyprland check comes first, then the home's, before the arguments: a sandboxed agent always
+  # learns it is one.
   case $verb in
-    home | claim | release | click | type | hypruse) agent_home ;;
+    home | claim | release | click | type | hypruse) agent_require_hyprland; agent_home ;;
     *) usage 1 ;;
   esac
   case $verb in

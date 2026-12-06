@@ -43,6 +43,11 @@ island="$HOME/.config/omarchy/plugins/tapestry.island"
 mkdir -p "$tmp/skill"
 echo '# tapestry-agent' >"$tmp/skill/SKILL.md"
 export OMARCHY_CANVAS_SKILL="$tmp/skill"
+# The installed Hyprland's pkg-config file: none unless a test writes one (hyprland_pc VERSION).
+export OMARCHY_CANVAS_HYPRLAND_PC="$tmp/hyprland.pc"
+hyprland_pc() { printf 'Name: Hyprland\nVersion: %s\n' "$1" >"$OMARCHY_CANVAS_HYPRLAND_PC"; }
+# `hyprctl version -j` as Hyprland's builds print it (fields trimmed): VERSION and TAG.
+hypr_version() { printf '{"branch":"","commit":"abc","version":"%s","dirty":false,"tag":"%s","commits":"7000"}\n' "$1" "$2"; }
 skill_links=("$HOME/.claude/skills/tapestry-agent" "$HOME/.codex/skills/tapestry-agent" "$HOME/.agents/skills/tapestry-agent")
 # links_to TARGET: every agent's skill entry is a link to TARGET.
 links_to() {
@@ -71,11 +76,13 @@ echo tokyo-night >"$theme_name"
 log="$tmp/calls.log"
 : >"$log"
 
-# hyprctl: workspace 3 is active; eval succeeds and is logged.
+# hyprctl: workspace 3 is active; eval succeeds and is logged. version prints $HYPR_VERSION_JSON
+# (nothing when unset: a version that can't be read).
 cat >"$stubs/hyprctl" <<'EOF'
 #!/usr/bin/env bash
 echo "hyprctl $*" >>"$CALLS"
 case "$1" in
+  version) [[ -z ${HYPR_VERSION_JSON:-} ]] || echo "$HYPR_VERSION_JSON" ;;
   activeworkspace) echo '{"id":3,"tiledLayout":"dwindle"}' ;;
   workspaces) echo '[{"id":3,"windows":2,"tiledLayout":"dwindle"},{"id":5,"windows":0,"tiledLayout":"dwindle"}]' ;;
   clients) echo '[]' ;;
@@ -321,6 +328,16 @@ check "the disabled line matches neither the enabled nor the loaded grep" '[[ $(
 "$cli" status >"$tmp/status-unloaded"
 check "status ignores the file while the plugin isn't loaded" '! grep -q "^disabled" "$tmp/status-unloaded"'
 rm -f "$disabled_file"
+# Agent computer use is off on a running Hyprland older than 0.57 (Omarchy 4.5's 0.56): status says
+# so in the same form, loaded or not; on 0.57, or a version it can't read, nothing.
+HYPR_VERSION_JSON=$(hypr_version 0.56.2 v0.56.2) HYPR_PLUGINS=$loaded_list "$cli" status >"$tmp/status-old-hypr"
+check "status on Hyprland 0.56: agent computer use off, and why" \
+  'grep -qx "disabled (Hyprland 0.56.2; needs Omarchy 4.6 or newer, Hyprland 0.57): agent computer use" "$tmp/status-old-hypr"'
+check "  its other lines as before" '[[ $(grep -v "^disabled" "$tmp/status-old-hypr") == "$(cat "$tmp/status-all-hooks")" ]]'
+HYPR_VERSION_JSON=$(hypr_version 0.56.2 v0.56.2) "$cli" status >"$tmp/status-old-hypr"
+check "  with the plugin not loaded too" 'grep -q "^disabled (Hyprland 0.56.2; .*): agent computer use$" "$tmp/status-old-hypr"'
+HYPR_VERSION_JSON=$(hypr_version 0.57.2 v0.57.2) HYPR_PLUGINS=$loaded_list "$cli" status >"$tmp/status-new-hypr"
+check "status on Hyprland 0.57 says nothing about agents" '! grep -q "^disabled" "$tmp/status-new-hypr"'
 
 # bar glasses / laptop: side widgets beside the clock, and exactly those back.
 shell_json="$HOME/.config/omarchy/shell.json"
@@ -473,6 +490,37 @@ check "disable removes only tapestry's skill links" '[[ ! -e ${skill_links[0]} &
 "$cli" refresh
 check "refresh while disabled links nothing" '[[ ! -e ${skill_links[0]} && ! -L ${skill_links[0]} ]]'
 rm -rf "${skill_links[1]}" "${skill_links[2]}"
+# The skill only where agent computer use works: by the installed Hyprland (hyprland.pc), else the
+# running one. On 0.56 enable doesn't link it, and says why; refresh removes the links tapestry
+# made, and only those. Once `omarchy update` installs 0.57, the post-update hook's refresh links
+# it, before Hyprland restarts into 0.57.
+hyprland_pc 0.56.2
+"$cli" enable >/dev/null 2>"$tmp/skill-err"
+check "enable on Hyprland 0.56 links no skill, and says why" \
+  'no_links && grep -q "agent skill isn.t linked: agent computer use needs Omarchy 4.6 or newer (Hyprland 0.57)" "$tmp/skill-err"'
+hyprland_pc 0.57.2
+"$cli" refresh
+check "  refresh once Omarchy 4.6's Hyprland is installed links it (the post-update hook)" 'links_to "$OMARCHY_CANVAS_SKILL"'
+HYPR_VERSION_JSON=$(hypr_version 0.56.2 v0.56.2) "$cli" refresh
+check "  installed 0.57, still running 0.56 (no restart yet): stays linked" 'links_to "$OMARCHY_CANVAS_SKILL"'
+rm "${skill_links[2]}"
+ln -s "$tmp/my-skill" "${skill_links[2]}"
+hyprland_pc 0.56.2
+"$cli" refresh 2>"$tmp/skill-err"
+check "refresh on Hyprland 0.56 removes tapestry's links, quietly, and keeps the user's" \
+  '[[ ! -e ${skill_links[0]} && ! -L ${skill_links[0]} && ! -L ${skill_links[1]} && $(readlink "${skill_links[2]}") == "$tmp/my-skill" && ! -s $tmp/skill-err ]]'
+rm -f "${skill_links[2]}" "$OMARCHY_CANVAS_HYPRLAND_PC"
+HYPR_VERSION_JSON=$(hypr_version 0.56.2 v0.56.2) "$cli" refresh
+check "no hyprland.pc: by the running Hyprland (0.56: not linked)" 'no_links'
+HYPR_VERSION_JSON=$(hypr_version 0.57.2 v0.57.2) "$cli" refresh
+check "  (0.57: linked)" 'links_to "$OMARCHY_CANVAS_SKILL"'
+hyprland_pc 0.56.2
+HYPR_VERSION_JSON=$(hypr_version 0.57.2 v0.57.2) "$cli" refresh
+check "  the installed one decides over the running one" 'no_links'
+rm -f "$OMARCHY_CANVAS_HYPRLAND_PC"
+"$cli" refresh
+check "  neither readable: linked, as before" 'links_to "$OMARCHY_CANVAS_SKILL"'
+"$cli" disable >/dev/null
 
 # Moving over from omarchy-canvas: a HOME as the old package left it, then enable.
 old_home="$tmp/old-home"
@@ -901,6 +949,7 @@ exit "${HYPRUSE_RC:-0}"
 EOF2
 
 # hyprctl: the fixtures above; HYPR_DOWN: can't connect. Logged as called, `--` included.
+# version -j prints $HYPR_VERSION_JSON (nothing when unset: a version that can't be read).
 # tapestry-agent answers $AGENT_REPLY (ok). deskpilot is loaded once dp-loaded exists (DP_STATUS:
 # its status answer); a path first answers with ticket 7 (DP_TWO_TICKETS: wait 7 answers ticket 8;
 # DP_PENDING_FOREVER: every wait answers ticket 7 again). GONE_AFTER_ACTION: the window closes on
@@ -912,6 +961,7 @@ printf '%s\n' "${HYPRLAND_INSTANCE_SIGNATURE-}" >"$AGENT_FIX/signature"
 if [[ -n ${HYPR_DOWN:-} ]]; then echo "Couldn't connect to the Hyprland socket"; exit 1; fi
 [[ ${1:-} != -- ]] || shift
 case "$1 ${2:-}" in
+  "version -j") [[ -z ${HYPR_VERSION_JSON:-} ]] || echo "$HYPR_VERSION_JSON" ;;
   "clients -j") cat "$AGENT_FIX/clients.json" ;;
   "workspaces -j") cat "$AGENT_FIX/workspaces.json" ;;
   "monitors -j") cat "$AGENT_FIX/monitors.json" ;;
@@ -1755,5 +1805,49 @@ if ! PATH=/usr/bin:/bin command -v hypruse >/dev/null 2>&1 && [[ -x /usr/bin/jq 
     HYPRLAND_INSTANCE_SIGNATURE=test TAPESTRY_AGENT_WORKSPACE=3 "$cli" agent hypruse desktop 2>&1) && rc=0 || rc=$?
   check "  no hypruse: refused, naming where it is normally" '[[ $rc == 1 && $out == *"/usr/bin/hypruse"* ]]'
 fi
+
+# Agent computer use needs Hyprland 0.57 (Omarchy 4.6). On 0.56 every verb refuses at once, exit 1,
+# with the reason and the fix, before it looks for its home or reads its arguments.
+old_hypr=$(hypr_version 0.56.2 v0.56.2)
+refused_old() {
+  [[ $rc == 1 && -z $out && $err == "tapestry: agent computer use needs Omarchy 4.6 or newer (Hyprland 0.57), and this is Hyprland 0.56.2: run \`omarchy update\`" ]] &&
+    ! grep -q "hyprctl clients\|hyprctl workspaces\|tapestry-agent\|deskpilot\|^hypruse\|^uv " "$log"
+}
+for args in "home" "claim 0xe1" "claim --home 0xe1" "claim --pid 4242" "release 0xe1" "click 0xe1 1 1" "type 0xe1 hello" "type 0xe1 --key Return" "hypruse desktop" "hypruse pointer click" "claim"; do
+  : >"$log"
+  # shellcheck disable=SC2086
+  HYPR_VERSION_JSON=$old_hypr TAPESTRY_AGENT_WORKSPACE=3 agent_rc $args
+  check "agent $args on Hyprland 0.56: refused (exit 1) at once, nothing else run" 'refused_old'
+done
+: >"$log"
+HYPR_VERSION_JSON=$old_hypr agent_rc frobnicate
+check "  an unknown verb is still a usage error" '[[ $rc == 1 && $out == *"tapestry agent home"* ]] && ! grep -q "hyprctl version" "$log"'
+hyprland_pc 0.57.2
+: >"$log"
+HYPR_VERSION_JSON=$old_hypr TAPESTRY_AGENT_WORKSPACE=3 agent_rc claim 0xe1
+check "  updated but not restarted (0.57 installed, 0.56 running): says to log out and back in" \
+  '[[ $rc == 1 && $err == "tapestry: agent computer use needs Omarchy 4.6 or newer (Hyprland 0.57), and this session still runs Hyprland 0.56.2: log out and back in to start the updated one" ]] && ! grep -q "tapestry-agent" "$log"'
+rm -f "$OMARCHY_CANVAS_HYPRLAND_PC"
+HYPR_VERSION_JSON=$(hypr_version 0.57.2 v0.57.2) TAPESTRY_AGENT_WORKSPACE=5 agent_rc home
+check "agent home on Hyprland 0.57: works as before" '[[ $rc == 0 && $out == 5 && -z $err ]]'
+: >"$log"
+HYPR_VERSION_JSON=$(hypr_version 0.57.2 v0.57.2) TAPESTRY_AGENT_WORKSPACE=3 agent_rc claim 0xe1
+check "  claim too" '[[ $rc == 0 ]] && grep -q "hyprctl -- tapestry-agent claim 0xe1" "$log" && [[ $(grep -c "hyprctl version" "$log") == 1 ]]'
+HYPR_VERSION_JSON='{"version":"","tag":"v0.57.0-34-g1a2b3c4"}' TAPESTRY_AGENT_WORKSPACE=5 agent_rc home
+check "a git build: its tag (git describe) when the version field is empty: 0.57 works" '[[ $rc == 0 && $out == 5 ]]'
+HYPR_VERSION_JSON='{"tag":"v0.56.0-12-gdeadbee"}' TAPESTRY_AGENT_WORKSPACE=5 agent_rc home
+check "  a 0.56 git build with no version field is refused" '[[ $rc == 1 && $err == *"Omarchy 4.6"*"this is Hyprland 0.56.0-12-gdeadbee"* ]]'
+HYPR_VERSION_JSON='{"version":"0.58.0","tag":"unknown"}' TAPESTRY_AGENT_WORKSPACE=5 agent_rc home
+check "  a newer Hyprland works" '[[ $rc == 0 && $out == 5 ]]'
+HYPR_VERSION_JSON='{"version":"1.0.0"}' TAPESTRY_AGENT_WORKSPACE=5 agent_rc home
+check "  so does a 1.0" '[[ $rc == 0 && $out == 5 ]]'
+HYPR_VERSION_JSON='{"version":"unknown","tag":"unknown"}' TAPESTRY_AGENT_WORKSPACE=5 agent_rc home
+check "a version and tag with no number: let through (fail open)" '[[ $rc == 0 && $out == 5 ]]'
+HYPR_VERSION_JSON='unknown request' TAPESTRY_AGENT_WORKSPACE=5 agent_rc home
+check "  an answer that isn't JSON: let through" '[[ $rc == 0 && $out == 5 ]]'
+TAPESTRY_AGENT_WORKSPACE=5 agent_rc home
+check "  no answer: let through" '[[ $rc == 0 && $out == 5 ]]'
+HYPR_DOWN=1 HYPR_VERSION_JSON=$old_hypr TAPESTRY_AGENT_WORKSPACE=5 agent_rc home
+check "  Hyprland unreachable (a sandbox): still exit 5, not told to update" '[[ $rc == 5 && $err == *"outside your sandbox"* && $err != *"Omarchy 4.6"* ]]'
 
 exit $fail

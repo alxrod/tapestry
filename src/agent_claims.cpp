@@ -248,6 +248,7 @@ void scheduleExpiry() {
 }  // namespace
 
 std::string agentCommand(std::string_view args) {
+  if constexpr (!kAgentSupported) return std::string(kAgentUnsupported);
   const auto cmd = agent::parseCommand(args);
   if (!cmd) return std::string(agent::kUsage);
   const double now = g_session.nowMs();
@@ -338,6 +339,7 @@ void keepClaimedWindowsAwake() {
 
 void installAgentClaims() {
   g_agent.store = {};
+  if constexpr (!kAgentSupported) return;
   // A closed window's claim ends with it, so a new window at the same address starts unclaimed,
   // and an X11 window mapped again later comes back without the ring.
   g_agent.listeners.push_back(Event::bus()->m_events.window.close.listen([](PHLWINDOW w) {

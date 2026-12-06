@@ -11,7 +11,7 @@ description: >
   through `tapestry agent click|type` into the target window without taking
   the user's pointer or keyboard. When it doesn't, use hypruse as usual.
 license: MIT
-compatibility: Hyprland with omarchy-tapestry installed (the tapestry command on PATH) and hypruse for looking and launching.
+compatibility: Omarchy 4.6 or newer (Hyprland 0.57) with omarchy-tapestry installed (the tapestry command on PATH), and hypruse for looking and launching.
 allowed-tools: Bash(tapestry agent:*)
 ---
 

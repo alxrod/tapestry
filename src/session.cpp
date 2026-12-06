@@ -1207,9 +1207,14 @@ void MapSession::damageNativeSurfaceInMap(PHLMONITOR mon, PHLWINDOW w,
 // window rule does, workspace and monitor together. onWindowOpen then keeps it from taking focus.
 // X11 override-redirect windows (menus, tooltips) are never the agent's, so they can't take a mark.
 // One that isn't the agent's while an agent holds a claim is remembered for a moment, with the
-// user's focus now, in case its parent comes just after it opens (onToplevelParentSet).
+// user's focus now, in case its parent comes just after it opens (onToplevelParentSet). Nothing is
+// the agent's on a Hyprland without agent support (kAgentSupported); there a window only tiles.
 void MapSession::onWindowOpenEarly(PHLWINDOW w) {
   if (!w || hc::overrideRedirect(w)) return;
+  if constexpr (!kAgentSupported) {
+    tileAtOpen(w);
+    return;
+  }
   PHLWINDOW focused;
   std::optional<int> focused_pid;
   if (Desktop::focusState()) {
@@ -1407,8 +1412,10 @@ void MapSession::onWindowOpen(PHLWINDOW w) {
 // here: that window was decided with it.
 void MapSession::onToplevelParentSet(PHLWINDOW w) {
   if (!w) return;
-  // First, so the agent's check below sees the dialog floating.
+  // First, so the agent's check below sees the dialog floating. Not an agent feature: it runs on
+  // every Hyprland.
   floatLateDialog(w);
+  if constexpr (!kAgentSupported) return;
   if (recent_opens_.empty()) return;
   const auto opened = recent_opens_.take(w, nowMs());
   if (!opened || !hc::mapped(w) || hc::overrideRedirect(w) || agentClaims().find(windowAddress(w)))

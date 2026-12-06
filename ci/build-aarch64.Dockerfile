@@ -10,6 +10,9 @@
 # Build it natively on an arm64 host (Apple Silicon, GitHub's ubuntu-24.04-arm):
 #   docker build --platform linux/arm64 --build-arg OMARCHY_CHANNEL=rc \
 #     -t omarchy-canvas-build-aarch64:rc -f ci/build-aarch64.Dockerfile ci
+#
+# Stable's snapshot predates the openssl-3 split, as on x86_64: the image drops the base's
+# openssl-3 before going back to it (see ci/build.Dockerfile), until stable serves OpenSSL 4.
 FROM menci/archlinuxarm:base-devel
 
 ARG OMARCHY_CHANNEL=rc
@@ -37,7 +40,11 @@ RUN set -eu; \
     pacman-key --populate archlinuxarm; \
     pacman-key --recv-keys "${OMARCHY_KEY}" --keyserver hkps://keys.openpgp.org; \
     pacman-key --lsign-key "${OMARCHY_KEY}"; \
-    pacman -Syyuu --noconfirm --needed \
+    pacman -Syy; \
+    if pacman -Q openssl-3 >/dev/null 2>&1 && ! pacman -Si openssl-3 >/dev/null 2>&1; then \
+      pacman -Rdd --noconfirm openssl-3; \
+    fi; \
+    pacman -Suu --noconfirm --needed \
       cmake ninja pkgconf binutils git lua jq python \
       hyprland cairo pixman pango libdrm libinput wayland wayland-protocols libxkbcommon; \
     pacman -Scc --noconfirm; \

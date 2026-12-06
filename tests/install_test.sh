@@ -77,9 +77,9 @@ esac'
 fake git '
 dir=${!#}
 mkdir -p "$dir/packaging/aur/cable-uhid-bridge"
-printf "pkgbase = omarchy-tapestry\n\tmakedepends = cmake\n\tmakedepends = hyprland\n\tdepends = cairo\n\tdepends = openssl>=3.6\npkgname = omarchy-tapestry\n\tdepends = passkey-push\npkgname = passkey-push\n\tdepends = cable-uhid-bridge\n" >"$dir/packaging/.srcinfo"
+printf "pkgbase = omarchy-tapestry\n\tmakedepends = cmake\n\tmakedepends = hyprland\n\tdepends = cairo\n\tdepends = openssl\npkgname = omarchy-tapestry\n\tdepends = passkey-push\npkgname = passkey-push\n\tdepends = cable-uhid-bridge\n" >"$dir/packaging/.srcinfo"
 printf "omarchy-tapestry-0.3.0-1-x86_64.pkg.tar.zst omarchy-tapestry 0.3.0-1\npasskey-push-0.3.0-1-any.pkg.tar.zst passkey-push 0.3.0-1\n" >"$dir/packaging/.fakepkgs"
-printf "pkgbase = cable-uhid-bridge\n\tmakedepends = rust\n\tdepends = bluez\n" >"$dir/packaging/aur/cable-uhid-bridge/.srcinfo"
+printf "pkgbase = cable-uhid-bridge\n\tmakedepends = rust\n\tdepends = bluez\n\tdepends = libssl.so=3-64\n" >"$dir/packaging/aur/cable-uhid-bridge/.srcinfo"
 printf "cable-uhid-bridge-0.1.1-1-x86_64.pkg.tar.zst cable-uhid-bridge 0.1.1-1\n" >"$dir/packaging/aur/cable-uhid-bridge/.fakepkgs"'
 fake yay '[[ ${1:-} != -Qmq ]] || cat "$FAKE_YAY_FOREIGN" 2>/dev/null'
 for cmd in hyprctl tapestry notify-send omarchy-notification-send omarchy-version omarchy-restart-hyprctl \
@@ -129,7 +129,7 @@ make_release() {
   done
   cp "$installer" "$dir/install.sh"
   printf '%s\n' "${e[@]}" | jq -s --arg v "$v" --arg tag "$tag" \
-    '{format: 1, name: "tapestry", tag: $tag, version: $v, min_hyprland: "0.57.1",
+    '{format: 1, name: "tapestry", tag: $tag, version: $v, min_hyprland: "0.56.0",
       created: "2026-12-02T00:00:00Z", updated: "2026-12-02T00:00:00Z", packages: .}' >"$dir/manifest.json"
 }
 make_release "$srv/latest" 0.3.0-1 v0.3.0
@@ -217,6 +217,7 @@ reset
 echo "$id_c" >"$FAKE_BUILD_ID"
 TAPESTRY_ARCH=aarch64 TAPESTRY_RELEASE_URL=http://127.0.0.1:$port/no-arm-bridge run
 check "no prebuilt bridge either: builds it too, before the plugin" '[[ $rc == 0 && $(grep -c "^makepkg -f" "$CALLS") == 2 ]] && grep -q "^sudo pacman -S .*rust" "$CALLS"'
+check "no prebuilt bridge either: a soname dependency keeps its version (libssl.so=3-64, not OpenSSL 4)" 'grep -qE "^sudo pacman -S .*( |^)libssl\.so=3-64( |$)" "$CALLS"'
 check "--source builds even when a prebuilt matches" 'reset; run --source; [[ $rc == 0 ]] && grep -q "^git clone" "$CALLS" && [[ $(marker) == source ]]'
 
 # ---- systems it refuses
@@ -226,9 +227,13 @@ run
 mv "$sysroot/usr/share/not-omarchy" "$sysroot/usr/share/omarchy"
 check "not Omarchy: refused with the reason" '[[ $rc != 0 ]] && grep -q "this isn.t Omarchy" "$work/out" && ! grep -q "^sudo" "$CALLS"'
 reset
+echo 0.55.1-2 >"$work/pkgdb/hyprland"
+run
+check "Hyprland too old: refused, pointing at omarchy update" '[[ $rc != 0 ]] && grep -q "Hyprland 0.55.1 is older than the 0.56.0" "$work/out" && grep -q "omarchy update" "$work/out" && ! grep -q "omarchy-channel-set" "$work/out" && ! grep -q "^sudo" "$CALLS"'
+reset
 echo 0.56.2-4 >"$work/pkgdb/hyprland"
 run
-check "Hyprland too old: refused, pointing at the rc channel" '[[ $rc != 0 ]] && grep -q "Hyprland 0.56.2 is older than the 0.57.1" "$work/out" && grep -q "omarchy-channel-set rc" "$work/out" && ! grep -q "^sudo" "$CALLS"'
+check "Hyprland 0.56.2 (Omarchy stable): new enough, installs" '[[ $rc == 0 && $(sudo_installs) == 1 ]]'
 reset
 TAPESTRY_ARCH=armv7l run
 check "another CPU: refused" '[[ $rc != 0 ]] && grep -q "no Tapestry packages for armv7l" "$work/out"'

@@ -6,6 +6,7 @@
 #include "build_identity.hpp"
 #include "chrome_layout.hpp"
 #include "dot_ground.hpp"
+#include "focus_reason.hpp"
 #include "glasses_time_log.hpp"
 #include "hook_status.hpp"
 #include "island.hpp"
@@ -458,6 +459,47 @@ void TestShiftPickTilesApartCards() {
   CHECK(ws->mapOpen());
 }
 
+// SUPER+Q / SUPER+W in the Map close the card under the pointer, title bar included, and
+// nothing over the bare ground or with the Map closed.
+void TestCloseKeyClosesHoveredCard() {
+  WorkspaceCanvasManager mgr;
+  auto* ws = &mgr.ensureState(1, {0, 32, 1920, 1048});
+  for (WindowId w : {5001, 5002, 5003}) CHECK(ws->admitWindow(w, /*tiled=*/true, 10));
+  ws->setMapOpen(true);
+  const auto view = ws->engine().Project(100);
+  std::vector<PresentedCard> cards(view.cards.begin(), view.cards.end());
+  CHECK(cards.size() == 3);
+  if (cards.size() != 3) return;
+  std::sort(cards.begin(), cards.end(),
+            [](const auto& a, const auto& b) { return a.bounds.x < b.bounds.x; });
+  const auto& left = cards[0];
+  const auto& middle = cards[1];
+  const auto centre = [](const Bounds& b) { return Point{b.x + b.width / 2, b.y + b.height / 2}; };
+
+  // Over the bare ground: in the gap just right of the left card, and far off every card.
+  const Point gap{left.bounds.right() + 6, left.bounds.y + left.bounds.height / 2};
+  CHECK(ws->windowAt(gap, 110) == 0);
+  CHECK(!ws->closeWindowAt(gap, 110));
+  CHECK(!ws->closeWindowAt({-5000, -5000}, 110));
+  CHECK(ws->takeCloseEffects().empty());
+
+  // Over the middle card, not the active one: that window is asked to close, and only it.
+  CHECK(ws->windowAt(centre(middle.bounds), 120) == middle.window);
+  CHECK(ws->closeWindowAt(centre(middle.bounds), 120));
+  CHECK(ws->takeCloseEffects() == std::vector<WindowId>({middle.window}));
+  CHECK(ws->mapOpen());
+
+  // Over a card's title bar counts too.
+  CHECK(left.hits.title.width > 0 && left.hits.title.height > 0);
+  CHECK(ws->closeWindowAt(centre(left.hits.title), 130));
+  CHECK(ws->takeCloseEffects() == std::vector<WindowId>({left.window}));
+
+  // With the Map closed, nothing.
+  ws->setMapOpen(false);
+  CHECK(!ws->closeWindowAt(centre(middle.bounds), 140));
+  CHECK(ws->takeCloseEffects().empty());
+}
+
 // A marquee drawn with Shift held adds what it touches to the pick and stays in the Map.
 void TestShiftMarqueeAddsToPick() {
   WorkspaceCanvasManager mgr;
@@ -874,6 +916,14 @@ void TestXrealGlassesAreRecognised() {
   CHECK(builtInConnector("eDP-1") && !builtInConnector("DP-3") && !builtInConnector("HDMI-A-1"));
 }
 
+// Wear detection is off by default; the tests that park the glasses when they come off the head
+// turn it on.
+omarchy::canvas::xreal::Settings wearOn() {
+  omarchy::canvas::xreal::Settings s;
+  s.wear_switch = true;
+  return s;
+}
+
 void TestXrealConnection() {
   using namespace omarchy::canvas::xreal;
   const Settings on;
@@ -1049,7 +1099,9 @@ void TestXrealVeil() {
 
 void TestXrealWear() {
   using namespace omarchy::canvas::xreal;
-  const Settings on;
+  // Off unless turned on (tapestry wear on).
+  CHECK(!Settings{}.wear_switch);
+  const Settings on = wearOn();
   Arrival wide;
   wide.kind = Kind::kUltrawideGlasses;
   wide.offers_ultrawide = wide.showing_ultrawide = true;
@@ -1993,7 +2045,7 @@ void TestMapPushFlipsToTheNearSide() {
 // and still get `bar laptop parked`, not the unplug's `bar laptop`.
 void TestBarStateFollowsTheGlasses() {
   using namespace omarchy::canvas::xreal;
-  Settings s;
+  const Settings s = wearOn();
   Arrival a;
   a.kind = Kind::kUltrawideGlasses;
   a.offers_ultrawide = a.showing_ultrawide = true;
@@ -2343,6 +2395,56 @@ void TestAgentWindowsKeepFocus() {
   CHECK(!refuseAgentFocus(FocusCause::kPointer, held, 1001));
 }
 
+// Stand-ins for Hyprland's eFocusReason, with its values: bit flags on 0.57 (CLICK_DOWN and
+// CLICK_UP carry CLICK's bit), plain numbers on 0.56.
+namespace focus_bits {
+enum Reason : uint32_t {
+  UNKNOWN = 0, FFM = 1 << 0, KEYBIND = 1 << 1, DISPATCH_FOCUSWINDOW = 1 << 2, CLICK = 1 << 4,
+  CLICK_DOWN = (1 << 5) | CLICK, CLICK_UP = (1 << 6) | CLICK, DESKTOP_STATE_CHANGE = 1 << 7,
+  WORKSPACE_CHANGE = 1 << 11, UNMAP_WINDOW_TILING = 1 << 13, NEW_WINDOW = 1 << 16, GHOSTS = 1 << 17,
+};
+}
+namespace focus_numbers {
+enum Reason : uint8_t {
+  UNKNOWN = 0, FFM, KEYBIND, DISPATCH_FOCUSWINDOW, DISPATCH_MOVEWINDOWINTOGROUP, CLICK, OTHER,
+  DESKTOP_STATE_CHANGE, SWITCH_TO_WINDOW_SOFT, SWITCH_TO_WINDOW_HARD, GROUP_CURRENT_WINDOW_CHANGE,
+  WORKSPACE_CHANGE, TOGGLE_SPECIAL_WORKSPACE, UNMAP_WINDOW_TILING, UNMAP_WINDOW_FLOATING,
+  UNMAP_GROUPED_WINDOW, NEW_WINDOW, GHOSTS,
+};
+}
+
+void TestFocusReasonSets() {
+  using omarchy::canvas::focusReasonIn;
+  {
+    using namespace focus_bits;
+    // 0.57: a set matches by bits, so a set naming CLICK takes both halves of a click.
+    CHECK(focusReasonIn(CLICK_DOWN, {FFM, CLICK}, true));
+    CHECK(focusReasonIn(CLICK_UP, {FFM, CLICK}, true));
+    CHECK(focusReasonIn(NEW_WINDOW, {NEW_WINDOW, UNMAP_WINDOW_TILING, GHOSTS}, true));
+    CHECK(!focusReasonIn(KEYBIND, {NEW_WINDOW, UNMAP_WINDOW_TILING, GHOSTS}, true));
+    CHECK(!focusReasonIn(CLICK, {NEW_WINDOW, UNMAP_WINDOW_TILING, GHOSTS}, true));
+    CHECK(!focusReasonIn(UNKNOWN, {FFM, CLICK}, true));
+  }
+  {
+    using namespace focus_numbers;
+    // 0.56: numbered, so only equal reasons match. Masking would be wrong here: the fallback
+    // reasons OR to 31, which shares bits with KEYBIND (2), DISPATCH_FOCUSWINDOW (3) and CLICK (5).
+    constexpr auto fallback_mask = NEW_WINDOW | UNMAP_WINDOW_TILING | UNMAP_WINDOW_FLOATING |
+                                   UNMAP_GROUPED_WINDOW | GHOSTS;
+    CHECK(fallback_mask == 31 && (KEYBIND & fallback_mask) != 0);
+    CHECK(!focusReasonIn(KEYBIND, {NEW_WINDOW, UNMAP_WINDOW_TILING, UNMAP_WINDOW_FLOATING,
+                                   UNMAP_GROUPED_WINDOW, GHOSTS}, false));
+    CHECK(!focusReasonIn(CLICK, {NEW_WINDOW, UNMAP_WINDOW_TILING, UNMAP_WINDOW_FLOATING,
+                                 UNMAP_GROUPED_WINDOW, GHOSTS}, false));
+    CHECK(!focusReasonIn(DISPATCH_FOCUSWINDOW, {NEW_WINDOW, UNMAP_WINDOW_TILING, GHOSTS}, false));
+    CHECK(focusReasonIn(GHOSTS, {NEW_WINDOW, UNMAP_WINDOW_TILING, UNMAP_WINDOW_FLOATING,
+                                 UNMAP_GROUPED_WINDOW, GHOSTS}, false));
+    CHECK(focusReasonIn(CLICK, {FFM, CLICK}, false));
+    CHECK(!focusReasonIn(OTHER, {FFM, CLICK}, false));
+    CHECK(!focusReasonIn(UNKNOWN, {FFM, CLICK}, false));
+  }
+}
+
 void TestArriveHiddenMarks() {
   using namespace omarchy::canvas::agent;
   ArriveHiddenMarks<std::weak_ptr<int>> marks;
@@ -2377,7 +2479,7 @@ void TestArriveHiddenMarks() {
   CHECK(marks.empty());
 }
 
-// The Map's agent cursor (plan R26): where a window-local mark lands on its card, and its fade.
+// The Map's agent cursor: where a window-local mark lands on its card, and its fade.
 void TestAgentCursor() {
   using omarchy::canvas::fitWindowInCard;
   using omarchy::canvas::windowPointOnCard;
@@ -2440,7 +2542,7 @@ void TestAgentCursor() {
   CHECK(agent::markCursorAlpha(*s.find(0xb), 9500) == 0.0);
 }
 
-// A dialog an agent's app opens, drawn on its Map-only window's card (plan R48).
+// A dialog an agent's app opens, drawn on its Map-only window's card.
 void TestAgentDialogOnCard() {
   using omarchy::canvas::CardFit;
   using omarchy::canvas::dialogBoxOnCard;
@@ -2502,7 +2604,7 @@ void TestAgentDialogOnCard() {
   }
 }
 
-// Whether an agent dialog's window is in view, and where the dialog sits on its tile (plan R48).
+// Whether an agent dialog's window is in view, and where the dialog sits on its tile.
 void TestAgentDialogOnTile() {
   using holodesk::canvas::Bounds;
   using omarchy::canvas::centredInArea;
@@ -2544,6 +2646,7 @@ int main() {
   TestAgentClaims();
   TestAgentWindowsOpen();
   TestAgentWindowsKeepFocus();
+  TestFocusReasonSets();
   TestArriveHiddenMarks();
   TestAgentCursor();
   TestAgentDialogOnCard();
@@ -2585,6 +2688,7 @@ int main() {
   TestMarqueeKeepsMapArrangement();
   TestShiftPickTilesApartCards();
   TestShiftMarqueeAddsToPick();
+  TestCloseKeyClosesHoveredCard();
   TestArrangementFromTile();
   TestDotGroundWorldLockAndUvSign();
   TestChromeLayoutAndControlHits();

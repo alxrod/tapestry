@@ -83,10 +83,11 @@ package_passkey-push() {
   pkgdesc="Sign in with your phone's passkeys by tapping a notification instead of scanning a QR code"
   arch=('any')
   # cable-uhid-bridge: the virtual USB security key whose QR links it forwards (AUR, built from
-  # source). curl: ntfy and Bark. openssl 3.6 or newer: Bark encryption, with the key read from a
-  # pipe (-skeyuri). procps-ng: pgrep finds the bridge's QR window and Chromium. systemd:
-  # systemctl and journalctl. coreutils, gawk, grep, sed: the rest of the script.
-  depends=('bash' 'cable-uhid-bridge' 'coreutils' 'curl' 'gawk' 'grep' 'openssl>=3.6' 'procps-ng' 'sed' 'systemd')
+  # source). curl: ntfy and Bark. openssl: Bark encryption, with the key read from a pipe
+  # (enc -skeyuri, which only OpenSSL 4 has; on 3.x passkey-push uses ntfy only). procps-ng:
+  # pgrep finds the bridge's QR window and Chromium. systemd: systemctl and journalctl.
+  # coreutils, gawk, grep, sed: the rest of the script.
+  depends=('bash' 'cable-uhid-bridge' 'coreutils' 'curl' 'gawk' 'grep' 'openssl' 'procps-ng' 'sed' 'systemd')
   optdepends=('chromium: the bundled extension sends website passkey requests to the bridge')
   install=passkey-push.install
 

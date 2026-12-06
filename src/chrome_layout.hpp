@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Shared Map chrome geometry & host-drawn badge hit tests (R4', R10'', R14').
+// Shared Map chrome geometry & host-drawn badge hit tests.
 // Single source of truth used by both input.cpp and render_chrome.cpp.
 #pragma once
 
@@ -111,7 +111,7 @@ inline holodesk::canvas::Point windowPointOnCard(const holodesk::canvas::Bounds&
 // as the window it belongs to.
 inline constexpr double kDialogInsetDip = 12.0;
 
-// Where a dialog of a Map-only window (plan R48) is drawn on that window's card: its logical size
+// Where a dialog of a Map-only window is drawn on that window's card: its logical size
 // (`dialog_w` x `dialog_h`) at the window's own scale on the card (`anchor_fit`), so the two keep
 // their real proportions; shrunk uniformly when that doesn't fit inside the content less
 // kDialogInsetDip a side (less on a tiny card); centred on the content. Always inside `content`.
@@ -143,7 +143,7 @@ inline std::optional<double> tileShare(const holodesk::canvas::Bounds& tile,
   return std::max(0.0, w) * std::max(0.0, h) / whole;
 }
 
-// An agent dialog hides while its window's tile is scrolled out of view (plan R48): once less than
+// An agent dialog hides while its window's tile is scrolled out of view: once less than
 // this share of the tile is on screen...
 inline constexpr double kDialogHideBelowShare = 0.4;
 // ...and shows again once this much is. Between the two it stays as it was, so a swipe resting
@@ -169,7 +169,7 @@ inline holodesk::canvas::Point centredInArea(const holodesk::canvas::Bounds& til
 }
 
 // Quantize renderText maxWidth to 16 px physical buckets so resizing/zooming doesn't
-// thrash Hyprland's synchronous Pango+Cairo+GL text upload every frame (R14').
+// thrash Hyprland's synchronous Pango+Cairo+GL text upload every frame.
 inline int quantizeTextMaxWidthPx(double logical_width, double mon_scale) noexcept {
   if (!(logical_width > 0.0) || !(mon_scale > 0.0)) return 0;
   const int raw_px = static_cast<int>(std::floor(logical_width * mon_scale));

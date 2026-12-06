@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Portable per-workspace CanvasEngine and working-set state: which windows dwindle tiles
-// and which the canvas layout hides (R2', R8'').
+// and which the canvas layout hides.
 #pragma once
 
 #include "canvas_core/canvas_engine.h"
@@ -53,7 +53,7 @@ inline void setMapTitleReserve(const holodesk::canvas::Bounds& work_area,
       zoom > 0 ? holodesk::canvas::MapTitleHeight(1e9, policy) / zoom : 0;
 }
 
-// Where a window that arrives Map-only gets its card (plan R15, R44): beside the working set, in
+// Where a window that arrives Map-only gets its card: beside the working set, in
 // the view the Map opens on (WorkspaceCanvasState::centerOnWorkingSet: the working set's average
 // card centre in the middle), so the user finds it there. `working` holds the working set's card
 // bounds (not empty); the card is `w` x `h` world units; `view_width` is the Map's width in world
@@ -271,6 +271,28 @@ class WorkspaceCanvasState {
       if (top && ownsWindow(top) && !isPicked(top)) picked_.push_back(top);
     }
     return true;
+  }
+
+  // The window whose card (title bar and stack badge included) is topmost under `p`, in
+  // monitor-local coordinates, or 0 over the bare ground.
+  WindowId windowAt(holodesk::canvas::Point p, double now) {
+    const auto view = engine_.Project(now);
+    for (auto it = view.cards.rbegin(); it != view.cards.rend(); ++it) {
+      if (it->retiring || !it->window) continue;
+      if (it->bounds.contains(p) || it->hits.title.contains(p) ||
+          it->stack_cue.footprint.contains(p))
+        return it->window;
+    }
+    return 0;
+  }
+
+  // SUPER+Q / SUPER+W in the Map: ask the window whose card is under the pointer to close (the
+  // effect takeCloseEffects() hands out). Over the bare ground it closes nothing. Returns
+  // whether a close was asked for.
+  bool closeWindowAt(holodesk::canvas::Point p, double now) {
+    if (!map_open_) return false;
+    const WindowId win = windowAt(p, now);
+    return win && engine_.PerformForWindow(win, holodesk::canvas::Action::kClose, now);
   }
 
   // Turn the pick into the Map's selection, as if it had been marqueed: one window focuses it,

@@ -11,11 +11,13 @@
 
 #include <hyprland/src/config/values/types/BoolValue.hpp>
 #include <hyprland/src/ipc/s1/S1.hpp>
+#include <hyprland/src/protocols/LayerShell.hpp>
 #include <hyprland/src/render/Renderer.hpp>
 #include <hyprland/src/state/MonitorState.hpp>
 
 #include <format>
 #include <chrono>
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <string>
@@ -41,7 +43,7 @@ struct {
 } g_cfg;
 
 bool g_installed = false;
-SP<IPC::Socket1::SCommand> g_command;
+hc::CommandHandle g_command;
 // The island's ends per monitor, as the bar widgets last reported them.
 std::map<std::string, Edges> g_edges;
 // Where the island was last drawn per monitor, monitor-local physical pixels, for damage.
@@ -97,6 +99,31 @@ std::string onCommand(const IPC::Socket1::SRequest& req) {
   return "ok";
 }
 
+// The edge a layer surface's exclusive zone reserves, chosen the way Hyprland's applyExclusive
+// does: the first of top, bottom, left, right that the surface names as its exclusive edge or is
+// anchored to alone or with both neighbours. Nothing when its zone reserves no edge.
+// Only the Omarchy 4.5 (stable) bar-strip fix in drawGlassesIsland uses it.
+constexpr uint32_t kTop = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP, kBottom = ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM,
+                   kLeft = ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT, kRight = ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
+
+std::optional<uint32_t> reservedEdge(const CLayerShellResource::SState& st) {
+  if (st.exclusive <= 0) return std::nullopt;
+  const struct {
+    uint32_t edge, triplet;
+    double margin;
+  } edges[] = {{kTop, kLeft | kRight | kTop, st.margin.top},
+               {kBottom, kLeft | kRight | kBottom, st.margin.bottom},
+               {kLeft, kLeft | kTop | kBottom, st.margin.left},
+               {kRight, kRight | kTop | kBottom, st.margin.right}};
+  for (const auto& e : edges) {
+    if ((static_cast<uint32_t>(st.exclusiveEdge) == e.edge || st.anchor == e.edge || st.anchor == e.triplet) &&
+        st.exclusive + e.margin > 0) {
+      return e.edge;
+    }
+  }
+  return std::nullopt;
+}
+
 }  // namespace
 
 void damageIslandStrip(const PHLMONITOR& mon) {
@@ -129,7 +156,21 @@ void drawGlassesIsland(Render::CRenderContext& ctx, const PHLLS& layer, const PH
 
   // A bar along the top or bottom; on a side the widgets aren't in a row to wrap.
   const auto logical = mon->logicalBox();
-  const auto& geo = layer->m_geometry;
+  auto geo = layer->m_geometry;
+  // Omarchy 4.5 (stable): its bar surface covers the whole screen and shows the bar in the strip
+  // its exclusive zone reserves, so take the strip from the zone. This switches itself off on
+  // 4.6, whose surface is that strip: a surface no taller than its zone, or one not covering the
+  // screen, is left as it is. Remove it, with reservedEdge() above, when stable leaves 4.5.
+  if (const auto ls = layer->m_layerSurface.lock(); ls && ls->m_current.exclusive > 0) {
+    const auto& st = ls->m_current;
+    const bool full_screen = st.anchor == (kTop | kBottom | kLeft | kRight) || geo.h >= logical.h * 0.5;
+    if (full_screen && geo.h > st.exclusive) {
+      const auto edge = reservedEdge(st);
+      if (edge != kTop && edge != kBottom) return;  // a side bar, or no edge reserved: no island
+      const double zone = st.exclusive;
+      geo = CBox{geo.x, edge == kBottom ? geo.y + geo.h - zone : geo.y, geo.w, zone};
+    }
+  }
   if (geo.w < logical.w * 0.5 || geo.h <= 0 || geo.h >= geo.w) return;
   const holodesk::canvas::Bounds strip{geo.x - logical.x, geo.y - logical.y, geo.w, geo.h};
   const auto cut = island::cutStrip(strip, *it->second.start, *it->second.end);

@@ -15,6 +15,7 @@
 #include "session.hpp"
 #include "xreal.hpp"
 
+#include "hypr_compat.hpp"
 #include <hyprland/src/config/values/types/BoolValue.hpp>
 #include <hyprland/src/config/values/types/FloatValue.hpp>
 #include <hyprland/src/config/values/types/IntValue.hpp>
@@ -88,13 +89,13 @@ bool g_installed = false;
 // The workspace's canvas layout, special workspaces included.
 CCanvasAlgorithm* anyCanvasOf(const PHLWORKSPACE& ws) {
   if (!ws) return nullptr;
-  const auto space = ws->space();
+  const auto space = hc::space(ws);
   if (!space || !space->algorithm()) return nullptr;
   return dynamic_cast<CCanvasAlgorithm*>(space->algorithm()->tiledAlgo().get());
 }
 
 CCanvasAlgorithm* canvasOf(const PHLWORKSPACE& ws) {
-  if (!ws || ws->type() == Workspace::eWorkspaceType::SPECIAL) return nullptr;
+  if (!ws || hc::isSpecial(ws)) return nullptr;
   return anyCanvasOf(ws);
 }
 

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
-// Claimed windows and the agent ring (agent_claims.hpp, plan R25).
+// Claimed windows and the agent ring (agent_claims.hpp).
 //
 // The ring is the window's own border: a claim sets the agent gradient as its active and inactive
 // border colour, so Hyprland draws and damages it like any border, in working mode and on every
 // monitor. The claim also keeps the window from taking focus when the agent's app activates it,
 // and keeps it drawing frames while it is hidden (an agent works in windows the user isn't
 // looking at). All four go in tapestry's own override slot, PRIORITY_LAYOUT, which Hyprland
-// 0.57.2 doesn't use: window rule rechecks reset only PRIORITY_WINDOW_RULE, and `set_prop` users
+// 0.56 and 0.57 don't use: window rule rechecks reset only PRIORITY_WINDOW_RULE, and `set_prop` users
 // (hypruse, the user) own PRIORITY_SET_PROP, so neither clears it and releasing a claim leaves
 // theirs alone. No window tag is involved.
 //
@@ -22,6 +22,7 @@
 
 #include "agent_claims.hpp"
 
+#include "hypr_compat.hpp"
 #include "json_escape.hpp"
 #include "session.hpp"
 
@@ -75,7 +76,7 @@ AgentClaims g_agent;
 // A window an agent can claim: one that is mapped.
 PHLWINDOW findWindow(agent::Address addr) {
   const auto w = windowAtAddress(addr);
-  return w && w->mapped() ? w : nullptr;
+  return w && hc::mapped(w) ? w : nullptr;
 }
 
 Config::CGradientValueData ringGradient() {
@@ -104,7 +105,7 @@ void ring(const PHLWINDOW& w) {
   // Awake from the claim on, not from the next frame: a claim that lapsed put it back to sleep,
   // and on a still screen the next frame may be a while.
   wake(w);
-  w->presentation().refreshValues();
+  hc::refreshDecorationValues(w);
   damageMap(w);
 }
 
@@ -118,7 +119,7 @@ void unsetOverrides(const PHLWINDOW& w) {
   rules.inactiveBorderColor().unset(PRIORITY_LAYOUT);
 }
 
-// Hyprland suspends a window it hides (CWindow::setHidden calls setSuspended, Window.cpp:619), and
+// Hyprland suspends a window it hides (CWindow::setHidden calls CWindow::setSuspended), and
 // GTK4 stops a suspended toplevel's frame clock: a portal's chooser hidden as it opens (an agent
 // dialog of a Map-only window) never draws at all. Its screenshot is blank, its Map card empty, and
 // deskpilot's hit test refuses points past its first buffer. A claimed window is the agent's to
@@ -126,7 +127,7 @@ void unsetOverrides(const PHLWINDOW& w) {
 // frame callbacks, sendHiddenFrames). CWindow::setSuspended does nothing when the state is already
 // right, so this is cheap to repeat.
 bool hiddenOnTapestry(const PHLWINDOW& w) {
-  return w && w->mapped() && w->isHidden() && g_session.onTapestry(w);
+  return w && hc::mapped(w) && w->isHidden() && g_session.onTapestry(w);
 }
 
 void wake(const PHLWINDOW& w) {
@@ -134,7 +135,7 @@ void wake(const PHLWINDOW& w) {
 }
 
 // Awake isn't enough: a hidden window gets no frame callbacks. Hyprland's unfocused-render timer
-// (Renderer.cpp:188-220, which ring() enrolls a claimed window in) only releases its queued state
+// (set up in IHyprRenderer's constructor; ring() enrolls a claimed window in it) only releases its queued state
 // and sends presentation feedback, never frame(), and the Map draws a hidden card without them.
 // GTK waits for one before it commits its configured size or redraws, so the chooser stays at its
 // first buffer (deskpilot refuses clicks past it) and a hidden window's screenshot stays stale. So
@@ -155,10 +156,10 @@ void sendHiddenFrames() {
   for (const auto& w : Desktop::windowState()->windows()) {
     if (!hiddenOnTapestry(w) || !agentClaimOn(w) || !w->wlSurface()) continue;
     sendFrames(w->wlSurface()->resource(), now);
-    if (const auto& popups = w->popupHead()) {
+    if (const auto popups = hc::popupHead(w)) {
       popups->breadthfirst(
           [&](SP<Desktop::View::CPopup> popup, void*) {
-            if (popup && popup->mapped() && popup->wlSurface()) sendFrames(popup->wlSurface()->resource(), now);
+            if (popup && hc::mapped(popup) && popup->wlSurface()) sendFrames(popup->wlSurface()->resource(), now);
           },
           nullptr);
     }
@@ -190,7 +191,7 @@ void scheduleFrames() {
 
 // The claim ended: a window still hidden goes idle again, as Hyprland left it.
 void sleepIfHidden(const PHLWINDOW& w) {
-  if (w && w->mapped() && w->isHidden()) w->setSuspended(true);
+  if (w && hc::mapped(w) && w->isHidden()) w->setSuspended(true);
 }
 
 // A claim on `w` was dropped: tapestry's slot always goes, and a mapped window draws without it.
@@ -198,8 +199,8 @@ void unring(const PHLWINDOW& w) {
   if (!w || !w->m_ruleApplicator) return;
   unsetOverrides(w);
   sleepIfHidden(w);
-  if (!w->mapped()) return;
-  w->presentation().refreshValues();
+  if (!hc::mapped(w)) return;
+  hc::refreshDecorationValues(w);
   damageMap(w);
 }
 
@@ -302,7 +303,7 @@ std::string agentClaimsJson() {
 const agent::ClaimStore& agentClaims() { return g_agent.store; }
 
 void claimOpeningWindow(const PHLWINDOW& w, std::string_view agent, double acted_ms) {
-  if (!w || !w->mapped()) return;
+  if (!w || !hc::mapped(w)) return;
   const double now = g_session.nowMs();
   expireClaims(now);
   claimWindow(w, agent, now, acted_ms);
@@ -315,7 +316,7 @@ agent::OpenDecision agentOpenDecision(int pid, agent::Address parent, agent::Add
   if (g_agent.store.claims().empty() && g_agent.store.pidMarks().empty()) return {};
   std::vector<agent::ClaimedWindow> claimed;
   for (const auto& [addr, c] : g_agent.store.claims()) {
-    if (const auto w = windowAtAddress(addr)) claimed.push_back({addr, static_cast<int>(w->backend().pid())});
+    if (const auto w = windowAtAddress(addr)) claimed.push_back({addr, static_cast<int>(hc::pid(w))});
   }
   return agent::decideOpen(g_agent.store, pid, parent, claimed, focused, focused_pid, g_session.nowMs());
 }

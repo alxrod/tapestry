@@ -59,13 +59,48 @@ Stock.Menu {
     font.family: bar.fontFamily
     font.pixelSize: bar.labelPx
   }
-  onDisplayRowsChanged: {
-    var rows = bar.displayRows, ctx = { mode: bar.mode, menu: bar.activeMenu, filter: bar.filterText.trim() }
+  // Omarchy 4.6 hands its rows over in displayRows just before showing them. 4.5 (stable) has
+  // no displayRows: it appends the rows to its model and then bumps layoutSerial, so there the
+  // model is reshaped in place at that point. Every 4.5 path is marked "4.5 (stable)".
+  // When stable reaches Omarchy 4.6, delete them: hasDisplayRows, onLayoutSerialChanged and
+  // ignoreUnknownSignals, reshape()'s return value, the 1000 half of tierScale, the
+  // altVariantFor and altHeld guards, and shownRows()'s model copy (keep shownRows() as a one-line
+  // alias for bar.displayRows, or replace its calls with bar.displayRows).
+  readonly property bool hasDisplayRows: bar.displayRows !== undefined   // false on 4.5 (stable)
+  // rows: the array about to be shown; changed in place. Returns false when shape() failed and
+  // rows were left alone (read only on 4.5 (stable)).
+  function reshape(rows) {
+    var ctx = { mode: bar.mode, menu: bar.activeMenu, filter: bar.filterText.trim() }
     var out = bar.collapsed ? [] : bar.shape(bar.agentRows(rows.slice(), ctx), ctx)
-    if (!Array.isArray(out)) { console.warn("omnibar: shape() must return an array"); return }
+    if (!Array.isArray(out)) { console.warn("omnibar: shape() must return an array"); return false }
     rows.length = 0
     for (var i = 0; i < out.length; i++) rows.push(out[i])
     if (bar.mode === "select" && bar.followUp) Qt.callLater(bar.followPick)
+    return true
+  }
+  Connections {
+    target: bar
+    ignoreUnknownSignals: true         // 4.5 (stable): no displayRowsChanged
+    function onDisplayRowsChanged() { bar.reshape(bar.displayRows) }
+    function onLayoutSerialChanged() { // 4.5 (stable) only: each bump follows a full rebuild of the model
+      var model = bar.hasDisplayRows || !bar.ui.list ? null : bar.ui.list.model
+      if (!model) return
+      var rows = bar.shownRows()
+      if (!bar.reshape(rows)) return
+      model.clear()
+      if (rows.length) model.append(rows)   // in one call: visibleRowsHeight re-runs per append
+    }
+  }
+  // The rows on show: displayRows on 4.6; on 4.5 (stable), plain copies of the model's rows.
+  function shownRows() {
+    if (bar.hasDisplayRows) return bar.displayRows
+    var model = bar.ui.list ? bar.ui.list.model : null, rows = []
+    for (var i = 0; model && i < model.count; i++) {
+      var r = model.get(i), copy = {}
+      for (var k in r) if (typeof r[k] !== "function" && k !== "objectName") copy[k] = r[k]
+      rows.push(copy)
+    }
+    return rows
   }
 
   // ---- agent: Jev suggestions and routing -----------------------------
@@ -124,8 +159,12 @@ Stock.Menu {
     var out = [], used = {}
     function put(r) { if (!used[r.itemId]) { used[r.itemId] = true; out.push(r) } }
     function putPick(k) { put(rows.find(function(r) { return r.itemId === k.id }) || bar.displayRow(bar.item(k.id), bar.pathFor(k.id), 0, "")) }
-    // Stock tiers (MenuModel.searchScore): exact label, app-name word, or label prefix.
-    function strongRow(r) { return r.score < 20 * 10000000 }
+    // Stock tiers (MenuModel.searchScore): exact label, app-name word, or label prefix, all
+    // below tier 20. 4.6 scores tier * 10000000 + ...; 4.5 (stable) scores tier * 1000 +
+    // depth * 25 + order. This tells them apart by displayRows, which arrived in 4.6 together
+    // with the 10000000 scale.
+    var tierScale = bar.hasDisplayRows ? 10000000 : 1000   // 1000: 4.5 (stable)
+    function strongRow(r) { return r.score < 20 * tierScale }
     rows.filter(strongRow).forEach(put)
     if (a && a.dest === "act" && picks.length) putPick(picks[0])
     picks.filter(function(k) { return k.p >= bar.strongPick }).forEach(putPick)
@@ -222,19 +261,20 @@ Stock.Menu {
   function jevAnswered(text, dest, picks) {
     bar.jevAnswer = { text: text, dest: dest, picks: picks }
     if (!bar.opened || bar.mode !== "menu" || bar.filterText.trim() !== text) return
-    var keep = bar.cursorActive && bar.selectedIndex > 0 ? bar.displayRows[bar.selectedIndex].itemId : ""
+    var keep = bar.cursorActive && bar.selectedIndex > 0 ? bar.shownRows()[bar.selectedIndex].itemId : ""
     bar.rebuildDisplay()
-    if (keep) {
-      var i = bar.displayRows.findIndex(function(r) { return r.itemId === keep })
+    if (keep) {                        // the rows after the rebuild
+      var i = bar.shownRows().findIndex(function(r) { return r.itemId === keep })
       if (i >= 0) bar.selectedIndex = i
     }
     if (bar.enterPending) bar.runEnter(true)
   }
   function runEnter(deferred) {
     bar.enterPending = false; enterWait.stop()
-    if (!bar.opened || bar.mode !== "menu" || !bar.displayRows.length) return
+    var rows = bar.shownRows()
+    if (!bar.opened || bar.mode !== "menu" || !rows.length) return
     var i = bar.cursorActive ? bar.selectedIndex : 0
-    if (bar.risky(bar.displayRows[i].itemId)) bar.startCountdown(i)
+    if (bar.risky(rows[i].itemId)) bar.startCountdown(i)
     else bar.activateIndex(i)
   }
   function onEnter(e) {               // from the key handler; true when handled here
@@ -247,9 +287,10 @@ Stock.Menu {
       enterWait.restart()
       return true
     }
-    if (bar.agentOn({ mode: bar.mode, menu: bar.activeMenu, filter: text }) && bar.displayRows.length) {
+    var rows = bar.agentOn({ mode: bar.mode, menu: bar.activeMenu, filter: text }) ? bar.shownRows() : []
+    if (rows.length) {
       var i = bar.cursorActive ? bar.selectedIndex : 0
-      if (bar.risky(bar.displayRows[i].itemId)) { bar.startCountdown(i); return true }
+      if (bar.risky(rows[i].itemId)) { bar.startCountdown(i); return true }
     }
     return false
   }
@@ -258,8 +299,9 @@ Stock.Menu {
     bar.followUp = null
     if (!f || Date.now() - f.at > 5000 || bar.mode !== "select" || bar.dmenuMultiple) return
     var words = " " + f.text.toLowerCase().split(/[\s,.;:!?()"']+/).join(" ") + " "
-    for (var i = 0; i < bar.displayRows.length; i++) {
-      var label = String(bar.displayRows[i].label || "").toLowerCase().trim()
+    var rows = bar.shownRows()
+    for (var i = 0; i < rows.length; i++) {
+      var label = String(rows[i].label || "").toLowerCase().trim()
       if (!label || words.indexOf(" " + label + " ") < 0) continue
       if (f.risky) bar.startCountdown(i)
       else bar.activateIndex(i)
@@ -274,7 +316,7 @@ Stock.Menu {
   property var countdown: null         // { itemId, label, endsAt }
   property real countdownLeft: 0
   function startCountdown(i) {
-    var r = bar.displayRows[i]
+    var r = bar.shownRows()[i]
     bar.selectedIndex = i; bar.cursorActive = true
     bar.countdown = { itemId: r.itemId, label: r.label, endsAt: Date.now() + bar.countdownMs }
     bar.countdownLeft = bar.countdownMs
@@ -285,7 +327,7 @@ Stock.Menu {
     var c = bar.countdown
     bar.cancelCountdown()
     if (!c || !bar.opened) return
-    var i = bar.displayRows.findIndex(function(r) { return r.itemId === c.itemId })
+    var i = bar.shownRows().findIndex(function(r) { return r.itemId === c.itemId })
     if (i >= 0) bar.activateIndex(i)
   }
   Timer { id: countdownTick; interval: 50; repeat: true; onTriggered: {
@@ -361,7 +403,7 @@ Stock.Menu {
       bar.cancelCountdown()
       bar.dropJev()
       if (bar.mode === "menu" && bar.applySerial === bar.requestSerial && bar.lastFilter) {   // a row ran, not a cancel
-        var r = bar.displayRows[bar.cursorActive ? bar.selectedIndex : 0]
+        var r = bar.shownRows()[bar.cursorActive ? bar.selectedIndex : 0]
         bar.followUp = { text: bar.lastFilter, risky: bar.risky(r && r.itemId), at: Date.now() }
       }
       bar.lastFilter = ""
@@ -402,7 +444,9 @@ Stock.Menu {
     var panel = child(bar.data, "effectiveCardTop"), card = panel && child(panel.contentItem.children, "contentTopInset")
     var column = card && child(card.children, "spacing"), header = column && column.children[0]
     var input = header && child(header.children, "keyHandler"), list = column && child(column.children[1].children, "positionViewAtIndex")
-    var api = ["activateIndex", "selectFromPointer", "altVariantFor", "labelFor", "rowHeightForDetail", "select", "rebuildDisplay", "rowListHeight", "dmenuRowListHeight"].every(function(f) { return typeof bar[f] === "function" })
+    var api = ["activateIndex", "selectFromPointer", "labelFor", "rowHeightForDetail", "select", "rebuildDisplay", "rowListHeight", "dmenuRowListHeight"]
+      .concat(bar.hasDisplayRows ? ["altVariantFor"] : [])   // 4.5 (stable) has no Alt variants
+      .every(function(f) { return typeof bar[f] === "function" })
     if (!list || !input || !api) { console.warn("omnibar: stock menu changed; showing the stock look"); return }
     bar.cardWidth = Qt.binding(function() { return Math.min(bar.widthSpec <= 1 ? Math.round(panel.width * bar.widthSpec) : bar.widthSpec, panel.width - Style.gapsOut * 2) })
     card.anchors.horizontalCenter = undefined
@@ -494,7 +538,7 @@ Stock.Menu {
       required property string detail
       required property bool disabled
       readonly property bool cur: bar.cursorActive && index === bar.selectedIndex
-      readonly property var alt: bar.altHeld && kind === "action" ? bar.altVariantFor(itemId) : null
+      readonly property var alt: bar.altHeld && kind === "action" ? bar.altVariantFor(itemId) : null   // 4.5 (stable): altHeld is undefined, so never called
       width: ListView.view.width
       height: bar.rowHeight(itemId, detail)
       radius: Math.max(0, bar.radius - 4)
@@ -530,7 +574,7 @@ Stock.Menu {
         onPositionChanged: function(m) { bar.selectFromPointer(row.index, row, m) }
         onClicked: function(m) {
           if (row.disabled) return
-          bar.altHeld = (m.modifiers & Qt.AltModifier) !== 0
+          if (bar.altHeld !== undefined) bar.altHeld = (m.modifiers & Qt.AltModifier) !== 0   // 4.5 (stable) has no Alt variants
           bar.cursorActive = true; bar.selectedIndex = row.index
           bar.activateIndex(row.index, ma.mapToItem(null, m.x, m.y))
         }

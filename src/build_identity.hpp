@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// ELF GNU Build-ID parser & /proc/self/exe verifier (R7').
+// ELF GNU Build-ID parser & /proc/self/exe verifier.
 #pragma once
 
 #include <cstdint>

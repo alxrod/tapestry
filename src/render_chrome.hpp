@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
-// Map-only scrolling black dotted ground (9 KB 1-tile GL_REPEAT) + native Omarchy chrome (R12'', R14').
+// Map-only scrolling black dotted ground (9 KB 1-tile GL_REPEAT) + native Omarchy chrome.
 #pragma once
 
 #include "island.hpp"
 #include "session.hpp"
 
+#include "hypr_compat.hpp"
 #include <hyprland/src/desktop/view/window/Window.hpp>
 #include <hyprland/src/output/Monitor.hpp>
 #include <hyprland/src/render/Context.hpp>
@@ -20,7 +21,7 @@ void renderCardChromeUnder(Render::CRenderContext& ctx, PHLMONITOR mon,
                            const CanvasTheme& theme);
 
 // The card's border; on a window an agent has claimed, the agent ring at full width and the
-// agent's cursor where it last acted (plan R26).
+// agent's cursor where it last acted.
 void renderCardChromeOver(Render::CRenderContext& ctx, PHLMONITOR mon,
                           const holodesk::canvas::PresentedCard& card, PHLWINDOW w, bool highlight,
                           const holodesk::canvas::Bounds& draw_box_local,

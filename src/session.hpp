@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Per-workspace MapSession on `canvas` layout workspaces, working-set hide/show,
-// RENDER_PRE/POST loop, and polite close (R8'').
+// RENDER_PRE/POST loop, and polite close.
 #pragma once
 
 #include "dot_ground.hpp"
 #include "working_set.hpp"
 
+#include "hypr_compat.hpp"
 #include <hyprland/src/Compositor.hpp>
 #include <hyprland/src/config/shared/workspace/WorkspaceRule.hpp>
 #include <hyprland/src/desktop/view/WLSurface.hpp>
@@ -80,7 +81,7 @@ class MapSession {
   bool isCanvasEligibleWindow(PHLWINDOW w) const noexcept;
   // The monitor whose open Map draws `w`: on its own card, or a dialog on its anchor's card.
   PHLMONITOR mapMonitorForWindow(PHLWINDOW w) const noexcept;
-  // The window `w` stands for: for an agent dialog tapestry hid (plan R48), its anchor, whose card
+  // The window `w` stands for: for an agent dialog tapestry hid, its anchor, whose card
   // the Map draws it on and whose keys and damage it takes (on a card or out of view); else `w`.
   PHLWINDOW mapCardWindowFor(PHLWINDOW w) const noexcept;
   PHLWINDOW findWindowById(WindowId id) const noexcept;
@@ -124,14 +125,14 @@ class MapSession {
   void onWorkspaceActive(PHLWORKSPACE ws);
   void onWindowFullscreen(PHLWINDOW w);
   void onMonitorRemoved(PHLMONITOR mon);
-  void onRenderStage(Event::SRenderStageEvent event);
+  void onRenderStage(hc::RenderStageEvent event);
 
   void adoptWorkspaceWindows(WorkspaceId ws_id, PHLMONITOR mon, double now);
   void attachWorkspaceIdListener(PHLWORKSPACE ws);
   void handleWorkspaceIdChanged(PHLWORKSPACE ws, WorkspaceId old_id);
   void carryCanvasLayout(PHLWORKSPACE ws, WorkspaceId new_id);
   void addCarriedLayoutRule(PHLWORKSPACE ws, WorkspaceId id);
-  void dropCarriedLayout(Workspace::CHLWorkspace* ws);
+  void dropCarriedLayout(hc::Workspace* ws);
   void reapplyCarriedLayouts();
   PHLWORKSPACE findNumberedWorkspace(WorkspaceId ws_id) const;
   void hideWindow(PHLWINDOW w);
@@ -163,7 +164,7 @@ class MapSession {
   CanvasTheme theme_;
   std::map<WindowId, PHLWINDOWREF> windows_by_id_;
   std::map<Monitor::CMonitor*, MonitorMapFrame> frames_;
-  std::map<Workspace::CHLWorkspace*, std::pair<WorkspaceId, CHyprSignalListener>> ws_id_listeners_;
+  std::map<hc::Workspace*, std::pair<WorkspaceId, CHyprSignalListener>> ws_id_listeners_;
   std::vector<CHyprSignalListener> listeners_;
   // Windows opening that are an agent's (onWindowOpenEarly), until their open event (onWindowOpen).
   struct AgentOpen {
@@ -175,7 +176,7 @@ class MapSession {
     PHLWINDOWREF followed;
   };
   std::vector<AgentOpen> agent_opens_;
-  // Dialogs an agent's app opened floating (plan R48), a file chooser say, each following the
+  // Dialogs an agent's app opened floating, a file chooser say, each following the
   // window it belongs to, its anchor. While the anchor is on the dialog's workspace and in the Map
   // (Map-only, or any card while a Map is open there) the dialog is hidden too and drawn on the
   // anchor's card; it shows again with the anchor, centred on its tile. While that tile is
@@ -238,11 +239,11 @@ class MapSession {
                         const holodesk::canvas::Bounds& draw_box, const CanvasTheme& theme);
   // Canvas layout rules for workspaces Omarchy renumbered onto a number without a layout.
   struct CarriedLayout {
-    WP<Workspace::CHLWorkspace> workspace;
+    WP<hc::Workspace> workspace;
     WorkspaceId id = 0;
     SP<Config::CWorkspaceRule> rule;
   };
-  std::map<Workspace::CHLWorkspace*, CarriedLayout> carried_layouts_;
+  std::map<hc::Workspace*, CarriedLayout> carried_layouts_;
   uint64_t pending_monitor_reconcile_seq_ = 0;
 
   // The window Map took out of fullscreen on each workspace, and the modes it had.
@@ -254,7 +255,7 @@ class MapSession {
     WorkspaceId workspace = 0;
     double deadline_ms = 0;
     MonitorMapFrame frame;
-    // Dialogs hidden with their windows when it began (plan R48): one shown as its window is
+    // Dialogs hidden with their windows when it began: one shown as its window is
     // picked waits with it, not appearing over the held Map before that window's tile.
     std::vector<PHLWINDOWREF> waiting_dialogs;
     bool waits(const PHLWINDOW& w) const {
@@ -290,7 +291,7 @@ class MapSession {
   void drawCloseFade(Render::CRenderContext& ctx, PHLMONITOR mon);
   uint64_t pending_focus_fix_seq_ = 0;
   uint64_t pending_agent_focus_seq_ = 0;
-  // Windows tapestry gave WINDOW_STATE_NO_INITIAL_FOCUS (an agent's), to take it back on unmap.
+  // Windows tapestry gave no initial focus (an agent's; hc::setNoInitialFocus), to take it back on unmap.
   std::vector<PHLWINDOWREF> agent_no_initial_focus_;
 
   // Resolved via HyprlandAPI::findFunctionsByName (0 hooks) for polite X11 WM_DELETE_WINDOW close.

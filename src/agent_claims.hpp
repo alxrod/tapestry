@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Windows a coding agent has claimed (agent.hpp), and the agent ring Hyprland draws around them
-// (plan R25). `hyprctl tapestry-agent ...` (dispatch.cpp) calls agentCommand.
+// Windows a coding agent has claimed (agent.hpp), and the agent ring Hyprland draws around them.
+// `hyprctl tapestry-agent ...` (dispatch.cpp) calls agentCommand.
 #pragma once
 
 #include "agent.hpp"

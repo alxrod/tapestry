@@ -6,6 +6,7 @@
 // The glasses also keep the dark ground whatever the theme: black is see-through on them.
 #pragma once
 
+#include "hypr_compat.hpp"
 #include <hyprland/src/desktop/view/LayerSurface.hpp>
 #include <hyprland/src/output/Monitor.hpp>
 #include <hyprland/src/plugins/PluginAPI.hpp>

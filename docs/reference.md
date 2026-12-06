@@ -14,6 +14,8 @@ checks. Contributors and agents working on the code: see [AGENTS.md](../AGENTS.m
   never overlap and stay at least 24 px apart on screen at any zoom. The selected cards have
   Omarchy's window border; the rest a 1 px hairline. Leave
   it with a three-finger swipe straight down, `SUPER+E`, Esc, or by picking a card.
+  `SUPER+Q` or `SUPER+W` closes the window whose card is under the pointer (its title bar
+  counts); with the pointer over the bare ground, the bar or a dialog, they close nothing.
   To take windows that aren't next to each other, hold Shift and click each card (click again
   to take one back out; a Shift marquee adds what it touches): the picked cards get the border,
   the rest dim, and letting go of Shift leaves the Map with just those, laid out the way their
@@ -47,8 +49,9 @@ checks. Contributors and agents working on the code: see [AGENTS.md](../AGENTS.m
 
 ## Requirements
 
-Omarchy on the **rc** or **edge** channel, which ship Hyprland 0.57.2. Omarchy stable currently
-ships Hyprland 0.56.2, whose internal plugin API differs; switch with `omarchy-channel-set rc`.
+Omarchy on any channel, with Hyprland 0.56.0 or newer (`pacman -Q hyprland`): stable ships
+0.56.2, rc and edge 0.57.2. The plugin is built from one source tree for both; each release has a
+package for each channel's Hyprland build. On an older Hyprland, update Omarchy (`omarchy update`).
 
 ## ARM (aarch64)
 
@@ -80,7 +83,7 @@ function up (a Hyprland it wasn't built for still fails to load), but installs n
 
 ## Install
 
-On Omarchy (rc or edge channel), as your own user:
+On Omarchy (any channel), as your own user:
 
 ```sh
 curl -fsSL https://github.com/alxrod/tapestry/releases/latest/download/install.sh | bash
@@ -106,7 +109,7 @@ Hyprland update, before the release catches up), it builds the release from sour
 clones the tag into `~/.cache/tapestry/src`, installs what the build needs with one `pacman -S`,
 builds with `makepkg` and installs with one `pacman -U`. That takes a few minutes.
 `bash install.sh --source` always builds. It refuses, saying why, anything that isn't Omarchy, or a
-Hyprland older than 0.57.1 (Omarchy stable today).
+Hyprland older than 0.56.0.
 
 The packages aren't signed. What you get is checked against the sha256 sums in the release's
 `manifest.json` (also in `SHA256SUMS`), downloaded over HTTPS from the same GitHub release.
@@ -137,22 +140,30 @@ built by hand gets a message saying to rebuild it.
 ### Releases
 
 A tag `v<pkgver>` runs `.github/workflows/release.yml`: for x86_64 and aarch64 (GitHub's
-`ubuntu-24.04-arm` runner), and for the rc and edge channels, it builds the packages in a container
-that mirrors an Omarchy install on that channel (`ci/build-release.sh`), then publishes them as a
-GitHub release with `manifest.json`, `SHA256SUMS` and `install.sh`. `passkey-push` (any CPU) is
-built once, `cable-uhid-bridge` once per CPU. The plugin's file name carries the Hyprland build
-it loads into: `omarchy-tapestry-<ver>-<rel>-<arch>-hypr<12 hex>.pkg.tar.zst`.
+`ubuntu-24.04-arm` runner), and for the stable, rc and edge channels, it builds the packages in a
+container that mirrors an Omarchy install on that channel (`ci/build-release.sh`), then publishes
+them as a GitHub release with `manifest.json`, `SHA256SUMS` and `install.sh`. `passkey-push` (any
+CPU) is built once, `cable-uhid-bridge` once per CPU. The bridge is built on stable,
+until stable serves OpenSSL 4: built against OpenSSL 3 it needs only `libssl.so.3` and
+`libcrypto.so.3`, which every channel has (stable's `openssl`, Arch's `openssl-3` on rc and edge),
+and it depends on `libssl.so=3-64` and `libcrypto.so=3-64` to say so. Built on rc it would need
+OpenSSL 4, which stable doesn't have. `ci/build-release.sh` fails the build if the bridge asks for
+an OpenSSL symbol newer than rc's `openssl-3` (3.5). The plugin's file name carries the Hyprland
+build it loads into: `omarchy-tapestry-<ver>-<rel>-<arch>-hypr<12 hex>.pkg.tar.zst`.
 
-Every 6 hours `.github/workflows/hyprland-watch.yml` reads which Hyprland each channel serves
-(`ci/hyprland-watch.sh`, from the repository databases). One the latest release has no plugin for
+Every 6 hours `.github/workflows/hyprland-watch.yml` reads which Hyprland each channel (stable, rc,
+edge) serves (`ci/hyprland-watch.sh`, from the repository databases), skipping a channel whose
+Hyprland is older than the release's `min_hyprland`. One the latest release has no plugin for
 gets one, built from that release's tag and added to it; the older entries stay, so machines that
 haven't updated yet still find theirs.
 
 To build a release's packages yourself (Docker; an arm64 host builds aarch64 natively):
 
 ```sh
-ci/build-release.sh --bridge --passkey rc x86_64 out/x86_64-rc
-ci/build-release.sh --bridge rc aarch64 out/aarch64-rc
+ci/build-release.sh --bridge stable x86_64 out/x86_64-stable
+ci/build-release.sh --bridge stable aarch64 out/aarch64-stable
+ci/build-release.sh --passkey rc x86_64 out/x86_64-rc
+ci/build-release.sh rc aarch64 out/aarch64-rc
 python3 ci/release-manifest.py --out out/release --tag v0.1.0 --version 0.1.0-1 out/*/fragment-*.json
 ```
 
@@ -164,9 +175,9 @@ user over, and does nothing more once that is done:
 
 - removes the old toggles stub, the old post-update hook and the old menu row;
 - saves workspaces and the default that were canvas as tapestry;
-- moves `~/.local/state/omarchy-canvas` (the wear detection setting, your laptop theme, the
-  logs) to `~/.local/state/tapestry`, and `~/.config/hypr/canvas-glasses.lua` to
-  `tapestry-glasses.lua` unless you already have one;
+- moves `~/.local/state/omarchy-canvas` (your laptop theme and the logs; wear
+  detection is off by default now, so an old "off" flag is deleted) to `~/.local/state/tapestry`,
+  and `~/.config/hypr/canvas-glasses.lua` to `tapestry-glasses.lua` unless you already have one;
 - disables and deletes the `omarchy-canvas.*` shell plugins, and renames their bar entries in
   `~/.config/omarchy/shell.json` to `tapestry.*`, keeping the bar as it was.
 
@@ -177,6 +188,7 @@ ships as its own package, `passkey-push`, which `omarchy-tapestry` depends on an
 PKGBUILD builds. When a site asks for a passkey, [cable-uhid-bridge](https://github.com/baseman70/cable-uhid-bridge)
 (a virtual USB security key) makes the phone's `FIDO:/` link, and `passkey-push` sends it to your
 phone through [ntfy](https://ntfy.sh), [Bark](https://github.com/Finb/Bark) (iPhone), or both.
+On Omarchy stable it sends through ntfy only: Bark is off until stable serves OpenSSL 4 (Omarchy 4.6).
 
 Installing it sets nothing up. Each user who wants it runs:
 
@@ -294,27 +306,28 @@ where they were measured on a One Pro.
   (`hyprctl tapestry-xreal-hold`), since the watcher is often still busy with the plug itself. If the
   panel lights anyway, it goes back off when the glasses return, as long as Omarchy's "laptop
   display off" toggle is still on. A logind lid-switch inhibitor covers the same gap.
-- **Off the head, the laptop takes over**: `/usr/lib/omarchy-tapestry/xreal-wear`, started by the
-  plugin while One-family glasses are in, reads the glasses' wear sensor (on their control port) and
-  motion sensor (TCP 52998, which streams with their display off), and tells the plugin
-  `hyprctl tapestry-xreal-worn on|off`. The sensor's "taken off" counts after a second, "put on" at
-  once; motion is a slower safety net (still for a minute, or turned over, is off). Off, the plugin
-  turns the glasses' output off and the panel on, and the bar goes back to the laptop's layout; on,
-  the reverse, with your workspace carried across and the bar gathered again. Both screens are painted black before they go off, since each
-  keeps showing its last frame and shows it again as it next lights, and the screen taking over is
-  black until it has settled. Once the panel's black lifts, and again when the glasses are
-  unplugged while off the head (and after the reload that follows), the plugin checks that a frame
-  reaches the panel within a second. It only checks: it never turns the panel's DPMS off and on
-  (doing so froze the cursor and the screen). If the panel stays black, a suspend and resume sets
-  its mode again. Each check's outcome goes in
-  `~/.local/state/tapestry/xreal-plug.log`. The plugin restarts the watcher if it stops, and the watcher checks
-  every 10 s that the plugin shows what it decided. Each second it saw is in
-  `~/.local/state/tapestry/xreal-wear.log`.
-- **Wear detection on or off**: Trigger > Toggle > Wear Detection Off in the Omarchy menu, or
-  `tapestry wear off`, keeps the glasses on whether worn or not, and brings them back if
-  they were off the head; Wear Detection On (`tapestry wear on`) turns it back on. The
-  setting is kept across reloads and logins (a flag, `~/.local/state/tapestry/wear-switch-off`,
-  that `tapestry.lua` turns into `xreal_wear_switch = false`). Worn time is still counted either way.
+- **Off the head, the laptop takes over** (with wear detection on, below):
+  `/usr/lib/omarchy-tapestry/xreal-wear`, started by the plugin while One-family glasses are in,
+  reads the glasses' wear sensor (on their control port) and motion sensor (TCP 52998, which streams
+  with their display off), and tells the plugin `hyprctl tapestry-xreal-worn on|off`. The sensor's
+  "taken off" counts after a second, "put on" at once; motion is a slower safety net (still for a
+  minute, or turned over, is off). Off, the plugin turns the glasses' output off and the panel on,
+  and the bar goes back to the laptop's layout; on, the reverse, with your workspace carried across
+  and the bar gathered again. Both screens are painted black before they go off, since each keeps
+  showing its last frame and shows it again as it next lights, and the screen taking over is black
+  until it has settled. Once the panel's black lifts, and again when the glasses are unplugged while
+  off the head (and after the reload that follows), the plugin checks that a frame reaches the panel
+  within a second. It only checks: it never turns the panel's DPMS off and on (doing so froze the
+  cursor and the screen). If the panel stays black, a suspend and resume sets its mode again. Each
+  check's outcome goes in `~/.local/state/tapestry/xreal-plug.log`. The plugin restarts the watcher
+  if it stops, and the watcher checks every 10 s that the plugin shows what it decided. Each second
+  it saw is in `~/.local/state/tapestry/xreal-wear.log`.
+- **Wear detection on or off**: off by default. Trigger > Toggle > Wear Detection On in the Omarchy
+  menu or `tapestry wear on` turns it on: the laptop takes over while the glasses are off the
+  head. Wear Detection Off (`tapestry wear off`) turns it off again. The flag decides, not a hand-set
+  option: it is `~/.local/state/tapestry/wear-switch-on`, kept across reloads and logins, and
+  `tapestry.lua` turns it into `xreal_wear_switch` on every reload. Worn time is still counted
+  either way.
 - **Scale**: 125% in ultrawide, unless you saved a scale for the glasses in Omarchy's monitor panel.
 - **Same workspaces as the laptop**: Omarchy gives each monitor its own block of ten workspace
   numbers. The plugin gives the glasses the panel's block in Omarchy's monitor state, so the
@@ -335,7 +348,6 @@ hl.config({ plugin = { tapestry = {
   xreal_ultrawide_scale = 1.25,    -- 0 leaves the scale to Omarchy
   xreal_share_workspaces = true,   -- the glasses use the laptop panel's workspaces
   xreal_veil = true,               -- keep the glasses black from the plug until ultrawide is ready
-  xreal_wear_switch = true,        -- the laptop panel while the glasses are off the head
   xreal_edge_fade = 0.15,          -- fade the glasses' left and right edges to black over this share of the height (0: off)
   xreal_edge_fade_corner = 0.15,   -- round the fade's corners at the top and bottom by this share of the height (0: square)
 } } })
@@ -671,7 +683,21 @@ tapestry agent release ADDR                  # stop
 tapestry agent click ADDR X Y [--button left|right|middle]
 tapestry agent type ADDR TEXT                # each character on your own keymap
 tapestry agent type ADDR --key COMBO         # ctrl+shift+t, Return, alt+F4 (deskpilot's chords)
+tapestry agent hypruse VERB [ARGS...]        # hypruse's verbs that leave your pointer and focus alone
 ```
+
+`hypruse` runs `hypruse VERB ARGS...` (by name, from `PATH`) and passes its output and exit code
+on. An agent has to run hypruse outside its sandbox too, and approves commands by prefix (Codex's
+prefix rule, the skill's `allowed-tools: Bash(tapestry agent:*)` in Claude Code): through
+`tapestry agent`, the one approval covers all of its computer use, where each hypruse verb would
+ask again. It runs only hypruse's observing verbs (`desktop`, `ui`, `screenshot`, `zoom`, `marks`,
+`wait_for` or `wait-for`), and `launch` or `click_ui` (`click-ui`) only with `--background` among
+their arguments before any `--`; `launch` without `--workspace` (it opens on hypruse's own workspace,
+and `claim --home` brings it home), `click_ui` only with `--window` or `--mark`. Everything else
+(`pointer`, `keyboard`, `hypr`, `use_bind`, `sequence`, `clipboard`, no verb) is refused with exit 1:
+it takes the user's pointer, keyboard or focus, and `click` and `type` do that work without taking
+them. hypruse's own exit 4 ("no result": a `launch` or `wait_for` that timed out) becomes 6, since 4
+here means not started from a tapestry; its other codes (2 usage, 3 refused) pass through.
 
 `claim --home` claims the window, then moves it to the home workspace with Hyprland's own silent
 move (`hl.dsp.window.move` with `follow = false`, the request hypruse sends), so the user's view
@@ -684,8 +710,11 @@ launched in the background: hypruse's own `move_window` refuses a workspace on s
 repo) into `~/.claude/skills`, `~/.codex/skills` and `~/.agents/skills`, each only when the agent's
 own folder (`~/.claude`, `~/.codex`, `~/.agents`) is there, so Claude Code, Codex and other agents
 load it for computer use. It teaches the steps: check `tapestry agent home` first (and use hypruse
-as usual on exit 4), look with hypruse, claim a window the app already has or launch one in the
-background and `claim --home` it, then click and type only through `tapestry agent`.
+as usual on exit 4), look with `tapestry agent hypruse`, claim a window the app already has or
+launch one in the background and `claim --home` it, then click and type only through
+`tapestry agent`. It has Codex ask once for the `["tapestry", "agent"]` prefix outside the
+sandbox, and, when Codex's approval policy rejects that request outright, ask the user to choose
+**Ask for approval** in `/permissions` (or start Codex with `-a on-request`).
 `tapestry refresh` (the post-update hook) links it for an agent installed since, puts back a
 missing link and follows dev mode to the checkout's copy; an entry there that isn't tapestry's
 link is left alone. A link that can't be made is a note on stderr, never a failure.
@@ -703,10 +732,39 @@ arguments. First hit wins:
 
 1. `TAPESTRY_AGENT_WORKSPACE=<id>` in the agent's environment.
 2. The window of the nearest ancestor process that has one. A detached multiplexer server (a
-   windowless ancestor whose parent is pid 1 or `systemd --user`: tmux, herdr, zellij) leads on,
-   one hop and no further, to the processes connected to its Unix sockets (`ss -xp`), its attached
-   clients, and their terminals. Hyprland itself (its pid from the instance's `hyprland.lock`) is
-   never walked through: it is connected to every app.
+   windowless ancestor whose parent is pid 1 or `systemd --user`: tmux, herdr, zellij) leads on, one
+   hop and no further, to the processes connected to its Unix sockets (`ss -xp`), its attached
+   clients, and their terminals. A tmux server is asked which of its clients show the session of the
+   walk's pane (`TMUX` and `TMUX_PANE` from the start's environment, asked with the server's own
+   binary, two seconds at most; a grouped session, `tmux new -t`, counts as its group): only those,
+   the most recently focused of them if several. When no client shows it (switched away from, or
+   started detached) or tmux can't tell, all its clients count, as before. Hyprland itself (its pid
+   from the instance's `hyprland.lock`) is never walked through: it is connected to every app.
+
+   Codex runs its sessions' commands in a shared background app server (`codex app-server --listen
+   unix://...`), not under the terminal each session runs in. The server is a child of the session
+   that started it while that session lives (later, of a daemon under `systemd --user`), so the walk
+   up from a command never looks above it: it ends there, and each Codex client connected to the
+   server (a session's terminal UI, any `codex` process that isn't `app-server`), and the session
+   that started it (its parent, or that parent's Codex children when the parent is a launcher), is
+   walked as above: its ancestors, and past tmux, herdr or zellij one hop to their clients. A
+   session's workspace is the home kept for its terminal session, if any and no other session
+   reached that terminal session; else unknown when another session reached one of its window owners
+   and those windows are on several workspaces (one Ghostty process for both, or a tmux server
+   attached from terminals on several workspaces that can't say which shows which session); else its
+   most recently focused window's. An editor extension's private app server (over stdio, no Codex
+   client connected) is walked past like any process, to the editor's window. When every session is
+   on one known workspace, that is the home. Otherwise the sessions in the thread's folder decide:
+   the command's `CODEX_THREAD_ID` looked up, read-only, in the `threads` table of the newest
+   `${CODEX_HOME:-~/.codex}/state_*.sqlite` (with `sqlite3`), matched exactly (not a subfolder)
+   against the folder each session's `-C`/`--cd` names, or else its working folder. If they are on
+   one known workspace, that is the home; if none of them has a window, exit 4; else (several, or
+   one with a window and one without) exit 1, saying why: the thread's folder couldn't be read, or
+   no session or several run in it. Running the sessions in different folders, or closing the
+   others, settles it; so does naming the workspace inline, `TAPESTRY_AGENT_WORKSPACE=N tapestry
+   agent ...`. The app server keeps the environment of the session that started it, so
+   `TAPESTRY_AGENT_WORKSPACE` set in a Codex session's terminal may not reach its commands. When
+   `ss` fails or shows no socket's process, the sessions can't be found: exit 5 (or 1 without `ss`).
 3. The host table, for agents a background service starts: rows `ENV_VAR window_class`, the first
    whose variable is set in the agent's environment names the window. Rows in
    `~/.config/tapestry/agent-hosts` (`#` comments) come first, then the built-in
@@ -716,7 +774,9 @@ Several windows: the most recently focused. A home found through a window is kep
 terminal session, in `$XDG_RUNTIME_DIR/tapestry/agent-home/<pid>-<start time>`, keyed on the shell
 (or other process) just below the window's owner. A terminal that runs every window from one
 process (Ghostty) would otherwise answer with whichever of its windows was focused last. The kept
-home holds while that process lives and its workspace is still a tapestry. Without
+home holds while that process lives, its workspace is still a tapestry and the window's owner
+still has a window there. One found through several Codex sessions, or through a terminal session
+another Codex session reached too, isn't kept: which session ran the command isn't known. Without
 `HYPRLAND_INSTANCE_SIGNATURE` (a service's environment) the live Hyprland instance with the newest
 `hyprland.lock` is used.
 
@@ -724,6 +784,7 @@ home holds while that process lives and its workspace is still a tapestry. Witho
 | --- | --- |
 | 4 | Not started from a tapestry |
 | 5 | Run `tapestry agent` outside the agent's sandbox: Hyprland can't be reached, or the sandbox has a process list of its own |
+| 6 | `hypruse` only: hypruse found no result (its own exit 4), e.g. a `launch` or `wait_for` timed out |
 | 1 | Anything else refused: the reason is on stderr |
 
 **deskpilot** is installed per user with `uv tool install`, pinned to one commit (`DESKPILOT_PIN`
@@ -751,13 +812,13 @@ after 60 seconds. A deskpilot plugin of another build already loaded may answer 
 | `passkey-push/` | The `passkey-push` package: the script, its user service, launcher entry, Chromium extension and pairing panel |
 | `packaging/` | The split PKGBUILD (`omarchy-tapestry`, `passkey-push`) and their install scripts |
 | `install.sh` | The installer and updater: prebuilt packages from the latest release, or a source build |
-| `ci/` | `check.sh` runs every check; Linux checks run in a linux/amd64 Arch container with Omarchy's Hyprland. `build-release.sh` builds release packages (`build.Dockerfile` x86_64, `build-aarch64.Dockerfile` aarch64), `release-manifest.py` merges them into `manifest.json`, `hyprland-watch.sh` finds Hyprland builds the release lacks |
+| `ci/` | `check.sh` runs every check; Linux checks run in a linux/amd64 Arch container with Omarchy's Hyprland, once for stable and once for rc. `build-release.sh` builds release packages (`build.Dockerfile` x86_64, `build-aarch64.Dockerfile` aarch64), `release-manifest.py` merges them into `manifest.json`, `hyprland-watch.sh` finds Hyprland builds the release lacks |
 | `.github/workflows/` | `release.yml` (tags) and `hyprland-watch.yml` (every 6 hours) |
 
 ## Checks
 
 ```sh
-ci/check.sh           # host CTest + CLI tests, then container: compile, CTest, symbol check, Lua, makepkg
+ci/check.sh           # host CTest + CLI tests, then per channel (stable, rc) in a container: compile, CTest, symbol check, Lua, makepkg
 ci/check.sh --host    # host only
 bash tests/passkey_push/run.sh   # passkey-push, sealed (Linux; the container runs it too)
 bash tests/install_test.sh       # install.sh and tapestry update, sealed: fake pacman, sudo and makepkg, release on loopback (Linux)

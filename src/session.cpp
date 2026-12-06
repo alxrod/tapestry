@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // MapSession implementation: per-workspace CanvasEngines on `canvas` layout workspaces,
 // working-set hide/show through CCanvasAlgorithm, the RENDER_PRE/RENDER_PRE_WINDOWS/RENDER_POST
-// frame loop, and polite Wayland/X11 close (R8'').
+// frame loop, and polite Wayland/X11 close.
 
 #include "session.hpp"
 #include "session_internal.hpp"
@@ -26,7 +26,6 @@
 #include <hyprland/src/desktop/state/WindowState.hpp>
 #include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
 #include <hyprland/src/event/EventBus.hpp>
-#include <hyprland/src/ipc/s2/S2.hpp>
 #include <hyprland/src/managers/SessionLockManager.hpp>
 #include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
 #include <hyprland/src/managers/fullscreen/FullscreenController.hpp>
@@ -34,7 +33,6 @@
 #include <hyprland/src/render/Renderer.hpp>
 #include <hyprland/src/state/MonitorState.hpp>
 #include <hyprland/src/state/WorkspaceState.hpp>
-#include <hyprland/src/state/workspace/Resolver.hpp>
 #include <hyprland/src/layout/LayoutManager.hpp>
 #include <hyprland/src/layout/algorithm/Algorithm.hpp>
 #include <hyprland/src/layout/space/Space.hpp>
@@ -162,11 +160,11 @@ void MapSession::install(HANDLE handle) {
   listeners_.push_back(
       ev.monitor.removed.listen([this](PHLMONITOR mon) { onMonitorRemoved(mon); }));
   listeners_.push_back(
-      ev.render.stage.listen([this](Event::SRenderStageEvent e) { onRenderStage(e); }));
+      hc::listenRenderStage([this](const hc::RenderStageEvent& e) { onRenderStage(e); }));
 
   // Every numbered workspace is followed through id changes, so a canvas keeps its layout
   // when Omarchy renumbers it into another monitor's block (see carryCanvasLayout).
-  listeners_.push_back(ev.workspace.createdLate.listen(
+  listeners_.push_back(hc::workspaceCreated().listen(
       [this](PHLWORKSPACEREF ws) { attachWorkspaceIdListener(ws.lock()); }));
   listeners_.push_back(ev.workspace.removed.listen([this](PHLWORKSPACEREF ws) {
     if (!ws) return;
@@ -204,7 +202,7 @@ void MapSession::uninstall() {
   }
   // Windows keep no state of tapestry's after it unloads.
   for (const auto& ref : agent_no_initial_focus_) {
-    if (const auto w = ref.lock()) w->m_state &= ~Desktop::View::WINDOW_STATE_NO_INITIAL_FOCUS;
+    if (const auto w = ref.lock()) hc::setNoInitialFocus(w, false);
   }
   agent_no_initial_focus_.clear();
   // Unlike the canvas's own, the dialogs tapestry hid with their windows aren't the layout's to
@@ -230,17 +228,17 @@ void MapSession::uninstall() {
 PHLWORKSPACE MapSession::findNumberedWorkspace(WorkspaceId ws_id) const {
   if (!State::workspaceState()) return nullptr;
   for (const auto& ws : State::workspaceState()->workspacesCopy()) {
-    if (ws && ws->numberedID() == ws_id) return ws;
+    if (ws && hc::numberedID(ws) == ws_id) return ws;
   }
   return nullptr;
 }
 
 void MapSession::attachWorkspaceIdListener(PHLWORKSPACE ws) {
   if (!ws) return;
-  const auto id = ws->numberedID();
+  const auto id = hc::numberedID(ws);
   if (!id) return;
   if (ws_id_listeners_.contains(ws.get())) return;
-  WP<Workspace::CHLWorkspace> weak_ws = ws;
+  WP<hc::Workspace> weak_ws = ws;
   ws_id_listeners_.emplace(
       ws.get(),
       std::pair{
@@ -259,7 +257,7 @@ void MapSession::attachWorkspaceIdListener(PHLWORKSPACE ws) {
 
 void MapSession::handleWorkspaceIdChanged(PHLWORKSPACE ws, WorkspaceId old_id) {
   if (!ws) return;
-  const auto new_id_opt = ws->numberedID();
+  const auto new_id_opt = hc::numberedID(ws);
   LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: workspace {} changed id to {}", old_id,
       new_id_opt ? *new_id_opt : 0);
   if (!new_id_opt || *new_id_opt == old_id) return;
@@ -298,7 +296,7 @@ void MapSession::addCarriedLayoutRule(PHLWORKSPACE ws, WorkspaceId id) {
   carried_layouts_[ws.get()] = CarriedLayout{ws, id, Config::workspaceRuleMgr()->add(std::move(carried))};
 }
 
-void MapSession::dropCarriedLayout(Workspace::CHLWorkspace* ws) {
+void MapSession::dropCarriedLayout(hc::Workspace* ws) {
   const auto it = carried_layouts_.find(ws);
   if (it == carried_layouts_.end()) return;
   if (it->second.rule) it->second.rule->setEnabled(false);
@@ -309,7 +307,7 @@ void MapSession::reapplyCarriedLayouts() {
   std::vector<std::pair<PHLWORKSPACE, WorkspaceId>> keep;
   for (const auto& [raw, carried] : carried_layouts_) {
     const auto ws = carried.workspace.lock();
-    if (ws && ws->numberedID() == carried.id) keep.emplace_back(ws, carried.id);
+    if (ws && hc::numberedID(ws) == carried.id) keep.emplace_back(ws, carried.id);
   }
   carried_layouts_.clear();  // the reload already dropped their rules
   for (const auto& [ws, id] : keep) addCarriedLayoutRule(ws, id);
@@ -322,8 +320,8 @@ void MapSession::adoptWorkspaceWindows(WorkspaceId ws_id, PHLMONITOR mon, double
 
   if (!Desktop::windowState()) return;
   for (const auto& w : Desktop::windowState()->windows()) {
-    if (!w || !w->mapped() || !w->m_workspace) continue;
-    if (w->m_workspace->numberedID() != ws_id || !isCanvasEligibleWindow(w)) continue;
+    if (!w || !hc::mapped(w) || !w->m_workspace) continue;
+    if (hc::numberedID(w->m_workspace) != ws_id || !isCanvasEligibleWindow(w)) continue;
     const WindowId wid = stableWindowId(w);
     windows_by_id_[wid] = w;
     state.admitWindow(wid, /*tiled=*/!isHiddenByCanvas(w), now);
@@ -337,7 +335,7 @@ void MapSession::pruneDeadWindows(WorkspaceId ws_id, WorkspaceCanvasState& state
   owned.insert(owned.end(), state.hiddenWindows().begin(), state.hiddenWindows().end());
   for (WindowId wid : owned) {
     auto w = findWindowById(wid);
-    const bool live = w && w->mapped() && w->m_workspace && w->m_workspace->numberedID() == ws_id &&
+    const bool live = w && hc::mapped(w) && w->m_workspace && hc::numberedID(w->m_workspace) == ws_id &&
                       isCanvasEligibleWindow(w);
     if (live) continue;
     state.removeWindow(wid, now);
@@ -402,8 +400,8 @@ double mapCardScale(const std::map<WindowId, std::pair<double, double>>& sizes, 
 // The size the app has actually drawn at, in logical pixels.
 Vector2D appliedLogicalSize(const PHLWINDOW& w) noexcept {
   if (!w) return {};
-  if (!w->backend().isX11()) {
-    const auto geo = w->backend().geometry().box.size();
+  if (!hc::isX11(w)) {
+    const auto geo = hc::geometrySize(w);
     if (geo.x >= 1 && geo.y >= 1) return geo;
   }
   return w->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
@@ -425,7 +423,7 @@ void MapSession::arrangeWorkingSet(WorkspaceId ws_id, WorkspaceCanvasState& stat
   std::vector<std::pair<WindowId, holodesk::canvas::Bounds>> tiles;
   for (WindowId wid : state.activeWindows()) {
     auto w = findWindowById(wid);
-    if (!w || !w->mapped() || isHiddenByCanvas(w)) continue;
+    if (!w || !hc::mapped(w) || isHiddenByCanvas(w)) continue;
     const auto pos = w->position(Desktop::View::IGeometric::GEOMETRIC_GOAL);
     const auto size = w->size(Desktop::View::IGeometric::GEOMETRIC_GOAL);
     tiles.emplace_back(wid, holodesk::canvas::Bounds{pos.x, pos.y, size.x, size.y});
@@ -441,7 +439,7 @@ void MapSession::publishNativeSizes(WorkspaceId ws_id, WorkspaceCanvasState& sta
   owned.insert(owned.end(), state.hiddenWindows().begin(), state.hiddenWindows().end());
   for (WindowId wid : owned) {
     auto w = findWindowById(wid);
-    if (!w || !w->mapped()) continue;
+    if (!w || !hc::mapped(w)) continue;
     const auto size = appliedLogicalSize(w);
     if (size.x < 1 || size.y < 1) continue;
     sizes[wid] = {std::round(size.x), std::round(size.y)};
@@ -478,7 +476,7 @@ void MapSession::publishNativeSizes(WorkspaceId ws_id, WorkspaceCanvasState& sta
 std::optional<TargetArrangement> MapSession::resolveArrangement(const WorkingArrangement& a) {
   if (a.leaf()) {
     auto w = findWindowById(a.window);
-    if (!w || !w->mapped() || !w->layoutTarget()) return std::nullopt;
+    if (!w || !hc::mapped(w) || !w->layoutTarget()) return std::nullopt;
     TargetArrangement leaf;
     leaf.target = w->layoutTarget();
     return leaf;
@@ -517,8 +515,8 @@ void MapSession::restoreFullscreen(WorkspaceId ws_id, const std::optional<std::v
   fullscreen_restore_.erase(it);
   if (picked && *picked != std::vector<WindowId>{wid}) return;
   auto w = findWindowById(wid);
-  if (!w || !w->mapped() || !Fullscreen::controller() || isHiddenByCanvas(w)) return;
-  if (!w->m_workspace || w->m_workspace->numberedID() != ws_id) return;
+  if (!w || !hc::mapped(w) || !Fullscreen::controller() || isHiddenByCanvas(w)) return;
+  if (!w->m_workspace || hc::numberedID(w->m_workspace) != ws_id) return;
   Fullscreen::controller()->setFullscreenMode(w, modes.internal, modes.client);
   if (Desktop::focusState()) Desktop::focusState()->fullWindowFocus(w, Desktop::FOCUS_REASON_NEW_WINDOW);
 }
@@ -550,9 +548,9 @@ bool MapSession::closeHoldActive(PHLMONITOR mon) {
     if (const auto* st = manager_.findState(hold.workspace); st && !st->mapOpen()) {
       for (WindowId wid : st->activeWindows()) {
         auto w = findWindowById(wid);
-        if (!w || !w->mapped() || w->backend().isX11()) continue;
+        if (!w || !hc::mapped(w) || hc::isX11(w)) continue;
         const auto want = w->size(Desktop::View::IGeometric::GEOMETRIC_GOAL);
-        const auto have = w->backend().geometry().box.size();
+        const auto have = hc::geometrySize(w);
         if (std::abs(want.x - have.x) > 2 || std::abs(want.y - have.y) > 2) {
           waiting = true;
           break;
@@ -580,14 +578,14 @@ void MapSession::riseFromCards(PHLMONITOR mon, const CloseHold& hold) {
     const auto& from = card.hits.content;
     if (from.width < 1 || from.height < 1) continue;
     auto w = findWindowById(card.window);
-    if (!w || !w->mapped()) continue;
+    if (!w || !hc::mapped(w)) continue;
     // setValue keeps the goal (the tile) and restarts the move toward it from here.
     w->positionAnimation()->setValue(Vector2D{mon->m_position.x + from.x, mon->m_position.y + from.y});
     w->sizeAnimation()->setValue(Vector2D{from.width, from.height});
     // setValue skips the update callbacks that re-fit the decorations to the window, so this
     // frame would draw the border at the card's corner but still at the tile's size: a ghost
     // outline that later frames never damage, so it lingers beside the growing window.
-    w->presentation().updateDecorations();
+    hc::updateDecorations(w);
   }
 }
 
@@ -672,7 +670,7 @@ void MapSession::drawCloseFade(Render::CRenderContext& ctx, PHLMONITOR mon) {
   for (auto card : frame.presentation.cards) {
     if (st->activeWindows().contains(card.window)) continue;  // Hyprland draws these
     auto w = findWindowById(card.window);
-    if (!w || !w->mapped() || !w->m_workspace || w->m_workspace->numberedID() != *ws_id) continue;
+    if (!w || !hc::mapped(w) || !w->m_workspace || hc::numberedID(w->m_workspace) != *ws_id) continue;
     if (!isHiddenByCanvas(w)) continue;
     card.opacity *= *opacity;
     renderCardChromeUnder(ctx, mon, card, w, /*active_in_dwindle=*/false, frame.draw_box, theme);
@@ -825,7 +823,7 @@ bool MapSession::openMap(PHLMONITOR mon) {
   std::map<WindowId, holodesk::canvas::Bounds> tiles;
   if (Desktop::windowState()) {
     for (const auto& w : Desktop::windowState()->windows()) {
-      if (!w || !w->mapped() || !w->m_workspace || w->m_workspace->numberedID() != *ws_id_opt) continue;
+      if (!w || !hc::mapped(w) || !w->m_workspace || hc::numberedID(w->m_workspace) != *ws_id_opt) continue;
       if (!isCanvasEligibleWindow(w) || isHiddenByCanvas(w)) continue;
       const auto pos = w->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT) - mon->m_position;
       const auto size = w->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
@@ -934,7 +932,7 @@ bool MapSession::closeMap(PHLMONITOR mon) {
     }
   }
   if (Desktop::focusState() && !Desktop::focusState()->window()) {
-    if (dialog_focus && dialog_focus->mapped() && !dialog_focus->isHidden()) {
+    if (dialog_focus && hc::mapped(dialog_focus) && !dialog_focus->isHidden()) {
       // Not a fallback, which an agent's window refuses (agent::refuseAgentFocus): the user had it.
       Desktop::focusState()->fullWindowFocus(dialog_focus, Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE);
     } else if (!st->activeWindows().empty()) {
@@ -1041,9 +1039,9 @@ void MapSession::commitMapPicks() {
 }
 
 void MapSession::politeCloseWindow(PHLWINDOW w) {
-  if (!w || !w->mapped()) return;
-  if (!w->backend().isX11()) {
-    w->backend().close();
+  if (!w || !hc::mapped(w)) return;
+  if (!hc::isX11(w)) {
+    hc::close(w);
     return;
   }
 #ifndef NO_XWAYLAND
@@ -1052,7 +1050,7 @@ void MapSession::politeCloseWindow(PHLWINDOW w) {
   using FindFn = SP<CXWaylandSurface> (*)(CXWM*, xcb_window_t);
   using SendFn = void (*)(CXWM*, SP<CXWaylandSurface>, xcb_client_message_data_t*, uint32_t);
   auto surf = reinterpret_cast<FindFn>(xwm_window_for_xid_)(
-      g_pXWayland->m_wm.get(), static_cast<xcb_window_t>(w->backend().clientID().id));
+      g_pXWayland->m_wm.get(), static_cast<xcb_window_t>(hc::x11ID(w)));
   if (!surf) return;
   const auto wm_delete = HYPRATOMS.at("WM_DELETE_WINDOW");
   if (std::ranges::find(surf->m_protocols, wm_delete) == surf->m_protocols.end()) return;
@@ -1146,7 +1144,7 @@ void MapSession::damageNativeSurfaceInMap(PHLMONITOR mon, PHLWINDOW w,
     damageMapViewport(mon);
     return;
   }
-  // A dialog drawn on its window's card (plan R48) damages that card.
+  // A dialog drawn on its window's card damages that card.
   const WindowId wid = stableWindowId(mapCardWindowFor(w));
   for (const auto& card : frame->presentation.cards) {
     if (card.window != wid) continue;
@@ -1158,7 +1156,7 @@ void MapSession::damageNativeSurfaceInMap(PHLMONITOR mon, PHLWINDOW w,
   }
 }
 
-// A window an agent's app opens (plan R44) is the agent's when agent::decideOpen says so: it opens
+// A window an agent's app opens is the agent's when agent::decideOpen says so: it opens
 // where the agent is working, the window it came from or the workspace of the agent's pid mark
 // (else where it was opening), and on a tapestry it goes straight to the Map
 // (CCanvasAlgorithm::markArriveHidden). This runs before Hyprland hands the window to the layout
@@ -1166,28 +1164,28 @@ void MapSession::damageNativeSurfaceInMap(PHLMONITOR mon, PHLWINDOW w,
 // window rule does, workspace and monitor together. onWindowOpen then keeps it from taking focus.
 // X11 override-redirect windows (menus, tooltips) are never the agent's, so they can't take a mark.
 void MapSession::onWindowOpenEarly(PHLWINDOW w) {
-  if (!w || w->backend().traits().overrideRedirect) return;
+  if (!w || hc::overrideRedirect(w)) return;
   PHLWINDOW focused;
   std::optional<int> focused_pid;
   if (Desktop::focusState()) {
     focused = Desktop::focusState()->window();
-    if (focused) focused_pid = static_cast<int>(focused->backend().pid());
+    if (focused) focused_pid = static_cast<int>(hc::pid(focused));
   }
   const auto decision =
-      agentOpenDecision(static_cast<int>(w->backend().pid()), windowAddress(w->backend().parent()),
+      agentOpenDecision(static_cast<int>(hc::pid(w)), windowAddress(hc::parent(w)),
                         windowAddress(focused), focused_pid);
   if (!decision.belongs_to_agent) return;
   std::erase_if(agent_opens_, [](const AgentOpen& o) { return !o.window.lock(); });
   agent_opens_.push_back({.window = w,
                           .created = nullptr,
-                          .parent = w->backend().parent(),
+                          .parent = hc::parent(w),
                           .followed = decision.follow ? windowAtAddress(*decision.follow) : PHLWINDOW{}});
   auto& pending = agent_opens_.back();
   // Claimed now, before anything can focus or activate it: its app can't take focus by activating
   // it, and for a moment only the user's own choice may focus it (onWindowActive). No initial
   // focus either; onWindowOpen sets that again, as Hyprland may clear it in between.
   claimOpeningWindow(w, decision.agent, decision.acted_ms);
-  w->m_state |= Desktop::View::WINDOW_STATE_NO_INITIAL_FOCUS;
+  hc::setNoInitialFocus(w, true);
   std::erase_if(agent_no_initial_focus_, [&](const PHLWINDOWREF& ref) { return !ref.lock() || ref.lock() == w; });
   agent_no_initial_focus_.emplace_back(w);
 
@@ -1197,17 +1195,13 @@ void MapSession::onWindowOpenEarly(PHLWINDOW w) {
   } else if (decision.workspace) {
     const auto id = static_cast<WorkspaceId>(*decision.workspace);
     ws = findNumberedWorkspace(id);
-    // Hyprland deletes an empty workspace, as the agent's home is before its first app opens.
-    // Made the way a window rule's workspace is (CWindow::mapWindow), on its bound monitor if a
-    // workspace rule gives one, else where the window was opening; ready() once the window is on it.
-    if (!ws && State::workspaceState() && State::Workspace::resolver()) {
-      const auto target = State::Workspace::resolver()->getWorkspaceTargetFromString(std::to_string(id));
+    // Hyprland deletes an empty workspace, as the agent's home is before its first app opens:
+    // made again where the window was opening (hc::createNumberedWorkspace).
+    if (!ws) {
       auto on = w->m_monitor.lock();
       if (!on) on = focusedMonitor();
-      if (target.valid() && on) {
-        ws = State::workspaceState()->create(target, on, false);
-        pending.created = ws;
-      }
+      ws = hc::createNumberedWorkspace(static_cast<uint32_t>(id), on);
+      pending.created = ws;
     }
   }
   // Nowhere to send it (a mark without a workspace, the followed window gone): where it opens.
@@ -1215,17 +1209,12 @@ void MapSession::onWindowOpenEarly(PHLWINDOW w) {
   const auto mon = ws ? ws->m_monitor.lock() : nullptr;
   if (!mon) return;
   if (ws != w->m_workspace) {
-    LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: an agent's window opens on workspace {}", ws->addressableName());
+    LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: an agent's window opens on workspace {}", hc::workspaceName(ws));
     w->m_workspace = ws;
     w->m_monitor = mon;
     // Hyprland already announced it on the workspace it was opening on (`openwindow`); tell
     // event-driven clients where it is now, as CWindow::moveToWorkspace does.
-    if (IPC::Socket2::sock()) {
-      const auto addr = std::format("{:x}", windowAddress(w));
-      IPC::Socket2::sock()->postEvent({.event = "movewindow", .data = std::format("{},{}", addr, ws->addressableName())});
-      IPC::Socket2::sock()->postEvent(
-          {.event = "movewindowv2", .data = std::format("{},{},{}", addr, ws->addressableName(), ws->displayName())});
-    }
+    hc::postWindowMoved(w, ws);
   }
   const auto target = w->layoutTarget();
   if (auto* algo = canvasAlgorithmFor(ws); algo && target && !target->floating())
@@ -1244,13 +1233,13 @@ void MapSession::onWindowOpen(PHLWINDOW w) {
     return !opened || opened == w;
   });
   if (agent) {
-    w->m_state |= Desktop::View::WINDOW_STATE_NO_INITIAL_FOCUS;
-    if (agent->created) agent->created->ready();
-    // A dialog can't be Map-only itself, so it follows the window it belongs to (plan R48): hidden
+    hc::setNoInitialFocus(w, true);
+    if (agent->created) hc::workspaceReady(agent->created);
+    // A dialog can't be Map-only itself, so it follows the window it belongs to: hidden
     // now if it belongs on that window's card or the window's tile is out of view, else centred on
     // the tile (syncAgentDialogs). Floating is only final here, after the window rules. Only a
     // floating one: hiding a window that holds a tile would leave a gap in the working set.
-    if (w->isFloating()) {
+    if (hc::isFloating(w)) {
       if (const auto anchor = agentDialogAnchor(w, *agent)) {
         forgetAgentDialogs([&](const AgentDialog& d) { return d.dialog.lock() == w; });
         auto& entry = agent_dialogs_.emplace_back();
@@ -1261,14 +1250,14 @@ void MapSession::onWindowOpen(PHLWINDOW w) {
     }
   }
   if (!w->m_workspace || !isCanvasEligibleWindow(w)) return;
-  const auto ws_id = w->m_workspace->numberedID();
+  const auto ws_id = hc::numberedID(w->m_workspace);
   if (!ws_id || !isCanvasWorkspace(*ws_id)) return;
   const double now = nowMs();
   const WindowId wid = stableWindowId(w);
   windows_by_id_[wid] = w;
   auto& st = manager_.ensureState(*ws_id, workingAreaLocal(w->m_monitor.lock()));
   attachWorkspaceIdListener(w->m_workspace);
-  // Already hidden by the layout: it arrived Map-only (an agent's window, plan R44).
+  // Already hidden by the layout: it arrived Map-only (an agent's window).
   const bool map_only = isHiddenByCanvas(w);
   // A static `size` window rule shows the window again after the layout hid it (CWindow::mapWindow
   // calls setHidden(false) for it); hide it the way the layout does.
@@ -1306,11 +1295,11 @@ void MapSession::leaveMapWithOnly(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCa
 void MapSession::onWindowClose(PHLWINDOW w) {
   if (!w) return;
   // Hyprland keeps a window object across an unmap and maps it again (a long-lived portal that
-  // shows one chooser window each time), and never clears WINDOW_STATE_NO_INITIAL_FOCUS: take
+  // shows one chooser window each time), and never clears its no-initial-focus flag: take
   // back the one tapestry set, so the next map decides afresh.
   if (std::erase_if(agent_no_initial_focus_,
                     [&](const PHLWINDOWREF& ref) { return !ref.lock() || ref.lock() == w; }) != 0)
-    w->m_state &= ~Desktop::View::WINDOW_STATE_NO_INITIAL_FOCUS;
+    hc::setNoInitialFocus(w, false);
   // A dialog closing stops following its window, and so do the dialogs of a window closing: each
   // shows again if tapestry hid it. Hyprland keeps a window's hidden flag across an unmap, so a
   // portal's chooser mapped again later would otherwise come back hidden.
@@ -1344,7 +1333,7 @@ void MapSession::onWindowMoveToWorkspace(PHLWINDOW w, PHLWORKSPACE dst_ws) {
   const double now = nowMs();
 
   if (const auto prev_ws = manager_.workspaceOwningWindow(wid)) {
-    const auto dst_nid = dst_ws ? dst_ws->numberedID() : std::nullopt;
+    const auto dst_nid = dst_ws ? hc::numberedID(dst_ws) : std::nullopt;
     if (dst_nid != prev_ws) {
       if (auto* prev = manager_.findState(*prev_ws)) {
         const auto rem = prev->removeWindow(wid, now);
@@ -1358,13 +1347,13 @@ void MapSession::onWindowMoveToWorkspace(PHLWINDOW w, PHLWORKSPACE dst_ws) {
   }
 
   if (!dst_ws) return;
-  const auto dst_nid = dst_ws->numberedID();
+  const auto dst_nid = hc::numberedID(dst_ws);
   auto* dst_algo = canvasAlgorithmFor(dst_ws);
   if (!dst_nid || !dst_algo) return;
 
   // A window the agent claimed, brought here from a workspace no monitor shows (where the agent's
   // tools open apps), arrives Map-only: the agent works in it without it joining the user's working
-  // set (plan R15). One the user moves from a workspace on screen tiles as usual, claimed or not.
+  // set. One the user moves from a workspace on screen tiles as usual, claimed or not.
   // Hyprland emits this event from CWindow::moveToWorkspace before it hands the window's layout
   // target to this workspace's layout, so the target still names the workspace it came from, and
   // the window isn't on this layout yet: that is why the hidden check of isCanvasEligibleWindow,
@@ -1389,17 +1378,17 @@ void MapSession::onWindowMoveToWorkspace(PHLWINDOW w, PHLWORKSPACE dst_ws) {
 void MapSession::onWindowFloating(PHLWINDOW w) {
   if (!w || !w->m_workspace) return;
   // A dialog the user tiles is an ordinary window from now on, shown with the rest.
-  if (!w->isFloating()) {
+  if (!hc::isFloating(w)) {
     forgetAgentDialogs([&](const AgentDialog& d) { return d.dialog.lock() == w; });
   }
   const WindowId wid = stableWindowId(w);
   const double now = nowMs();
-  if (w->isFloating()) {
+  if (hc::isFloating(w)) {
     if (const auto owning = manager_.workspaceOwningWindow(wid)) {
       if (auto* st = manager_.findState(*owning)) st->removeWindow(wid, now);
     }
   } else if (isCanvasEligibleWindow(w)) {
-    if (const auto nid = w->m_workspace->numberedID(); nid && isCanvasWorkspace(*nid)) {
+    if (const auto nid = hc::numberedID(w->m_workspace); nid && isCanvasWorkspace(*nid)) {
       windows_by_id_[wid] = w;
       auto& st = manager_.ensureState(*nid, workingAreaLocal(w->m_monitor.lock()));
       st.admitWindow(wid, /*tiled=*/true, now);
@@ -1414,18 +1403,18 @@ void MapSession::onWindowFloating(PHLWINDOW w) {
 // is left.
 // Hyprland's focus reasons, sorted the way agent::refuseAgentFocus weighs them.
 static agent::FocusCause focusCause(Desktop::eFocusReason reason) noexcept {
-  constexpr auto kFallback = Desktop::FOCUS_REASON_NEW_WINDOW | Desktop::FOCUS_REASON_UNMAP_WINDOW_TILING |
-                             Desktop::FOCUS_REASON_UNMAP_WINDOW_FLOATING |
-                             Desktop::FOCUS_REASON_UNMAP_GROUPED_WINDOW | Desktop::FOCUS_REASON_GHOSTS;
-  constexpr auto kPointer = Desktop::FOCUS_REASON_FFM | Desktop::FOCUS_REASON_CLICK;
-  constexpr auto kUser =
-      Desktop::FOCUS_REASON_KEYBIND | Desktop::FOCUS_REASON_DISPATCH_FOCUSWINDOW |
-      Desktop::FOCUS_REASON_DISPATCH_MOVEWINDOWINTOGROUP | Desktop::FOCUS_REASON_SWITCH_TO_WINDOW_SOFT |
-      Desktop::FOCUS_REASON_SWITCH_TO_WINDOW_HARD | Desktop::FOCUS_REASON_GROUP_CURRENT_WINDOW_CHANGE |
-      Desktop::FOCUS_REASON_WORKSPACE_CHANGE | Desktop::FOCUS_REASON_TOGGLE_SPECIAL_WORKSPACE;
-  if ((reason & kFallback) != 0) return agent::FocusCause::kFallback;
-  if ((reason & kUser) != 0) return agent::FocusCause::kUserChoice;
-  if ((reason & kPointer) != 0) return agent::FocusCause::kPointer;
+  using namespace Desktop;
+  if (hc::focusReasonIn(reason, {FOCUS_REASON_NEW_WINDOW, FOCUS_REASON_UNMAP_WINDOW_TILING,
+                                 FOCUS_REASON_UNMAP_WINDOW_FLOATING, FOCUS_REASON_UNMAP_GROUPED_WINDOW,
+                                 FOCUS_REASON_GHOSTS}))
+    return agent::FocusCause::kFallback;
+  if (hc::focusReasonIn(reason, {FOCUS_REASON_KEYBIND, FOCUS_REASON_DISPATCH_FOCUSWINDOW,
+                                 FOCUS_REASON_DISPATCH_MOVEWINDOWINTOGROUP, FOCUS_REASON_SWITCH_TO_WINDOW_SOFT,
+                                 FOCUS_REASON_SWITCH_TO_WINDOW_HARD, FOCUS_REASON_GROUP_CURRENT_WINDOW_CHANGE,
+                                 FOCUS_REASON_WORKSPACE_CHANGE, FOCUS_REASON_TOGGLE_SPECIAL_WORKSPACE}))
+    return agent::FocusCause::kUserChoice;
+  // CLICK takes 0.57's CLICK_DOWN and CLICK_UP too (hc::focusReasonIn).
+  if (hc::focusReasonIn(reason, {FOCUS_REASON_FFM, FOCUS_REASON_CLICK})) return agent::FocusCause::kPointer;
   return agent::FocusCause::kStateChange;
 }
 
@@ -1446,7 +1435,7 @@ bool MapSession::keepFocusFromAgent(PHLWINDOW w, Desktop::eFocusReason reason) {
     PHLWINDOW back;
     for (const auto& ref : Desktop::History::windowTracker()->fullHistory() | std::views::reverse) {
       const auto c = ref.lock();
-      if (!c || c == agent_window.lock() || !c->mapped() || c->isHidden() || !c->m_workspace ||
+      if (!c || c == agent_window.lock() || !hc::mapped(c) || c->isHidden() || !c->m_workspace ||
           !c->m_workspace->isVisibleNotCovered() || agentClaims().find(windowAddress(c)))
         continue;
       back = c;
@@ -1459,7 +1448,7 @@ bool MapSession::keepFocusFromAgent(PHLWINDOW w, Desktop::eFocusReason reason) {
 
 void MapSession::onWindowActive(PHLWINDOW w, Desktop::eFocusReason reason) {
   if (w && keepFocusFromAgent(w, reason)) return;
-  // Focus on a dialog hidden with its Map-only window (plan R48) is focus on that window: it comes
+  // Focus on a dialog hidden with its Map-only window is focus on that window: it comes
   // into the working set the same way, and the dialog shows with it.
   if (w) {
     const auto card_window = mapCardWindowFor(w);
@@ -1475,7 +1464,7 @@ void MapSession::onWindowActive(PHLWINDOW w, Desktop::eFocusReason reason) {
   const auto owning = manager_.workspaceOwningWindow(stableWindowId(w));
   auto* st = owning ? manager_.findState(*owning) : nullptr;
 
-  if (st && (reason & kAutomaticFocus) != 0) {
+  if (st && automaticFocus(reason)) {
     moveFocusOffHidden(*owning);
     return;
   }
@@ -1508,7 +1497,7 @@ void MapSession::moveFocusOffHidden(WorkspaceId ws_id) {
     double most_share = -1.0;
     for (WindowId wid : state->activeWindows()) {
       auto tiled = findWindowById(wid);
-      if (!tiled || tiled == card_window || !tiled->mapped() || isHiddenByCanvas(tiled)) continue;
+      if (!tiled || tiled == card_window || !hc::mapped(tiled) || isHiddenByCanvas(tiled)) continue;
       const double share = tileShareInView(tiled).value_or(1.0);
       if (share >= kDialogShowFromShare) {
         if (auto* algo = canvasAlgorithmForWindow(tiled))
@@ -1577,7 +1566,7 @@ void MapSession::onMonitorRemoved(PHLMONITOR mon) {
   });
 }
 
-void MapSession::onRenderStage(Event::SRenderStageEvent event) {
+void MapSession::onRenderStage(hc::RenderStageEvent event) {
   auto mon = event.monitor;
   if (!mon) return;
 
@@ -1650,8 +1639,8 @@ void MapSession::onRenderStage(Event::SRenderStageEvent event) {
     frame.presentation = next_pres;
     frame.camera_x = cam_x;
     frame.camera_y = cam_y;
-    // An agent's cursor on a card fades out over the frames after its mark (plan R26).
-    // So does one on a dialog drawn on a card (plan R48).
+    // An agent's cursor on a card fades out over the frames after its mark.
+    // So does one on a dialog drawn on a card.
     const auto cursor_on = [&](const PHLWINDOW& w) {
       const auto* claim = agentClaimOn(w);
       return claim && agent::markCursorAlpha(*claim, now) > 0.0;
@@ -1728,7 +1717,7 @@ void MapSession::onRenderStage(Event::SRenderStageEvent event) {
     for (const auto& card : it->second.presentation.cards) {
       auto w = findWindowById(card.window);
       // A closed window's card can linger while it animates out: never draw an empty card.
-      if (!w || !w->mapped()) continue;
+      if (!w || !hc::mapped(w)) continue;
       if (!descent) {
         if (fade_out && !st->activeWindows().contains(card.window)) {
           auto fading = card;
@@ -1796,12 +1785,12 @@ std::string MapSession::debugJson() const {
       const auto it = windows_by_id_.find(wid);
       const auto w = it == windows_by_id_.end() ? nullptr : it->second.lock();
       out += std::format("{{\"id\":{},\"hidden\":{},\"live\":{}", wid, hidden ? "true" : "false",
-                         w && w->mapped() ? "true" : "false");
+                         w && hc::mapped(w) ? "true" : "false");
       if (w) {
         const auto box = w->size(Desktop::View::IGeometric::GEOMETRIC_GOAL);
-        const auto geo = w->backend().isX11() ? Vector2D{} : w->backend().geometry().box.size();
+        const auto geo = hc::isX11(w) ? Vector2D{} : hc::geometrySize(w);
         out += std::format(",\"class\":\"{}\",\"title\":\"{}\",\"hyprland\":[{:.0f},{:.0f}],\"committed\":[{:.0f},{:.0f}]",
-                           jsonEscape(w->metadata().appID()), jsonEscape(w->metadata().title()), box.x, box.y,
+                           jsonEscape(hc::appID(w)), jsonEscape(hc::title(w)), box.x, box.y,
                            geo.x, geo.y);
         if (auto surf = w->wlSurface() ? w->wlSurface()->resource() : nullptr) {
           out += std::format(",\"surface\":[{:.0f},{:.0f}],\"buffer\":[{:.0f},{:.0f}],\"subsurfaces\":{}",
@@ -1862,7 +1851,7 @@ std::string MapSession::statusJson() const {
   if (State::workspaceState()) {
     for (const auto& ws : State::workspaceState()->workspacesCopy()) {
       const auto* algo = canvasAlgorithmFor(ws);
-      const auto id = ws ? ws->numberedID() : std::nullopt;
+      const auto id = ws ? hc::numberedID(ws) : std::nullopt;
       if (!algo || !algo->rowMode() || !id) continue;
       if (rows.size() > 1) rows += ',';
       rows += std::format("{{\"workspace\":{},\"row\":{}}}", *id, algo->rowStatusJson());

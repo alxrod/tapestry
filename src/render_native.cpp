@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Zero-draw-hook stock CSurfacePassElement Map card renderer (R13').
+// Zero-draw-hook stock CSurfacePassElement Map card renderer.
 
 #include "render_native.hpp"
 #include "canvas_rounding.hpp"
@@ -20,10 +20,9 @@ std::optional<Vector2D> windowLogicalSize(PHLWINDOW w) {
   if (!w || !w->wlSurface()) return std::nullopt;
   const auto root = w->wlSurface()->resource();
   if (!root || !root->good()) return std::nullopt;
-  const double unit_scale = w->backend().isX11() ? w->backend().surfaceScale() : 1.0;
+  const double unit_scale = hc::isX11(w) ? hc::surfaceScale(w) : 1.0;
   // The window geometry (the app's own content box, without client-side shadow margins).
-  const Vector2D geom_size =
-      w->backend().isX11() ? Vector2D{} : w->backend().geometry().box.size();
+  const Vector2D geom_size = hc::isX11(w) ? Vector2D{} : hc::geometrySize(w);
   return Vector2D{geom_size.x >= 1 ? geom_size.x : root->m_current.size.x / unit_scale,
                   geom_size.y >= 1 ? geom_size.y : root->m_current.size.y / unit_scale};
 }
@@ -56,8 +55,8 @@ void renderNativeCardSurface(Render::CRenderContext& ctx, PHLMONITOR mon, PHLWIN
   clip_px.scale(mon->m_scale).round();
   if (clip_px.w <= 0 || clip_px.h <= 0) return;
 
-  const Vector2D geom = w->backend().isX11() ? Vector2D{} : w->backend().geometry().box.pos();
-  const double unit_scale = w->backend().isX11() ? w->backend().surfaceScale() : 1.0;
+  const Vector2D geom = hc::isX11(w) ? Vector2D{} : hc::geometryPos(w);
+  const double unit_scale = hc::isX11(w) ? hc::surfaceScale(w) : 1.0;
   const auto fit = cardFitForWindow(w, content);
   if (!fit) return;
   const double scale_x = fit->scale_x, scale_y = fit->scale_y;
@@ -94,7 +93,7 @@ void renderNativeCardSurface(Render::CRenderContext& ctx, PHLMONITOR mon, PHLWIN
         const auto emit = [&](const CBox& clip, int rounding, bool round) {
           CSurfacePassElement::SRenderData data;
           data.pMonitor = mon;
-          data.pWindow = nullptr;  // prevents calculateUVForSurface RATIO < 1 cropping (R13')
+          data.pWindow = nullptr;  // prevents calculateUVForSurface RATIO < 1 cropping
           data.surface = surf;
           data.texture = surf->m_current.texture;
           data.pos = root_global + Vector2D{offset.x * scale_x, offset.y * scale_y} / unit_scale;
@@ -118,7 +117,7 @@ void renderNativeCardSurface(Render::CRenderContext& ctx, PHLMONITOR mon, PHLWIN
                 [&]() { hl->m_fillIgnoreSmall = prev_ignore; });
             (void)elem->getTexBox();
           }
-          g_pHyprRenderer->addPassElement(ctx, std::move(elem));
+          hc::addPass(ctx, std::move(elem));
         };
         if (surf != root || round_px <= 0) {
           emit(clip_px, 0, false);

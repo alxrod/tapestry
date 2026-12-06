@@ -272,16 +272,33 @@ rm -f "$menu"
 "$cli" enable >/dev/null
 check "fresh menu file parses" '[[ $(parse_menu "$menu") == "appearance.workspace-layout.tapestry trigger.toggle.xreal-wear-off trigger.toggle.xreal-wear-on" ]]'
 
-# wear: a flag tapestry.lua reads, applied with a reload; on by default.
-wear_flag="$HOME/.local/state/tapestry/wear-switch-off"
-check "wear detection is on by default" '[[ $("$cli" wear) == on ]]'
+# wear: a flag tapestry.lua reads, applied with a reload; off by default.
+wear_flag="$HOME/.local/state/tapestry/wear-switch-on"
+check "wear detection is off by default" '[[ $("$cli" wear) == off ]]'
 : >"$log"
-"$cli" wear off >/dev/null
-check "wear off sets the flag and reloads" '[[ -f $wear_flag && $("$cli" wear) == off ]] && grep -q "omarchy-restart-hyprctl" "$log"'
-check "status shows wear detection off" '"$cli" status | grep -qx "wear detection: off"'
 "$cli" wear on >/dev/null
-check "wear on clears the flag" '[[ ! -e $wear_flag && $("$cli" wear) == on ]]'
+check "wear on sets the flag and reloads" '[[ -f $wear_flag && $("$cli" wear) == on ]] && grep -q "omarchy-restart-hyprctl" "$log"'
+check "status shows wear detection on" '"$cli" status | grep -qx "wear detection: on"'
+"$cli" wear off >/dev/null
+check "wear off clears the flag" '[[ ! -e $wear_flag && $("$cli" wear) == off ]]'
 check "wear rejects other values" '! "$cli" wear maybe >/dev/null 2>&1'
+check "the menu offers On while it is off" 'grep -q "\"trigger.toggle.xreal-wear-on\".*! -f ~/.local/state/tapestry/wear-switch-on" "$menu"'
+check "the menu offers Off while it is on" 'grep -q "\"trigger.toggle.xreal-wear-off\".*&& -f ~/.local/state/tapestry/wear-switch-on" "$menu"'
+old_off="$HOME/.local/state/tapestry/wear-switch-off"
+: >"$old_off"
+"$cli" enable >/dev/null
+check "enable deletes the old off flag" '[[ ! -e $old_off && $("$cli" wear) == off ]]'
+# An upgrade that never runs enable (the post-update hook, the plugin's bar calls) still moves over.
+sed -i -e 's/! -f ~\/.local\/state\/tapestry\/wear-switch-on/-f ~\/.local\/state\/tapestry\/wear-switch-off/' \
+  -e 's/&& -f ~\/.local\/state\/tapestry\/wear-switch-on/\&\& ! -f ~\/.local\/state\/tapestry\/wear-switch-off/' "$menu"
+: >"$old_off"
+check "the old-style rows are set up for the refresh test" 'grep -q "wear-switch-off" "$menu"'
+"$cli" refresh >/dev/null
+check "refresh deletes the old off flag" '[[ ! -e $old_off ]]'
+check "refresh replaces the old wear rows" '! grep -q "wear-switch-off" "$menu" && grep -q "\"trigger.toggle.xreal-wear-on\".*! -f ~/.local/state/tapestry/wear-switch-on" "$menu"'
+cp "$menu" "$tmp/menu-after-refresh"
+"$cli" refresh >/dev/null
+check "a second refresh leaves the menu file alone" 'cmp -s "$menu" "$tmp/menu-after-refresh"'
 
 # status names the features the loaded plugin switched off because Hyprland hooks didn't install,
 # from the file the plugin writes at load; nothing extra when every hook installed.
@@ -516,7 +533,7 @@ check "migration: a saved canvas workspace is a tapestry" 'grep -qx "o.workspace
 check "migration: other saved layouts stay" 'grep -qx "o.workspace_mode({ workspace = \"2\", mode = \"scrolling\" })" "$old_state/omarchy/workspace-layouts/2.lua"'
 check "migration: a canvas default is a tapestry default" 'grep -qx "o.workspace_mode({ default = \"tapestry\" })" "$old_state/omarchy/workspace-layouts/default.lua"'
 check "migration: the state dir moves" '[[ ! -e $old_state/omarchy-canvas && -f $old_state/tapestry/glasses-time.tsv ]]'
-check "migration: wear detection stays off" '[[ -f $old_state/tapestry/wear-switch-off && $(HOME=$old_home "$cli" wear) == off ]]'
+check "migration: the old off flag goes, and wear detection is off" '[[ ! -e $old_state/tapestry/wear-switch-off && $(HOME=$old_home "$cli" wear) == off ]]'
 check "migration: theme-before moves with it" '[[ $(<"$old_state/tapestry/theme-before") == tokyo-night ]]'
 check "migration: the glasses theme stays in force" '[[ $(<"$old_state/omarchy/current/theme.name") == lupine ]] && ! grep -q "omarchy theme set" "$log"'
 check "migration: the user's glasses settings move" '[[ ! -e $old_home/.config/hypr/canvas-glasses.lua ]] && grep -q "0.20" "$old_home/.config/hypr/tapestry-glasses.lua"'
@@ -556,7 +573,7 @@ printf '2026-12-02\t0:10:00\t0:05:00\n' >"$old_state/tapestry/glasses-time.tsv"
 echo 'return { window_width = 0.40 }' >"$old_home/.config/hypr/tapestry-glasses.lua"
 HOME=$old_home "$cli" enable >/dev/null
 check "migration: the new state dir keeps its own files" 'grep -q "^2026-12-02" "$old_state/tapestry/glasses-time.tsv"'
-check "migration: the missing ones move over" '[[ -f $old_state/tapestry/wear-switch-off && $(<"$old_state/tapestry/theme-before") == tokyo-night ]]'
+check "migration: the missing ones move over" '[[ $(<"$old_state/tapestry/theme-before") == tokyo-night ]]'
 check "migration: only what couldn't move stays behind" '[[ $(ls "$old_state/omarchy-canvas") == glasses-time.tsv ]]'
 check "migration: new glasses settings win over the old ones" 'grep -q "0.40" "$old_home/.config/hypr/tapestry-glasses.lua"'
 
@@ -789,7 +806,8 @@ check "enable after disable writes the packaged stub" 'cmp -s "$stub" "$tmp/stub
 #   100 ghostty: three windows (focus 2 on 3, 1 on 5, never on 7) <- 101 zsh <- 102 claude <- 103
 #   600 kitty: window 0xe1 on 3 <- 601 zsh <- 602 tmux client, and <- 603
 #   700 tmux server (detached: parent 50) <- 701 zsh <- 702 codex <- 703
-#   800 T3 launcher and 801 T3 server, connected both ways; 801 <- 802 codex <- 803
+#   800 T3 launcher and 801 T3 server, connected both ways; 801 <- 802 codex app-server (over
+#     stdio: no socket clients) <- 803; 801 <- 805
 #   900 a detached nothing <- 901; 350 an app on the scratchpad (special, -98) <- 351
 #   450 quickshell (detached, connected to Hyprland) <- 451 <- 452; 40 Hyprland <- 461
 unset T3CODE_HOME TAPESTRY_AGENT_WORKSPACE MY_AGENT_HOST
@@ -802,6 +820,11 @@ mkproc() { # mkproc PID PPID COMM [START]: /proc/PID/stat with its start time (f
   mkdir -p "$proc/$1"
   printf '%s (%s) S %s %s %s 0 -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 %s 0 0\n' "$1" "$3" "$2" "$2" "$2" "${4:-$((1000 + $1))}" >"$proc/$1/stat"
   printf '%s\n' "$3" >"$proc/$1/comm"
+}
+mkargs() { # mkargs PID ARG...: /proc/PID/cmdline
+  local pid=$1
+  shift
+  printf '%s\0' "$@" >"$proc/$pid/cmdline"
 }
 mkproc 1 0 systemd
 mkproc 50 1 systemd
@@ -826,7 +849,9 @@ mkproc 703 702 bash
 mkproc 800 50 t3code-launcher
 mkproc 801 50 t3code-server
 mkproc 802 801 codex
+mkargs 802 codex app-server
 mkproc 803 802 bash
+mkproc 805 801 bash
 mkproc 900 50 lonely
 mkproc 901 900 bash
 mkproc 450 50 quickshell
@@ -867,6 +892,14 @@ u_str ESTAB 0      0      /run/user/1000/hypr/test/.socket2.sock 9401           
 u_str ESTAB 0      0      * 9402            * 9401  users:(("kitty",pid=600,fd=7))
 SS
 
+# hypruse: logs its arguments, each in brackets; prints a line and exits $HYPRUSE_RC (0).
+cat >"$abin/hypruse" <<'EOF2'
+#!/usr/bin/env bash
+echo "hypruse$(printf ' [%s]' "$@")" >>"$CALLS"
+echo "hypruse ran"
+exit "${HYPRUSE_RC:-0}"
+EOF2
+
 # hyprctl: the fixtures above; HYPR_DOWN: can't connect. Logged as called, `--` included.
 # tapestry-agent answers $AGENT_REPLY (ok). deskpilot is loaded once dp-loaded exists (DP_STATUS:
 # its status answer); a path first answers with ticket 7 (DP_TWO_TICKETS: wait 7 answers ticket 8;
@@ -900,7 +933,13 @@ case "$1 ${2:-}" in
   deskpilot*) echo '{"ok":true}' ;;
 esac
 EOF2
-printf '#!/usr/bin/env bash\necho "ss $*" >>"$CALLS"\ncat "$AGENT_FIX/ss.txt"\n' >"$abin/ss"
+# ss: the fixture; SS_FAILS: fails, as a sandbox that blocks its netlink socket makes it.
+cat >"$abin/ss" <<'EOF2'
+#!/usr/bin/env bash
+echo "ss $*" >>"$CALLS"
+if [[ -n ${SS_FAILS:-} ]]; then echo "Cannot open netlink socket: Operation not permitted" >&2; exit 1; fi
+cat "$AGENT_FIX/ss.txt"
+EOF2
 # uv: warns on stderr whatever it does, as an old cache makes it; UV_DIR_FAILS: `tool dir` fails.
 # Installs a deskpilot whose receipt names the requested commit; UV_FAILS: the install fails.
 cat >"$abin/uv" <<'EOF2'
@@ -959,8 +998,12 @@ OMARCHY_CANVAS_AGENT_PID=452 agent_rc home
 check "agent home: a detached process connected to Hyprland doesn't reach Hyprland's clients" '[[ $rc == 4 && -z $out ]]'
 OMARCHY_CANVAS_AGENT_PID=461 agent_rc home
 check "  nor does one Hyprland started" '[[ $rc == 4 && -z $out ]]'
-T3CODE_HOME=$tmp/t3 OMARCHY_CANVAS_AGENT_PID=803 agent_rc home
+T3CODE_HOME=$tmp/t3 OMARCHY_CANVAS_AGENT_PID=805 agent_rc home
 check "agent home: T3's server and launcher (a cycle) have no window; the built-in T3 row finds its most recent" '[[ $rc == 0 && $out == 5 ]]'
+T3CODE_HOME=$tmp/t3 OMARCHY_CANVAS_AGENT_PID=803 agent_rc home
+check "  T3's Codex app server, with no socket clients: the same" '[[ $rc == 0 && $out == 5 ]]'
+SS_FAILS=1 T3CODE_HOME=$tmp/t3 OMARCHY_CANVAS_AGENT_PID=803 agent_rc home
+check "  past its Codex app server, even when ss can't see that server's sockets" '[[ $rc == 0 && $out == 5 ]]'
 mkdir -p "$HOME/.config/tapestry"
 printf '# my hosts\nMY_AGENT_HOST org.example.Host  # the host app\n' >"$HOME/.config/tapestry/agent-hosts"
 MY_AGENT_HOST=1 OMARCHY_CANVAS_AGENT_PID=803 agent_rc home
@@ -976,7 +1019,7 @@ check "agent home: Hyprland unreachable is a sandbox: exit 5" '[[ $rc == 5 && $e
 mkdir -p "$tmp/private-proc/1"
 PROC_ROOT=$tmp/private-proc TAPESTRY_AGENT_WORKSPACE=3 agent_rc home
 check "agent home: no window's process in /proc (a private pid namespace) is a sandbox: exit 5" '[[ $rc == 5 && $err == *"outside your sandbox"* ]]'
-for verb in "home extra" "claim" "release" "click" "type 0xe1" "click 0xe1 x y"; do
+for verb in "home extra" "claim" "release" "click" "type 0xe1" "click 0xe1 x y" "hypruse" "hypruse pointer click"; do
   # shellcheck disable=SC2086
   HYPR_DOWN=1 agent_rc $verb
   check "  sandboxed, 'agent $verb' exits 5 before reading its arguments" '[[ $rc == 5 ]]'
@@ -1000,6 +1043,507 @@ OMARCHY_CANVAS_AGENT_PID=103 agent_rc home
 check "  its workspace no longer a tapestry: found again" '[[ $rc == 0 && $out == 3 && $(<"$home_cache/101-1101") == 3 ]]'
 echo "$tapestries" >"$fix/workspaces.json"
 clients >"$fix/clients.json"
+rm -rf "$home_cache"
+
+# Codex's shared app server runs every session's commands, detached from all of them (under its
+# daemon, under systemd --user); its clients, each session's terminal UI, are connected to it.
+#   2000 codex app-server daemon <- 2001 codex app-server <- 2002 codex-code-mode-host, and
+#     <- 2003 bash <- 2004 (the command a session ran)
+#   2100 foot: window on 3 <- 2101 zsh <- 2102 codex (a session in /work/a)
+#   2200 tmux server (detached) <- 2201 zsh <- 2202 codex (in /work/b), and <- 2203 zsh <- 2204
+#     codex (in /work/a); 2210 foot: window on 5 <- 2211 zsh <- 2212 tmux client
+#   2300 foot: window on 3 <- 2301 zsh <- 2302 codex (in /work/c)
+#   2400 foot: window on 5 <- 2401 zsh <- 2402 codex-code-mode-host and 2403 codex app-server:
+#     not clients, though they would reach a window
+#   2500 a detached server (not Codex's) <- 2501, connected to 2202
+#   2600 foot: window on 5 <- 2601 zsh <- 2602 codex app-server <- 2603 (a command)
+#   2700 tmux server (detached, no client attached) <- 2701 zsh <- 2702 codex (in /work/e)
+#   100 ghostty <- 2801 zsh <- 2802 codex (in /work/g1), and <- 2803 zsh <- 2804 codex (in /work/g2)
+#   2900 foot: window on 5 <- 2901 zsh <- 2902 codex --cd b (in /work)
+#   2700 <- 2703 zsh <- 2704 codex (in /work/a, without a window)
+#   2220 foot: window on 3 <- 2221 zsh <- 2222 tmux client, and 2230 foot: window on 3, the most
+#     recently focused <- 2231 zsh <- 2232 tmux client, attached to 2200 when in $TMUX_CLIENTS;
+#     2201 <- 2205 (an agent other than Codex, in pane %1)
+#   3200 code: window on 5 <- 3201 code (its extension host) <- 3202 codex app-server (over stdio)
+#     <- 3203 bash <- 3204 (a command)
+#   3310 foot: window on 3 <- 3311 zsh <- 3300 codex (a launcher, in /home/u/c) <- 3302 codex
+#     (its session's terminal UI), and <- 3303 codex app-server <- 3304 bash <- 3305 (a command)
+#   As Codex runs it while the session that started the app server lives: 3000 foot: window on 1
+#     <- 3001 zsh <- 3002 codex (session A, in /home/u/a) <- 3003 codex app-server <- 3004
+#     codex-code-mode-host, and <- 3005 bash <- 3006 (a command); 3002 <- 3007 its daemon. 3100
+#     foot: window on 2 <- 3101 zsh <- 3102 codex (session B, in /home/u/b)
+mkproc 2000 50 codex
+mkargs 2000 /home/u/.local/bin/codex app-server daemon pid-update-loop
+mkproc 2001 2000 codex
+mkargs 2001 /home/u/.local/bin/codex app-server --listen unix:// --analytics-default-enabled
+mkproc 2002 2001 codex-code-mode
+mkargs 2002 /home/u/.local/bin/codex-code-mode-host --listen grpc+stdio://
+mkproc 2003 2001 bash
+mkproc 2004 2003 tapestry
+session() { # session PID PPID CWD [ARG...]: a Codex terminal UI
+  local pid=$1 ppid=$2 cwd=$3
+  shift 3
+  mkproc "$pid" "$ppid" codex
+  mkargs "$pid" /home/u/.local/bin/codex "$@"
+  ln -sfn "$cwd" "$proc/$pid/cwd"
+}
+mkproc 2100 50 foot
+mkproc 2101 2100 zsh
+session 2102 2101 /work/a
+mkproc 2200 50 'tmux: server'
+mkproc 2201 2200 zsh
+session 2202 2201 /work/b --yolo
+mkproc 2203 2200 zsh
+session 2204 2203 /work/a
+mkproc 2210 50 foot
+mkproc 2211 2210 zsh
+mkproc 2212 2211 'tmux: client'
+mkproc 2300 50 foot
+mkproc 2301 2300 zsh
+session 2302 2301 /work/c
+mkproc 2400 50 foot
+mkproc 2401 2400 zsh
+mkproc 2402 2401 codex-code-mode
+mkargs 2402 codex-code-mode-host --listen grpc+stdio://
+mkproc 2403 2401 codex
+mkargs 2403 codex app-server --listen unix://
+mkproc 2500 50 lonely
+mkproc 2501 2500 bash
+mkproc 2600 50 foot
+mkproc 2601 2600 zsh
+mkproc 2602 2601 codex
+mkargs 2602 codex app-server --listen unix://
+mkproc 2603 2602 bash
+mkproc 2700 50 'tmux: server'
+mkproc 2701 2700 zsh
+session 2702 2701 /work/e
+mkproc 2801 100 zsh
+session 2802 2801 /work/g1
+mkproc 2803 100 zsh
+session 2804 2803 /work/g2
+mkproc 2900 50 foot
+mkproc 2901 2900 zsh
+session 2902 2901 /work --cd b
+mkproc 2703 2700 zsh
+session 2704 2703 /work/a
+mkproc 2220 50 foot
+mkproc 2221 2220 zsh
+mkproc 2222 2221 'tmux: client'
+mkproc 2230 50 foot
+mkproc 2231 2230 zsh
+mkproc 2232 2231 'tmux: client'
+mkproc 2205 2201 bash
+mkproc 3200 50 code
+mkproc 3201 3200 code
+mkproc 3202 3201 codex
+mkargs 3202 /home/u/.vscode/extensions/openai.chatgpt/bin/codex app-server --analytics-default-enabled
+mkproc 3203 3202 bash
+mkproc 3204 3203 tapestry
+mkproc 3310 50 foot
+mkproc 3311 3310 zsh
+session 3300 3311 /home/u/c -a on-request
+session 3302 3300 /home/u/c -a on-request
+mkproc 3303 3300 codex
+mkargs 3303 /home/u/.local/bin/codex app-server --listen unix://
+mkproc 3304 3303 bash
+mkproc 3305 3304 tapestry
+mkproc 3000 50 foot
+mkproc 3001 3000 zsh
+session 3002 3001 /home/u/a -a on-request
+mkproc 3003 3002 codex
+mkargs 3003 /home/u/.local/bin/codex app-server --listen unix://
+mkproc 3004 3003 codex-code-mode
+mkargs 3004 /home/u/.local/bin/codex-code-mode-host --listen grpc+stdio://
+mkproc 3005 3003 bash
+mkproc 3006 3005 tapestry
+mkproc 3007 3002 codex
+mkargs 3007 /home/u/.local/bin/codex app-server daemon pid-update-loop
+mkproc 3100 50 foot
+mkproc 3101 3100 zsh
+session 3102 3101 /home/u/b
+codex_clients() {
+  echo '['
+  client 0xa1 100 3 2 com.mitchellh.ghostty; echo ,
+  client 0xa2 100 5 1 com.mitchellh.ghostty; echo ,
+  client 0xa3 100 7 -1 com.mitchellh.ghostty; echo ,
+  client 0x2a 2100 3 4 foot; echo ,
+  client 0x2b 2210 5 5 foot; echo ,
+  client 0x2c 2300 3 6 foot; echo ,
+  client 0x2d 2400 5 7 foot; echo ,
+  client 0x2e 2900 5 8 foot; echo ,
+  client 0x2f 2600 5 9 foot; echo ,
+  client 0x32 2220 3 10 foot; echo ,
+  client 0x30 3000 1 11 foot; echo ,
+  client 0x31 3100 2 12 foot; echo ,
+  client 0x35 2230 3 0 foot; echo ,
+  client 0x33 3200 5 13 code; echo ,
+  client 0x34 3310 3 14 foot
+  echo ']'
+}
+# codex_ss PID...: the app server ($SERVER, 2001) connected to each of PID; the tmux server 2200
+# to its clients ($TMUX_CLIENTS, 2212).
+codex_ss() {
+  local pid n=0
+  for pid in ${TMUX_CLIENTS:-2212}; do
+    n=$((n + 1))
+    echo "u_str ESTAB 0 0 /run/user/1000/tmux-1000/default 96${n}1 * 96${n}2 users:((\"tmux: server\",pid=2200,fd=6$n))"
+    echo "u_str ESTAB 0 0 * 96${n}2 * 96${n}1 users:((\"tmux: client\",pid=$pid,fd=3))"
+  done
+  n=0
+  for pid; do
+    n=$((n + 1))
+    echo "u_str ESTAB 0 0 /tmp/codex-daemon-1000/abc 97${n}1 * 97${n}2 users:((\"codex\",pid=${SERVER:-2001},fd=1$n))"
+    echo "u_str ESTAB 0 0 * 97${n}2 * 97${n}1 users:((\"codex\",pid=$pid,fd=38))"
+  done
+}
+# tmux: logs its arguments and the name it was called by (exe: the server's own binary); answers
+# from $AGENT_FIX/tmux-panes ("PANE SERVER_PID SESSION GROUP") and tmux-clients ("PID SESSION
+# GROUP"), the group ("-": none) where the format asks for it. TMUX_FAILS: fails; TMUX_HANGS: hangs;
+# TMUX_OTHER: another server answers.
+cat >"$abin/tmux" <<'EOF2'
+#!/usr/bin/env bash
+echo "tmux[${0##*/}] $*" >>"$CALLS"
+if [[ -n ${TMUX_FAILS:-} ]]; then echo "protocol version mismatch" >&2; exit 1; fi
+if [[ -n ${TMUX_HANGS:-} ]]; then exec sleep 10; fi
+fmt=${!#}
+name() { if [[ $fmt == *session_grouped* && ${2:--} != - ]]; then echo "$2"; else echo "$1"; fi; }
+case $3 in
+  display-message)
+    while read -r pane pid session group; do
+      [[ $pane == "$6" ]] || continue
+      if [[ -n ${TMUX_OTHER:-} ]]; then pid=9999; fi
+      echo "$pid $(name "$session" "$group")"
+    done <"$AGENT_FIX/tmux-panes" ;;
+  list-clients) while read -r pid session group; do echo "$pid $(name "$session" "$group")"; done <"$AGENT_FIX/tmux-clients" ;;
+  *) exit 1 ;;
+esac
+EOF2
+chmod +x "$abin/tmux"
+printf '%%1 2200 $1 -\n%%2 2200 $2 -\n' >"$fix/tmux-panes"
+mkenv() { # mkenv PID VAR=VALUE...: /proc/PID/environ
+  local pid=$1
+  shift
+  printf '%s\0' "$@" >"$proc/$pid/environ"
+}
+# sqlite3: logs its arguments; from state_5.sqlite, a thread's cwd ($AGENT_FIX/threads/ID).
+cat >"$abin/sqlite3" <<'EOF2'
+#!/usr/bin/env bash
+echo "sqlite3 $*" >>"$CALLS"
+[[ $1 == -readonly && $2 == */state_5.sqlite && $3 =~ id\ =\ \'([^\']*)\' ]] || exit 0
+cat "$AGENT_FIX/threads/${BASH_REMATCH[1]}" 2>/dev/null || true
+EOF2
+chmod +x "$abin/sqlite3"
+# A PATH with every command but sqlite3.
+nosql="$fix/nosql"
+mkdir -p "$nosql"
+for f in /usr/bin/* /bin/* "$abin"/*; do
+  if [[ ${f##*/} != sqlite3 ]]; then ln -sfn "$f" "$nosql/${f##*/}"; fi
+done
+mkdir -p "$fix/codex-home" "$fix/threads"
+: >"$fix/codex-home/state_4.sqlite"
+: >"$fix/codex-home/state_5.sqlite"
+thread=0199a7c2-5e1b-7d40-9c1a-3f2e8d6b4a10
+in_thread() { echo "$1" >"$fix/threads/$thread"; } # in_thread DIR: the thread's cwd
+# codex_rc ARGS...: agent_rc as a command of the thread
+codex_rc() { CODEX_HOME=$fix/codex-home CODEX_THREAD_ID=$thread agent_rc "$@"; }
+unset CODEX_THREAD_ID CODEX_SESSION_ID CODEX_HOME
+cp "$fix/ss.txt" "$tmp/ss.saved"
+mkdir -p "$home_cache"
+echo 5 >"$home_cache/601-1601"
+OMARCHY_CANVAS_AGENT_PID=603 agent_rc home
+check "agent home: a kept home where the window's owner has no window any more is found afresh" '[[ $rc == 0 && $out == 3 && $(<"$home_cache/601-1601") == 3 ]]'
+rm -rf "$home_cache"
+codex_clients >"$fix/clients.json"
+echo '[{"id":1,"tiledLayout":"tapestry"},{"id":2,"tiledLayout":"tapestry"},{"id":3,"tiledLayout":"tapestry"},{"id":5,"tiledLayout":"tapestry"},{"id":7,"tiledLayout":"dwindle"}]' >"$fix/workspaces.json"
+export OMARCHY_CANVAS_AGENT_PID=2004
+rm -rf "$home_cache"
+
+codex_ss 2102 >"$fix/ss.txt"
+: >"$log"
+agent_rc home
+check "agent home: a command Codex's app server ran, through its one session's terminal UI" '[[ $rc == 0 && $out == 3 ]]'
+check "  ss read once" '[[ $(grep -c "^ss " "$log") == 1 ]]'
+check "  kept for the session's terminal, not for the app server or its daemon" '[[ $(ls "$home_cache") == 2101-3101 ]]'
+rm -rf "$home_cache"
+codex_ss 2202 >"$fix/ss.txt"
+agent_rc home
+check "agent home: Codex's terminal UI in tmux: on through the tmux server to its client's terminal" '[[ $rc == 0 && $out == 5 ]]'
+SERVER=2602 codex_ss 2102 >"$fix/ss.txt"
+OMARCHY_CANVAS_AGENT_PID=2603 agent_rc home
+check "agent home: nothing above Codex's app server is walked: its sessions are" '[[ $rc == 0 && $out == 3 ]]'
+mkargs 2602 codex app-server --listen=unix:///run/user/1000/codex.sock
+OMARCHY_CANVAS_AGENT_PID=2603 agent_rc home
+check "  started with --listen=unix://" '[[ $rc == 0 && $out == 3 ]]'
+mkargs 2602 codex app-server daemon pid-update-loop
+OMARCHY_CANVAS_AGENT_PID=2603 agent_rc home
+check "  its daemon" '[[ $rc == 0 && $out == 3 ]]'
+mkargs 2602 codex app-server
+OMARCHY_CANVAS_AGENT_PID=2603 agent_rc home
+check "  one started otherwise, with a Codex session connected to it" '[[ $rc == 0 && $out == 3 ]]'
+codex_ss 2102 >"$fix/ss.txt"
+OMARCHY_CANVAS_AGENT_PID=2603 agent_rc home
+check "  without one, it is private: walked past to the window above it" '[[ $rc == 0 && $out == 5 ]]'
+mkargs 2602 codex app-server --listen unix://
+codex_ss 2102 >"$fix/ss.txt"
+mkdir -p "$home_cache"
+echo 5 >"$home_cache/2101-3101"
+agent_rc home
+check "  a kept home where the session's window isn't any more is found afresh" '[[ $rc == 0 && $out == 3 && $(<"$home_cache/2101-3101") == 3 ]]'
+rm -rf "$home_cache"
+
+# The app server a child of session A's terminal UI (A on 1 in /home/u/a, B on 2 in /home/u/b),
+# both connected to it.
+SERVER=3003 codex_ss 3002 3102 3004 >"$fix/ss.txt"
+OMARCHY_CANVAS_AGENT_PID=3006 agent_rc home
+check "agent home: the app server under session A's terminal UI, no thread: exit 1, not A's window" \
+  '[[ $rc == 1 && $err == *"(on workspaces 1 and 2)"* ]]'
+in_thread /home/u/b
+OMARCHY_CANVAS_AGENT_PID=3006 codex_rc home
+check "  session B's thread: B's workspace" '[[ $rc == 0 && $out == 2 ]]'
+check "  kept for B's terminal only" '[[ $(ls "$home_cache") == 3101-4101 && $(<"$home_cache/3101-4101") == 2 ]]'
+in_thread /home/u/a
+OMARCHY_CANVAS_AGENT_PID=3006 codex_rc home
+check "  session A's thread: A's workspace" '[[ $rc == 0 && $out == 1 ]]'
+check "  kept for A's terminal; B's untouched" '[[ $(<"$home_cache/3001-4001") == 1 && $(<"$home_cache/3101-4101") == 2 ]]'
+rm -rf "$home_cache"
+
+# Sessions on several workspaces: the thread's folder decides.
+rm -rf "$home_cache"
+codex_ss 2102 2202 >"$fix/ss.txt"
+in_thread /work/b
+: >"$log"
+codex_rc home
+check "agent home: Codex sessions on two workspaces: the one in the thread's folder" '[[ $rc == 0 && $out == 5 ]]'
+check "  from Codex's newest state database, read-only" 'grep -qF "sqlite3 -readonly $fix/codex-home/state_5.sqlite" "$log" && ! grep -q state_4 "$log"'
+rm -rf "$home_cache"
+agent_rc home
+check "agent home: Codex sessions on two workspaces, no thread: exit 1, which, why and what to do" \
+  '[[ $rc == 1 && -z $out && $err == *"several Codex sessions share Codex'"'"'s app server (on workspaces 3 and 5)"* && $err == *"no CODEX_THREAD_ID"* && $err == *"TAPESTRY_AGENT_WORKSPACE=N tapestry agent"* ]]'
+CODEX_SESSION_ID=$thread agent_rc home
+check "  CODEX_SESSION_ID doesn't stand in for the thread's id" '[[ $rc == 1 && $err == *"no CODEX_THREAD_ID"* ]]'
+in_thread /work/elsewhere
+codex_rc home
+check "  none in the thread's folder: exit 1" '[[ $rc == 1 && $err == *"none runs in this thread'"'"'s folder /work/elsewhere"* && $err == *"different folders"* ]]'
+in_thread /work/b/sub
+codex_rc home
+check "  a subfolder of a session's folder isn't it" '[[ $rc == 1 && $err == *"none runs"* ]]'
+in_thread /work/b/
+codex_rc home
+check "  the thread's folder canonical (a trailing slash)" '[[ $rc == 0 && $out == 5 ]]'
+: >"$log"
+CODEX_HOME=$fix/codex-home CODEX_THREAD_ID="x' or '1'='1" agent_rc home
+check "  a thread id that isn't one never reaches sqlite3" '[[ $rc == 1 && $err == *"isn'"'"'t a thread id"* ]] && ! grep -q sqlite3 "$log"'
+out=$(PATH=$nosql AGENT_FIX="$fix" OMARCHY_CANVAS_PROC="$proc" XDG_RUNTIME_DIR="$fix/run" HYPRLAND_INSTANCE_SIGNATURE=test \
+  CODEX_HOME=$fix/codex-home CODEX_THREAD_ID=$thread "$cli" agent home 2>"$tmp/agent-err") && rc=0 || rc=$?
+err=$(<"$tmp/agent-err")
+check "  without sqlite3: exit 1, saying so" '[[ $rc == 1 && $err == *"sqlite3 isn'"'"'t installed"* ]]'
+CODEX_HOME=$tmp/no-codex CODEX_THREAD_ID=$thread agent_rc home
+check "  without Codex's state database: exit 1, saying so" '[[ $rc == 1 && $err == *"no Codex state database in $tmp/no-codex"* ]]'
+codex_ss 2102 2204 >"$fix/ss.txt"
+in_thread /work/a
+codex_rc home
+check "  sessions in the thread's folder on two workspaces: exit 1" \
+  '[[ $rc == 1 && $err == *"those in this thread'"'"'s folder /work/a are on workspaces 3 and 5"* ]]'
+codex_ss 2102 2902 >"$fix/ss.txt"
+in_thread /work/b
+codex_rc home
+check "  a session started with --cd DIR (relative to its cwd) runs in DIR" '[[ $rc == 0 && $out == 5 ]]'
+mkargs 2902 codex -C ./x/../b
+codex_rc home
+check "  or -C DIR" '[[ $rc == 0 && $out == 5 ]]'
+mkargs 2902 codex --cd=/work/b/
+codex_rc home
+check "  or --cd=DIR" '[[ $rc == 0 && $out == 5 ]]'
+mkargs 2902 codex -Cb
+codex_rc home
+check "  or -CDIR" '[[ $rc == 0 && $out == 5 ]]'
+mkargs 2902 codex -C=b
+codex_rc home
+check "  or -C=DIR" '[[ $rc == 0 && $out == 5 ]]'
+mkargs 2902 codex -C /work/b
+in_thread /work
+codex_rc home
+check "  started with -C DIR, its cwd isn't its folder" '[[ $rc == 1 && $err == *"none runs in this thread'"'"'s folder /work;"* ]]'
+mkargs 2902 codex -- -C b
+codex_rc home
+check "  a -C after -- is the prompt's, not a folder" '[[ $rc == 0 && $out == 5 ]]'
+mkargs 2902 codex --cd b
+rm -rf "$home_cache"
+
+# Sessions all on one workspace: that one, not kept (which session ran it isn't known).
+codex_ss 2102 2302 >"$fix/ss.txt"
+agent_rc home
+check "agent home: Codex sessions all on one workspace: that one" '[[ $rc == 0 && $out == 3 ]]'
+check "  not kept: which session ran it isn't known" '[[ -z $(ls "$home_cache" 2>/dev/null) ]]'
+codex_ss 2202 2204 >"$fix/ss.txt"
+agent_rc home
+check "agent home: two Codex sessions in one tmux server: its client's terminal" '[[ $rc == 0 && $out == 5 ]]'
+
+# A session without a window isn't left out: the thread's folder decides, or exit 1.
+codex_ss 2102 2702 >"$fix/ss.txt"
+agent_rc home
+check "agent home: a Codex session without a window, another on 3, no thread: exit 1" \
+  '[[ $rc == 1 && $err == *"(on workspace 3 and without a window)"* ]]'
+in_thread /work/a
+codex_rc home
+check "  the thread's folder is the windowed one's: 3" '[[ $rc == 0 && $out == 3 ]]'
+in_thread /work/e
+codex_rc home
+check "  the thread's folder is the windowless one's: not started from a tapestry (exit 4)" '[[ $rc == 4 && $err == *"in /work/e has no window"* ]]'
+codex_ss 2102 2704 >"$fix/ss.txt"
+in_thread /work/a
+codex_rc home
+check "  the thread's folder holds one with a window and one without: exit 1" \
+  '[[ $rc == 1 && $err == *"those in this thread'"'"'s folder /work/a are on workspace 3 and without a window"* ]]'
+rm -rf "$home_cache"
+
+# Ghostty runs both sessions' windows (on 3 and 5) from one process.
+codex_ss 2802 2804 >"$fix/ss.txt"
+agent_rc home
+check "agent home: two Codex sessions in one Ghostty, no thread: exit 1, not its last focused window" \
+  '[[ $rc == 1 && $err == *"in a terminal or multiplexer shared across workspaces"* ]]'
+in_thread /work/g2
+codex_rc home
+check "  the thread's session picked, still no guess at its Ghostty window: exit 1, nothing kept" \
+  '[[ $rc == 1 && $err == *"those in this thread'"'"'s folder /work/g2 are in a terminal or multiplexer"* && -z $(ls "$home_cache" 2>/dev/null) ]]'
+mkdir -p "$home_cache"
+echo 3 >"$home_cache/2801-3801"
+echo 3 >"$home_cache/2803-3803"
+agent_rc home
+check "  each session's kept home: both on 3, though Ghostty's last focused window is on 5" '[[ $rc == 0 && $out == 3 ]]'
+echo 5 >"$home_cache/2801-3801"
+in_thread /work/g2
+codex_rc home
+check "  kept on 5 and 3: the thread's session's" '[[ $rc == 0 && $out == 3 ]]'
+rm -rf "$home_cache"
+
+# One tmux server attached from terminals on 3 and 5, a session in each of two panes; tmux can't
+# say which shows which (no TMUX_PANE in the sessions' environment).
+TMUX_CLIENTS="2212 2222" codex_ss 2202 2204 >"$fix/ss.txt"
+agent_rc home
+check "agent home: two Codex sessions in a tmux server attached on 3 and 5: exit 1" \
+  '[[ $rc == 1 && $err == *"in a terminal or multiplexer shared across workspaces"* ]]'
+in_thread /work/b
+codex_rc home
+check "  the thread's session picked: still exit 1, nothing kept" '[[ $rc == 1 && -z $(ls "$home_cache" 2>/dev/null) ]]'
+mkdir -p "$home_cache"
+echo 5 >"$home_cache/2211-3211"
+echo 3 >"$home_cache/2221-3221"
+agent_rc home
+check "  homes kept for terminals both sessions reach aren't either session's: exit 1" '[[ $rc == 1 ]]'
+rm -rf "$home_cache"
+
+# An editor's private app server (over stdio): walked past, to the editor's window.
+codex_ss >"$fix/ss.txt"
+OMARCHY_CANVAS_AGENT_PID=3204 agent_rc home
+check "agent home: an editor's private Codex app server is walked past to the editor's window" '[[ $rc == 0 && $out == 5 ]]'
+
+# The session that started the app server talks to it over stdio, not its socket.
+SERVER=3003 codex_ss 3102 >"$fix/ss.txt"
+OMARCHY_CANVAS_AGENT_PID=3006 agent_rc home
+check "agent home: the session that started the app server counts though not on its socket: exit 1" \
+  '[[ $rc == 1 && $err == *"(on workspaces 1 and 2)"* ]]'
+in_thread /home/u/a
+OMARCHY_CANVAS_AGENT_PID=3006 codex_rc home
+check "  its thread: its workspace" '[[ $rc == 0 && $out == 1 ]]'
+rm -rf "$home_cache"
+SERVER=3303 codex_ss 3102 >"$fix/ss.txt"
+OMARCHY_CANVAS_AGENT_PID=3305 agent_rc home
+check "agent home: the server under a launcher: the launcher's terminal UI counts: exit 1" \
+  '[[ $rc == 1 && $err == *"(on workspaces 2 and 3)"* ]]'
+in_thread /home/u/c
+OMARCHY_CANVAS_AGENT_PID=3305 codex_rc home
+check "  its thread: its workspace, kept for its terminal" '[[ $rc == 0 && $out == 3 && $(ls "$home_cache") == 3311-4311 ]]'
+SERVER=3303 codex_ss 3302 3102 >"$fix/ss.txt"
+OMARCHY_CANVAS_AGENT_PID=3305 codex_rc home
+check "  its terminal UI on the socket as well: the same" '[[ $rc == 0 && $out == 3 ]]'
+rm -rf "$home_cache"
+
+# One tmux server (2200), its pane %1 (session $1: 2202, in /work/b; 2205) and %2 (session $2: 2204,
+# in /work/a), which tmux says its clients show.
+for pid in 2202 2205; do mkenv "$pid" TMUX=/run/user/1000/tmux-1000/default,2200,0 TMUX_PANE=%1 HOME=/home/u; done
+mkenv 2204 TMUX=/run/user/1000/tmux-1000/default,2200,0 TMUX_PANE=%2
+printf '2212 $1 -\n2222 $2 -\n' >"$fix/tmux-clients"
+TMUX_CLIENTS="2212 2222" codex_ss 2202 2204 >"$fix/ss.txt"
+in_thread /work/b
+: >"$log"
+codex_rc home
+check "agent home: two Codex sessions in one tmux server, attached on 5 and 3: the thread's on 5" '[[ $rc == 0 && $out == 5 ]]'
+check "  asked of the server's socket, about the session's pane" \
+  'grep -q "^tmux\[tmux\] -S /run/user/1000/tmux-1000/default display-message -p -t %1 " "$log" && grep -q "list-clients" "$log"'
+check "  kept for the terminal showing it" '[[ $(ls "$home_cache") == 2211-3211 ]]'
+in_thread /work/a
+codex_rc home
+check "  the other's thread: its terminal on 3" '[[ $rc == 0 && $out == 3 ]]'
+agent_rc home
+check "  no thread: exit 1, naming both" '[[ $rc == 1 && $err == *"(on workspaces 3 and 5)"* ]]'
+in_thread /work/b
+TMUX_FAILS=1 codex_rc home
+check "  tmux failing: can't tell which terminal shows it (exit 1)" '[[ $rc == 1 && $err == *"shared across workspaces"* ]]'
+ln -s "$abin/tmux" "$proc/2200/exe"
+: >"$log"
+codex_rc home
+check "  with the tmux server's own binary when it can be run" '[[ $rc == 0 && $out == 5 ]] && grep -q "^tmux\[exe\] " "$log" && ! grep -q "^tmux\[tmux\]" "$log"'
+rm -f "$proc/2200/exe"
+rm -rf "$home_cache"
+printf '2212 $1 -\n2222 $1 -\n2232 $2 -\n' >"$fix/tmux-clients"
+TMUX_CLIENTS="2212 2222 2232" codex_ss 2202 >"$fix/ss.txt"
+agent_rc home
+check "agent home: two terminals show the session (on 5 and 3): the more recently focused of those only" '[[ $rc == 0 && $out == 5 ]]'
+OMARCHY_CANVAS_AGENT_PID=2205 agent_rc home
+check "  for an agent other than Codex in that pane too" '[[ $rc == 0 && $out == 5 ]]'
+printf '2232 $2 -\n' >"$fix/tmux-clients"
+rm -rf "$home_cache"
+agent_rc home
+check "  no terminal shows the session (switched away from): all of the server's terminals, as before" '[[ $rc == 0 && $out == 3 ]]'
+OMARCHY_CANVAS_AGENT_PID=2205 agent_rc home
+check "  for an agent other than Codex too" '[[ $rc == 0 && $out == 3 ]]'
+printf '2212 $1 -\n2222 $1 -\n2232 $2 -\n' >"$fix/tmux-clients"
+TMUX_OTHER=1 OMARCHY_CANVAS_AGENT_PID=2205 agent_rc home
+check "  another tmux server answering on the socket: all of this one's terminals" '[[ $rc == 0 && $out == 3 ]]'
+TMUX_FAILS=1 OMARCHY_CANVAS_AGENT_PID=2205 agent_rc home
+check "  tmux failing: the same" '[[ $rc == 0 && $out == 3 ]]'
+started=$SECONDS
+TMUX_HANGS=1 OMARCHY_CANVAS_AGENT_PID=2205 agent_rc home
+check "  tmux not answering: the same, within its two seconds" '[[ $rc == 0 && $out == 3 ]] && ((SECONDS - started < 6))'
+printf '%%1 2200 $3 main\n%%2 2200 $2 -\n' >"$fix/tmux-panes"
+printf '2212 $1 main\n2222 $3 main\n2232 $2 -\n' >"$fix/tmux-clients"
+agent_rc home
+check "agent home: grouped tmux sessions (tmux new -t): every terminal showing the group" '[[ $rc == 0 && $out == 5 ]]'
+OMARCHY_CANVAS_AGENT_PID=2205 agent_rc home
+check "  for an agent other than Codex too" '[[ $rc == 0 && $out == 5 ]]'
+printf '%%1 2200 $1 -\n%%2 2200 $2 -\n' >"$fix/tmux-panes"
+mkproc 2200 50 'tmux: client'
+printf '2212 $1 -\n2222 $1 -\n2232 $2 -\n' >"$fix/tmux-clients"
+OMARCHY_CANVAS_AGENT_PID=2205 agent_rc home
+check "  a detached process not named as a tmux server isn't asked" '[[ $rc == 0 && $out == 3 ]]'
+mkproc 2200 50 'tmux: server (/'
+OMARCHY_CANVAS_AGENT_PID=2205 agent_rc home
+check "  its name cut to 15 characters is" '[[ $rc == 0 && $out == 5 ]]'
+mkproc 2200 50 'tmux: server'
+rm -f "$proc/2202/environ" "$proc/2204/environ" "$proc/2205/environ"
+rm -rf "$home_cache"
+
+# What isn't a Codex session, and what can't be seen.
+codex_ss 2102 2402 >"$fix/ss.txt"
+agent_rc home
+check "agent home: a code-mode helper connected to Codex's app server isn't a session" '[[ $rc == 0 && $out == 3 ]]'
+codex_ss 2102 2403 >"$fix/ss.txt"
+agent_rc home
+check "  nor is another app server" '[[ $rc == 0 && $out == 3 ]]'
+{ codex_ss; echo 'u_str ESTAB 0 0 /run/lonely.sock 9801 * 9802 users:(("lonely",pid=2500,fd=5))'; echo 'u_str ESTAB 0 0 * 9802 * 9801 users:(("codex",pid=2202,fd=9))'; } >"$fix/ss.txt"
+OMARCHY_CANVAS_AGENT_PID=2501 agent_rc home
+check "agent home: another detached server is one hop, Codex's client or not: no further (exit 4)" '[[ $rc == 4 && $err == *"not started from a tapestry"* ]]'
+codex_ss 2102 >"$fix/ss.txt"
+SS_FAILS=1 agent_rc home
+check "agent home: past Codex's app server with ss failing: a sandbox (exit 5)" '[[ $rc == 5 && $err == *"outside your sandbox"* && $err == *"Codex'"'"'s app server"* ]]'
+codex_ss 2102 | sed 's/ users:.*//' >"$fix/ss.txt"
+agent_rc home
+check "  or showing no socket's process: exit 5" '[[ $rc == 5 && $err == *"outside your sandbox"* ]]'
+unset OMARCHY_CANVAS_AGENT_PID
+cp "$tmp/ss.saved" "$fix/ss.txt"
+clients >"$fix/clients.json"
+echo "$tapestries" >"$fix/workspaces.json"
 rm -rf "$home_cache"
 
 # No HYPRLAND_INSTANCE_SIGNATURE (a service-started agent): the newest live Hyprland's, by its
@@ -1145,6 +1689,71 @@ if ! PATH=/usr/bin:/bin command -v uv >/dev/null 2>&1 && [[ -x /usr/bin/jq ]]; t
   out=$(PATH="$fix/no-uv:/usr/bin:/bin" AGENT_FIX="$fix" OMARCHY_CANVAS_PROC="$proc" XDG_RUNTIME_DIR="$fix/run" \
     HYPRLAND_INSTANCE_SIGNATURE=test TAPESTRY_AGENT_WORKSPACE=3 "$cli" agent type 0xe1 x 2>&1) && rc=0 || rc=$?
   check "  no uv: refused, naming the packages it takes" '[[ $rc == 1 && $out == *"uv, git, gcc, make and pkgconf"* ]]'
+fi
+
+# agent hypruse: hypruse's verbs that leave the user's pointer, keyboard and focus alone, under the
+# one approval of `tapestry agent`.
+: >"$log"
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc hypruse ui --window 0xe1 --name 'Save as'
+check "agent hypruse: an observing verb runs hypruse with its arguments as given" \
+  '[[ $rc == 0 && $out == "hypruse ran" ]] && grep -qxF "hypruse [ui] [--window] [0xe1] [--name] [Save as]" "$log"'
+for args in "desktop --json" "screenshot --window 0xe1" "zoom --help" "marks" "wait_for --title x" "wait-for --title x"; do
+  : >"$log"
+  # shellcheck disable=SC2086
+  TAPESTRY_AGENT_WORKSPACE=3 agent_rc hypruse $args
+  check "  hypruse $args" '[[ $rc == 0 ]] && grep -qxF "hypruse$(printf " [%s]" $args)" "$log"'
+done
+: >"$log"
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc hypruse launch --background -- gimp --new 'a b'
+check "agent hypruse launch --background" '[[ $rc == 0 ]] && grep -qxF "hypruse [launch] [--background] [--] [gimp] [--new] [a b]" "$log"'
+: >"$log"
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc hypruse launch -- gimp --background
+check "  without --background (an app's own after -- doesn't count): refused, hypruse not run" \
+  '[[ $rc == 1 && $err == *"launch only with --background"* ]] && ! grep -q "^hypruse" "$log"'
+for args in "--workspace 1" "--workspace=1"; do
+  : >"$log"
+  # shellcheck disable=SC2086
+  TAPESTRY_AGENT_WORKSPACE=3 agent_rc hypruse launch --background $args -- gimp
+  check "  launch --background $args: refused, hypruse not run" '[[ $rc == 1 && $err == *"no --workspace"* ]] && ! grep -q "^hypruse" "$log"'
+done
+: >"$log"
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc hypruse launch --background -- gimp --workspace 1
+check "  an app's own --workspace after --: runs" '[[ $rc == 0 ]] && grep -qxF "hypruse [launch] [--background] [--] [gimp] [--workspace] [1]" "$log"'
+: >"$log"
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc hypruse click_ui Save --window 0xd1 --background
+check "agent hypruse click_ui --background" '[[ $rc == 0 ]] && grep -qxF "hypruse [click_ui] [Save] [--window] [0xd1] [--background]" "$log"'
+: >"$log"
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc hypruse click-ui --mark 4 --background
+check "  click-ui --mark N --background: runs" '[[ $rc == 0 ]] && grep -qxF "hypruse [click-ui] [--mark] [4] [--background]" "$log"'
+: >"$log"
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc hypruse click_ui Save --window 0xd1
+check "  without --background: refused, hypruse not run" '[[ $rc == 1 && $err == *"click_ui only with --background"* ]] && ! grep -q "^hypruse" "$log"'
+: >"$log"
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc hypruse click_ui Save --background
+check "  with no --window or --mark: refused, hypruse not run" '[[ $rc == 1 && $err == *"only on a named window"* ]] && ! grep -q "^hypruse" "$log"'
+for args in "pointer click" "keyboard type x" "hypr focus_window 0xe1" "use_bind x" "sequence" "clipboard" "--help" ""; do
+  : >"$log"
+  # shellcheck disable=SC2086
+  TAPESTRY_AGENT_WORKSPACE=3 agent_rc hypruse $args
+  check "agent hypruse ${args:-(no verb)}: refused, naming what runs, hypruse not run" \
+    '[[ $rc == 1 && $err == *"runs only desktop, ui"*"tapestry agent click|type"* ]] && ! grep -q "^hypruse" "$log"'
+done
+HYPRUSE_RC=4 TAPESTRY_AGENT_WORKSPACE=3 agent_rc hypruse wait_for --title x
+check "agent hypruse: hypruse's no result (4) is 6, not 'not started from a tapestry'" '[[ $rc == 6 && $err == *"found no result"* ]]'
+for code in 1 2 3; do
+  HYPRUSE_RC=$code TAPESTRY_AGENT_WORKSPACE=3 agent_rc hypruse desktop
+  check "  hypruse's exit $code passes through" '[[ $rc == "$code" && $out == "hypruse ran" ]]'
+done
+: >"$log"
+OMARCHY_CANVAS_AGENT_PID=901 agent_rc hypruse desktop
+check "  away from a tapestry it refuses first (exit 4)" '[[ $rc == 4 ]] && ! grep -q "^hypruse" "$log"'
+# No hypruse on PATH (only where the system has none to find): refused, saying where it lives.
+if ! PATH=/usr/bin:/bin command -v hypruse >/dev/null 2>&1 && [[ -x /usr/bin/jq ]]; then
+  mkdir -p "$fix/no-hypruse"
+  ln -sf "$abin/hyprctl" "$abin/ss" "$fix/no-hypruse/"
+  out=$(PATH="$fix/no-hypruse:/usr/bin:/bin" AGENT_FIX="$fix" OMARCHY_CANVAS_PROC="$proc" XDG_RUNTIME_DIR="$fix/run" \
+    HYPRLAND_INSTANCE_SIGNATURE=test TAPESTRY_AGENT_WORKSPACE=3 "$cli" agent hypruse desktop 2>&1) && rc=0 || rc=$?
+  check "  no hypruse: refused, naming where it is normally" '[[ $rc == 1 && $out == *"/usr/bin/hypruse"* ]]'
 fi
 
 exit $fail

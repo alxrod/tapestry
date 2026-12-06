@@ -3,10 +3,12 @@
 #
 #   ci/build-release.sh [--bridge] [--passkey] [--tarball FILE] <channel> <arch> <outdir>
 #
-#   channel   rc or edge (stable works too, once it ships a Hyprland the plugin supports)
+#   channel   stable, rc or edge
 #   arch      x86_64 or aarch64
 #   outdir    gets the packages and fragment-<channel>-<arch>.json
-#   --bridge  also build cable-uhid-bridge (it doesn't depend on Hyprland: once per CPU)
+#   --bridge  also build cable-uhid-bridge (it doesn't depend on Hyprland: once per CPU). The
+#             release builds it on stable, until stable serves OpenSSL 4: against OpenSSL 3, which
+#             every channel has; this checks it needs no symbol newer than rc's openssl-3
 #   --passkey also keep passkey-push (arch any: once per release)
 #   --tarball build this source tarball (git archive or GitHub's tag tarball) instead of the checkout
 #
@@ -137,13 +139,31 @@ if ((bridge)); then
   echo "== cable-uhid-bridge"
   bdir=$src/packaging/aur/cable-uhid-bridge
   mapfile -t deps < <(su builder -c "cd '$bdir' && makepkg --printsrcinfo" |
-    sed -n 's/^[[:space:]]*\(make\|check\)\{0,1\}depends = //p' | sed 's/[<>=].*//' | sort -u)
+    sed -n 's/^[[:space:]]*\(make\|check\)\{0,1\}depends = //p' | sed '/\.so=/!s/[<>=].*//' | sort -u)
   pacman -S --needed --noconfirm "${deps[@]}" >/dev/null
   su builder -c "cd '$bdir' && makepkg -f --noconfirm" >"$outdir/makepkg-bridge-$arch.log" 2>&1 || {
     tail -n 60 "$outdir/makepkg-bridge-$arch.log"
     exit 1
   }
   bver=$(sed -n 's/^pkgver=//p' "$bdir/PKGBUILD")-$(sed -n 's/^pkgrel=//p' "$bdir/PKGBUILD")
+  # Needed until stable serves OpenSSL 4: the bridge built here against stable's OpenSSL 3.6 runs on rc
+  # and edge against Arch's openssl-3, which is older (3.5.10 when this was written). It must ask
+  # for no symbol version newer than that. Raise the ceiling when rc's openssl-3 moves up.
+  ceiling=3.5
+  bsdtar -xOf "$bdir/cable-uhid-bridge-$bver-$arch.pkg.tar.zst" usr/bin/cable-uhid-bridge >/tmp/bridge-bin
+  # The check can't pass vacuously: the binary must link OpenSSL 3 and carry its symbol versions.
+  # (grep >/dev/null, not grep -q: an early close would fail the pipeline under pipefail.)
+  readelf -dW /tmp/bridge-bin | grep 'NEEDED.*\[libssl\.so\.3\]' >/dev/null ||
+    { echo "build-release.sh: cable-uhid-bridge doesn't need libssl.so.3; is the ceiling check stale?" >&2; exit 1; }
+  versions=$(readelf -VW /tmp/bridge-bin | grep -o 'OPENSSL_3\.[0-9]*\.[0-9]*' | sort -u || true)
+  [[ -n $versions ]] ||
+    { echo "build-release.sh: found no OpenSSL 3 symbol versions; is the ceiling check stale?" >&2; exit 1; }
+  newer=$(awk -F'[_.]' -v max="${ceiling#3.}" '$3 > max' <<<"$versions")
+  if [[ -n $newer ]]; then
+    echo "build-release.sh: cable-uhid-bridge needs OpenSSL symbols newer than $ceiling, which rc's openssl-3 lacks: $newer" >&2
+    exit 1
+  fi
+  echo "cable-uhid-bridge needs OpenSSL $(tr '\n' ' ' <<<"$versions")(ceiling $ceiling)"
   cp "$bdir/cable-uhid-bridge-$bver-$arch.pkg.tar.zst" "$outdir/"
   entries+=("$(entry cable-uhid-bridge "$bver" "$arch" "$outdir/cable-uhid-bridge-$bver-$arch.pkg.tar.zst")")
 fi

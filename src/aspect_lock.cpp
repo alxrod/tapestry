@@ -23,6 +23,7 @@
 #include "aspect.hpp"
 #include "runtime.hpp"
 
+#include "hypr_compat.hpp"
 #include <hyprland/src/desktop/rule/windowRule/WindowRuleApplicator.hpp>
 #include <hyprland/src/desktop/state/WindowState.hpp>
 #include <hyprland/src/desktop/view/window/Window.hpp>
@@ -47,7 +48,7 @@ struct Locked {
 
 std::vector<Locked> g_locked;
 std::vector<CHyprSignalListener> g_listeners;
-SP<IPC::Socket1::SCommand> g_releaseCommand;
+hc::CommandHandle g_releaseCommand;
 uint64_t g_applySeq = 0;
 // After `tapestry-aspect release`: windows tile as usual until the plugin loads again.
 bool g_released = false;
@@ -91,8 +92,8 @@ void placeFullscreen(const PHLWINDOW& w) {
   CBox area;
   if (mode == Fullscreen::FSMODE_FULLSCREEN) {
     area = mon->logicalBox();
-  } else if (mode == Fullscreen::FSMODE_MAXIMIZED && ws->space()) {
-    area = ws->space()->workArea(t->floating());
+  } else if (mode == Fullscreen::FSMODE_MAXIMIZED && hc::space(ws)) {
+    area = hc::space(ws)->workArea(t->floating());
   } else {
     return;
   }
@@ -204,8 +205,8 @@ std::optional<CBox> keptFullscreenGround(const PHLMONITOR& mon) {
   CBox area;
   if (mode == Fullscreen::FSMODE_FULLSCREEN) {
     area = mon->logicalBox();
-  } else if (mode == Fullscreen::FSMODE_MAXIMIZED && ws->space()) {
-    area = ws->space()->workArea(t && t->floating());
+  } else if (mode == Fullscreen::FSMODE_MAXIMIZED && hc::space(ws)) {
+    area = hc::space(ws)->workArea(t && t->floating());
   } else {
     return std::nullopt;
   }
@@ -240,7 +241,7 @@ void installAspectLock(HANDLE handle) {
   g_listeners.push_back(ev.render.pre.listen([](PHLMONITOR) { onFrame(); }));
   if (Desktop::windowState()) {
     for (const auto& w : Desktop::windowState()->windows()) {
-      if (w && w->mapped()) track(w);
+      if (w && hc::mapped(w)) track(w);
     }
   }
 }

@@ -18,8 +18,8 @@
 #   tapestry update          Install the latest release, or the plugin for a changed Hyprland
 #                            (--if-needed: quietly, only then; the post-update hook runs it)
 #   tapestry rebuild         The same as update (its old name)
-#   tapestry wear [on|off]   XREAL wear detection: the laptop takes over while the glasses are
-#                            off the head; prints the setting when given none
+#   tapestry wear [on|off]   XREAL wear detection (off by default): the laptop takes over while
+#                            the glasses are off the head; prints the setting when given none
 #   tapestry dev CHECKOUT    Run tapestry.lua, the tapestry commands, the shell plugins and
 #                            passkey-push's watcher from a git checkout, with no package and no
 #                            sudo (the compiled plugin stays packaged). The first time:
@@ -36,6 +36,10 @@
 #   tapestry agent type ADDR TEXT | type ADDR --key COMBO
 #                            Click, type or press keys in a window through deskpilot, leaving your
 #                            pointer and focus alone (X Y: window-local logical pixels)
+#   tapestry agent hypruse VERB [ARGS...]
+#                            Run hypruse's desktop, ui, screenshot, zoom, marks or wait_for, or
+#                            launch or click_ui with --background, so one approval of
+#                            `tapestry agent` covers it; exits 6 where hypruse finds no result
 #
 # Nothing under /usr/share/omarchy is touched. enable writes one stub file that Omarchy already
 # loads (~/.local/state/omarchy/toggles/hypr/) and one row in the user's own menu extension file.
@@ -95,9 +99,11 @@ YAY=${OMARCHY_CANVAS_YAY:-yay}
 INSTALLER=${OMARCHY_CANVAS_INSTALLER:-/usr/lib/omarchy-tapestry/install.sh}
 INSTALL_SOURCE="$STATE_HOME/tapestry/install-source"
 RELEASE_URL=${TAPESTRY_RELEASE_URL:-https://github.com/alxrod/tapestry/releases/latest/download}
-# XREAL wear detection is on unless this flag is there; tapestry.lua reads it on every config pass.
-# The menu rows look for it at ~/.local/state, like Omarchy's own toggles.
-WEAR_OFF="$STATE_HOME/tapestry/wear-switch-off"
+# XREAL wear detection is off unless this flag is there; tapestry.lua reads it on every config pass.
+# The menu rows look for it at ~/.local/state, like Omarchy's own toggles. WEAR_OFF_OLD is the flag
+# from when it was on by default; enable deletes it.
+WEAR_ON="$STATE_HOME/tapestry/wear-switch-on"
+WEAR_OFF_OLD="$STATE_HOME/tapestry/wear-switch-off"
 # Written by the plugin at each load when some Hyprland function hooks didn't install (always, off
 # x86_64): why, and which features are off. Removed when every hook installed, and at unload.
 DISABLED_FEATURES="$STATE_HOME/tapestry/disabled-features"
@@ -109,8 +115,8 @@ MENU_IDS=('"appearance.workspace-layout.tapestry"' '"trigger.toggle.xreal-wear-o
 MENU_MARK='  // tapestry: added by `tapestry enable`, removed by `tapestry disable`'
 # shellcheck disable=SC2016
 MENU_ROWS='  "appearance.workspace-layout.tapestry": {"icon":"󰹑","label":"Tapestry","when":"[[ -f /usr/lib/omarchy-tapestry/omarchy-tapestry.so ]]","checked":"[[ $(omarchy-hyprland-workspace-layout-default) == \"tapestry\" ]]","action":"tapestry default tapestry"},
-  "trigger.toggle.xreal-wear-on": {"icon":"󰊪","label":"Wear Detection On","description":"XREAL glasses: the laptop takes over while they are off the head","when":"[[ -x /usr/bin/tapestry && -f ~/.local/state/tapestry/wear-switch-off ]]","action":"tapestry wear on"},
-  "trigger.toggle.xreal-wear-off": {"icon":"󰊪","label":"Wear Detection Off","description":"XREAL glasses: stay on whether worn or not","when":"[[ -x /usr/bin/tapestry && ! -f ~/.local/state/tapestry/wear-switch-off ]]","action":"tapestry wear off"},'
+  "trigger.toggle.xreal-wear-on": {"icon":"󰊪","label":"Wear Detection On","description":"XREAL glasses: the laptop takes over while they are off the head","when":"[[ -x /usr/bin/tapestry && ! -f ~/.local/state/tapestry/wear-switch-on ]]","action":"tapestry wear on"},
+  "trigger.toggle.xreal-wear-off": {"icon":"󰊪","label":"Wear Detection Off","description":"XREAL glasses: stay on whether worn or not","when":"[[ -x /usr/bin/tapestry && -f ~/.local/state/tapestry/wear-switch-on ]]","action":"tapestry wear off"},'
 MODES_DIR="$STATE_HOME/omarchy/workspace-layouts"
 # The theme follows the screen: while the XREAL glasses show, Omarchy's own light Lupine; while
 # the laptop shows (the glasses unplugged, or off the head), the user's own theme. THEME_BEFORE
@@ -198,6 +204,17 @@ menu_remove() {
   grep -vF "${patterns[@]}" "$MENU_FILE" >"$tmp" || true
   cat "$tmp" >"$MENU_FILE"
   rm -f "$tmp"
+}
+
+# Wear detection was on by default, with a flag to turn it off; now off is the default. An upgrade
+# that doesn't run enable (the post-update hook, yay, install.sh --update) still gets the old flag
+# deleted and the old menu rows replaced. The file is only rewritten while old rows are in it.
+wear_default_upgrade() {
+  rm -f "$WEAR_OFF_OLD"
+  if [[ -f $MENU_FILE ]] && grep -qF 'tapestry: added by' "$MENU_FILE" &&
+    grep -qF wear-switch-off "$MENU_FILE"; then
+    menu_add
+  fi
 }
 
 menu_add() {
@@ -362,6 +379,8 @@ plugin_src() { # plugin_src PACKAGED CHECKOUT_DIR
 # are installed. The shell reloads a plugin whose files change.
 refresh_copies() {
   local spec src id file dir
+  # bar runs this on every screen change: a menu that can't be rewritten must not stop it.
+  wear_default_upgrade || true
   for spec in "$(plugin_src "$NOTIFICATIONS_SRC" shell/notifications)|$NOTIFICATIONS_ID|Service.qml" \
     "$(plugin_src "$DOCK_SRC" shell/dock)|$DOCK_ID|Dock.qml" \
     "$(plugin_src "$OMNIBAR_SRC" shell/omnibar)|$OMNIBAR_ID|${OMNIBAR_FILES[*]}" \
@@ -533,7 +552,8 @@ migrate_from_canvas() {
       sed -i -E 's/(mode|default) = "canvas"/\1 = "tapestry"/g' "$file"
     fi
   done
-  # The wear-switch-off flag, theme-before and the logs. Anything already in the new place stays.
+  # theme-before and the logs (and an old wear-switch-off, which enable then deletes). Anything
+  # already in the new place stays.
   local old_state="$STATE_HOME/$OLD_NAME" new_state="$STATE_HOME/tapestry"
   if [[ -d $old_state && ! -e $new_state ]]; then
     mv "$old_state" "$new_state"
@@ -589,6 +609,7 @@ migrate_from_canvas() {
 cmd_enable() {
   require_installed
   migrate_from_canvas
+  wear_default_upgrade
   write_stub
   # The user's own copy to edit; one already there is theirs and stays as it is.
   if [[ -f $GLASSES_DEFAULTS && ! -e $GLASSES_FILE ]]; then
@@ -871,17 +892,20 @@ cmd_bar() {
 }
 
 wear_state() {
-  [[ -f $WEAR_OFF ]] && echo off || echo on
+  [[ -f $WEAR_ON ]] && echo on || echo off
 }
 
-# The setting is a flag tapestry.lua turns into plugin:tapestry:xreal_wear_switch, so it
+# The setting is a flag tapestry.lua turns into plugin:tapestry:xreal_wear_switch = true, so it
 # applies at the reload and is kept across them. Off while the glasses are parked off the head
 # brings them back.
 cmd_wear() {
   case ${1:-} in
     "") wear_state; return ;;
-    on) rm -f "$WEAR_OFF" ;;
-    off) mkdir -p "$(dirname "$WEAR_OFF")" && : >"$WEAR_OFF" ;;
+    on)
+      mkdir -p "$(dirname "$WEAR_ON")" || exit 1
+      : >"$WEAR_ON" || exit 1
+      ;;
+    off) rm -f "$WEAR_ON" ;;
     *) usage 1 ;;
   esac
   reload
@@ -1107,13 +1131,27 @@ cmd_dev() {
 #   exit 4  not started from a tapestry;
 #   exit 5  sandboxed: Hyprland can't be reached, or the process list is a private one (the agent
 #           runs `tapestry agent` inside its sandbox; it has to run it outside).
+# `agent hypruse` passes hypruse's own exit code on, except its 4 ("no result": a launch or
+# wait_for that timed out), which would read as the 4 above:
+#   exit 6  hypruse found no result.
 # The home is, first hit wins: the workspace TAPESTRY_AGENT_WORKSPACE names; the window of the
 # nearest ancestor process that has one (or, past a detached multiplexer server such as tmux, herdr
-# or zellij, of the nearest ancestor of a client attached to it); the window class the host table
-# names for a variable in the agent's environment, for agents a background service starts. Several
-# windows: the most recently focused. A home found through a window is kept for that terminal
-# session (agent_home_cache), so it stays put as the user focuses other windows of a terminal that
-# runs every window from one process (Ghostty).
+# or zellij, of the nearest ancestor of a client attached to it: for tmux, of a client showing the
+# agent's session, if one does); at Codex's shared app server, which runs the commands of every Codex session
+# (several terminals, several workspaces) and may be a child of the session that started it, the
+# walk up ends, and the window each of its sessions' terminal UIs is found in the same way (an
+# editor's private app server, over stdio, is walked past); the window class the host table names
+# for a variable in the agent's environment, for agents a background service starts. Several
+# windows: the most recently focused. Codex sessions not all on one known workspace (several, one
+# without a window, a terminal or tmux server shared across workspaces): the ones running in the
+# thread's folder (CODEX_THREAD_ID, and the thread's cwd in Codex's state database), else exit 1,
+# since which one ran the command can't be told. The app server keeps the environment of the
+# session that started it, so TAPESTRY_AGENT_WORKSPACE set in a Codex session's terminal may not
+# reach its commands (as an inline prefix to the command, it does). A home found through a window
+# is kept for that terminal session (agent_home_cache), so it stays put as the user focuses other
+# windows of a terminal that runs every window from one process (Ghostty); through several Codex
+# sessions, or a terminal session another Codex session reached too, it isn't kept, as which
+# session ran the command isn't known.
 
 AGENT_PROC=${OMARCHY_CANVAS_PROC:-/proc}
 AGENT_RUNTIME="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
@@ -1147,8 +1185,17 @@ AGENT_HYPRLAND_PID=""
 AGENT_OWNERS=" "
 AGENT_VISITED=" "
 AGENT_SS=""
+AGENT_SS_READ=""
+AGENT_SS_OK=""
+AGENT_CODEX_SERVERS=" "
+AGENT_CODEX_CLIENTS=" "
+AGENT_CODEX_BLIND=""
+AGENT_CODEX_WS=""
+AGENT_CODEX_SHARED_OWNERS=" "
+AGENT_CODEX_SHARED_CHILDREN=" "
 AGENT_HITS=()
 AGENT_HIT_CHILDREN=()
+AGENT_HIT_CLIENTS=()
 
 agent_fail() { # agent_fail EXIT MESSAGE
   echo "tapestry: $2" >&2
@@ -1228,16 +1275,66 @@ agent_socket_peers() {
     }'
 }
 
+# PID's arguments, one per line (/proc/PID/cmdline is NUL-separated).
+proc_args() {
+  tr '\0' '\n' 2>/dev/null <"$AGENT_PROC/$1/cmdline"
+}
+
+# Codex's processes are all `codex`: its app server (`codex app-server ...`, and the daemon that
+# keeps it, `codex app-server daemon ...`) runs every session's commands; a client (the terminal
+# UI) is any other `codex`. Its helpers (codex-code-mode-host) are named otherwise.
+agent_codex_kind() { # agent_codex_kind PID: CODEX_KIND is server, client or "" (not Codex's)
+  local comm="" args
+  CODEX_KIND=""
+  read -r comm 2>/dev/null <"$AGENT_PROC/$1/comm" || return 0
+  [[ $comm == codex ]] || return 0
+  args=$(proc_args "$1") || return 0
+  if [[ $'\n'$args$'\n' == *$'\napp-server\n'* ]]; then CODEX_KIND=server; else CODEX_KIND=client; fi
+}
+
+# A Codex app server every session shares: one listening on a Unix socket (--listen unix://...),
+# its daemon (app-server daemon), or one a Codex client is connected to. The private one an editor
+# extension starts over stdio is none of these. This relies on how Codex starts its shared server
+# (with --listen unix://, or under that daemon); a shared server started otherwise is still found
+# by its connected clients, through ss.
+agent_codex_shared() { # agent_codex_shared PID
+  local args arg next="" peer
+  args=$(proc_args "$1") || return 1
+  if [[ $'\n'$args$'\n' == *$'\napp-server\ndaemon\n'* ]]; then return 0; fi
+  while IFS= read -r arg; do
+    if [[ -n $next && $arg == unix://* ]]; then return 0; fi
+    next=""
+    case $arg in
+      --listen) next=1 ;;
+      --listen=unix://*) return 0 ;;
+    esac
+  done <<<"$args"
+  agent_ss
+  for peer in $(agent_socket_peers "$1"); do
+    agent_codex_kind "$peer"
+    if [[ $CODEX_KIND == client ]]; then return 0; fi
+  done
+  return 1
+}
+
 # Up from START to the first process that owns a window: CHAIN_HIT is it, CHAIN_CHILD the walked
 # process just below it. Or to a windowless process whose parent is pid 1 or the service manager,
 # a detached server: CHAIN_SERVER. Hyprland (its pid from the instance's lock file) is never walked:
-# under uwsm it is a detached process connected to every app.
+# under uwsm it is a detached process connected to every app. Nor is anything above Codex's shared
+# app server (agent_codex_shared): CHAIN_CODEX (" PID ") is it, where the walk ends. The server may
+# be a child of the session that started it, whose window isn't every session's. A private app
+# server (an editor's, over stdio) is walked past, to the editor's window.
 agent_chain() {
   local pid=$1 prev="" ppid
-  CHAIN_HIT="" CHAIN_CHILD="" CHAIN_SERVER=""
+  CHAIN_HIT="" CHAIN_CHILD="" CHAIN_SERVER="" CHAIN_CODEX=" "
   while [[ $pid =~ ^[0-9]+$ && $pid != "$AGENT_HYPRLAND_PID" ]] && ! proc_manager "$pid"; do
     [[ $AGENT_VISITED != *" $pid "* ]] || return 0
     AGENT_VISITED+="$pid "
+    agent_codex_kind "$pid"
+    if [[ $CODEX_KIND == server ]] && agent_codex_shared "$pid"; then
+      CHAIN_CODEX+="$pid "
+      return 0
+    fi
     if [[ $AGENT_OWNERS == *" $pid "* ]]; then
       CHAIN_HIT=$pid
       CHAIN_CHILD=$prev
@@ -1253,32 +1350,158 @@ agent_chain() {
   done
 }
 
-# The window owners nearest START, breadth first: its own ancestors; else, when they end at a
-# detached server (a multiplexer, T3's), the ancestors of each process connected to it, one hop
-# and no further. AGENT_HITS are the owners, AGENT_HIT_CHILDREN the walked process below each.
-agent_walk() {
-  AGENT_HITS=()
-  AGENT_HIT_CHILDREN=()
-  AGENT_VISITED=" "
-  AGENT_OWNERS=" $(jq -r '[.[] | select(.mapped) | .pid | tostring] | unique | join(" ")' <<<"$AGENT_CLIENTS") "
-  AGENT_HYPRLAND_PID=$(head -n 1 "$AGENT_RUNTIME/hypr/${HYPRLAND_INSTANCE_SIGNATURE:-}/hyprland.lock" 2>/dev/null || true)
+# A hit: an owner, the walked process below it, and the Codex client it was found through ("").
+agent_hit() {
+  AGENT_HITS+=("$1")
+  AGENT_HIT_CHILDREN+=("$2")
+  AGENT_HIT_CLIENTS+=("$3")
+}
+
+# From START, as from the agent's own process: its ancestors' nearest window owner; else, when they
+# end at a detached server (a multiplexer, T3's), the ancestors of each process connected to it,
+# one hop and no further. Hits are recorded as found through CLIENT. At a Codex app server it stops
+# (agent_chain); agent_walk follows that server's clients. REACH_CODEX and REACH_VISITED: the
+# start's own chain's Codex server and the processes it visited.
+agent_reach() { # agent_reach START CLIENT
+  local server peer peers
   agent_chain "$1"
+  REACH_CODEX=$CHAIN_CODEX
+  REACH_VISITED=$AGENT_VISITED
   if [[ -n $CHAIN_HIT ]]; then
-    AGENT_HITS=("$CHAIN_HIT")
-    AGENT_HIT_CHILDREN=("$CHAIN_CHILD")
+    agent_hit "$CHAIN_HIT" "$CHAIN_CHILD" "$2"
     return 0
   fi
-  [[ -n $CHAIN_SERVER ]] || return 0
-  AGENT_SS=$(ss -xpH 2>/dev/null || true)
-  local peer peers
-  peers=$(agent_socket_peers "$CHAIN_SERVER")
+  server=$CHAIN_SERVER
+  [[ -n $server ]] || return 0
+  agent_ss
+  # A tmux server says which of its clients show START's session; any other, its socket peers.
+  peers=$(agent_tmux_clients "$1" "$server") || peers=$(agent_socket_peers "$server")
   for peer in $peers; do
     [[ $peer != "$AGENT_HYPRLAND_PID" ]] || continue
     agent_chain "$peer"
-    if [[ -n $CHAIN_HIT ]]; then
-      AGENT_HITS+=("$CHAIN_HIT")
-      AGENT_HIT_CHILDREN+=("$CHAIN_CHILD")
-    fi
+    if [[ -n $CHAIN_HIT ]]; then agent_hit "$CHAIN_HIT" "$CHAIN_CHILD" "$2"; fi
+  done
+}
+
+# The tmux clients showing the session of START's pane, SERVER being the detached tmux server START's
+# walk reached: START's TMUX (its socket) and TMUX_PANE, asked of that server with the server's own
+# binary (/proc/PID/exe: a tmux upgraded since speaks another protocol), else tmux. A session of a
+# group (tmux new -t) counts as its group, whose sessions show the same windows. Fails when it can't
+# be told (not a tmux server, no pane, tmux failing or slow, the socket another server's) or no
+# client shows the session (switched away, started detached): then every client counts, as before.
+agent_tmux_clients() { # agent_tmux_clients START SERVER
+  local comm="" line sock="" pane="" tmux answer pid session sid clients=""
+  local group='#{?session_grouped,#{session_group},#{session_id}}'
+  read -r comm 2>/dev/null <"$AGENT_PROC/$2/comm" || return 1
+  # Its process name: "tmux: server", cut to 15 characters ("tmux: server (/") where the socket's
+  # path follows it, or plain tmux.
+  [[ $comm == tmux || $comm == "tmux: server" || $comm == "tmux: server ("* ]] || return 1
+  while IFS= read -r line; do
+    case $line in
+      TMUX=*) sock=${line#TMUX=} sock=${sock%%,*} ;;
+      TMUX_PANE=*) pane=${line#TMUX_PANE=} ;;
+    esac
+  done < <(tr '\0' '\n' 2>/dev/null <"$AGENT_PROC/$1/environ")
+  [[ $sock == /* && $pane =~ ^%[0-9]+$ ]] || return 1
+  tmux=$AGENT_PROC/$2/exe
+  line=$(readlink "$tmux" 2>/dev/null) || line=""
+  line=${line##*/}
+  [[ -x $tmux && $line == tmux* ]] || tmux=$(command -v tmux) || return 1
+  answer=$(timeout 2 "$tmux" -S "$sock" display-message -p -t "$pane" "#{pid} $group" </dev/null 2>/dev/null) || return 1
+  read -r pid session <<<"$answer"
+  [[ $pid == "$2" && -n $session ]] || return 1
+  answer=$(timeout 2 "$tmux" -S "$sock" list-clients -F "#{client_pid} $group" </dev/null 2>/dev/null) || return 1
+  while read -r pid sid; do
+    if [[ $sid == "$session" && $pid =~ ^[0-9]+$ ]]; then clients+="$pid "; fi
+  done <<<"$answer"
+  [[ -n $clients ]] || return 1
+  echo "$clients"
+}
+
+# The children of PID.
+proc_children() {
+  { cat "$AGENT_PROC"/[0-9]*/stat 2>/dev/null || true; } |
+    awk -v p="$1" '{ pid = $1; sub(/.*\) /, ""); if ($2 == p) print pid }'
+}
+
+# The session that started Codex's app server SERVER, connected to it over stdio maybe, not its
+# socket: its parent, or, when the parent is a launcher, the parent's Codex client children. A
+# launcher whose terminal UI has gone counts itself, harmlessly: it runs in that UI's terminal.
+agent_codex_starter() { # agent_codex_starter SERVER
+  local parent kid found=""
+  parent=$(proc_ppid "$1") || return 0
+  ! proc_manager "$parent" || return 0
+  for kid in $(proc_children "$parent"); do
+    [[ $kid != "$1" ]] || continue
+    agent_codex_kind "$kid"
+    if [[ $CODEX_KIND == client ]]; then echo "$kid"; found=1; fi
+  done
+  [[ -z $found ]] || return 0
+  agent_codex_kind "$parent"
+  if [[ $CODEX_KIND == client ]]; then echo "$parent"; fi
+}
+
+# `ss -xpH`, read once per walk; AGENT_SS_OK when it ran.
+agent_ss() {
+  [[ -z $AGENT_SS_READ ]] || return 0
+  AGENT_SS_READ=1
+  if AGENT_SS=$(ss -xpH 2>/dev/null); then AGENT_SS_OK=1; else AGENT_SS="" AGENT_SS_OK=""; fi
+}
+
+# The window owners nearest START (agent_reach). Codex's shared app server runs every session's
+# commands, detached from all of them: when the agent's own walk passed one and found nothing, each
+# Codex client connected to it (a session's terminal UI) is walked the same way, its hits recorded
+# as found through it, for agent_codex_narrow to choose among. AGENT_HITS are the owners,
+# AGENT_HIT_CHILDREN the walked process below each, AGENT_HIT_CLIENTS the Codex client or "".
+# AGENT_CODEX_CLIENTS: every Codex client walked, with a window or not. AGENT_CODEX_SHARED_OWNERS
+# and _CHILDREN: window owners and walked processes below them that more than one client reached
+# (one terminal process for several sessions, one tmux server). AGENT_CODEX_BLIND: the app server's
+# sockets couldn't be seen (ss missing, failing, or showing no processes).
+agent_walk() {
+  AGENT_HITS=()
+  AGENT_HIT_CHILDREN=()
+  AGENT_HIT_CLIENTS=()
+  AGENT_VISITED=" "
+  AGENT_SS="" AGENT_SS_READ="" AGENT_SS_OK=""
+  AGENT_CODEX_CLIENTS=" " AGENT_CODEX_BLIND="" AGENT_CODEX_WS=""
+  AGENT_CODEX_SHARED_OWNERS=" " AGENT_CODEX_SHARED_CHILDREN=" "
+  AGENT_OWNERS=" $(jq -r '[.[] | select(.mapped) | .pid | tostring] | unique | join(" ")' <<<"$AGENT_CLIENTS") "
+  AGENT_HYPRLAND_PID=$(head -n 1 "$AGENT_RUNTIME/hypr/${HYPRLAND_INSTANCE_SIGNATURE:-}/hyprland.lock" 2>/dev/null || true)
+  agent_reach "$1" ""
+  AGENT_CODEX_SERVERS=$REACH_CODEX
+  ((${#AGENT_HITS[@]} == 0)) || return 0
+  [[ $AGENT_CODEX_SERVERS != " " ]] || return 0
+  # The agent's own chain stays visited (up to the app server), so no client walks into it.
+  local own=$REACH_VISITED server client seen=" "
+  agent_ss
+  if ! command -v ss >/dev/null 2>&1; then
+    AGENT_CODEX_BLIND=missing
+    return 0
+  fi
+  # A sandbox may stop ss, or hide every process behind the sockets (rows without users:(...)).
+  if [[ -z $AGENT_SS_OK ]] || { grep -q . <<<"$AGENT_SS" && ! grep -q 'users:(' <<<"$AGENT_SS"; }; then
+    AGENT_CODEX_BLIND=1
+    return 0
+  fi
+  for server in $AGENT_CODEX_SERVERS; do
+    for client in $(agent_socket_peers "$server") $(agent_codex_starter "$server"); do
+      [[ $seen != *" $client "* ]] || continue
+      seen+="$client "
+      agent_codex_kind "$client"
+      [[ $CODEX_KIND == client ]] || continue
+      AGENT_CODEX_CLIENTS+="$client "
+      # Each client walks on its own: two sessions in one tmux server both reach its clients.
+      AGENT_VISITED=$own
+      agent_reach "$client" "$client"
+    done
+  done
+  local i j
+  for i in "${!AGENT_HITS[@]}"; do
+    for j in "${!AGENT_HITS[@]}"; do
+      [[ ${AGENT_HIT_CLIENTS[i]} != "${AGENT_HIT_CLIENTS[j]}" ]] || continue
+      if [[ ${AGENT_HITS[i]} == "${AGENT_HITS[j]}" ]]; then AGENT_CODEX_SHARED_OWNERS+="${AGENT_HITS[i]} "; fi
+      if [[ ${AGENT_HIT_CHILDREN[i]} == "${AGENT_HIT_CHILDREN[j]}" ]]; then AGENT_CODEX_SHARED_CHILDREN+="${AGENT_HIT_CHILDREN[i]} "; fi
+    done
   done
 }
 
@@ -1310,6 +1533,161 @@ agent_pick() {
 # (negative id, the scratchpad) may take the default layout too, but the plugin never places there.
 agent_is_tapestry() {
   jq -e --argjson id "$1" 'any(.[]; .id == $id and .id >= 1 and .tiledLayout == "tapestry")' >/dev/null 2>&1 <<<"$AGENT_WORKSPACES"
+}
+
+# The thread's folder, canonical: Codex marks each command with its conversation's id
+# (CODEX_THREAD_ID), and its state database (the newest state_N.sqlite in its home) has each
+# thread's cwd. Sets CODEX_CWD, or CODEX_CWD_WHY to why it can't be read.
+agent_codex_thread_cwd() {
+  local id=${CODEX_THREAD_ID:-} home=${CODEX_HOME:-$HOME/.codex} db="" n=-1 f m cwd
+  CODEX_CWD="" CODEX_CWD_WHY=""
+  if [[ -z $id ]]; then CODEX_CWD_WHY="the command has no CODEX_THREAD_ID"; return 1; fi
+  if [[ ! $id =~ ^[0-9A-Za-z][0-9A-Za-z-]{7,63}$ ]]; then CODEX_CWD_WHY="CODEX_THREAD_ID isn't a thread id"; return 1; fi
+  if ! command -v sqlite3 >/dev/null 2>&1; then CODEX_CWD_WHY="sqlite3 isn't installed"; return 1; fi
+  for f in "$home"/state_*.sqlite; do
+    m=${f##*/state_}
+    m=${m%.sqlite}
+    if [[ -f $f && $m =~ ^[0-9]+$ ]] && ((10#$m > n)); then db=$f n=$((10#$m)); fi
+  done
+  if [[ -z $db ]]; then CODEX_CWD_WHY="no Codex state database in $home"; return 1; fi
+  cwd=$(sqlite3 -readonly "$db" "select cwd from threads where id = '$id'" 2>/dev/null) || cwd=""
+  cwd=${cwd%%$'\n'*}
+  if [[ -z $cwd ]]; then CODEX_CWD_WHY="${db##*/} has no folder for thread $id"; return 1; fi
+  CODEX_CWD=$(realpath -m -- "$cwd")
+}
+
+# Whether Codex client PID runs in folder DIR (canonical): the folder its arguments name with -C or
+# --cd (-C DIR, -CDIR, -C=DIR, --cd DIR, --cd=DIR; relative to its cwd), else its cwd. A subfolder
+# isn't DIR.
+agent_codex_in() { # agent_codex_in PID DIR
+  local cwd arg next="" dir=""
+  cwd=$(readlink "$AGENT_PROC/$1/cwd" 2>/dev/null) || cwd=""
+  while IFS= read -r arg; do
+    if [[ -n $next ]]; then
+      dir=$arg next=""
+      continue
+    fi
+    case $arg in
+      --) break ;;
+      -C | --cd) next=1 ;;
+      --cd=*) dir=${arg#--cd=} ;;
+      -C=*) dir=${arg#-C=} ;;
+      -C?*) dir=${arg#-C} ;;
+    esac
+  done < <(proc_args "$1")
+  if [[ -z $dir ]]; then
+    dir=$cwd
+  elif [[ $dir != /* ]]; then
+    [[ -n $cwd ]] || return 1
+    dir=$cwd/$dir
+  fi
+  [[ -n $dir && $(realpath -m -- "$dir") == "$2" ]]
+}
+
+# How many workspaces the mapped windows of PID... are on.
+agent_owner_spaces() {
+  jq --argjson ps "[$(IFS=,; echo "$*")]" '[.[] | select(.mapped and (.pid as $p | $ps | index($p) != null)) | .workspace.id] | unique | length' <<<"$AGENT_CLIENTS"
+}
+
+# The home kept in cache FILE, if it still holds: a tapestry, where window owner OWNER still has a
+# mapped window (moved elsewhere since, it is found afresh).
+agent_cached_home() { # agent_cached_home FILE OWNER
+  local cached
+  [[ -n $1 ]] || return 1
+  cached=$(head -n 1 "$1" 2>/dev/null || true)
+  agent_number "$cached" && agent_is_tapestry "$cached" || return 1
+  jq -e --argjson p "$2" --argjson w "$cached" 'any(.[]; .mapped and .pid == $p and .workspace.id == $w)' >/dev/null 2>&1 <<<"$AGENT_CLIENTS" || return 1
+  echo "$cached"
+}
+
+# "WORKSPACE CLIENT" for each Codex client of CLIENTS, its session's workspace: the one kept for its
+# terminal session (agent_cached_home), unless another client reached that terminal session too;
+# else "?" when another of all the clients (AGENT_CODEX_CLIENTS, however few CLIENTS are) reached
+# one of its window owners and its owners' windows are on several workspaces (one terminal process
+# for several sessions: Ghostty; one tmux server attached from several terminals); else where its
+# most recently focused window is. "none": no window.
+agent_codex_rows() { # agent_codex_rows CLIENT...
+  local client i pids shared ws found
+  for client; do
+    pids=() shared="" ws=""
+    for i in "${!AGENT_HITS[@]}"; do
+      [[ ${AGENT_HIT_CLIENTS[i]} == "$client" ]] || continue
+      pids+=("${AGENT_HITS[i]}")
+      [[ $AGENT_CODEX_SHARED_OWNERS != *" ${AGENT_HITS[i]} "* ]] || shared=1
+      [[ -z $ws && $AGENT_CODEX_SHARED_CHILDREN != *" ${AGENT_HIT_CHILDREN[i]} "* ]] || continue
+      ws=$(agent_cached_home "$(agent_home_cache "${AGENT_HIT_CHILDREN[i]}")" "${AGENT_HITS[i]}") || ws=""
+    done
+    if ((${#pids[@]} == 0)); then
+      echo "none $client"
+      continue
+    fi
+    if [[ -z $ws && -n $shared ]] && (($(agent_owner_spaces "${pids[@]}") > 1)); then ws="?"; fi
+    if [[ -z $ws ]]; then
+      found=$(agent_pick ".pid as \$p | [$(IFS=,; echo "${pids[*]}")] | index(\$p) != null")
+      found=${found% *}
+      ws=${found##* }
+    fi
+    echo "$ws $client"
+  done
+}
+
+# The one workspace ROWS are all on, none of them "none" or "?"; fails otherwise.
+agent_codex_one() {
+  local spaces
+  spaces=$(awk '{ print $1 }' <<<"$1" | sort -u)
+  [[ $spaces =~ ^-?[0-9]+$ ]] && echo "$spaces"
+}
+
+# Where the sessions of ROWS are, for a message: "on workspaces 3 and 5", "on workspace 3 and
+# without a window", ...
+agent_codex_where() {
+  local known parts=()
+  known=$(awk '$1 ~ /^-?[0-9]+$/ { print $1 }' <<<"$1" | sort -un | paste -sd , | sed 's/,/, /g; s/\(.*\), /\1 and /')
+  if [[ $known == *" and "* ]]; then parts+=("on workspaces $known"); elif [[ -n $known ]]; then parts+=("on workspace $known"); fi
+  if grep -q '^? ' <<<"$1"; then parts+=("in a terminal or multiplexer shared across workspaces"); fi
+  if grep -q '^none ' <<<"$1"; then parts+=("without a window"); fi
+  case ${#parts[@]} in
+    1) echo "${parts[0]}" ;;
+    2) echo "${parts[0]} and ${parts[1]}" ;;
+    3) echo "${parts[0]}, ${parts[1]} and ${parts[2]}" ;;
+  esac
+}
+
+# Hits found through Codex clients: AGENT_CODEX_WS is their sessions' one workspace when every
+# client is on it. Else (several workspaces, a session without a window, a shared terminal's
+# windows) the clients that run in the thread's folder decide, if they all are on one workspace,
+# and the hits are narrowed to theirs; else exit 1 (4: none of the thread's sessions has a window).
+agent_codex_narrow() {
+  local rows ws client keep="" i hits=() children=() clients=() how
+  # shellcheck disable=SC2086 # AGENT_CODEX_CLIENTS: pids, one word each
+  rows=$(agent_codex_rows $AGENT_CODEX_CLIENTS)
+  if AGENT_CODEX_WS=$(agent_codex_one "$rows"); then return 0; fi
+  how="run it as TAPESTRY_AGENT_WORKSPACE=N tapestry agent ..., N your session's workspace"
+  if ! agent_codex_thread_cwd; then
+    agent_fail 1 "several Codex sessions share Codex's app server ($(agent_codex_where "$rows")), and tapestry can't tell which one ran this command: it can't read the thread's folder ($CODEX_CWD_WHY); $how"
+  fi
+  for client in $AGENT_CODEX_CLIENTS; do
+    if agent_codex_in "$client" "$CODEX_CWD"; then keep+="$client "; fi
+  done
+  how="run the sessions in different folders or close the others, or $how"
+  [[ -n $keep ]] || agent_fail 1 "several Codex sessions share Codex's app server ($(agent_codex_where "$rows")), and none runs in this thread's folder $CODEX_CWD; $how"
+  # shellcheck disable=SC2086
+  rows=$(agent_codex_rows $keep)
+  # All of them windowless: this session has none. Some: exit 1 below, as which ran it isn't known.
+  if ! grep -qv '^none ' <<<"$rows"; then
+    agent_fail 4 "not started from a tapestry (the Codex session in $CODEX_CWD has no window)"
+  fi
+  AGENT_CODEX_WS=$(agent_codex_one "$rows") ||
+    agent_fail 1 "several Codex sessions share Codex's app server, and those in this thread's folder $CODEX_CWD are $(agent_codex_where "$rows"); $how"
+  for i in "${!AGENT_HITS[@]}"; do
+    [[ " $keep" == *" ${AGENT_HIT_CLIENTS[i]} "* ]] || continue
+    hits+=("${AGENT_HITS[i]}")
+    children+=("${AGENT_HIT_CHILDREN[i]}")
+    clients+=("${AGENT_HIT_CLIENTS[i]}")
+  done
+  AGENT_HITS=("${hits[@]}")
+  AGENT_HIT_CHILDREN=("${children[@]}")
+  AGENT_HIT_CLIENTS=("${clients[@]}")
 }
 
 # The cache file for the terminal session whose walked process PID sits just below the window's
@@ -1357,18 +1735,24 @@ agent_home() {
     AGENT_HOME=$TAPESTRY_AGENT_WORKSPACE
     how="TAPESTRY_AGENT_WORKSPACE"
   else
-    local class i
+    local class i filter
     agent_walk "${OMARCHY_CANVAS_AGENT_PID:-$$}"
+    if ((${#AGENT_HITS[@]})) && [[ -n ${AGENT_HIT_CLIENTS[0]} ]]; then agent_codex_narrow; fi
     if ((${#AGENT_HITS[@]})); then
-      found=$(agent_pick ".pid as \$p | [$(IFS=,; echo "${AGENT_HITS[*]}")] | index(\$p) != null")
+      filter="(.pid as \$p | [$(IFS=,; echo "${AGENT_HITS[*]}")] | index(\$p) != null)"
+      if [[ -n $AGENT_CODEX_WS ]]; then filter+=" and .workspace.id == $AGENT_CODEX_WS"; fi
+      found=$(agent_pick "$filter")
       how="the window ${found%% *} it was started from"
-      # The session below the picked window's owner, unless that is this very process.
+      # The session below the picked window's owner, unless that is this very process. Not when
+      # hits came through several Codex clients, or another Codex client reached that session too:
+      # which of their sessions ran this isn't known.
       for i in "${!AGENT_HITS[@]}"; do
         [[ ${AGENT_HITS[i]} == "${found##* }" && ${AGENT_HIT_CHILDREN[i]} != "${OMARCHY_CANVAS_AGENT_PID:-$$}" ]] || continue
+        [[ $AGENT_CODEX_SHARED_CHILDREN != *" ${AGENT_HIT_CHILDREN[i]} "* ]] || continue
         cache=$(agent_home_cache "${AGENT_HIT_CHILDREN[i]}") || cache=""
       done
-      cached=$(head -n 1 "$cache" 2>/dev/null || true)
-      if [[ -n $cache ]] && agent_number "$cached" && agent_is_tapestry "$cached"; then
+      (($(printf '%s\n' "${AGENT_HIT_CLIENTS[@]}" | sort -u | wc -l) == 1)) || cache=""
+      if [[ -n $cache ]] && cached=$(agent_cached_home "$cache" "${found##* }"); then
         AGENT_HOME=$cached
         return 0
       fi
@@ -1376,6 +1760,12 @@ agent_home() {
     if [[ -z $found ]] && class=$(agent_host_class); then
       found=$(agent_pick ".class == $(jq -Rn --arg c "$class" '$c')")
       how="the $class window"
+    fi
+    if [[ -z $found && $AGENT_CODEX_BLIND == missing ]]; then
+      agent_fail 1 "ss isn't installed (iproute2): it finds the Codex session that ran this command"
+    fi
+    if [[ -z $found && -n $AGENT_CODEX_BLIND ]]; then
+      agent_fail 5 "$sandboxed (it can't see which processes are connected to Codex's app server)"
     fi
     [[ -n $found ]] || agent_fail 4 "not started from a tapestry (no window started this agent; TAPESTRY_AGENT_WORKSPACE names one)"
     found=${found% *}
@@ -1645,12 +2035,56 @@ agent_claim_home() {
   [[ $reply == ok ]] || agent_fail 1 "claimed $addr, but couldn't move it to workspace $AGENT_HOME: ${reply:-no answer}"
 }
 
+# The flags among a launch's or click_ui's arguments before any `--` (after it: the app's own), in
+# AGENT_HYPRUSE_FLAGS as " flag flag ", values cut off at "=".
+agent_hypruse_flags() {
+  local arg
+  AGENT_HYPRUSE_FLAGS=" "
+  for arg in "$@"; do
+    [[ $arg != -- ]] || break
+    [[ $arg != --* ]] || AGENT_HYPRUSE_FLAGS+="${arg%%=*} "
+  done
+}
+
+# `agent hypruse VERB ARGS...`: hypruse, for the verbs that leave the user's pointer, keyboard and
+# focus alone. hypruse has to run outside the agent's sandbox too, and an agent's approval is per
+# command prefix (Codex's prefix rule, the skill's allowed-tools): run from here, the one approval
+# of `tapestry agent` covers it, where each hypruse verb would ask again. Observing verbs run as
+# given; launch and click_ui only in hypruse's background mode, the one that takes no focus.
+agent_hypruse() {
+  local verb=${1:-} rc=0
+  case $verb in
+    desktop | ui | screenshot | zoom | marks | wait_for | wait-for) ;;
+    launch | click_ui | click-ui)
+      agent_hypruse_flags "${@:2}"
+      [[ $AGENT_HYPRUSE_FLAGS == *" --background "* ]] ||
+        agent_fail 1 "tapestry agent hypruse runs $verb only with --background: without it, it takes the user's focus"
+      # A launch goes to hypruse's own workspace, out of sight; claim --home brings it home. One
+      # named elsewhere could land in the user's working set.
+      [[ $verb != launch || $AGENT_HYPRUSE_FLAGS != *" --workspace "* ]] ||
+        agent_fail 1 "tapestry agent hypruse launches only to hypruse's own workspace (no --workspace): claim --home brings the window to yours"
+      # A click names its window, as a claim does: never whichever window hypruse would pick.
+      [[ $verb == launch || $AGENT_HYPRUSE_FLAGS == *" --window "* || $AGENT_HYPRUSE_FLAGS == *" --mark "* ]] ||
+        agent_fail 1 "tapestry agent hypruse runs $verb only on a named window: --window ADDR (or --mark N from marks --window ADDR)"
+      ;;
+    *) agent_fail 1 "tapestry agent hypruse runs only desktop, ui, screenshot, zoom, marks, wait_for, launch --background and click_ui --background${verb:+ (not $verb)}: the rest take the user's pointer, keyboard or focus; click and type with tapestry agent click|type" ;;
+  esac
+  command -v hypruse >/dev/null 2>&1 ||
+    agent_fail 1 "hypruse isn't on PATH (normally /usr/bin/hypruse; a service's PATH may lack it): install it, or put it on this agent's PATH"
+  hypruse "$@" || rc=$?
+  if ((rc == 4)); then
+    echo "tapestry: hypruse $verb found no result (its exit 4, which is 6 here: 4 means not started from a tapestry)" >&2
+    exit 6
+  fi
+  exit "$rc"
+}
+
 cmd_agent() {
   local verb=${1:-}
   shift || true
   # The home check comes first, before the arguments: a sandboxed agent always learns it is one.
   case $verb in
-    home | claim | release | click | type) agent_home ;;
+    home | claim | release | click | type | hypruse) agent_home ;;
     *) usage 1 ;;
   esac
   case $verb in
@@ -1679,6 +2113,7 @@ cmd_agent() {
       ;;
     click) agent_click "$@" ;;
     type) agent_type "$@" ;;
+    hypruse) agent_hypruse "$@" ;;
   esac
 }
 

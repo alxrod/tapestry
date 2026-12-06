@@ -27,8 +27,9 @@ enum class Hook : uint8_t {
   kInvalidateMonitorGeometries,
   kSetPositionGlobal,
   kRenderLayer,
+  kSetNewParent,
 };
-inline constexpr std::size_t kHookCount = 7;
+inline constexpr std::size_t kHookCount = 8;
 
 struct HookSpec {
   Hook id;
@@ -50,6 +51,7 @@ inline constexpr std::array<HookSpec, kHookCount> kHooks{{
     {Hook::kSetPositionGlobal, "setPositionGlobal", "Layout::CWindowTarget::setPositionGlobal",
      "Layout::STargetBox const&"},
     {Hook::kRenderLayer, "renderLayer", "Render::IHyprRenderer::renderLayer", ""},
+    {Hook::kSetNewParent, "setNewParent", "CXDGToplevelResource::setNewParent", ""},
 }};
 
 // runtime.cpp looks a hook's spec up by its enum value.
@@ -77,6 +79,10 @@ enum class Feature : uint8_t {
   // The guard against Hyprland's crash when a monitor comes back while workspaces change
   // (runtime.cpp, hookInvalidateMonitorGeometries); Hyprland's own code runs without it.
   kHotplugCrashGuard,
+  // A dialog whose app names its parent only just after it opens (folio's file chooser) is still
+  // the agent's when that parent is: without the hook it stays where it opened, over the user's
+  // windows, with their keyboard.
+  kAgentLateDialogs,
 };
 
 struct FeatureSpec {
@@ -86,7 +92,7 @@ struct FeatureSpec {
 };
 
 // In the order `tapestry status` lists them.
-inline constexpr std::array<FeatureSpec, 5> kFeatures{{
+inline constexpr std::array<FeatureSpec, 6> kFeatures{{
     {Feature::kMap, "Map",
      bit(Hook::kRenderWindow) | bit(Hook::kDamageSurface) | bit(Hook::kDamageWindow) |
          bit(Hook::kRecheckSolitary)},
@@ -95,6 +101,7 @@ inline constexpr std::array<FeatureSpec, 5> kFeatures{{
     {Feature::kRoundedCorners, "rounded corners", bit(Hook::kRenderWindow)},
     {Feature::kHotplugCrashGuard, "monitor hotplug crash guard",
      bit(Hook::kInvalidateMonitorGeometries)},
+    {Feature::kAgentLateDialogs, "agent dialogs parented late", bit(Hook::kSetNewParent)},
 }};
 
 // Why hooks are missing.

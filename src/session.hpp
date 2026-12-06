@@ -3,6 +3,7 @@
 // RENDER_PRE/POST loop, and polite close.
 #pragma once
 
+#include "agent.hpp"
 #include "dot_ground.hpp"
 #include "working_set.hpp"
 
@@ -114,6 +115,10 @@ class MapSession {
   static holodesk::canvas::Bounds workingAreaLocal(PHLMONITOR mon) noexcept;
   static holodesk::canvas::Bounds workingAreaGlobal(PHLMONITOR mon) noexcept;
 
+  // An xdg toplevel's parent was just set (runtime.cpp's setNewParent hook, after Hyprland's own
+  // code): `w` may be an agent's window whose parent came only after it opened.
+  void onToplevelParentSet(PHLWINDOW w);
+
  private:
   void onWindowOpenEarly(PHLWINDOW w);
   void onWindowOpen(PHLWINDOW w);
@@ -176,6 +181,10 @@ class MapSession {
     PHLWINDOWREF followed;
   };
   std::vector<AgentOpen> agent_opens_;
+  // Windows that opened while an agent held a claim and weren't the agent's, for a moment
+  // (agent::kLateParentMs): one whose parent comes in that time is decided again with it
+  // (onToplevelParentSet).
+  agent::RecentOpens<PHLWINDOWREF> recent_opens_;
   // Dialogs an agent's app opened floating, a file chooser say, each following the
   // window it belongs to, its anchor. While the anchor is on the dialog's workspace and in the Map
   // (Map-only, or any card while a Map is open there) the dialog is hidden too and drawn on the

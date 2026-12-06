@@ -1,0 +1,10 @@
+[Unit]
+Description=omarchy-vm machine lifetime: @HOURS@ hours from boot
+
+[Timer]
+OnBootSec=@HOURS@h
+AccuracySec=1s
+Unit=omarchy-vm-hard-stop.service
+
+[Install]
+WantedBy=timers.target

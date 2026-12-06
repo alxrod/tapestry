@@ -1,0 +1,6 @@
+[Unit]
+Description=Power the omarchy-vm machine off at its hard limit (the instance then terminates)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl poweroff

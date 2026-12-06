@@ -45,6 +45,9 @@ ctest --test-dir build-portable --output-on-failure --no-tests=error | tail -n 3
 echo "== host: CLI scripts"
 bash tests/cli_test.sh ${omarchy_bin:+"$omarchy_bin"} | tail -n 1
 
+echo "== host: omarchy-vm (sealed: fake coder, no AWS)"
+bash tests/omarchy_vm_test.sh | grep -E '^(FAIL|omarchy-vm:)'
+
 [[ ${1:-} == "--host" ]] && exit 0
 
 failed=()

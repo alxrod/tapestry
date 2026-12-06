@@ -6,6 +6,7 @@
 #include "build_identity.hpp"
 #include "chrome_layout.hpp"
 #include "dot_ground.hpp"
+#include "focus_reason.hpp"
 #include "glasses_time_log.hpp"
 #include "hook_status.hpp"
 #include "island.hpp"
@@ -2394,6 +2395,56 @@ void TestAgentWindowsKeepFocus() {
   CHECK(!refuseAgentFocus(FocusCause::kPointer, held, 1001));
 }
 
+// Stand-ins for Hyprland's eFocusReason, with its values: bit flags on 0.57 (CLICK_DOWN and
+// CLICK_UP carry CLICK's bit), plain numbers on 0.56.
+namespace focus_bits {
+enum Reason : uint32_t {
+  UNKNOWN = 0, FFM = 1 << 0, KEYBIND = 1 << 1, DISPATCH_FOCUSWINDOW = 1 << 2, CLICK = 1 << 4,
+  CLICK_DOWN = (1 << 5) | CLICK, CLICK_UP = (1 << 6) | CLICK, DESKTOP_STATE_CHANGE = 1 << 7,
+  WORKSPACE_CHANGE = 1 << 11, UNMAP_WINDOW_TILING = 1 << 13, NEW_WINDOW = 1 << 16, GHOSTS = 1 << 17,
+};
+}
+namespace focus_numbers {
+enum Reason : uint8_t {
+  UNKNOWN = 0, FFM, KEYBIND, DISPATCH_FOCUSWINDOW, DISPATCH_MOVEWINDOWINTOGROUP, CLICK, OTHER,
+  DESKTOP_STATE_CHANGE, SWITCH_TO_WINDOW_SOFT, SWITCH_TO_WINDOW_HARD, GROUP_CURRENT_WINDOW_CHANGE,
+  WORKSPACE_CHANGE, TOGGLE_SPECIAL_WORKSPACE, UNMAP_WINDOW_TILING, UNMAP_WINDOW_FLOATING,
+  UNMAP_GROUPED_WINDOW, NEW_WINDOW, GHOSTS,
+};
+}
+
+void TestFocusReasonSets() {
+  using omarchy::canvas::focusReasonIn;
+  {
+    using namespace focus_bits;
+    // 0.57: a set matches by bits, so a set naming CLICK takes both halves of a click.
+    CHECK(focusReasonIn(CLICK_DOWN, {FFM, CLICK}, true));
+    CHECK(focusReasonIn(CLICK_UP, {FFM, CLICK}, true));
+    CHECK(focusReasonIn(NEW_WINDOW, {NEW_WINDOW, UNMAP_WINDOW_TILING, GHOSTS}, true));
+    CHECK(!focusReasonIn(KEYBIND, {NEW_WINDOW, UNMAP_WINDOW_TILING, GHOSTS}, true));
+    CHECK(!focusReasonIn(CLICK, {NEW_WINDOW, UNMAP_WINDOW_TILING, GHOSTS}, true));
+    CHECK(!focusReasonIn(UNKNOWN, {FFM, CLICK}, true));
+  }
+  {
+    using namespace focus_numbers;
+    // 0.56: numbered, so only equal reasons match. Masking would be wrong here: the fallback
+    // reasons OR to 31, which shares bits with KEYBIND (2), DISPATCH_FOCUSWINDOW (3) and CLICK (5).
+    constexpr auto fallback_mask = NEW_WINDOW | UNMAP_WINDOW_TILING | UNMAP_WINDOW_FLOATING |
+                                   UNMAP_GROUPED_WINDOW | GHOSTS;
+    CHECK(fallback_mask == 31 && (KEYBIND & fallback_mask) != 0);
+    CHECK(!focusReasonIn(KEYBIND, {NEW_WINDOW, UNMAP_WINDOW_TILING, UNMAP_WINDOW_FLOATING,
+                                   UNMAP_GROUPED_WINDOW, GHOSTS}, false));
+    CHECK(!focusReasonIn(CLICK, {NEW_WINDOW, UNMAP_WINDOW_TILING, UNMAP_WINDOW_FLOATING,
+                                 UNMAP_GROUPED_WINDOW, GHOSTS}, false));
+    CHECK(!focusReasonIn(DISPATCH_FOCUSWINDOW, {NEW_WINDOW, UNMAP_WINDOW_TILING, GHOSTS}, false));
+    CHECK(focusReasonIn(GHOSTS, {NEW_WINDOW, UNMAP_WINDOW_TILING, UNMAP_WINDOW_FLOATING,
+                                 UNMAP_GROUPED_WINDOW, GHOSTS}, false));
+    CHECK(focusReasonIn(CLICK, {FFM, CLICK}, false));
+    CHECK(!focusReasonIn(OTHER, {FFM, CLICK}, false));
+    CHECK(!focusReasonIn(UNKNOWN, {FFM, CLICK}, false));
+  }
+}
+
 void TestArriveHiddenMarks() {
   using namespace omarchy::canvas::agent;
   ArriveHiddenMarks<std::weak_ptr<int>> marks;
@@ -2595,6 +2646,7 @@ int main() {
   TestAgentClaims();
   TestAgentWindowsOpen();
   TestAgentWindowsKeepFocus();
+  TestFocusReasonSets();
   TestArriveHiddenMarks();
   TestAgentCursor();
   TestAgentDialogOnCard();

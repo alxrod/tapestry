@@ -119,7 +119,7 @@ void unsetOverrides(const PHLWINDOW& w) {
   rules.inactiveBorderColor().unset(PRIORITY_LAYOUT);
 }
 
-// Hyprland suspends a window it hides (CWindow::setHidden calls setSuspended, Window.cpp:619), and
+// Hyprland suspends a window it hides (CWindow::setHidden calls CWindow::setSuspended), and
 // GTK4 stops a suspended toplevel's frame clock: a portal's chooser hidden as it opens (an agent
 // dialog of a Map-only window) never draws at all. Its screenshot is blank, its Map card empty, and
 // deskpilot's hit test refuses points past its first buffer. A claimed window is the agent's to
@@ -135,7 +135,7 @@ void wake(const PHLWINDOW& w) {
 }
 
 // Awake isn't enough: a hidden window gets no frame callbacks. Hyprland's unfocused-render timer
-// (Renderer.cpp:188-220, which ring() enrolls a claimed window in) only releases its queued state
+// (set up in IHyprRenderer's constructor; ring() enrolls a claimed window in it) only releases its queued state
 // and sends presentation feedback, never frame(), and the Map draws a hidden card without them.
 // GTK waits for one before it commits its configured size or redraws, so the chooser stays at its
 // first buffer (deskpilot refuses clicks past it) and a hidden window's screenshot stays stale. So
@@ -159,7 +159,7 @@ void sendHiddenFrames() {
     if (const auto popups = hc::popupHead(w)) {
       popups->breadthfirst(
           [&](SP<Desktop::View::CPopup> popup, void*) {
-            if (popup && hc::popupMapped(popup) && popup->wlSurface()) sendFrames(popup->wlSurface()->resource(), now);
+            if (popup && hc::mapped(popup) && popup->wlSurface()) sendFrames(popup->wlSurface()->resource(), now);
           },
           nullptr);
     }

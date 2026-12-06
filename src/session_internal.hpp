@@ -48,11 +48,13 @@ inline bool canvasTileable(const PHLWINDOW& w) noexcept {
 }
 
 // Hyprland refocusing on its own, which must not bring a hidden window into view (onWindowActive).
-inline constexpr auto kAutomaticFocus =
-    Desktop::FOCUS_REASON_UNMAP_WINDOW_TILING | Desktop::FOCUS_REASON_UNMAP_WINDOW_FLOATING |
-    Desktop::FOCUS_REASON_UNMAP_GROUPED_WINDOW | Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE |
-    Desktop::FOCUS_REASON_WORKSPACE_CHANGE | Desktop::FOCUS_REASON_GHOSTS |
-    Desktop::FOCUS_REASON_FFM | Desktop::FOCUS_REASON_TOGGLE_SPECIAL_WORKSPACE;
+inline bool automaticFocus(Desktop::eFocusReason reason) noexcept {
+  using namespace Desktop;
+  return hc::focusReasonIn(reason, {FOCUS_REASON_UNMAP_WINDOW_TILING, FOCUS_REASON_UNMAP_WINDOW_FLOATING,
+                                    FOCUS_REASON_UNMAP_GROUPED_WINDOW, FOCUS_REASON_DESKTOP_STATE_CHANGE,
+                                    FOCUS_REASON_WORKSPACE_CHANGE, FOCUS_REASON_GHOSTS, FOCUS_REASON_FFM,
+                                    FOCUS_REASON_TOGGLE_SPECIAL_WORKSPACE});
+}
 
 // How much of `w`'s tile is in view (agent_dialogs.cpp).
 std::optional<double> tileShareInView(const PHLWINDOW& w) noexcept;

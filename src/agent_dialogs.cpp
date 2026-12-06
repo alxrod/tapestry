@@ -227,7 +227,7 @@ void MapSession::dropAgentDialogFocus(const PHLWINDOW& dialog, const PHLWINDOW& 
 
 void MapSession::focusHiddenDialog(const PHLWINDOW& dialog, const PHLWINDOW& anchor,
                                    Desktop::eFocusReason reason) {
-  if ((reason & kAutomaticFocus) != 0) {
+  if (automaticFocus(reason)) {
     dropAgentDialogFocus(dialog, anchor);
     return;
   }

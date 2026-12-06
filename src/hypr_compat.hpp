@@ -31,6 +31,8 @@
 #include <hyprland/src/xwayland/XSurface.hpp>
 #endif
 
+#include "focus_reason.hpp"
+
 #include <cstdint>
 #include <format>
 #include <functional>
@@ -100,9 +102,8 @@ inline void setNoInitialFocus(const PHLWINDOW& w, bool on) {
 }
 inline void refreshDecorationValues(const PHLWINDOW& w) { w->presentation().refreshValues(); }
 inline SP<Desktop::View::CPopup> popupHead(const PHLWINDOW& w) { return w->popupHead(); }
-inline bool popupMapped(const SP<Desktop::View::CPopup>& p) { return p->mapped(); }
+inline bool mapped(const SP<Desktop::View::CPopup>& p) { return p->mapped(); }
 template <class WS> std::string workspaceName(const WS& ws) { return ws->addressableName(); }
-// What CWindow::moveToWorkspace tells event-driven clients.
 inline void postWindowMoved(const PHLWINDOW& w, const PHLWORKSPACE& ws) {
   if (!IPC::Socket2::sock()) return;
   const auto addr = std::format("{:x}", reinterpret_cast<uintptr_t>(w.get()));
@@ -110,14 +111,15 @@ inline void postWindowMoved(const PHLWINDOW& w, const PHLWORKSPACE& ws) {
   IPC::Socket2::sock()->postEvent(
       {.event = "movewindowv2", .data = std::format("{},{},{}", addr, ws->addressableName(), ws->displayName())});
 }
-// Numbered workspace `id`, made the way a window rule's workspace is (CWindow::mapWindow): on its
-// bound monitor if a workspace rule gives one, else on `on`. ready() it once its window is on it.
 inline PHLWORKSPACE createNumberedWorkspace(uint32_t id, const PHLMONITOR& on) {
   if (!on || !State::workspaceState() || !State::Workspace::resolver()) return nullptr;
   const auto target = State::Workspace::resolver()->getWorkspaceTargetFromString(std::to_string(id));
   return target.valid() ? State::workspaceState()->create(target, on, false) : nullptr;
 }
 inline void workspaceReady(const PHLWORKSPACE& ws) { ws->ready(); }
+inline bool focusReasonIn(Desktop::eFocusReason reason, std::initializer_list<Desktop::eFocusReason> set) {
+  return omarchy::canvas::focusReasonIn(reason, set, /*bit_flags=*/true);
+}
 #else
 using Workspace = ::CWorkspace;
 using CommandHandle = SP<SHyprCtlCommand>;
@@ -190,8 +192,10 @@ inline void setNoInitialFocus(const PHLWINDOW& w, bool on) { w->m_noInitialFocus
 // 0.57's refreshValues: border colours, opacity and dim from the window's rules, then decorations.
 inline void refreshDecorationValues(const PHLWINDOW& w) { w->updateDecorationValues(); }
 inline SP<Desktop::View::CPopup> popupHead(const PHLWINDOW& w) { return w->m_popupHead; }
-inline bool popupMapped(const SP<Desktop::View::CPopup>& p) { return p->m_mapped; }
+inline bool mapped(const SP<Desktop::View::CPopup>& p) { return p->m_mapped; }
 template <class WS> std::string workspaceName(const WS& ws) { return ws->m_name; }
+// What CWindow::moveToWorkspace tells event-driven clients, in each version's own format: 0.56's
+// movewindowv2 is id,name, 0.57's addressable name,display name.
 inline void postWindowMoved(const PHLWINDOW& w, const PHLWORKSPACE& ws) {
   if (!g_pEventManager) return;
   const auto addr = std::format("{:x}", reinterpret_cast<uintptr_t>(w.get()));
@@ -199,6 +203,9 @@ inline void postWindowMoved(const PHLWINDOW& w, const PHLWORKSPACE& ws) {
   g_pEventManager->postEvent(
       SHyprIPCEvent{.event = "movewindowv2", .data = std::format("{},{},{}", addr, ws->m_id, ws->m_name)});
 }
+// Numbered workspace `id`, made the way a window rule's workspace is (CWindow::mapWindow): on its
+// bound monitor if a workspace rule gives one, else on `on`. 0.57 resolves a workspace target and
+// waits for workspaceReady once the window is on it; 0.56 names it by id and announces it at once.
 inline PHLWORKSPACE createNumberedWorkspace(uint32_t id, const PHLMONITOR& on) {
   if (!on || !State::workspaceState()) return nullptr;
   const auto target = getWorkspaceIDNameFromString(std::to_string(id));
@@ -207,6 +214,11 @@ inline PHLWORKSPACE createNumberedWorkspace(uint32_t id, const PHLMONITOR& on) {
 }
 // 0.56 announces a workspace as it makes it (workspace.created, which workspaceCreated() is).
 inline void workspaceReady(const PHLWORKSPACE&) {}
+// 0.56's eFocusReason is a plain numbered enum, not bit flags: a reason is in a set only if it
+// equals one of its entries. 0.56 has one CLICK where 0.57 also has CLICK_DOWN and CLICK_UP.
+inline bool focusReasonIn(Desktop::eFocusReason reason, std::initializer_list<Desktop::eFocusReason> set) {
+  return omarchy::canvas::focusReasonIn(reason, set, /*bit_flags=*/false);
+}
 #endif
 
 }  // namespace hc

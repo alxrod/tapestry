@@ -1195,9 +1195,8 @@ void MapSession::onWindowOpenEarly(PHLWINDOW w) {
   } else if (decision.workspace) {
     const auto id = static_cast<WorkspaceId>(*decision.workspace);
     ws = findNumberedWorkspace(id);
-    // Hyprland deletes an empty workspace, as the agent's home is before its first app opens.
-    // Made the way a window rule's workspace is (CWindow::mapWindow), on its bound monitor if a
-    // workspace rule gives one, else where the window was opening; ready() once the window is on it.
+    // Hyprland deletes an empty workspace, as the agent's home is before its first app opens:
+    // made again where the window was opening (hc::createNumberedWorkspace).
     if (!ws) {
       auto on = w->m_monitor.lock();
       if (!on) on = focusedMonitor();
@@ -1404,18 +1403,18 @@ void MapSession::onWindowFloating(PHLWINDOW w) {
 // is left.
 // Hyprland's focus reasons, sorted the way agent::refuseAgentFocus weighs them.
 static agent::FocusCause focusCause(Desktop::eFocusReason reason) noexcept {
-  constexpr auto kFallback = Desktop::FOCUS_REASON_NEW_WINDOW | Desktop::FOCUS_REASON_UNMAP_WINDOW_TILING |
-                             Desktop::FOCUS_REASON_UNMAP_WINDOW_FLOATING |
-                             Desktop::FOCUS_REASON_UNMAP_GROUPED_WINDOW | Desktop::FOCUS_REASON_GHOSTS;
-  constexpr auto kPointer = Desktop::FOCUS_REASON_FFM | Desktop::FOCUS_REASON_CLICK;
-  constexpr auto kUser =
-      Desktop::FOCUS_REASON_KEYBIND | Desktop::FOCUS_REASON_DISPATCH_FOCUSWINDOW |
-      Desktop::FOCUS_REASON_DISPATCH_MOVEWINDOWINTOGROUP | Desktop::FOCUS_REASON_SWITCH_TO_WINDOW_SOFT |
-      Desktop::FOCUS_REASON_SWITCH_TO_WINDOW_HARD | Desktop::FOCUS_REASON_GROUP_CURRENT_WINDOW_CHANGE |
-      Desktop::FOCUS_REASON_WORKSPACE_CHANGE | Desktop::FOCUS_REASON_TOGGLE_SPECIAL_WORKSPACE;
-  if ((reason & kFallback) != 0) return agent::FocusCause::kFallback;
-  if ((reason & kUser) != 0) return agent::FocusCause::kUserChoice;
-  if ((reason & kPointer) != 0) return agent::FocusCause::kPointer;
+  using namespace Desktop;
+  if (hc::focusReasonIn(reason, {FOCUS_REASON_NEW_WINDOW, FOCUS_REASON_UNMAP_WINDOW_TILING,
+                                 FOCUS_REASON_UNMAP_WINDOW_FLOATING, FOCUS_REASON_UNMAP_GROUPED_WINDOW,
+                                 FOCUS_REASON_GHOSTS}))
+    return agent::FocusCause::kFallback;
+  if (hc::focusReasonIn(reason, {FOCUS_REASON_KEYBIND, FOCUS_REASON_DISPATCH_FOCUSWINDOW,
+                                 FOCUS_REASON_DISPATCH_MOVEWINDOWINTOGROUP, FOCUS_REASON_SWITCH_TO_WINDOW_SOFT,
+                                 FOCUS_REASON_SWITCH_TO_WINDOW_HARD, FOCUS_REASON_GROUP_CURRENT_WINDOW_CHANGE,
+                                 FOCUS_REASON_WORKSPACE_CHANGE, FOCUS_REASON_TOGGLE_SPECIAL_WORKSPACE}))
+    return agent::FocusCause::kUserChoice;
+  // CLICK takes 0.57's CLICK_DOWN and CLICK_UP too (hc::focusReasonIn).
+  if (hc::focusReasonIn(reason, {FOCUS_REASON_FFM, FOCUS_REASON_CLICK})) return agent::FocusCause::kPointer;
   return agent::FocusCause::kStateChange;
 }
 
@@ -1465,7 +1464,7 @@ void MapSession::onWindowActive(PHLWINDOW w, Desktop::eFocusReason reason) {
   const auto owning = manager_.workspaceOwningWindow(stableWindowId(w));
   auto* st = owning ? manager_.findState(*owning) : nullptr;
 
-  if (st && (reason & kAutomaticFocus) != 0) {
+  if (st && automaticFocus(reason)) {
     moveFocusOffHidden(*owning);
     return;
   }

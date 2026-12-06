@@ -613,6 +613,15 @@ Minimum MapSpacing(const std::vector<Card>&, double minimum_gap);
 // Whether any two cards' collision footprints are closer than `gap`
 // (overlapping included).
 bool MapCardsCrowded(const std::vector<Card>&, double gap);
+// Close every empty stretch of the Map wider than `max_gap` down to exactly
+// `max_gap`. An empty stretch is an x-interval that no card's bounds reach in
+// any row. The cards between two stretches move sideways together, so their
+// order, rows, docks and spacing are kept and none can come to overlap. The
+// run of cards nearest `anchor_x` stays put; stretches either side close
+// toward it (with no anchor, -infinity, the leftmost run stays). Card bounds
+// must be finite.
+std::vector<Card> CompactMapGaps(const std::vector<Card>&, double max_gap,
+                                 double anchor_x);
 const MapDock* FindMapDock(const Layout&, Id card);
 const MapDock* FindMapDockNode(const Layout&, Id node);
 std::vector<Id> MapDockMembers(const Layout&, const MapDock&);

@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <limits>
 #include <numeric>
 
 #include "canvas_core/layout_types.h"
@@ -10,6 +12,45 @@ bool MapCardsCrowded(const std::vector<Card>& cards, double gap) {
                      gap - 1e-6))
         return true;
   return false;
+}
+std::vector<Card> CompactMapGaps(const std::vector<Card>& cards, double max_gap,
+                                 double anchor_x) {
+  if (cards.size() < 2 || !(max_gap >= 0)) return cards;
+  std::vector<std::size_t> order(cards.size());
+  std::iota(order.begin(), order.end(), std::size_t{0});
+  std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+    return cards[a].bounds.x < cards[b].bounds.x;
+  });
+  // Runs: cards whose x-extents touch or overlap, left to right.
+  struct Run { double x, right; };
+  std::vector<Run> runs;
+  std::vector<std::size_t> run_of(cards.size());
+  for (const std::size_t i : order) {
+    const Bounds& b = cards[i].bounds;
+    if (runs.empty() || b.x > runs.back().right) runs.push_back({b.x, b.right()});
+    else runs.back().right = std::max(runs.back().right, b.right());
+    run_of[i] = runs.size() - 1;
+  }
+  std::size_t anchor = 0;
+  // With anchor_x of +/-infinity every distance is infinite, none beats this
+  // initial value, and the leftmost run (index 0) stays.
+  double nearest = std::numeric_limits<double>::infinity();
+  // Each run's shift if the leftmost stayed: every stretch before it closed to the cap.
+  std::vector<double> shift(runs.size(), 0.0);
+  for (std::size_t r = 0; r < runs.size(); ++r) {
+    // A stretch already at the cap stays: without the tolerance, rounding leaves ~1e-11 to close
+    // on every open, which would make each open a layout change (cancelling gestures, motion).
+    if (r) {
+      const double gap = runs[r].x - runs[r - 1].right;
+      shift[r] = shift[r - 1] - (gap > max_gap + 1e-6 ? gap - max_gap : 0.0);
+    }
+    const double d = std::max({runs[r].x - anchor_x, anchor_x - runs[r].right, 0.0});
+    if (d < nearest) { nearest = d; anchor = r; }
+  }
+  auto out = cards;
+  for (std::size_t i = 0; i < out.size(); ++i)
+    out[i].bounds.x += shift[run_of[i]] - shift[anchor];
+  return out;
 }
 std::vector<Card> RepairMap(const std::vector<Card>& input, Id edited,
                             Bounds desired, double gap, double edited_gap,

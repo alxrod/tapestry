@@ -79,7 +79,7 @@ Config::CGradientValueData ringGradient() {
                                                ((c >> 8) & 0xFF) / 255.F, (c & 0xFF) / 255.F));
 }
 
-// The Map draws claimed windows' cards (and, later, the agent's cursor) itself.
+// The Map draws claimed windows' cards and the agent's cursor itself (render_chrome.cpp).
 void damageMap(const PHLWINDOW& w) {
   if (!g_session.anyMapOpen()) return;
   if (const auto mon = g_session.mapMonitorForWindow(w)) g_session.damageMapViewport(mon);
@@ -230,6 +230,10 @@ agent::OpenDecision agentOpenDecision(int pid, agent::Address parent, agent::Add
     if (const auto w = windowAtAddress(addr)) claimed.push_back({addr, static_cast<int>(w->backend().pid())});
   }
   return agent::decideOpen(g_agent.store, pid, parent, claimed, focused, focused_pid, g_session.nowMs());
+}
+
+const agent::Claim* agentClaimOn(const PHLWINDOW& w) {
+  return w ? g_agent.store.find(windowAddress(w)) : nullptr;
 }
 
 void installAgentClaims() {

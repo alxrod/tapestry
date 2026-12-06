@@ -480,14 +480,19 @@ again. Ending a claim puts back only what tapestry set: window rules and `set_pr
 never touched. Unloading the plugin ends every claim. `hyprctl tapestry-status` lists the claims
 under `agent_claims`, with each one's age and time since its last action.
 
+- **In the Map** a claimed window's card wears the ring at full width, selected or not. A `mark`
+  with a point also shows the agent's cursor there: a small ring in the ring's colour that fades
+  out over the 8 s after it. The point is in logical px from the top-left of the window's geometry
+  (its content, without client-side shadows). A `mark` with no point, or a plain `claim`, shows the
+  ring alone.
 - **`claim-pid PID [WORKSPACE]`** marks a process the agent just started, for 30 s: the next
   window it opens is the agent's, and claimed (below). With a workspace (the agent's home
   tapestry), that window opens there; without one it opens where it would anyway, and on a
   tapestry goes Map-only there.
 - **Window rules and `set_prop` win.** A claim sets the lowest-priority override, so a window rule
   or `set_prop` value for the border colour, focus on activate or render-unfocused on the same
-  window takes precedence: on such a window the ring may not show, and an activating app may
-  still take focus.
+  window takes precedence: on such a window the ring and the Map's cursor take that border colour
+  instead of the agent's, and an activating app may still take focus.
 - **After a release** the window can keep drawing at Hyprland's unfocused frame rate until some
   other window in that list closes (Hyprland prunes the list only then). It is harmless.
 

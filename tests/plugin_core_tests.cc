@@ -2377,12 +2377,76 @@ void TestArriveHiddenMarks() {
   CHECK(marks.empty());
 }
 
+// The Map's agent cursor (plan R26): where a window-local mark lands on its card, and its fade.
+void TestAgentCursor() {
+  using omarchy::canvas::fitWindowInCard;
+  using omarchy::canvas::windowPointOnCard;
+  namespace agent = omarchy::canvas::agent;
+  const auto near = [](double a, double b) { return std::abs(a - b) < 1e-9; };
+
+  // A window the card's shape: one scale, its top-left on the content's.
+  const holodesk::canvas::Bounds content{100, 50, 400, 300};
+  auto fit = fitWindowInCard(content, 1600, 1200);
+  CHECK(near(fit.scale_x, 0.25) && near(fit.scale_y, 0.25));
+  auto p = windowPointOnCard(content, fit, {640, 360});
+  CHECK(near(p.x, 260) && near(p.y, 140));
+  p = windowPointOnCard(content, fit, {0, 0});
+  CHECK(near(p.x, 100) && near(p.y, 50));
+  // Within 15% of the card's shape it is stretched to fit, each axis on its own.
+  fit = fitWindowInCard(content, 1600, 1300);
+  CHECK(near(fit.scale_x, 0.25) && near(fit.scale_y, 300.0 / 1300.0));
+  p = windowPointOnCard(content, fit, {1600, 1300});  // the far corner is the content's
+  CHECK(near(p.x, content.right()) && near(p.y, content.bottom()));
+  // Further off it covers the card (the larger scale), cropped right or below.
+  fit = fitWindowInCard(content, 800, 1200);
+  CHECK(near(fit.scale_x, 0.5) && near(fit.scale_y, 0.5));
+  p = windowPointOnCard(content, fit, {400, 1000});
+  CHECK(near(p.x, 300) && near(p.y, 550) && !content.contains(p));  // in the cropped part
+  // A window with no size yet doesn't divide by zero.
+  fit = fitWindowInCard(content, 0, 0);
+  CHECK(std::isfinite(fit.scale_x) && std::isfinite(fit.scale_y));
+
+  // The cursor ring as Hyprland draws it: whole device pixels of stroke, its middle at
+  // kCursorRadius, at any monitor scale.
+  for (const double scale : {1.0, 1.25, 2.0}) {
+    const auto ring = agent::cursorRing(scale);
+    const double device_stroke = ring.stroke * scale;
+    CHECK(near(device_stroke, std::round(agent::kCursorStroke * scale)));
+    CHECK(near(ring.inner + ring.stroke / 2.0, agent::kCursorRadius));
+    CHECK(ring.inner > 0);
+  }
+  CHECK(near(agent::cursorRing(1.0).stroke, 2.0) && near(agent::cursorRing(1.0).inner, 4.5));
+  CHECK(near(agent::cursorRing(1.25).stroke, 2.4) && near(agent::cursorRing(1.25).inner, 4.3));
+  CHECK(near(agent::cursorRing(2.0).stroke, 2.0) && near(agent::cursorRing(2.0).inner, 4.5));
+
+  // The cursor is opaque at the mark and fades out over kMarkFadeMs, without a hard edge.
+  agent::ClaimStore s;
+  s.mark(0xa, agent::Point{10, 20}, 1000);
+  const auto& c = *s.find(0xa);
+  CHECK(near(agent::markCursorAlpha(c, 1000), 1.0));
+  const double half = agent::markCursorAlpha(c, 1000 + agent::kMarkFadeMs / 2);
+  CHECK(near(half, 0.5));
+  CHECK(agent::markCursorAlpha(c, 1000 + agent::kMarkFadeMs * 0.1) > 0.95);
+  CHECK(agent::markCursorAlpha(c, 1000 + agent::kMarkFadeMs * 0.9) < 0.05);
+  CHECK(agent::markCursorAlpha(c, 1000 + agent::kMarkFadeMs * 0.9) > 0.0);
+  CHECK(agent::markCursorAlpha(c, 1000 + agent::kMarkFadeMs) == 0.0);
+  CHECK(agent::markCursorAlpha(c, 1000 + 60000) == 0.0);
+  // A later mark starts it over; a mark with no point, or a claim with no mark, has no cursor.
+  s.mark(0xa, agent::Point{30, 40}, 9000);
+  CHECK(near(agent::markCursorAlpha(*s.find(0xa), 9000), 1.0));
+  s.mark(0xa, std::nullopt, 9500);
+  CHECK(agent::markCursorAlpha(*s.find(0xa), 9500) == 0.0);
+  s.claim(0xb, "claude", 9500);
+  CHECK(agent::markCursorAlpha(*s.find(0xb), 9500) == 0.0);
+}
+
 int main() {
   TestAgentCommandParsing();
   TestAgentClaims();
   TestAgentWindowsOpen();
   TestAgentWindowsKeepFocus();
   TestArriveHiddenMarks();
+  TestAgentCursor();
   TestHookStatus();
   TestBarStateFollowsTheGlasses();
   TestGlassesScaleRule();

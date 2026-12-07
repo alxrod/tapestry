@@ -143,8 +143,13 @@ The packages aren't signed. What you get is checked against the sha256 sums in t
 ```sh
 tapestry enable     # once per user (install.sh runs it): loads the plugin, binds keys, adds Appearance > Workspace Layout > Tapestry
 tapestry status
-tapestry disable    # undo; tapestries tile like dwindle
+tapestry disable    # undo; tapestries tile like dwindle, and the plugin is unloaded
 ```
+
+`disable` unloads the plugin. The config reload it runs unloads a plugin the config loaded, but
+Hyprland leaves a plugin loaded with `hyprctl plugin load` (which `enable` does when the reload
+didn't load it) in place, so `disable` then unloads it with `hyprctl plugin unload`, which runs
+the same teardown.
 
 From a checkout instead: `cd packaging/aur/cable-uhid-bridge && makepkg -si`, then
 `cd packaging && makepkg -si`.
@@ -157,6 +162,41 @@ newer than what is installed, or Hyprland changed and the installed plugin won't
 downloads the matching packages and installs them (sudo is still fresh from the update), or builds
 from source when the release has none for the new Hyprland, and shows a notification. Otherwise
 it does nothing.
+
+An update is finished only when Hyprland runs the installed plugin, and a running Hyprland keeps
+the one it loaded. It keeps a plugin by its path: a config reload sees the same path in the config
+and leaves the old code in place, and `hyprctl plugin load` of a path already loaded is refused
+("Cannot load a plugin twice!"). So once a package replaces the plugin, the session runs the old
+one until the next login. After every update (one that installed nothing too), `tapestry update`
+compares the version the loaded plugin reports (`hyprctl plugin list`; the plugin builds it from
+the PKGBUILD's `pkgver`, so the two can't drift) with the installed package's (`pacman -Q`, without
+epoch and pkgrel). When they differ it prints, boxed, that the update is not finished and how to log
+out, sends a critical notification, and exits 3; `tapestry enable` does the same instead of its
+success line, and `install.sh` passes the 3 on. The post-update hook passes it to Omarchy, which
+prints "Hook failed" under the message and goes on with the rest of `omarchy update`. With no
+Hyprland to ask (a tty, ssh), no tapestry plugin loaded, or a package pacman doesn't list, there is
+nothing to compare and it says nothing. `tapestry status` shows both versions and flags the
+mismatch:
+
+```
+installed: yes (0.1.4-1)
+loaded:    0.1.3 (STALE: 0.1.4-1 is installed; log out and back in to finish the update: omarchy logout)
+```
+
+The logout command it gives is Omarchy's own `omarchy logout` (which closes the apps, then runs
+`uwsm stop`); without Omarchy's, `uwsm stop` when uwsm runs the compositor; else
+`hyprctl dispatch 'hl.dsp.exit()'`. Hyprland 0.56 and 0.57 under a Lua config, as Omarchy's,
+refuse the older `hyprctl dispatch exit`.
+
+The update doesn't swap the plugin in the running session. Unloading it re-tiles every tapestry
+as dwindle, closes the Map and drops the plugin's state under the user's windows; that is
+`tapestry disable`'s job, asked for, not something to do in the middle of `omarchy update`. The
+package's upgrade message (pacman prints it, with yay too) says to log out, so the update that
+installs a new `tapestry` also tells the user, before that new `tapestry` has run.
+
+On the AUR, yay upgrades the package after the post-update hook has run, so that update's hook
+can't see it; pacman's upgrade message says to log out, and the next `tapestry update` or
+`tapestry status` flags a session still on the old plugin.
 
 Which it does depends on how Tapestry was installed: `install.sh` records `prebuilt` or `source`
 in `~/.local/state/tapestry/install-source`. Without that file, a package `yay` lists as foreign

@@ -77,7 +77,8 @@ log="$tmp/calls.log"
 : >"$log"
 
 # hyprctl: workspace 3 is active; eval succeeds and is logged. version prints $HYPR_VERSION_JSON
-# (nothing when unset: a version that can't be read).
+# (nothing when unset: a version that can't be read). plugin list prints $HYPR_PLUGINS, or with
+# $HYPR_PLUGINS_FILE that file's list, which `plugin unload` empties (unless $HYPR_UNLOAD_REFUSED).
 cat >"$stubs/hyprctl" <<'EOF'
 #!/usr/bin/env bash
 echo "hyprctl $*" >>"$CALLS"
@@ -87,7 +88,13 @@ case "$1" in
   workspaces) echo '[{"id":3,"windows":2,"tiledLayout":"dwindle"},{"id":5,"windows":0,"tiledLayout":"dwindle"}]' ;;
   clients) echo '[]' ;;
   getoption) echo '{"str":"dwindle"}' ;;
-  plugin) echo "${HYPR_PLUGINS:-[]}" ;;
+  plugin)
+    if [[ -n ${HYPR_PLUGINS_FILE:-} ]]; then
+      [[ ${2:-} != unload || -n ${HYPR_UNLOAD_REFUSED:-} ]] || echo '[]' >"$HYPR_PLUGINS_FILE"
+      [[ ${2:-} != list ]] || cat "$HYPR_PLUGINS_FILE"
+    else
+      echo "${HYPR_PLUGINS:-[]}"
+    fi ;;
   eval|reload) ;;
 esac
 EOF
@@ -95,6 +102,12 @@ for cmd in omarchy-restart-hyprctl omarchy-shell omarchy-notification-send; do
   printf '#!/usr/bin/env bash\necho "%s $*" >>"$CALLS"\n' "$cmd" >"$stubs/$cmd"
 done
 printf '#!/usr/bin/env bash\necho "$1"\n' >"$stubs/omarchy-i18n"
+# pacman -Q omarchy-tapestry: $PACMAN_TAPESTRY as the installed version; not installed when unset.
+cat >"$stubs/pacman" <<'EOF'
+#!/usr/bin/env bash
+[[ $1 == -Q && ${2:-} == omarchy-tapestry && -n ${PACMAN_TAPESTRY:-} ]] || exit 1
+echo "omarchy-tapestry $PACMAN_TAPESTRY"
+EOF
 # omarchy plugin enable|disable: logged; fails while $OMARCHY_PLUGIN_FAILS is set.
 # omarchy theme set: logged, and recorded as the current theme like the real one.
 cat >"$stubs/omarchy" <<'EOF'
@@ -338,6 +351,118 @@ HYPR_VERSION_JSON=$(hypr_version 0.56.2 v0.56.2) "$cli" status >"$tmp/status-old
 check "  with the plugin not loaded too" 'grep -q "^disabled (Hyprland 0.56.2; .*): agent computer use$" "$tmp/status-old-hypr"'
 HYPR_VERSION_JSON=$(hypr_version 0.57.2 v0.57.2) HYPR_PLUGINS=$loaded_list "$cli" status >"$tmp/status-new-hypr"
 check "status on Hyprland 0.57 says nothing about agents" '! grep -q "^disabled" "$tmp/status-new-hypr"'
+
+# The loaded plugin against the installed package. Hyprland keeps a loaded plugin by its path, so
+# after a package upgrade the session runs the old one until the next login: update, enable and
+# status say so; with no Hyprland to ask, or nothing to compare, they say nothing.
+export OMARCHY_CANVAS_HYPRLAND="$tmp/no-hyprland"
+plugins() { # NAME:VERSION...: `hyprctl plugin list -j` with those plugins
+  local spec items=()
+  for spec in "$@"; do items+=("{\"name\":\"${spec%%:*}\",\"author\":\"x\",\"handle\":\"7f00\",\"version\":\"${spec#*:}\",\"description\":\"d\"}"); done
+  local IFS=,
+  echo "[${items[*]}]"
+}
+up() { # ARGS...: tapestry update, output in $out/$err, status in $rc
+  rc=0
+  "$cli" update "$@" >"$tmp/up-out" 2>"$tmp/up-err" || rc=$?
+  out=$(<"$tmp/up-out") err=$(<"$tmp/up-err")
+}
+critical() { grep -q "^omarchy-notification-send -u critical .*Tapestry update not finished" "$log"; }
+: >"$log"
+PACMAN_TAPESTRY=0.1.3-1 HYPR_PLUGINS=$(plugins tapestry:0.1.3) up
+check "update, the loaded plugin is the installed one: succeeds quietly" '[[ $rc == 0 && -z $out && -z $err ]] && ! critical'
+PACMAN_TAPESTRY=0.1.3-1 HYPR_PLUGINS=$(plugins tapestry:0.1.2) up
+check "update, Hyprland still runs the old plugin: exits 3" '[[ $rc == 3 ]]'
+check "  and says the update isn't finished, with both versions" '[[ $err == *"THE UPDATE IS NOT FINISHED: Hyprland is still running Tapestry 0.1.2."* && $err == *"0.1.3-1 is installed, and loads only in a new session."* ]]'
+check "  and how to log out" '[[ $err == *"Log out and back in to finish it:  "* ]]'
+check "  with no success line" '[[ -z $out ]]'
+check "  and a critical notification" 'critical'
+: >"$log"
+PACMAN_TAPESTRY=0.1.3-1 HYPR_PLUGINS=$(plugins tapestry:0.1.2) up --if-needed
+check "update --if-needed (the post-update hook) too: exits 3 and says so" '[[ $rc == 3 && $err == *"THE UPDATE IS NOT FINISHED"* ]] && critical'
+: >"$log"
+PACMAN_TAPESTRY=0.1.3-1 HYPR_PLUGINS=$(plugins hyprexpo:0.1.2 tapestry:0.1.3 hyprbars:0.2) up
+check "update, other plugins listed around it: compares tapestry's only" '[[ $rc == 0 && -z $err ]] && ! critical'
+PACMAN_TAPESTRY=0.1.3-1 HYPR_PLUGINS=$(plugins hyprexpo:0.1.3 tapestry:0.1.2) up
+check "  and catches tapestry's stale one among them" '[[ $rc == 3 && $err == *"running Tapestry 0.1.2."* ]]'
+PACMAN_TAPESTRY=1:0.1.3-2 HYPR_PLUGINS=$(plugins tapestry:0.1.3) up
+check "update, an epoch and another pkgrel: the same plugin" '[[ $rc == 0 && -z $err ]]'
+PACMAN_TAPESTRY=0.1.13-1 HYPR_PLUGINS=$(plugins tapestry:0.1.1) up
+check "update, 0.1.1 loaded against 0.1.13: stale (not a prefix match)" '[[ $rc == 3 ]]'
+: >"$log"
+PACMAN_TAPESTRY=0.1.3-1 HYPR_PLUGINS="HYPRLAND_INSTANCE_SIGNATURE not set! (is hyprland running?)" up
+check "update with no Hyprland session to ask: succeeds quietly" '[[ $rc == 0 && -z $out && -z $err ]] && ! critical'
+PACMAN_TAPESTRY=0.1.3-1 HYPR_PLUGINS=$(plugins hyprexpo:0.1.0) up
+check "update, Hyprland runs no tapestry plugin: nothing to compare" '[[ $rc == 0 && -z $err ]]'
+HYPR_PLUGINS=$(plugins tapestry:0.1.2) up
+check "update, pacman doesn't list the package (built by hand): nothing to compare" '[[ $rc == 0 && -z $err ]]'
+PACMAN_TAPESTRY=0.1.3-1 HYPR_PLUGINS='[{"name":"tapestry"}]' up
+check "update, the loaded plugin reports no version: nothing to compare" '[[ $rc == 0 && -z $err ]]'
+# No hyprctl at all (a tty without Hyprland installed): only the tools the check needs.
+nohypr="$tmp/nohypr-bin"
+mkdir -p "$nohypr"
+for t in bash env jq awk id pacman; do ln -sf "$(PATH="$stubs:$PATH" command -v "$t")" "$nohypr/$t"; done
+rc=0; PACMAN_TAPESTRY=0.1.3-1 PATH="$nohypr" "$nohypr/bash" "$cli" update >"$tmp/up-out" 2>"$tmp/up-err" || rc=$?
+check "update with no hyprctl at all: succeeds quietly" '[[ $rc == 0 && ! -s $tmp/up-out && ! -s $tmp/up-err ]]'
+
+PACMAN_TAPESTRY=0.1.3-1 HYPR_PLUGINS=$(plugins tapestry:0.1.3) "$cli" status >"$tmp/status-current"
+check "status, current: the installed and loaded versions" 'grep -qx "installed: yes (0.1.3-1)" "$tmp/status-current" && grep -qx "loaded:    yes (0.1.3)" "$tmp/status-current"'
+PACMAN_TAPESTRY=0.1.3-1 HYPR_PLUGINS=$(plugins tapestry:0.1.2) "$cli" status >"$tmp/status-stale"
+check "status, stale: flags the loaded version and says how to finish" \
+  'grep -qE "^loaded:    0\.1\.2 \(STALE: 0\.1\.3-1 is installed; log out and back in to finish the update: .+\)$" "$tmp/status-stale"'
+check "  and still shows the plugin's own status" 'grep -q "^plugin: " "$tmp/status-stale"'
+PACMAN_TAPESTRY=0.1.3-1 HYPR_PLUGINS="no answer" "$cli" status >"$tmp/status-nosession"
+check "status with no session: loaded no, the installed version" 'grep -qx "loaded:    no" "$tmp/status-nosession" && grep -qx "installed: yes (0.1.3-1)" "$tmp/status-nosession"'
+
+# enable in a session that already runs an older plugin: Hyprland keeps it, and enable says so.
+rc=0
+PACMAN_TAPESTRY=0.1.3-1 HYPR_PLUGINS=$(plugins tapestry:0.1.2) "$cli" enable >"$tmp/en-out" 2>"$tmp/en-err" || rc=$?
+check "enable over a stale plugin: exits 3, says the update isn't finished, no success line" \
+  '[[ $rc == 3 ]] && grep -q "THE UPDATE IS NOT FINISHED" "$tmp/en-err" && ! grep -q "Tapestry enabled" "$tmp/en-out"'
+rc=0
+PACMAN_TAPESTRY=0.1.3-1 HYPR_PLUGINS=$(plugins tapestry:0.1.3) "$cli" enable >"$tmp/en-out" 2>"$tmp/en-err" || rc=$?
+check "enable with the installed plugin loaded: enabled, as before" '[[ $rc == 0 ]] && grep -q "Tapestry enabled" "$tmp/en-out" && ! grep -q "NOT FINISHED" "$tmp/en-err"'
+
+# disable: a plugin the config reload left loaded (one loaded with `hyprctl plugin load`) is
+# unloaded, after the reload; one the reload unloaded is left alone.
+plugins tapestry:0.1.2 >"$tmp/plugins.json"
+: >"$log"
+HYPR_PLUGINS_FILE="$tmp/plugins.json" "$cli" disable >/dev/null 2>"$tmp/dis-err"
+check "disable unloads a plugin the reload left loaded" 'grep -qx "hyprctl plugin unload $OMARCHY_CANVAS_PLUGIN" "$log" && [[ $(<"$tmp/plugins.json") == "[]" ]]'
+check "  after the reload" '(( $(grep -n "omarchy-restart-hyprctl" "$log" | tail -1 | cut -d: -f1) < $(grep -n "hyprctl plugin unload" "$log" | head -1 | cut -d: -f1) ))'
+check "  quietly" '[[ ! -s $tmp/dis-err ]]'
+"$cli" enable >/dev/null 2>&1 || true
+plugins tapestry:0.1.2 >"$tmp/plugins.json"
+HYPR_PLUGINS_FILE="$tmp/plugins.json" HYPR_UNLOAD_REFUSED=1 "$cli" disable >/dev/null 2>"$tmp/dis-err"
+check "disable, Hyprland keeps it anyway: says to log out" 'grep -q "log out and back in to unload it" "$tmp/dis-err"'
+"$cli" enable >/dev/null 2>&1 || true
+: >"$log"
+"$cli" disable >/dev/null
+check "disable with the plugin already unloaded: no unload" '! grep -q "hyprctl plugin unload" "$log"'
+"$cli" enable >/dev/null 2>&1 || true
+
+# The logout command the message gives: Omarchy's own, else uwsm's when it runs the session, else
+# Hyprland's exit dispatcher in Lua syntax (0.56 and 0.57 refuse `hyprctl dispatch exit` under a
+# Lua config). Run with a PATH of only what each case has.
+logout_in() { # DIR: the command say_stale names, run with PATH=DIR
+  PACMAN_TAPESTRY=0.1.3-1 HYPR_PLUGINS=$(plugins tapestry:0.1.2) PATH="$1" "$1/bash" "$cli" update 2>&1 >/dev/null |
+    sed -n 's/^tapestry: Log out and back in to finish it:  //p'
+}
+lo="$tmp/logout-bin"
+mkdir -p "$lo"
+for t in bash env jq awk id pacman hyprctl; do ln -sf "$(PATH="$stubs:$PATH" command -v "$t")" "$lo/$t"; done
+check "logout: no Omarchy, no uwsm: Hyprland's exit dispatcher" '[[ $(logout_in "$lo") == "hyprctl dispatch '"'"'hl.dsp.exit()'"'"'" ]]'
+printf '#!/usr/bin/env bash\nexit 0\n' >"$lo/uwsm"
+printf '#!/usr/bin/env bash\n[[ "$*" == "--user is-active --quiet wayland-wm@*.service" && -n ${UWSM_ACTIVE:-} ]]\n' >"$lo/systemctl"
+chmod +x "$lo/uwsm" "$lo/systemctl"
+check "logout: uwsm installed but not running the session: the dispatcher" '[[ $(logout_in "$lo") == *"hl.dsp.exit()"* ]]'
+check "logout: uwsm running the session: uwsm stop" '[[ $(UWSM_ACTIVE=1 logout_in "$lo") == "uwsm stop" ]]'
+ln -sf "$stubs/omarchy" "$lo/omarchy"
+check "logout: omarchy without omarchy-system (too old to log out): not Omarchy's" '[[ $(UWSM_ACTIVE=1 logout_in "$lo") == "uwsm stop" ]]'
+printf '#!/usr/bin/env bash\nexit 0\n' >"$lo/omarchy-system"
+chmod +x "$lo/omarchy-system"
+check "logout: Omarchy (4.5 and 4.6 alike): omarchy logout" '[[ $(UWSM_ACTIVE=1 logout_in "$lo") == "omarchy logout" ]]'
+unset OMARCHY_CANVAS_HYPRLAND
 
 # bar glasses / laptop: side widgets beside the clock, and exactly those back.
 shell_json="$HOME/.config/omarchy/shell.json"

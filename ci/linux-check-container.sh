@@ -28,6 +28,15 @@ ctest --test-dir /tmp/build --output-on-failure --no-tests=error | tail -n 3
 cp /tmp/build/omarchy-tapestry.so /out/
 sha256sum /out/omarchy-tapestry.so | tee -a /out/build-env.txt
 
+step "the plugin reports the PKGBUILD's pkgver to Hyprland (tapestry update compares the two)"
+pkgver=$(sed -n 's/^pkgver=//p' /src/packaging/PKGBUILD)
+# grep without -q: one that stops early would fail the pipe under pipefail.
+strings -a /tmp/build/omarchy-tapestry.so | grep -xF "$pkgver" >/dev/null || {
+  echo "omarchy-tapestry.so doesn't carry pkgver $pkgver"
+  exit 1
+}
+echo "reports $pkgver"
+
 step "every symbol the plugin imports is exported by Hyprland or a linked library"
 nm -D --undefined-only /tmp/build/omarchy-tapestry.so | awk '{print $2}' | sed 's/@.*//' | sort -u >/tmp/need
 {

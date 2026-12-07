@@ -336,13 +336,22 @@ cmd_install() {
     say "installed. Run 'tapestry enable' to turn it on."
     return 0
   }
-  # As this user: loads the plugin into the running Hyprland, so there is no logging out.
-  if tapestry enable </dev/null; then
-    say "installed and enabled $RELEASE_VERSION"
-  else
-    warn "installed, but 'tapestry enable' didn't finish; run it again from your desktop"
-    return 1
-  fi
+  # As this user: loads the plugin into the running Hyprland, so there is no logging out, unless
+  # this session already runs an older one, which Hyprland keeps until the next login (enable
+  # exits 3 and says so).
+  local rc=0
+  tapestry enable </dev/null || rc=$?
+  case $rc in
+    0) say "installed and enabled $RELEASE_VERSION" ;;
+    3)
+      warn "installed and enabled $RELEASE_VERSION; it loads once you log out and back in"
+      return 3
+      ;;
+    *)
+      warn "installed, but 'tapestry enable' didn't finish; run it again from your desktop"
+      return 1
+      ;;
+  esac
 }
 
 # What `tapestry update` runs: installs the latest release when it is newer than the installed
@@ -375,7 +384,7 @@ cmd_update() {
   fi
   install_release
   if ((newer)); then
-    notify "Tapestry updated to $RELEASE_VERSION. Log out and in to load it."
+    notify "Tapestry updated to $RELEASE_VERSION. Log out and back in to load it."
   else
     notify "Tapestry updated for Hyprland $HYPRLAND_VERSION. It loads with the new Hyprland."
   fi

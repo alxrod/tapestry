@@ -106,7 +106,17 @@ if(OMARCHY_CANVAS_BUILD_PLUGIN)
     PkgConfig::CAIRO
     PkgConfig::PIXMAN
   )
+  # The version the plugin tells Hyprland (`hyprctl plugin list`), which `tapestry update` and
+  # `tapestry status` compare with the installed package's to catch a session still running an
+  # older plugin. Read from the PKGBUILD, the one place a release sets it, so the two can't drift.
+  file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/packaging/PKGBUILD" _tapestry_pkgver REGEX "^pkgver=")
+  string(REGEX REPLACE "^pkgver=" "" TAPESTRY_VERSION "${_tapestry_pkgver}")
+  if(NOT TAPESTRY_VERSION MATCHES "^[0-9]+(\\.[0-9]+)+$")
+    message(FATAL_ERROR "can't read pkgver from packaging/PKGBUILD (got '${TAPESTRY_VERSION}')")
+  endif()
+  message(STATUS "Tapestry ${TAPESTRY_VERSION}")
   target_compile_definitions(omarchy-canvas PRIVATE
+    OMARCHY_CANVAS_VERSION="${TAPESTRY_VERSION}"
     OMARCHY_CANVAS_HYPRLAND_BUILD_ID="${OMARCHY_CANVAS_HYPRLAND_BUILD_ID}"
     OMARCHY_CANVAS_HYPRLAND_MINOR=${OMARCHY_CANVAS_HYPRLAND_MINOR}
   )

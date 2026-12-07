@@ -112,7 +112,7 @@ curl -fsSL https://github.com/alxrod/tapestry/releases/latest/download/install.s
 **4. Verify.**
 
 ```sh
-tapestry status              # installed: yes, enabled: yes, loaded: yes
+tapestry status              # installed: yes (version), enabled: yes, loaded: yes (version)
 hyprctl plugin list          # lists tapestry
 ```
 
@@ -120,7 +120,15 @@ If `loaded: no`, log out and back in.
 
 **5. Use.** `SUPER+L` until the workspace shows Tapestry, then `SUPER+E` for the Map.
 
-**6. Update.** Automatic with `omarchy update`. By hand: `tapestry update`.
+**6. Update.** Automatic with `omarchy update`. By hand: `tapestry update`. A running Hyprland
+keeps the plugin it loaded, so an update that installs a new plugin is finished only once you log
+out and back in (`omarchy logout`). Until then `tapestry update` exits 3 with a message saying so
+(`omarchy update` then shows "Hook failed" under it and carries on), and `tapestry status` flags it:
+
+```
+installed: yes (0.1.4-1)
+loaded:    0.1.3 (STALE: 0.1.4-1 is installed; log out and back in to finish the update: omarchy logout)
+```
 
 **Optional.** `passkey-push pair` connects a phone for passkeys (per user; restart Chromium after).
 

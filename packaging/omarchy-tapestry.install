@@ -5,8 +5,13 @@ post_install() {
 }
 
 post_upgrade() {
-  echo "tapestry: log out and in (or reload Hyprland) to load the new plugin; the copied"
-  echo "  shell plugins (dock, notifications, menu) are brought up to date as it loads."
+  # A running Hyprland keeps the plugin it loaded: a reload, and hyprctl plugin load of the
+  # same path, leave the old code running. Only a new session loads the new one.
+  echo "tapestry: ==================================================================="
+  echo "tapestry: LOG OUT AND BACK IN to finish this update (omarchy logout). A running"
+  echo "tapestry: Hyprland keeps the old plugin; reloading Hyprland doesn't replace it."
+  echo "tapestry: 'tapestry status' shows which plugin version the session runs."
+  echo "tapestry: ==================================================================="
 }
 
 pre_remove() {

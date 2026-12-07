@@ -86,10 +86,15 @@ printf "omarchy-tapestry-0.3.0-1-x86_64.pkg.tar.zst omarchy-tapestry 0.3.0-1\npa
 printf "pkgbase = cable-uhid-bridge\n\tmakedepends = rust\n\tdepends = bluez\n\tdepends = libssl.so=3-64\n" >"$dir/packaging/aur/cable-uhid-bridge/.srcinfo"
 printf "cable-uhid-bridge-0.1.1-1-x86_64.pkg.tar.zst cable-uhid-bridge 0.1.1-1\n" >"$dir/packaging/aur/cable-uhid-bridge/.fakepkgs"'
 fake yay '[[ ${1:-} != -Qmq ]] || cat "$FAKE_YAY_FOREIGN" 2>/dev/null'
-for cmd in hyprctl tapestry notify-send omarchy-notification-send omarchy-version omarchy-restart-hyprctl \
+for cmd in notify-send omarchy-notification-send omarchy-version omarchy-restart-hyprctl \
   omarchy-shell omarchy; do
   fake "$cmd"
 done
+# hyprctl: no session (prints nothing) unless $FAKE_LOADED names the tapestry plugin version the
+# session runs. tapestry (enable, from install.sh): exits $FAKE_ENABLE_RC.
+fake hyprctl '[[ ${1:-} == plugin && -n ${FAKE_LOADED:-} ]] || exit 0
+printf "[{\"name\":\"tapestry\",\"author\":\"Omarchy\",\"handle\":\"7f00\",\"version\":\"%s\",\"description\":\"\"}]\n" "$FAKE_LOADED"'
+fake tapestry 'exit "${FAKE_ENABLE_RC:-0}"'
 export PATH=$work/bin:$PATH FAKE_YAY_FOREIGN=$work/yay-foreign
 
 sealed() {
@@ -189,6 +194,10 @@ check "downloaded and run: succeeds" '[[ $rc == 0 ]]'
 check "aarch64 gets the aarch64 plugin and bridge" 'installs | grep -q "omarchy-tapestry-0.3.0-1-aarch64-hypr${id_a:0:12}" && installs | grep -q "cable-uhid-bridge-0.1.1-1-aarch64" && ! installs | grep -q x86_64'
 check "--no-enable leaves enabling to the user" 'TAPESTRY_ARCH=aarch64 run --no-enable; [[ $rc == 0 ]] && [[ $(grep -c "^tapestry enable" "$CALLS") == 1 ]]'
 check "running it again installs nothing more" '[[ $(sudo_installs) == 1 ]] && grep -q "already installed" "$work/out"'
+check "install: enable says the session runs an older plugin (exit 3): installed, log out to load it, exit 3" \
+  'reset; FAKE_ENABLE_RC=3 run; [[ $rc == 3 ]] && grep -q "installed and enabled 0.3.0-1; it loads once you log out and back in" "$work/out" && ! grep -q "didn.t finish" "$work/out"'
+check "install: enable failing otherwise: says to run it again" \
+  'reset; FAKE_ENABLE_RC=1 run; [[ $rc == 1 ]] && grep -q "didn.t finish" "$work/out"'
 
 # ---- a package that doesn't match its sha256 stops everything
 reset
@@ -283,6 +292,28 @@ check "update, newer release: one pacman -U with the new plugin and passkey-push
 check "update, newer release: the bridge, already at its version, is left" '! installs | grep -q cable-uhid-bridge'
 check "update, newer release: notifies" 'grep -q "^omarchy-notification-send .*Tapestry updated to 0.3.0-1" "$CALLS"'
 check "update, newer release: enable isn't run again" '! grep -q "^tapestry enable" "$CALLS"'
+check "update, newer release, no session to ask: no word about the loaded plugin" '! grep -q "NOT FINISHED" "$work/out"'
+
+# The session still runs the plugin from before the update: Hyprland keeps a loaded plugin, so
+# the update isn't finished until a new login, and says so (exit 3: `omarchy update` prints "Hook
+# failed" under it and goes on).
+reset; installed 0.2.0-1 0.2.0-1 "$id_a" prebuilt
+FAKE_LOADED=0.2.0 update
+check "update, newer release, session runs the old plugin: installs it" '[[ $(sudo_installs) == 1 ]] && installs | grep -q "omarchy-tapestry-0.3.0-1"'
+check "  then exits 3" '[[ $rc == 3 ]]'
+check "  saying the update isn't finished, and how to finish it" 'grep -q "THE UPDATE IS NOT FINISHED: Hyprland is still running Tapestry 0.2.0." "$work/out" && grep -q "0.3.0-1 is installed, and loads only in a new session." "$work/out" && grep -q "Log out and back in to finish it:" "$work/out"'
+check "  with a critical notification" 'grep -q "^omarchy-notification-send -u critical .*Tapestry update not finished" "$CALLS"'
+reset; installed 0.3.0-1 0.3.0-1 "$id_a" prebuilt
+FAKE_LOADED=0.2.0 update
+check "update, nothing to install but the session still runs an older plugin: exits 3, says so" '[[ $rc == 3 && -z $(installs) ]] && grep -q "THE UPDATE IS NOT FINISHED" "$work/out"'
+FAKE_LOADED=0.3.0 update
+check "update, nothing to install, the session runs the installed plugin: quiet" '[[ $rc == 0 && ! -s $work/out ]]'
+# The post-update hook, as omarchy-hook runs it: a failing hook doesn't stop the update.
+hook_file=$work/60-tapestry
+printf 'command -v tapestry >/dev/null || exit 0\n"$TAPESTRY_CLI" update --if-needed\n' >"$hook_file"
+rc=0
+FAKE_LOADED=0.2.0 TAPESTRY_CLI=$cli bash -c 'bash "$1" || echo "Hook failed: $1"; echo "after the hook"' _ "$hook_file" >"$work/out" 2>&1 || rc=$?
+check "the post-update hook over a stale plugin: Omarchy's 'Hook failed', and the update goes on" '[[ $rc == 0 ]] && grep -q "Hook failed: $hook_file" "$work/out" && grep -q "after the hook" "$work/out"'
 
 reset; installed 0.3.0-1 0.3.0-1 "$id_a" prebuilt
 echo "$id_b" >"$FAKE_BUILD_ID"

@@ -652,16 +652,20 @@ The agent's windows stay in the Map and off the user's focus:
   `screenshot --window`) still renders it: Hyprland draws it on its own for the capture. It copies
   that frame only when the window has a real size and its box overlaps its monitor, so tapestry
   parks every window it hides there. One already on screen stays where it is; one hidden from a
-  row scrolled past the screen's edge moves onto the work area's top left at the size it has; one
-  that arrives Map-only, which no layout ever placed (it showed `-10x-10` in `hyprctl clients`),
-  gets the size a new tile would get there. A claimed window also keeps drawing frames while
-  hidden (above), so its capture is current. `hyprctl clients` shows the parked `at`; picking the
-  window in the Map tiles it as usual.
+  row scrolled past the screen's edge moves onto the work area's top left at the size it has. A
+  claimed window also keeps drawing frames while hidden (above), so its capture is current.
+  `hyprctl clients` shows the parked `at`; picking the window in the Map tiles it as usual.
+- **The agent's window size.** A window that arrives Map-only (either way here) gets a size made
+  for the agent, at the work area's top left, decided by the screen its workspace is on as it
+  arrives: on the laptop the whole work area; on the glasses 40% of the work area's area at 16:10
+  (about 1262x789 on ultrawide glasses at 125%, 1120x700 on 1920x1080 ones), shrunk to fit. It
+  keeps that size when the glasses come or go, so the agent never has to resize it. The user's
+  own windows open as before (half the laptop, 40% columns on the glasses).
 - **Where its card goes.** A window that arrives Map-only (either way here) gets its card beside
   the working set, in the part of the Map that opening it shows (the free spot nearest the right
   of the working set's cards, else just right of them), wherever the Map was scrolled before. Its
-  card has its window's size, like every card: a window tiled alone on the agent's workspace keeps
-  that full-screen size, so its card is wider than half-screen tiles' cards.
+  card has its window's size, like every card: on the laptop the agent's full-screen window has a
+  card wider than half-screen tiles' cards.
 - **A window an agent's app opens** is the agent's when its process owns a claimed window the
   agent acted on (`claim` or `mark`) in the last 8 s, when its parent window is one (a portal's
   file chooser counts: Hyprland records the parent across processes; a chooser whose app sets

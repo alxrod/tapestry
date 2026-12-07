@@ -3129,6 +3129,78 @@ void TestMapOnlyWindowsStayCapturable() {
   CHECK(parked && !parkedBox(*parked, panel, area, std::nullopt));
 }
 
+// An agent's window arriving Map-only gets a size for the agent, from the screen it arrives on:
+// the whole work area on the laptop, 40% of it at 16:10 on the glasses. From then on it is parked
+// like any hidden window, so the glasses coming or going never resize it. Laptop figures as above;
+// the glasses in ultrawide are 3840x1080 at 125% (3072x864 logical), right of the panel.
+void TestAgentWindowsArriveAtTheAgentsSize() {
+  using namespace omarchy::canvas::park;
+  const Box panel{0, 0, 1707, 1067};
+  const Box area{10, 38, 1687, 1019};
+  const Box glasses{1707, 0, 3072, 864};
+  const Box glasses_area{1717, 38, 3052, 816};
+  const auto same = [](const std::optional<Box>& b, const Box& want) {
+    return b && b->x == want.x && b->y == want.y && b->w == want.w && b->h == want.h;
+  };
+  const auto landscape = [](Size s) { return std::abs(s.w / s.h - kAgentAspect) < 0.01; };
+
+  // On the laptop: the whole work area, as a window alone there tiles, whatever size it had.
+  const Size on_laptop = agentWindowSize(area, false);
+  CHECK(on_laptop.w == 1687 && on_laptop.h == 1019);
+  CHECK(same(agentArrivalBox(panel, area, on_laptop), {10, 38, 1687, 1019}));
+  // Brought from a workspace no monitor shows, tiled there at half the screen: resized all the same.
+  CHECK(same(agentArrivalBox(panel, area, agentWindowSize(area, false)), {10, 38, 1687, 1019}));
+
+  // On the glasses: 40% of the work area, 16:10.
+  const Size on_glasses = agentWindowSize(glasses_area, true);
+  CHECK(on_glasses.w == 1262 && on_glasses.h == 789);
+  CHECK(landscape(on_glasses));
+  CHECK(std::abs(on_glasses.w * on_glasses.h / (glasses_area.w * glasses_area.h) - kAgentGlassesShare) < 0.005);
+  CHECK(same(agentArrivalBox(glasses, glasses_area, on_glasses), {1717, 38, 1262, 789}));
+  // Glasses not yet in ultrawide (1920x1080 at 100%) still give a usable, landscape size.
+  const Size on_plain = agentWindowSize({1717, 38, 1900, 1032}, true);
+  CHECK(on_plain.w == 1120 && on_plain.h == 700);
+  // A work area too short for 40% at 16:10: shrunk to fit inside it, keeping the shape.
+  const Size squeezed = agentWindowSize({0, 0, 3052, 500}, true);
+  CHECK(squeezed.h <= 500 && squeezed.w <= 3052 && squeezed.h >= 499 && std::abs(squeezed.w / squeezed.h - kAgentAspect) < 0.005);
+  // Nowhere to put it: none, as parkedBox.
+  CHECK(!agentArrivalBox(panel, glasses_area, on_laptop));
+  CHECK(!agentArrivalBox(panel, Box{10, 38, 0, 0}, on_laptop));
+
+  // Fixed across the glasses coming and going: the workspace moves screen and the window is parked
+  // there at the size it arrived with, never the size a new tile would get on the new screen.
+  const auto laptop_window = *agentArrivalBox(panel, area, on_laptop);
+  const auto plugged = parkedBox(laptop_window, glasses, glasses_area, Size{1220, 816});
+  CHECK(same(plugged, {1717, 38, 1687, 1019}));
+  CHECK(!parkedBox(*plugged, glasses, glasses_area, Size{1220, 816}));  // and left there
+  CHECK(same(parkedBox(*plugged, panel, area, Size{843, 1019}), {10, 38, 1687, 1019}));
+  // Glasses taking the panel's place at the same origin: it overlaps, so it isn't touched at all.
+  CHECK(!parkedBox(laptop_window, Box{0, 0, 3072, 864}, Box{10, 38, 3052, 816}, Size{1220, 816}));
+  const auto glasses_window = *agentArrivalBox(glasses, glasses_area, on_glasses);
+  CHECK(same(parkedBox(glasses_window, panel, area, Size{843, 1019}), {10, 38, 1262, 789}));
+
+  // The glasses coming or going reload Hyprland's config (theme, bar), which lays every hidden
+  // window out again from its tile's box: on a VM it lost the 2 px border each side and 32 px at the
+  // top (950x1154 at 10,36 became 946x1120 at 12,68). Parked at the agent's size, it goes back to it
+  // at the next park; without a kept size, a window there is left alone as before.
+  const Size kept{1900, 1154};
+  const Box vm{0, 0, 1920, 1200};
+  const Box vm_area{10, 36, 1900, 1154};
+  CHECK(same(parkedBox({12, 68, 1896, 1120}, vm, vm_area, Size{950, 1154}, kept), {10, 36, 1900, 1154}));
+  CHECK(!parkedBox({10, 36, 1900, 1154}, vm, vm_area, Size{950, 1154}, kept));
+  CHECK(!parkedBox({12, 68, 1896, 1120}, vm, vm_area, Size{950, 1154}));
+  CHECK(settled({10, 36, 1900.3, 1153.7}, vm, kept) && !settled({12, 68, 1896, 1120}, vm, kept));
+  // Kept through a move to another screen too, over the size it drifted to.
+  CHECK(same(parkedBox({12, 68, 1896, 1120}, glasses, glasses_area, Size{1220, 816}, kept),
+             {1717, 38, 1900, 1154}));
+
+  // A user's window is untouched: one the user hides keeps its tile, one opened tiles at the row's
+  // or dwindle's usual size (half the laptop, 40% columns on the glasses), as before.
+  CHECK(!parkedBox({10, 38, 843, 1019}, panel, area, Size{843, 1019}));
+  CHECK(same(parkedBox({0, 0, -10, -10}, panel, area, Size{843, 1019}), {10, 38, 843, 1019}));
+  CHECK(row::Settings{}.laptop_width == 0.50 && row::Settings{}.width == 0.40);
+}
+
 // The Map's agent cursor: where a window-local mark lands on its card, and its fade.
 void TestAgentCursor() {
   using omarchy::canvas::fitWindowInCard;
@@ -3301,6 +3373,7 @@ int main() {
   TestTapestryKeepsWindowsTiled();
   TestArriveHiddenMarks();
   TestMapOnlyWindowsStayCapturable();
+  TestAgentWindowsArriveAtTheAgentsSize();
   TestAgentCursor();
   TestAgentDialogOnCard();
   TestAgentDialogOnTile();

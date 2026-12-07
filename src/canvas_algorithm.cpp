@@ -66,7 +66,7 @@ TargetArrangement arrangementOf(const row::Tree& node, const std::vector<SP<Layo
 
 }  // namespace
 
-void CCanvasAlgorithm::park(const SP<Layout::ITarget>& target) {
+void CCanvasAlgorithm::park(const SP<Layout::ITarget>& target, bool agent_arrival) {
   if (!target || !isHiddenByCanvas(target)) return;
   const auto w = target->window();
   const auto space = target->space();
@@ -78,16 +78,31 @@ void CCanvasAlgorithm::park(const SP<Layout::ITarget>& target) {
   const auto size = w->size(Desktop::View::IGeometric::GEOMETRIC_GOAL);
   const park::Box now{pos.x, pos.y, size.x, size.y};
   const park::Box screen{mon->m_position.x, mon->m_position.y, mon->m_size.x, mon->m_size.y};
-  // Most calls (every recalculate) end here, before asking the layout for a new tile's size.
-  if (park::realSize(now.w, now.h) && park::overlaps(now, screen)) return;
-  std::optional<park::Size> new_tile;
-  // Dwindle's prediction reads the focused monitor when the workspace has no window to split.
-  if (!park::realSize(now.w, now.h) && Desktop::focusState() && Desktop::focusState()->monitor()) {
-    if (const auto predicted = predictSizeForNewTarget()) new_tile = park::Size{predicted->x, predicted->y};
-  }
   const CBox area = space->workArea();
-  const auto box = park::parkedBox(now, screen, {area.x, area.y, area.w, area.h}, new_tile);
+  const park::Box work{area.x, area.y, area.w, area.h};
+  std::optional<park::Box> box;
+  if (agent_arrival) {
+    // An agent's window takes the agent's size for the screen it arrives on, once
+    // (park::agentWindowSize); every later park keeps it.
+    box = park::agentArrivalBox(screen, work, park::agentWindowSize(work, rowOnGlasses(space->workspace())));
+  } else {
+    const auto kept = keptParkSize(target);
+    // Most calls (every recalculate) end here, before asking the layout for a new tile's size.
+    if (park::settled(now, screen, kept)) {
+      // Hidden where it was: that is the size it keeps from now on.
+      if (!kept) m_parkSizes.push_back({target, {now.w, now.h}});
+      return;
+    }
+    std::optional<park::Size> new_tile;
+    // Dwindle's prediction reads the focused monitor when the workspace has no window to split.
+    if (!park::realSize(now.w, now.h) && Desktop::focusState() && Desktop::focusState()->monitor()) {
+      if (const auto predicted = predictSizeForNewTarget()) new_tile = park::Size{predicted->x, predicted->y};
+    }
+    box = park::parkedBox(now, screen, work, new_tile, kept);
+  }
   if (!box) return;
+  std::erase_if(m_parkSizes, [&](const ParkSize& k) { return k.target.lock() == target; });
+  m_parkSizes.push_back({target, {box->w, box->h}});
   // Hyprland lays a tile out inside the box it is given (CWindowTarget::updatePos): it takes the
   // gaps off every side away from the work area's edge, and the border off every side. A window
   // that only moves would shrink by those. So the box is tried without telling the app, grown by
@@ -269,8 +284,7 @@ void CCanvasAlgorithm::rowArrange(const TargetArrangement& tree, std::optional<d
     col.split = c.split;
     for (int id : c.windows) {
       const auto& t = order[static_cast<size_t>(id)];
-      std::erase_if(m_hidden, [&](const auto& ref) { return ref.lock() == t; });
-      unhideWindow(t->window());
+      unhide(t);
       col.windows.emplace_back(t);
     }
     // SUPER+F or a width set by hand stays with the window (keepSize).

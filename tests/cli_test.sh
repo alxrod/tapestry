@@ -2214,7 +2214,7 @@ echo idb >"$src/Default/IndexedDB/https_discord.com_0.indexeddb.leveldb/000005.l
 echo history >"$src/Default/History"
 rm -f "$fix/browser-client.json"
 : >"$log"
-WAYLAND_DISPLAY= TAPESTRY_AGENT_WORKSPACE=3 agent_rc browser --app https://discord.com/channels/@me
+WAYLAND_DISPLAY='' TAPESTRY_AGENT_WORKSPACE=3 agent_rc browser --app https://discord.com/channels/@me
 check "agent browser: a fresh instance opens the window and prints its address" '[[ $rc == 0 && $out == 0xb7 ]]'
 bpid=$(sed -n 's/^hyprctl -- tapestry-agent claim-pid \([0-9]*\) 3$/\1/p' "$log")
 check "  its pid is marked for the home before it runs, then the window is claimed and brought home" \

@@ -11,10 +11,13 @@
 #                            session still running an older plugin than the installed one
 #   tapestry default MODE    Default layout for workspaces without their own (adds "tapestry")
 #   tapestry xreal           Read plugged-in XREAL glasses' mode; changes nothing
-#   tapestry bar glasses     As with XREAL glasses showing: widgets by the clock, Lupine theme
+#   tapestry bar glasses     As with XREAL glasses showing: widgets by the clock, the glasses theme
 #   tapestry bar laptop [parked]  As with the laptop showing: widgets back, your own theme
 #   tapestry theme-changed NAME  Omarchy's theme-set hook: on the glasses, a theme picked by hand
-#                            becomes the laptop's and Lupine comes back
+#                            becomes the laptop's and the glasses theme comes back
+#   tapestry glasses-theme [light|dark]  The theme the XREAL glasses enforce: Omarchy's light
+#                            Lupine (the default) or its dark Vantablack; prints the setting when
+#                            given none
 #   tapestry refresh         Bring the copied shell plugins up to date with the package (in dev
 #                            mode, with the checkout's shell/), and the agent skill's links
 #   tapestry update          Install the latest release, or the plugin for a changed Hyprland
@@ -55,7 +58,8 @@
 #
 # Nothing under /usr/share/omarchy is touched. enable writes one stub file that Omarchy already
 # loads (~/.local/state/omarchy/toggles/hypr/) and one row in the user's own menu extension file.
-# While XREAL glasses show, `bar glasses` switches to Omarchy's Lupine; `bar laptop` switches back.
+# While XREAL glasses show, `bar glasses` switches to the glasses theme (Omarchy's Lupine, or
+# Vantablack); `bar laptop` switches back.
 
 set -euo pipefail
 
@@ -130,21 +134,33 @@ WEAR_OFF_OLD="$STATE_HOME/tapestry/wear-switch-off"
 DISABLED_FEATURES="$STATE_HOME/tapestry/disabled-features"
 MENU_FILE="$HOME/.config/omarchy/extensions/omarchy-menu.jsonc"
 # Rows are found again by their ids, so a row from an older version is replaced, not repeated.
-MENU_IDS=('"appearance.workspace-layout.tapestry"' '"trigger.toggle.xreal-wear-on"' '"trigger.toggle.xreal-wear-off"')
+# The Tapestry submenu's own row by its key and colon: "tapestry" alone is a common string.
+MENU_IDS=('"appearance.workspace-layout.tapestry"' '"trigger.toggle.xreal-wear-on"' '"trigger.toggle.xreal-wear-off"'
+  '"tapestry":' '"tapestry.glasses-theme-dark"' '"tapestry.glasses-theme-light"')
 # Literal text written into the menu file; nothing here should expand.
 # shellcheck disable=SC2016
 MENU_MARK='  // tapestry: added by `tapestry enable`, removed by `tapestry disable`'
 # shellcheck disable=SC2016
 MENU_ROWS='  "appearance.workspace-layout.tapestry": {"icon":"󰹑","label":"Tapestry","when":"[[ -f /usr/lib/omarchy-tapestry/omarchy-tapestry.so ]]","checked":"[[ $(omarchy-hyprland-workspace-layout-default) == \"tapestry\" ]]","action":"tapestry default tapestry"},
   "trigger.toggle.xreal-wear-on": {"icon":"󰊪","label":"Wear Detection On","description":"XREAL glasses: the laptop takes over while they are off the head","when":"[[ -x /usr/bin/tapestry && ! -f ~/.local/state/tapestry/wear-switch-on ]]","action":"tapestry wear on"},
-  "trigger.toggle.xreal-wear-off": {"icon":"󰊪","label":"Wear Detection Off","description":"XREAL glasses: stay on whether worn or not","when":"[[ -x /usr/bin/tapestry && -f ~/.local/state/tapestry/wear-switch-on ]]","action":"tapestry wear off"},'
+  "trigger.toggle.xreal-wear-off": {"icon":"󰊪","label":"Wear Detection Off","description":"XREAL glasses: stay on whether worn or not","when":"[[ -x /usr/bin/tapestry && -f ~/.local/state/tapestry/wear-switch-on ]]","action":"tapestry wear off"},
+  "tapestry": {"icon":"󰹑","label":"Tapestry","when":"[[ -x /usr/bin/tapestry ]]"},
+  "tapestry.glasses-theme-dark": {"icon":"󰔎","label":"Dark Glasses Theme","description":"XREAL glasses: Vantablack, white text on black, instead of the light Lupine","when":"[[ -x /usr/bin/tapestry && ! -f ~/.local/state/tapestry/glasses-theme-dark ]]","action":"tapestry glasses-theme dark"},
+  "tapestry.glasses-theme-light": {"icon":"󰔎","label":"Light Glasses Theme","description":"XREAL glasses: the light Lupine instead of the dark Vantablack","when":"[[ -x /usr/bin/tapestry && -f ~/.local/state/tapestry/glasses-theme-dark ]]","action":"tapestry glasses-theme light"},'
 MODES_DIR="$STATE_HOME/omarchy/workspace-layouts"
-# The theme follows the screen: while the XREAL glasses show, Omarchy's own light Lupine; while
-# the laptop shows (the glasses unplugged, or off the head), the user's own theme. THEME_BEFORE
-# holds that one: saved whenever the glasses take over from another theme, and whenever a theme is
-# picked while the laptop shows (the theme-set hook). SCREEN is the screen the plugin last said is
-# showing, through `bar`.
-THEME_NAME=lupine
+# The theme follows the screen: while the XREAL glasses show, one theme picked for them, the same
+# whatever the user's own; while the laptop shows (the glasses unplugged, or off the head), the
+# user's own theme. THEME_BEFORE holds that one: saved whenever the glasses take over from another
+# theme, and whenever a theme is picked while the laptop shows (the theme-set hook). SCREEN is the
+# screen the plugin last said is showing, through `bar`.
+# The glasses theme is Omarchy's light Lupine unless the GLASSES_DARK flag is there (`tapestry
+# glasses-theme dark`, or Tapestry > Dark Glasses Theme in the Omarchy menu): then Omarchy's
+# Vantablack, a pure black background with white text and grey accents. Black is unlit, so see-through, on XREAL's
+# additive optics: windows let the room through and only their text and edges light up, at full
+# white for the most contrast against whatever is behind. The ground stays black either way.
+GLASSES_THEME_LIGHT=lupine
+GLASSES_THEME_DARK=vantablack
+GLASSES_DARK="$STATE_HOME/tapestry/glasses-theme-dark"
 THEME_CURRENT="$STATE_HOME/omarchy/current/theme.name"
 THEME_BEFORE="$STATE_HOME/tapestry/theme-before"
 SCREEN="$STATE_HOME/tapestry/screen"
@@ -309,13 +325,18 @@ menu_remove() {
 
 # Wear detection was on by default, with a flag to turn it off; now off is the default. An upgrade
 # that doesn't run enable (the post-update hook, yay, install.sh --update) still gets the old flag
-# deleted and the old menu rows replaced. The file is only rewritten while old rows are in it.
-wear_default_upgrade() {
+# deleted, and the menu rows of this version (the old wear rows replaced, the Tapestry submenu
+# added). The file is only rewritten while it holds our rows and they aren't this version's.
+menu_upgrade() {
   rm -f "$WEAR_OFF_OLD"
-  if [[ -f $MENU_FILE ]] && grep -qF 'tapestry: added by' "$MENU_FILE" &&
-    grep -qF wear-switch-off "$MENU_FILE"; then
-    menu_add
-  fi
+  [[ -f $MENU_FILE ]] && grep -qF 'tapestry: added by' "$MENU_FILE" || return 0
+  local row
+  while IFS= read -r row; do
+    if ! grep -qxF -- "$row" "$MENU_FILE"; then
+      menu_add
+      return
+    fi
+  done <<<"$MENU_ROWS"
 }
 
 menu_add() {
@@ -388,35 +409,45 @@ theme_save() {
   printf '%s\n' "$1" >"$THEME_BEFORE"
 }
 
-# The glasses show: Lupine, keeping the theme it replaces as the laptop's.
-theme_add() {
-  local current
-  current=$(current_theme)
-  [[ $current == "$THEME_NAME" ]] && return 0
-  [[ -n $current ]] && theme_save "$current"
-  omarchy theme set "$THEME_NAME" || echo "tapestry: could not apply the $THEME_NAME theme" >&2
+glasses_theme() {
+  if [[ -f $GLASSES_DARK ]]; then echo "$GLASSES_THEME_DARK"; else echo "$GLASSES_THEME_LIGHT"; fi
 }
 
-# The laptop shows: the user's own theme back, if Lupine is still the glasses'.
+# The glasses show: the glasses theme, keeping the theme it replaces as the laptop's.
+theme_add() {
+  local current glasses
+  current=$(current_theme)
+  glasses=$(glasses_theme)
+  [[ $current == "$glasses" ]] && return 0
+  [[ -n $current ]] && theme_save "$current"
+  omarchy theme set "$glasses" || echo "tapestry: could not apply the $glasses theme" >&2
+}
+
+# The laptop shows: the user's own theme back, if a glasses theme is still on. Either one, so the
+# light theme left on by a switch to dark that didn't go through still gives way.
 theme_remove() {
   [[ -f $THEME_BEFORE ]] || return 0
-  local before
+  local before current
   before=$(<"$THEME_BEFORE")
-  if [[ $(current_theme) == "$THEME_NAME" && -n $before && $before != "$THEME_NAME" ]]; then
+  current=$(current_theme)
+  if [[ ($current == "$GLASSES_THEME_LIGHT" || $current == "$GLASSES_THEME_DARK") &&
+    -n $before && $before != "$current" ]]; then
     omarchy theme set "$before" || echo "tapestry: could not switch back to the $before theme" >&2
   fi
 }
 
 # Omarchy ran its theme-set hooks for NAME. While the glasses show, a theme picked by hand becomes
-# the laptop's and Lupine comes back; while the laptop shows, it is the laptop's. A theme `bar` set
-# itself lands here too and changes nothing: the screen was already recorded.
+# the laptop's and the glasses theme comes back; while the laptop shows, it is the laptop's. A
+# theme `bar` or `glasses-theme` set itself lands here too and changes nothing: the screen and the
+# setting were already recorded.
 cmd_theme_changed() {
-  local name=${1:-}
+  local name=${1:-} glasses
   [[ -n $name ]] || usage 1
   if [[ $(cat "$SCREEN" 2>/dev/null) == glasses ]]; then
-    [[ $name == "$THEME_NAME" ]] && return 0
+    glasses=$(glasses_theme)
+    [[ $name == "$glasses" ]] && return 0
     theme_save "$name"
-    omarchy theme set "$THEME_NAME" || echo "tapestry: could not apply the $THEME_NAME theme" >&2
+    omarchy theme set "$glasses" || echo "tapestry: could not apply the $glasses theme" >&2
   else
     theme_save "$name"
   fi
@@ -481,7 +512,7 @@ plugin_src() { # plugin_src PACKAGED CHECKOUT_DIR
 refresh_copies() {
   local spec src id file dir
   # bar runs this on every screen change: a menu that can't be rewritten must not stop it.
-  wear_default_upgrade || true
+  menu_upgrade || true
   for spec in "$(plugin_src "$NOTIFICATIONS_SRC" shell/notifications)|$NOTIFICATIONS_ID|Service.qml" \
     "$(plugin_src "$DOCK_SRC" shell/dock)|$DOCK_ID|Dock.qml" \
     "$(plugin_src "$OMNIBAR_SRC" shell/omnibar)|$OMNIBAR_ID|${OMNIBAR_FILES[*]}" \
@@ -792,7 +823,7 @@ migrate_from_canvas() {
 cmd_enable() {
   require_installed
   migrate_from_canvas
-  wear_default_upgrade
+  menu_upgrade
   write_stub
   # The user's own copy to edit; one already there is theirs and stays as it is.
   if [[ -f $GLASSES_DEFAULTS && ! -e $GLASSES_FILE ]]; then
@@ -925,6 +956,7 @@ cmd_status() {
   fi
   echo "tapestries: ${saved[*]:-none}"
   echo "wear detection: $(wear_state)"
+  echo "glasses theme: $(cmd_glasses_theme) ($(glasses_theme))"
   if [[ $loaded != no ]]; then
     echo "plugin: $(hyprctl tapestry-status 2>/dev/null)"
     disabled_features
@@ -1259,6 +1291,39 @@ cmd_wear() {
     echo "Wear detection on: the laptop takes over while the XREAL glasses are off the head."
   else
     echo "Wear detection off: the XREAL glasses stay on whether worn or not."
+  fi
+}
+
+# Which theme the glasses enforce: light (Lupine, the default) or dark (Vantablack). The flag is
+# written before the switch, so the theme-set hook that switch runs finds the new theme already the
+# glasses' and leaves it. While the glasses show it applies at once, in place of the other glasses
+# theme, and the laptop theme saved when they took over stays the one unplugging gives back.
+# While the laptop shows nothing changes until the glasses next take over.
+cmd_glasses_theme() {
+  case ${1:-} in
+    "") [[ -f $GLASSES_DARK ]] && echo dark || echo light; return ;;
+    dark)
+      mkdir -p "$(dirname "$GLASSES_DARK")" || exit 1
+      : >"$GLASSES_DARK" || exit 1
+      ;;
+    light) rm -f "$GLASSES_DARK" ;;
+    *) usage 1 ;;
+  esac
+  local glasses current
+  glasses=$(glasses_theme)
+  if [[ $(cat "$SCREEN" 2>/dev/null) == glasses ]]; then
+    current=$(current_theme)
+    if [[ $current == "$GLASSES_THEME_LIGHT" || $current == "$GLASSES_THEME_DARK" ]]; then
+      [[ $current == "$glasses" ]] ||
+        omarchy theme set "$glasses" || echo "tapestry: could not apply the $glasses theme" >&2
+    else
+      theme_add
+    fi
+  fi
+  if [[ $1 == dark ]]; then
+    echo "Glasses theme dark: the XREAL glasses show Omarchy's Vantablack."
+  else
+    echo "Glasses theme light: the XREAL glasses show Omarchy's Lupine."
   fi
 }
 
@@ -2503,6 +2568,7 @@ case ${1:-} in
   bar) shift; cmd_bar "$@" ;;
   theme-changed) shift; cmd_theme_changed "$@" ;;
   wear) shift; cmd_wear "$@" ;;
+  glasses-theme) shift; cmd_glasses_theme "$@" ;;
   dev) shift; cmd_dev "$@" ;;
   agent) shift; cmd_agent "$@" ;;
   -h | --help | help) usage 0 ;;

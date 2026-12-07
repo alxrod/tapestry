@@ -310,14 +310,25 @@ tells you whether Chromium loaded the extension. Logs:
 
 ## The glasses' look
 
-While XREAL glasses show, the desktop is in Omarchy's own light Lupine theme, the bar is gathered
-into an island at the clock, and the ground is black with dots: black is unlit and see-through on
-the glasses. While the laptop shows (the glasses unplugged, or off the head), it is in your own
-theme. The theme follows the screen each time it changes: putting the glasses on or plugging them
-in switches to Lupine and remembers the theme it replaced as your laptop theme; taking them off or
+While XREAL glasses show, the desktop is in the glasses theme, the bar is gathered into an island
+at the clock, and the ground is black with dots: black is unlit and see-through on the glasses.
+While the laptop shows (the glasses unplugged, or off the head), it is in your own theme. The
+theme follows the screen each time it changes: putting the glasses on or plugging them in switches
+to the glasses theme and remembers the theme it replaced as your laptop theme; taking them off or
 unplugging them switches back to it. A theme you pick while the laptop shows becomes your laptop
-theme. One you pick while wearing the glasses does too, and the glasses go back to Lupine (`enable`
-adds an Omarchy `theme-set` hook for this). A theme change takes Omarchy several seconds, so the
+theme. One you pick while wearing the glasses does too, and the glasses go back to the glasses
+theme (`enable` adds an Omarchy `theme-set` hook for this).
+
+The glasses always use one theme, so they look the same whatever your own theme is. It is
+Omarchy's light Lupine unless you choose dark: Tapestry > Dark Glasses Theme in the Omarchy menu,
+or `tapestry glasses-theme dark`, makes it Omarchy's Vantablack, white text and grey accents on a
+pure black background. Black is unlit on the glasses, so in Vantablack windows let the room show
+through and only their text and edges light up. Tapestry > Light Glasses Theme (`tapestry
+glasses-theme light`) goes back to Lupine; `tapestry glasses-theme` prints the choice and
+`tapestry status` shows it. Chosen while the glasses show, it applies at once and unplugging still
+gives back your laptop theme; chosen while the laptop shows, it applies the next time the glasses
+take over. The choice is the flag `~/.local/state/tapestry/glasses-theme-dark`, kept across
+reloads, logins and `disable`. The ground is black with either theme. A theme change takes Omarchy several seconds, so the
 screen shows first and restyles a moment later; the glasses keep their scale through the reload
 that ends it. Without glasses Tapestry leaves your theme alone, and the Map's dots sit on your
 theme's background.
@@ -789,7 +800,7 @@ yes for it:
 
 - the bar gathers at the clock as an island (`tapestry bar glasses`, run by the plugin as on a
   plug);
-- the glasses' theme (Lupine), with your own theme kept as the laptop's;
+- the glasses theme you chose (Lupine, or Vantablack), with your own theme kept as the laptop's;
 - the black dotted ground, and the Map's dots on it;
 - the edge fade (`xreal_edge_fade`);
 - Working mode as a row, at the glasses' window widths.

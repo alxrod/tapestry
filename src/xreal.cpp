@@ -140,6 +140,10 @@ struct EdgeFadeStrips {
 struct XrealState {
   XrealConfig cfg;
   EdgeFadeStrips edgeFade;
+  // The safe areas last written to safe-area.json.
+  std::vector<std::pair<std::string, xreal::SafeInsets>> safeAreas;
+  bool safeAreasWritten = false;
+  hc::CommandHandle safeAreaCommand;
   xreal::Connection connection;
   // Connectors showing glasses, by name. Their EDID is gone from sysfs once they unplug.
   std::map<std::string, Kind> glasses;
@@ -880,16 +884,21 @@ SP<Render::ITexture> edgeFadeStrip(int band, int corner, int height, bool left) 
   return tex;
 }
 
+// The fade on this monitor as renderEdgeFade draws it: none unless it shows glasses.
+xreal::EdgeFadeShape edgeFadeShapeOf(const PHLMONITOR& mon) {
+  if (!mon || !g_xreal.glasses.contains(mon->m_name)) return {};
+  return xreal::edgeFadeShape(g_xreal.cfg.edgeFade ? g_xreal.cfg.edgeFade->value() : 0.0,
+                              g_xreal.cfg.edgeFadeCorner ? g_xreal.cfg.edgeFadeCorner->value() : 0.0,
+                              mon->m_pixelSize.x, std::lround(mon->m_pixelSize.y));
+}
+
 // Over everything on the glasses, last in the frame: black down the left and right edges.
 void renderEdgeFade(Render::CRenderContext& ctx, const PHLMONITOR& mon) {
   const double w = mon->m_pixelSize.x;
   const int h = static_cast<int>(std::lround(mon->m_pixelSize.y));
-  const int band = xreal::edgeFadePixels(g_xreal.cfg.edgeFade ? g_xreal.cfg.edgeFade->value() : 0.0, h);
-  const int corner =
-      band > 0 ? xreal::edgeFadePixels(g_xreal.cfg.edgeFadeCorner ? g_xreal.cfg.edgeFadeCorner->value() : 0.0, h)
-               : 0;
-  const int side = band + std::min(corner, h / 2);
-  if (band <= 0 || h <= 0 || 2 * side > w) return;
+  const auto [band, corner] = edgeFadeShapeOf(mon);
+  const int side = band + corner;
+  if (band <= 0 || h <= 0) return;
   auto& strips = g_xreal.edgeFade;
   if (strips.band != band || strips.corner != corner || strips.height != h) {
     strips = {.band = band,
@@ -906,6 +915,45 @@ void renderEdgeFade(Render::CRenderContext& ctx, const PHLMONITOR& mon) {
     td.box = boxes[i];
     hc::addPass(ctx, makeUnique<CTexPassElement>(td));
   }
+}
+
+// --- The safe area: where UI keeps clear of the edge fade ------------------------------------
+
+std::vector<std::pair<std::string, xreal::SafeInsets>> safeAreas() {
+  std::vector<std::pair<std::string, xreal::SafeInsets>> out;
+  if (!State::monitorState()) return out;
+  for (const auto& mon : State::monitorState()->monitors())
+    if (mon && mon->m_enabled) out.emplace_back(mon->m_name, xrealSafeArea(mon));
+  return out;
+}
+
+// $XDG_RUNTIME_DIR/tapestry/safe-area.json, which the shell plugins watch; empty without a
+// runtime dir.
+fs::path safeAreaFile() {
+  const char* runtime = std::getenv("XDG_RUNTIME_DIR");
+  if (!runtime || !*runtime) return {};
+  return fs::path(runtime) / "tapestry" / "safe-area.json";
+}
+
+// Write the file when a screen's safe area changes: glasses in or out, a scale or a fade setting
+// changed. Checked every frame (a few numbers a screen), so nothing that moves it is missed.
+void publishSafeAreas() {
+  auto now = safeAreas();
+  if (g_xreal.safeAreasWritten && now == g_xreal.safeAreas) return;
+  // Tried once per change, not every frame after a failed write.
+  g_xreal.safeAreas = now;
+  g_xreal.safeAreasWritten = true;
+  const auto path = safeAreaFile();
+  if (path.empty()) return;
+  std::error_code ec;
+  fs::create_directories(path.parent_path(), ec);
+  const auto tmp = fs::path(path).concat(".tmp");
+  {
+    std::ofstream out(tmp, std::ios::trunc);
+    out << xreal::safeAreasJson(now) << '\n';
+    if (!out) return;
+  }
+  fs::rename(tmp, path, ec);  // whole, never half-written, for the shell's file watch
 }
 
 void onRenderStage(const hc::RenderStageEvent& event) {
@@ -932,6 +980,7 @@ void onRenderStage(const hc::RenderStageEvent& event) {
     return;
   }
   if (event.stage != RENDER_LAST_MOMENT || !event.context || !event.monitor || !g_pHyprRenderer) return;
+  publishSafeAreas();
   auto& ctx = event.context->get();
   if (ctx.m_mode != Render::RENDER_MODE_NORMAL) return;
   if (!veiledMonitor(event.monitor) && !blackedOut(event.monitor)) {
@@ -1465,6 +1514,10 @@ void xrealTrace(const std::string& line, bool fresh, bool always) {
   out << std::format("{:6} {}\n", nowMs() - start, line);
 }
 
+xreal::SafeInsets xrealSafeArea(const PHLMONITOR& mon) {
+  return mon ? xreal::safeInsets(edgeFadeShapeOf(mon), mon->m_scale) : xreal::SafeInsets{};
+}
+
 bool xrealGlassesOn(const std::string& connector) {
   return g_xreal.glasses.contains(connector);
 }
@@ -1536,6 +1589,15 @@ void installXreal(HANDLE handle) {
   HyprlandAPI::addLuaFunction(handle, "tapestry", "xreal_transition", luaXrealTransition);
   HyprlandAPI::addLuaFunction(handle, "tapestry", "xreal_monitor_rules", luaXrealMonitorRules);
 
+  // Every screen's safe area, as safe-area.json has it.
+  g_xreal.safeAreaCommand = HyprlandAPI::registerHyprCtlCommand(
+      handle, IPC::Socket1::SCommand{
+                  "tapestry-safe-area",
+                  IPC::Socket1::COMMAND_MATCH_EXACT,
+                  [](const IPC::Socket1::SRequest&) -> IPC::Socket1::SResponse {
+                    return xreal::safeAreasJson(safeAreas());
+                  },
+              });
   // The one-shot's request before it changes the glasses' mode. "held" once the watcher lock is.
   g_xreal.holdCommand = HyprlandAPI::registerHyprCtlCommand(
       handle, IPC::Socket1::SCommand{
@@ -1646,6 +1708,11 @@ void installXreal(HANDLE handle) {
 }
 
 void removeXreal(HANDLE handle) {
+  if (g_xreal.safeAreaCommand) HyprlandAPI::unregisterHyprCtlCommand(handle, g_xreal.safeAreaCommand);
+  if (const auto path = safeAreaFile(); !path.empty()) {
+    std::error_code ec;
+    fs::remove(path, ec);  // without the plugin there is no fade, so no safe area
+  }
   if (g_xreal.holdCommand) HyprlandAPI::unregisterHyprCtlCommand(handle, g_xreal.holdCommand);
   if (g_xreal.unveilCommand) HyprlandAPI::unregisterHyprCtlCommand(handle, g_xreal.unveilCommand);
   if (g_xreal.wornCommand) HyprlandAPI::unregisterHyprCtlCommand(handle, g_xreal.wornCommand);

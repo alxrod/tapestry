@@ -17,6 +17,7 @@
 #include "render_chrome.hpp"
 #include "render_native.hpp"
 #include "runtime.hpp"
+#include "xreal.hpp"
 
 #include <hyprland/src/animation/AnimationManager.hpp>
 #include <hyprland/src/config/shared/animation/AnimationTree.hpp>
@@ -1884,7 +1885,13 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
     frame.draw_box = draw_box;
     frame.map_viewport = map_vp;
     frame.presentation = next_pres;
-    frame.markers = edge_markers::place(motion_frame.samples, map_vp);
+    // On the glasses the markers keep inside the safe area, clear of the edge fade; elsewhere
+    // the insets are 0 and they sit along the view's own sides.
+    const auto safe = xrealSafeArea(mon);
+    const auto screen = mon->logicalBox();
+    frame.markers = edge_markers::place(
+        motion_frame.samples, map_vp,
+        edge_markers::insideInsets(map_vp, screen.w, screen.h, safe.left, safe.top, safe.right, safe.bottom));
     frame.camera_x = cam_x;
     frame.camera_y = cam_y;
     // An agent's cursor on a card fades out over the frames after its mark.

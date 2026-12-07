@@ -32,8 +32,12 @@ struct Marker {
 // wholly off-screen card's marker sits at the card's vertical centre on its side; markers on one
 // edge spread apart and stay inside the view. A card wholly off to a side gets its marker at its
 // height clamped into the view. Callers use this only for Map frames.
+// `clear` is the part of the view that UI may use: on the glasses, the view inside the safe area
+// (clear of the edge fade), so the markers sit along its sides instead of the screen's. What
+// counts as off screen is still the view. Empty (the default), the whole view.
 inline std::vector<Marker> place(const std::vector<holodesk::canvas::MotionSample>& samples,
-                                 holodesk::canvas::Bounds view) {
+                                 holodesk::canvas::Bounds view, holodesk::canvas::Bounds clear = {}) {
+  const auto area = clear.width >= kWidth && clear.height >= kHeight ? clear : view;
   struct Off {
     double distance, y;
     holodesk::canvas::Id window;
@@ -52,7 +56,7 @@ inline std::vector<Marker> place(const std::vector<holodesk::canvas::MotionSampl
     std::sort(side_off.begin(), side_off.end(),
               [](const Off& a, const Off& b) { return a.distance < b.distance; });
     const bool left = side_index == 0;
-    const double x = left ? view.x + kInset : view.right() - kInset - kWidth;
+    const double x = left ? area.x + kInset : area.right() - kInset - kWidth;
     std::vector<Marker> side;
     const std::size_t shown = std::min(side_off.size(), kMaxPerSide);
     for (std::size_t i = 0; i < shown; ++i)
@@ -60,19 +64,30 @@ inline std::vector<Marker> place(const std::vector<holodesk::canvas::MotionSampl
     std::stable_sort(side.begin(), side.end(),
                      [](const Marker& a, const Marker& b) { return a.box.y < b.box.y; });
     if (side_off.size() > shown)
-      side.push_back({left, {x, view.bottom() - kHeight, kWidth, kHeight},
+      side.push_back({left, {x, area.bottom() - kHeight, kWidth, kHeight},
                       side_off[shown].window, side_off.size() - shown});
     // Spread: top down, each at least kSpacing below the last and inside the view; then bottom
     // up, so the last fits too.
     for (std::size_t i = 0; i < side.size(); ++i)
-      side[i].box.y = std::max(side[i].box.y, i ? side[i - 1].box.bottom() + kSpacing : view.y);
+      side[i].box.y = std::max(side[i].box.y, i ? side[i - 1].box.bottom() + kSpacing : area.y);
     for (std::size_t i = side.size(); i-- > 0;)
       side[i].box.y = std::min(side[i].box.y, i + 1 < side.size()
                                                   ? side[i + 1].box.y - kSpacing - kHeight
-                                                  : view.bottom() - kHeight);
+                                                  : area.bottom() - kHeight);
     out.insert(out.end(), side.begin(), side.end());
   }
   return out;
+}
+
+// The part of `view` (screen-local) left on a `w` x `h` screen inset by `left`, `top`, `right`
+// and `bottom`: where place() puts the markers when the screen has a safe area. Empty when the
+// insets leave nothing of the view.
+inline holodesk::canvas::Bounds insideInsets(holodesk::canvas::Bounds view, double w, double h, double left,
+                                             double top, double right, double bottom) {
+  const double x0 = std::max(view.x, left), y0 = std::max(view.y, top);
+  const double x1 = std::min(view.right(), w - right), y1 = std::min(view.bottom(), h - bottom);
+  if (x1 <= x0 || y1 <= y0) return {};
+  return {x0, y0, x1 - x0, y1 - y0};
 }
 
 // The window a press at `p` frames; 0 off every marker.

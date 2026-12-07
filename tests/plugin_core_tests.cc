@@ -260,6 +260,28 @@ void TestEdgeMarkers() {
     }
   }
   CHECK(plus == 1);
+
+  // On the glasses: the markers sit along the sides of the safe area, still for the cards off the
+  // view's own sides, and spread inside its top and bottom.
+  const holodesk::canvas::Bounds glasses_view{0, 30, 3072, 834};
+  const auto clear = em::insideInsets(glasses_view, 3072, 864, 146, 68, 146, 68);
+  CHECK(clear.x == 146 && clear.y == 68 && clear.right() == 3072 - 146 && clear.bottom() == 864 - 68);
+  samples = {sample(1, 11, MotionRole::kPane, {-500, 20, 300, 20}),       // off left, high up
+             sample(2, 12, MotionRole::kPane, {50, 400, 60, 60}),         // in the fade, on screen
+             sample(3, 13, MotionRole::kPane, {3200, 840, 300, 20})};     // off right, low down
+  markers = em::place(samples, glasses_view, clear);
+  CHECK(markers.size() == 2);
+  for (const auto& m : markers) {
+    CHECK(m.box.x >= clear.x && m.box.right() <= clear.right());
+    CHECK(m.box.y >= clear.y && m.box.bottom() <= clear.bottom());
+    CHECK(m.left ? m.box.x == clear.x + em::kInset : m.box.right() == clear.right() - em::kInset);
+  }
+  // No safe area (insets 0): the view itself, as before.
+  CHECK(em::insideInsets(view, 1920, 1080, 0, 0, 0, 0) == view);
+  CHECK(em::place(samples, view, em::insideInsets(view, 1920, 1080, 0, 0, 0, 0)).size() ==
+        em::place(samples, view).size());
+  // Insets that leave nothing: empty, and place() falls back to the view.
+  CHECK(em::insideInsets(view, 1920, 1080, 1000, 0, 1000, 0).width == 0);
 }
 
 void TestMapOpensOnWorkingSet() {
@@ -1627,6 +1649,56 @@ void TestXrealEdgeFade() {
   // Top and bottom alike, and square with no radius.
   CHECK(std::abs(edgeFadeBlackAt(band, 10.5, H, band, r) - edgeFadeBlackAt(band, H - 10.5, H, band, r)) < 1e-12);
   CHECK(edgeFadeBlackAt(band / 2, 0.5, H, band, 0) == edgeFadeBlack(band / 2, band));
+}
+
+void TestXrealSafeArea() {
+  using namespace omarchy::canvas::xreal;
+  // Ultrawide One Pro: 3840x1080 pixels at 125%, the fade and its corners at their defaults.
+  const double W = 3840, H = 1080, scale = 1.25;
+  const auto fade = edgeFadeShape(kEdgeFade, kEdgeFadeCorner, W, H);
+  CHECK(fade.band == edgeFadePixels(kEdgeFade, H) && fade.corner == edgeFadePixels(kEdgeFadeCorner, H));
+  const auto safe = safeInsets(fade, scale);
+  CHECK(safe.left == safe.right && safe.top == safe.bottom);
+  // The sides: the fade's width and the margin, in logical px; the top and bottom: only what the
+  // rounded corners need. The numbers the docs give.
+  CHECK(safe.left == 146 && safe.top == 68 && safe.reach == 260);
+  CHECK(safe.left * scale >= fade.band + kSafeMargin * scale);
+  CHECK(safe.reach * scale >= fade.band + fade.corner);
+
+  // The point of it: the fade covers nothing inside the insets. Every pixel center along the
+  // rectangle's edges (where the fade comes nearest), from the left side (the right mirrors it).
+  const double l = safe.left * scale, t = safe.top * scale, b = H - safe.bottom * scale;
+  for (double y = t; y <= b; y += 1.0) CHECK(edgeFadeBlackAt(l, y, H, fade.band, fade.corner) == 0.0);
+  for (double x = l; x <= W / 2; x += 1.0) {
+    CHECK(edgeFadeBlackAt(x, t, H, fade.band, fade.corner) == 0.0);
+    CHECK(edgeFadeBlackAt(x, b, H, fade.band, fade.corner) == 0.0);
+  }
+  // Past `reach`, the top and bottom are clear right up to the edge: no top inset needed there.
+  for (double x = safe.reach * scale; x <= W / 2; x += 1.0) {
+    CHECK(edgeFadeBlackAt(x, 0.5, H, fade.band, fade.corner) == 0.0);
+    CHECK(edgeFadeBlackAt(x, H - 0.5, H, fade.band, fade.corner) == 0.0);
+  }
+  // And the insets are tight: inside the side inset by the margin, the corner is still faded.
+  CHECK(edgeFadeBlackAt(fade.band / 2.0, H / 2, H, fade.band, fade.corner) > 0.0);
+  CHECK(edgeFadeBlackAt(l, t - 10 * scale, H, fade.band, fade.corner) > 0.0);
+
+  // Square corners need no top or bottom inset; a margin past the corner's radius neither.
+  CHECK(safeInsets({fade.band, 0}, scale).top == 0.0);
+  CHECK(safeInsets(fade, scale, fade.corner / scale).top == 0.0);
+  // No fade, no safe area: off, too narrow a screen, or no scale.
+  CHECK(safeInsets(edgeFadeShape(0.0, kEdgeFadeCorner, W, H), scale) == SafeInsets{});
+  CHECK(edgeFadeShape(kEdgeFade, kEdgeFadeCorner, 500, H).band == 0);
+  CHECK(safeInsets(fade, 0.0) == SafeInsets{});
+  CHECK(safeInsets({}, scale) == SafeInsets{});
+  // The corner never rounds past half the height, as the fade draws it.
+  CHECK(edgeFadeShape(kEdgeFade, 0.9, W, H).corner == 540);
+
+  // What the shell plugins read.
+  CHECK(safeAreasJson({}) == "{}");
+  CHECK(safeAreasJson({{"DP-3", safe}, {"eDP-1", {}}}) ==
+        R"({"DP-3":{"left":146,"top":68,"right":146,"bottom":68,"reach":260},)"
+        R"("eDP-1":{"left":0,"top":0,"right":0,"bottom":0,"reach":0}})");
+  CHECK(safeAreasJson({{"a\"b", {}}}).starts_with(R"({"a\"b":)"));
 }
 
 void TestXrealSharesThePanelsWorkspaces() {
@@ -3218,6 +3290,7 @@ int main() {
   TestXrealLid();
   TestXrealSavedScale();
   TestXrealEdgeFade();
+  TestXrealSafeArea();
   TestXrealPanelWatch();
   TestMapFollowsFourTileLayout();
   TestMapCardsFollowWindows();

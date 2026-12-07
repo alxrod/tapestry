@@ -3,6 +3,9 @@
 // The decisions live in xreal_policy.hpp; this is the Hyprland, sysfs and process side.
 #pragma once
 
+#include "xreal_edge_fade.hpp"
+
+#include <hyprland/src/desktop/DesktopTypes.hpp>
 #include <hyprland/src/plugins/PluginAPI.hpp>
 
 #include <string>
@@ -23,6 +26,10 @@ bool xrealGlassesConnected();
 // Connected, the session unlocked, and worn by xreal-wear's last word; without a watcher, a
 // glasses screen lit (not blanked by idle).
 bool xrealGlassesInUse();
+// Where UI keeps clear of the glasses' edge fade on this monitor (xreal_edge_fade.hpp's safe
+// area), in logical px: all 0 on any monitor that isn't showing glasses, or with the fade off.
+// Also published for the shell: `hyprctl tapestry-safe-area` and $XDG_RUNTIME_DIR/tapestry/safe-area.json.
+xreal::SafeInsets xrealSafeArea(const PHLMONITOR& mon);
 // One line, with a millisecond clock, in ~/.local/state/tapestry/xreal-plug.log: what the
 // plugin saw from the plug until the glasses were shown. Started afresh at each plug.
 void xrealTrace(const std::string& line, bool fresh = false, bool always = false);

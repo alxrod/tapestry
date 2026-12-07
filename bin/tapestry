@@ -5,8 +5,10 @@
 #   tapestry enable          Load the tapestry plugin, bind SUPER+E / SUPER+L, add the menu row
 #                            and the shell plugins (dock, notifications, menu, island); link the
 #                            agent skill into Claude Code's, Codex's and ~/.agents' skills
-#   tapestry disable         Undo enable: tapestries tile, Omarchy's plugins come back
-#   tapestry status          Show what is installed, enabled, and loaded
+#   tapestry disable         Undo enable: tapestries tile, Omarchy's plugins come back, the plugin
+#                            is unloaded
+#   tapestry status          Show what is installed, enabled, and loaded, with versions; flags a
+#                            session still running an older plugin than the installed one
 #   tapestry default MODE    Default layout for workspaces without their own (adds "tapestry")
 #   tapestry xreal           Read plugged-in XREAL glasses' mode; changes nothing
 #   tapestry bar glasses     As with XREAL glasses showing: widgets by the clock, Lupine theme
@@ -16,7 +18,8 @@
 #   tapestry refresh         Bring the copied shell plugins up to date with the package (in dev
 #                            mode, with the checkout's shell/), and the agent skill's links
 #   tapestry update          Install the latest release, or the plugin for a changed Hyprland
-#                            (--if-needed: quietly, only then; the post-update hook runs it)
+#                            (--if-needed: quietly, only then; the post-update hook runs it).
+#                            Exits 3 while the session still runs an older plugin: log out
 #   tapestry rebuild         The same as update (its old name)
 #   tapestry wear [on|off]   XREAL wear detection (off by default): the laptop takes over while
 #                            the glasses are off the head; prints the setting when given none
@@ -172,6 +175,86 @@ reload() {
 
 plugin_loaded() {
   hyprctl plugin list -j 2>/dev/null | jq -e 'any(.[]?; .name == "tapestry")' >/dev/null 2>&1
+}
+
+# The installed omarchy-tapestry, as pacman has it (epoch:pkgver-pkgrel); nothing when pacman
+# doesn't list it.
+package_version() {
+  { pacman -Q omarchy-tapestry 2>/dev/null || true; } | awk 'NR == 1 { print $2 }'
+}
+
+# Sets PLUGIN_STATE, comparing the plugin the running Hyprland has loaded (its version as
+# `hyprctl plugin list` reports it, which the plugin builds from the PKGBUILD's pkgver) with the
+# installed package (pkgver, without epoch and pkgrel):
+#   current    the loaded plugin is the installed one
+#   stale      Hyprland still runs another (older) plugin than the installed one. It keeps a
+#              plugin by its path: a config reload sees the same path and keeps the old code, and
+#              `hyprctl plugin load` of a loaded path is refused ("Cannot load a plugin twice!").
+#   unloaded   Hyprland answers but runs no tapestry plugin
+#   nosession  no Hyprland answers (a tty, ssh, a build container): nothing to compare
+#   unknown    either version can't be read (a package built and copied by hand)
+# and LOADED_VERSION and INSTALLED_VERSION.
+plugin_state() {
+  INSTALLED_VERSION=$(package_version)
+  LOADED_VERSION=""
+  local list pkgver
+  if ! list=$(hyprctl plugin list -j 2>/dev/null) || ! jq -e 'type == "array"' >/dev/null 2>&1 <<<"$list"; then
+    PLUGIN_STATE=nosession
+    return
+  fi
+  if ! jq -e 'any(.[]; .name? == "tapestry")' >/dev/null 2>&1 <<<"$list"; then
+    PLUGIN_STATE=unloaded
+    return
+  fi
+  LOADED_VERSION=$(jq -r 'first(.[] | select(.name? == "tapestry") | .version // "")' <<<"$list" 2>/dev/null) || LOADED_VERSION=""
+  pkgver=${INSTALLED_VERSION#*:}
+  pkgver=${pkgver%-*}
+  if [[ -z $LOADED_VERSION || -z $INSTALLED_VERSION ]]; then
+    PLUGIN_STATE=unknown
+  elif [[ $LOADED_VERSION == "$pkgver" ]]; then
+    PLUGIN_STATE=current
+  else
+    PLUGIN_STATE=stale
+  fi
+}
+
+# What logs out of this session, for a stale plugin's message. Omarchy's own (`omarchy logout`,
+# what its System menu runs: closes the apps, then `uwsm stop`) wherever it is; else `uwsm stop`
+# when uwsm runs the compositor (its wayland-wm@ unit); else Hyprland's exit dispatcher in Lua
+# config syntax, which 0.56 and 0.57 both take from hyprctl (`hyprctl dispatch exit` is refused
+# under a Lua config).
+logout_command() {
+  if command -v omarchy >/dev/null 2>&1 && command -v omarchy-system >/dev/null 2>&1; then
+    echo "omarchy logout"
+  elif command -v uwsm >/dev/null 2>&1 && systemctl --user is-active --quiet 'wayland-wm@*.service' 2>/dev/null; then
+    echo "uwsm stop"
+  else
+    echo "hyprctl dispatch 'hl.dsp.exit()'"
+  fi
+}
+
+# The message for a session that still runs an older plugin than the installed one: printed to
+# stderr, boxed so it stands out in `omarchy update`'s scroll, and sent as a critical
+# notification. Hyprland can't swap a loaded plugin in place (see plugin_state), and unloading
+# one under the user's windows mid-update is not something to do unasked, so a new login is how
+# the update finishes.
+STALE_EXIT=3
+say_stale() {
+  local logout
+  logout=$(logout_command)
+  {
+    echo
+    echo "tapestry: ======================================================================"
+    echo "tapestry: THE UPDATE IS NOT FINISHED: Hyprland is still running Tapestry $LOADED_VERSION."
+    echo "tapestry: $INSTALLED_VERSION is installed, and loads only in a new session."
+    echo "tapestry: Log out and back in to finish it:  $logout"
+    echo "tapestry: ======================================================================"
+    echo
+  } >&2
+  omarchy-notification-send -u critical -g 󰹑 "Tapestry update not finished" \
+    "Hyprland still runs $LOADED_VERSION; $INSTALLED_VERSION loads when you log out and back in." >/dev/null 2>&1 ||
+    notify-send -u critical -a Tapestry "Tapestry update not finished" \
+      "Hyprland still runs $LOADED_VERSION; $INSTALLED_VERSION loads when you log out and back in." >/dev/null 2>&1 || true
 }
 
 # The running Hyprland's executable: its own file, even after a package replaced /usr/bin/Hyprland.
@@ -585,7 +668,7 @@ run_installer() {
 # as a string. Installed by install.sh: it installs the latest release when it is newer, or the
 # plugin built for a Hyprland that changed (building from source when the release has none).
 # From the AUR: rebuild the package with yay when Hyprland changed (yay updates it otherwise).
-cmd_update() {
+update_package() {
   [[ -f $PLUGIN && -x $HYPRLAND_BIN ]] || return 0
   local if_needed=""
   [[ ${1:-} == --if-needed ]] && if_needed=--if-needed
@@ -612,6 +695,20 @@ cmd_update() {
   echo "tapestry: Hyprland changed; rebuilding omarchy-tapestry"
   "$YAY" -S --rebuild --noconfirm --answerdiff None --answerclean None omarchy-tapestry
   notify_updated "Tapestry rebuilt for the new Hyprland. It loads with it."
+}
+
+# An update is finished only when Hyprland runs the installed plugin. Checked after every update,
+# one that installed nothing too: an earlier one may have left the session on the old plugin.
+# Exits STALE_EXIT (3) when it doesn't, which the post-update hook passes on: `omarchy update`
+# prints "Hook failed" under the message and carries on. No session to ask is not a failure.
+cmd_update() {
+  update_package "$@" || return
+  [[ -f $PLUGIN ]] || return 0
+  plugin_state
+  if [[ $PLUGIN_STATE == stale ]]; then
+    say_stale
+    return "$STALE_EXIT"
+  fi
 }
 
 hook_add() {
@@ -718,6 +815,12 @@ cmd_enable() {
   reload
   load_plugin
   refresh_shell
+  # A session that already ran an older plugin keeps it: Hyprland doesn't load a path twice.
+  plugin_state
+  if [[ $PLUGIN_STATE == stale ]]; then
+    say_stale
+    exit "$STALE_EXIT"
+  fi
   echo "Tapestry enabled. Press SUPER+L until the workspace shows tapestry, then SUPER+E for the Map."
   # Exit 1 so the installer (install.sh) knows enable did not finish.
   [[ -z ${CLONES_FAILED:-} ]] || exit 1
@@ -761,16 +864,33 @@ cmd_disable() {
     rm -f "$MODES_DIR/default.lua"
   fi
   reload
+  unload_plugin
   refresh_shell
   echo "Tapestry disabled. Workspaces saved as tapestry tile like dwindle until you enable it again."
+}
+
+# The reload above unloads the plugin only when the config loaded it: Hyprland leaves alone a
+# plugin loaded with `hyprctl plugin load` (load_plugin, or by hand), which then stayed in until
+# the next login, and an enable after it kept that old code too. Unload it the same way Hyprland
+# does for the config: its exit runs the same teardown.
+unload_plugin() {
+  plugin_loaded || return 0
+  hyprctl plugin unload "$PLUGIN" >/dev/null 2>&1 || true
+  if plugin_loaded; then
+    echo "tapestry: Hyprland kept the plugin loaded; log out and back in to unload it" >&2
+  fi
 }
 
 cmd_status() {
   local installed=no enabled=no loaded=no
   [[ -f $PLUGIN && -f $CANVAS_LUA ]] && installed=yes
   [[ -f $STUB ]] && enabled=yes
-  if plugin_loaded; then loaded=yes; fi
-  echo "installed: $installed"
+  plugin_state
+  case $PLUGIN_STATE in
+    current | unknown) loaded="yes${LOADED_VERSION:+ ($LOADED_VERSION)}" ;;
+    stale) loaded="$LOADED_VERSION (STALE: $INSTALLED_VERSION is installed; log out and back in to finish the update: $(logout_command))" ;;
+  esac
+  echo "installed: $installed${INSTALLED_VERSION:+ ($INSTALLED_VERSION)}"
   echo "enabled:   $enabled"
   echo "loaded:    $loaded"
   local checkout
@@ -805,7 +925,7 @@ cmd_status() {
   fi
   echo "tapestries: ${saved[*]:-none}"
   echo "wear detection: $(wear_state)"
-  if [[ $loaded == yes ]]; then
+  if [[ $loaded != no ]]; then
     echo "plugin: $(hyprctl tapestry-status 2>/dev/null)"
     disabled_features
   fi

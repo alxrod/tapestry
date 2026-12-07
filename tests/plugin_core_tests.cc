@@ -1490,6 +1490,67 @@ void TestXrealLid() {
   CHECK(!lidStateClosed(""));
 }
 
+// `tapestry glasses-simulate`: a monitor taken for glasses goes through the plug's own connection,
+// and nothing that needs real glasses happens.
+void TestXrealSimulation() {
+  using namespace omarchy::canvas::xreal;
+  Settings on;
+  on.wear_switch = true;
+  const Settings sim = simulatedSettings(on);
+  CHECK(!sim.panel_off && !sim.ultrawide && !sim.share_workspaces && !sim.veil && !sim.wear_switch);
+  CHECK(sim.ultrawide_scale == on.ultrawide_scale);
+
+  // The laptop panel itself, lit: taken for glasses, it stays on, and nothing else is started.
+  Arrival a;
+  a.kind = Kind::kGlasses;
+  a.panel_enabled = true;
+  Connection c;
+  Actions act = c.arrived(a, sim, 0);
+  CHECK(!act.disable_panel && !act.start_ultrawide_switch && !act.start_wear_watch && !act.veil &&
+        !act.apply_ultrawide_scale && !act.begin_hold);
+  CHECK(c.connected() && barStateFor(c.connected(), c.parked()) == BarState::Glasses);
+  // A monitor that happens to be 3840x1080 gets no scale rule: it isn't One-family glasses.
+  Arrival wide = a;
+  wide.offers_ultrawide = wide.showing_ultrawide = true;
+  CHECK(!scaleRuleWanted(wide, sim, false) && !Connection::wantsScale(wide, sim));
+  // The wear watcher never runs for them, but were one to say "off", nothing parks.
+  act = c.worn(false, sim, 100);
+  CHECK(!act.park && !act.darken && !c.parked());
+  // Off (or the deadline): an unplug with no USB device left, so no hold and no panel recovery.
+  act = c.removed(false, 200);
+  CHECK(!act.begin_hold && !act.recover_panel && !c.connected() && !c.holding());
+  CHECK(barStateFor(c.connected(), c.parked()) == BarState::Laptop);
+  // Real glasses after it: a fresh plug, with everything a plug does.
+  Arrival real;
+  real.kind = Kind::kUltrawideGlasses;
+  real.panel_enabled = true;
+  act = c.arrived(real, on, 300);
+  CHECK(act.disable_panel && act.start_ultrawide_switch && act.start_wear_watch && act.veil);
+
+  // The hyprctl command's arguments.
+  using Verb = SimulateRequest::Verb;
+  CHECK(parseSimulate("") && parseSimulate("")->verb == Verb::kStatus);
+  CHECK(parseSimulate(" status") && parseSimulate(" status")->verb == Verb::kStatus);
+  CHECK(parseSimulate(" off") && parseSimulate(" off")->verb == Verb::kOff);
+  const auto plain = parseSimulate(" on eDP-1");
+  CHECK(plain && plain->verb == Verb::kOn && plain->connector == "eDP-1" && !plain->seconds);
+  const auto timed = parseSimulate("on  HDMI-A-1  1800 ");
+  CHECK(timed && timed->connector == "HDMI-A-1" && timed->seconds == std::optional<int64_t>(1800));
+  CHECK(parseSimulate("on Virtual-1 604800"));
+  for (const char* bad : {"on", "on a;b", "on x 0", "on x 604801", "on x -5", "on x 12abc", "on x 1 2",
+                          "off now", "bogus", "on $(id)"}) {
+    CHECK(!parseSimulate(bad));
+  }
+
+  // Its answer.
+  CHECK(simulateStatus(std::nullopt, false, 0) == "none");
+  CHECK(simulateStatus(std::nullopt, true, 0) == "connected");
+  CHECK(simulateStatus(Simulation{"eDP-1", std::nullopt}, false, 0) == "simulated eDP-1");
+  CHECK(simulateStatus(Simulation{"eDP-1", 10'500}, false, 9'000) == "simulated eDP-1 2");
+  CHECK(simulateStatus(Simulation{"eDP-1", 10'000}, false, 9'999) == "simulated eDP-1 1");
+  CHECK(simulateStatus(Simulation{"eDP-1", 10'000}, false, 12'000) == "simulated eDP-1 0");
+}
+
 void TestXrealSavedScale() {
   using namespace omarchy::canvas::xreal;
   const std::string settings =
@@ -3107,6 +3168,7 @@ int main() {
   TestWorkingRowPlacesNewWindows();
   TestWorkingRowFromTheMap();
   TestXrealSharesThePanelsWorkspaces();
+  TestXrealSimulation();
   TestXrealGlassesAreRecognised();
   TestXrealConnection();
   TestXrealVeil();

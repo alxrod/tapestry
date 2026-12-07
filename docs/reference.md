@@ -717,6 +717,62 @@ run the checkout's own: `<checkout>/bin/tapestry dev <checkout>`. In a terminal 
 `<checkout>/bin/tapestry dev off` (any checkout with the command works, even after the dev
 checkout is deleted).
 
+## Glasses mode without glasses
+
+To work on glasses mode with no XREAL glasses at hand, the plugin can take a monitor that is
+already showing for plugged-in glasses:
+
+```sh
+tapestry glasses-simulate on                       # the focused monitor, until off or logout
+tapestry glasses-simulate on --monitor eDP-1 --for 30m   # a named one, ending on its own
+tapestry glasses-simulate                          # on or off, where, and the time left
+tapestry glasses-simulate off                      # as an unplug
+```
+
+`--for` takes `90`, `90s`, `30m`, `2h` or `1h30m`, up to a week. `tapestry status` shows a
+`glasses:` line while the plugin is loaded: `SIMULATED on eDP-1 (ends in 29m 59s; ...)`, `XREAL
+plugged in` or `none`.
+
+The monitor goes through the same path as a plug (`hyprctl tapestry-xreal-simulate`, then the
+plugin's connection as for real glasses), so everything that asks "are these the glasses?" says
+yes for it:
+
+- the bar gathers at the clock as an island (`tapestry bar glasses`, run by the plugin as on a
+  plug);
+- the glasses' theme (Lupine), with your own theme kept as the laptop's;
+- the black dotted ground, and the Map's dots on it;
+- the edge fade (`xreal_edge_fade`);
+- Working mode as a row, at the glasses' window widths.
+
+`off` ends it as an unplug does: the bar and your theme come back through `tapestry bar laptop`.
+
+**It can't get stuck on.** Only the running plugin holds it, in memory; nothing is written to disk
+for it. Besides `off` it ends after `--for`, when its monitor goes, when real glasses are plugged
+in, when the plugin reloads (`tapestry update`), and when the session ends. After a session that
+ended with it on, the plugin's first look at the next login puts the laptop's bar and theme
+back, as it does after a session that ended with real glasses in.
+
+**With real glasses.** It won't start while XREAL glasses are plugged in (`on` says so).
+Plugging glasses in while it runs ends it and the glasses take over as from a fresh plug: panel
+off, ultrawide switch, veil, wear watcher. The bar stays gathered across the change.
+
+**What it can't simulate:**
+
+- the glasses themselves: no USB or HID device, no EDID, so `tapestry xreal`, the ultrawide
+  one-shot and the wear sensor have nothing to talk to. Wear detection and parking off the head,
+  the closed-lid dark mode and the lid-switch block (closing the lid suspends as usual) are off;
+- the 32:9 screen: the monitor keeps its own size, so the 3840x1080 mode and the 125% scale are
+  not applied. A Hyprland headless output (`hyprctl output create headless`) works as a target
+  too, at whatever mode you give it, but is only seen through screen sharing or capture;
+- the panel turning off, the mode-change re-plug and its hold, the veil and the shared
+  workspace block: there is no second screen to hand over to;
+- time in the glasses: none is counted in `glasses-time.tsv`;
+- on aarch64, the island and the Map: they need Hyprland function hooks that only install on
+  x86_64 ([ARM](#arm-aarch64)). The bar there gathers at the clock but stays whole, as it does on
+  real glasses.
+
+Each start and end is noted in `~/.local/state/tapestry/xreal-plug.log`.
+
 ## Agents
 
 A coding agent started from a tapestry workspace (Claude Code or Codex in a terminal, a T3 Code

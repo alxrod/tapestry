@@ -643,4 +643,92 @@ inline std::vector<std::string> barCommandFor(BarState state) {
   return {"tapestry", "bar", "laptop"};
 }
 
+// --- Simulated glasses (`tapestry glasses-simulate on`) ------------------------------------
+//
+// A monitor already showing is taken for plugged-in glasses, for working on glasses mode without
+// glasses. It goes through the same Connection as a plug (arrived, then removed as an unplug), so
+// everything that asks "are these glasses?" says yes for it: the bar gathered at the clock and the
+// glasses' theme (`tapestry bar glasses`), the island, the black dotted ground, the edge fade and
+// Working mode as a row. What needs the glasses themselves stays off: the panel isn't turned off,
+// no ultrawide switch, no veil, no wear watcher, no shared workspace block, no lid-switch block,
+// and the time isn't counted as time in the glasses.
+//
+// The simulation lives only in the plugin's memory: logging out, Hyprland ending or the plugin
+// reloading ends it, and the next session's first look puts the laptop's bar and theme back, as
+// after a session that ended with real glasses in. An optional deadline ends it on its own.
+// Real glasses plugged in end it (they take over as from a fresh plug), and it won't start while
+// real ones are in.
+
+// Seconds a simulation may be asked to last: up to a week.
+inline constexpr int64_t kSimulateMaxSeconds = 7 * 24 * 3600;
+
+// Simulated glasses: Kind::kGlasses (no ultrawide switch, no wear watcher) with these settings.
+inline Settings simulatedSettings(Settings s) {
+  s.panel_off = false;
+  s.ultrawide = false;
+  s.share_workspaces = false;
+  s.veil = false;
+  s.wear_switch = false;
+  return s;
+}
+
+struct Simulation {
+  std::string connector;
+  std::optional<int64_t> until_ms;  // ends on its own then; none: until `off` or the session ends
+};
+
+// `hyprctl tapestry-xreal-simulate on CONNECTOR [SECONDS] | off | status`.
+struct SimulateRequest {
+  enum class Verb { kOn, kOff, kStatus };
+  Verb verb = Verb::kStatus;
+  std::string connector;
+  std::optional<int64_t> seconds;
+};
+
+inline std::optional<SimulateRequest> parseSimulate(std::string_view args) {
+  std::vector<std::string_view> words;
+  size_t pos = 0;
+  while (pos < args.size()) {
+    while (pos < args.size() && args[pos] == ' ') ++pos;
+    if (pos >= args.size()) break;
+    const size_t end = std::min(args.find(' ', pos), args.size());
+    words.push_back(args.substr(pos, end - pos));
+    pos = end;
+  }
+  SimulateRequest req;
+  if (words.empty() || (words.size() == 1 && words[0] == "status")) return req;
+  if (words.size() == 1 && words[0] == "off") {
+    req.verb = SimulateRequest::Verb::kOff;
+    return req;
+  }
+  if (words[0] != "on" || words.size() < 2 || words.size() > 3) return std::nullopt;
+  // Connector names end up in command lines and Lua: plain ones only.
+  const auto plain = [](char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' ||
+           c == '.';
+  };
+  if (words[1].size() > 64 || !std::ranges::all_of(words[1], plain)) return std::nullopt;
+  req.verb = SimulateRequest::Verb::kOn;
+  req.connector = std::string(words[1]);
+  if (words.size() == 3) {
+    const auto s = words[2];
+    if (s.empty() || s.size() > 7 || s.find_first_not_of("0123456789") != std::string_view::npos) return std::nullopt;
+    const int64_t seconds = std::stoll(std::string(s));
+    if (seconds <= 0 || seconds > kSimulateMaxSeconds) return std::nullopt;
+    req.seconds = seconds;
+  }
+  return req;
+}
+
+// The plugin's answer, one line: "simulated CONNECTOR [SECONDS_LEFT]", "connected" (real glasses
+// plugged in) or "none". Seconds round up: one with time left never says 0.
+inline std::string simulateStatus(const std::optional<Simulation>& sim, bool real_connected, int64_t now_ms) {
+  if (sim) {
+    if (!sim->until_ms) return "simulated " + sim->connector;
+    const int64_t left_ms = std::max<int64_t>(*sim->until_ms - now_ms, 0);
+    return std::format("simulated {} {}", sim->connector, (left_ms + 999) / 1000);
+  }
+  return real_connected ? "connected" : "none";
+}
+
 }  // namespace omarchy::canvas::xreal

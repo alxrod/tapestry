@@ -207,6 +207,11 @@ struct XrealState {
   // would otherwise un-gather it while glasses are in, for the 1.5 s until the look, and for good
   // if the shell missed the change back.
   bool monitorsSeen = false;
+  // A monitor taken for glasses by `tapestry glasses-simulate on` (xreal::Simulation), its
+  // deadline's timer, and the hyprctl command that starts, ends and reports it.
+  std::optional<xreal::Simulation> simulation;
+  SP<CEventLoopTimer> simulationTimer;
+  hc::CommandHandle simulateCommand;
 };
 
 XrealState g_xreal;
@@ -395,7 +400,8 @@ void releaseLidBlock() {
 // Held exactly while the glasses are plugged in, parked or not. Looked at after every change the
 // connection makes (apply).
 void updateLidBlock() {
-  const bool want = g_xreal.connection.pluggedIn();
+  // Simulated glasses keep the laptop's lid as it is: closing it suspends as usual.
+  const bool want = g_xreal.connection.pluggedIn() && !g_xreal.simulation;
   if (want == (g_xreal.lidBlock >= 0)) return;
   if (want) {
     const bool held = holdLidBlock();
@@ -1188,8 +1194,102 @@ void applyActions(const xreal::Actions& act, const PHLMONITOR& mon) {
   }
 }
 
+// --- Simulated glasses: a monitor taken for glasses (xreal::Simulation) ---------------------
+
+bool simulatedOn(const std::string& connector) {
+  return g_xreal.simulation && g_xreal.simulation->connector == connector;
+}
+
+// As an unplug: the connection ends and, unless real glasses are taking over (`bar` false), the
+// laptop's bar and theme come back.
+void endSimulation(bool bar, const char* why) {
+  if (!g_xreal.simulation) return;
+  const std::string name = g_xreal.simulation->connector;
+  g_xreal.simulation.reset();
+  if (g_xreal.simulationTimer) g_xreal.simulationTimer->updateTimeout(std::nullopt);
+  g_xreal.glasses.erase(name);
+  forgetGlassesIsland(name);
+  xrealTrace(std::format("simulate: {} no longer glasses ({})", name, why), false, true);
+  LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: xreal: simulated glasses on {} ended: {}", name, why);
+  // No USB device to hold for: the connection ends here, as when glasses are pulled out.
+  if (g_xreal.glasses.empty()) apply(g_xreal.connection.removed(false, nowMs()), nullptr);
+  if (bar) updateBar();
+  syncGlassesRowsSoon();
+  damageAll();
+}
+
+void scheduleSimulationEnd() {
+  if (!g_pEventLoopManager) return;
+  const auto until = g_xreal.simulation ? g_xreal.simulation->until_ms : std::nullopt;
+  const auto wait = until ? std::optional(std::chrono::milliseconds(std::max<int64_t>(*until - nowMs(), 0)))
+                          : std::nullopt;
+  if (!g_xreal.simulationTimer) {
+    if (!wait) return;
+    g_xreal.simulationTimer = makeShared<CEventLoopTimer>(
+        *wait,
+        [](SP<CEventLoopTimer>, void*) {
+          if (g_xreal.simulation && g_xreal.simulation->until_ms && nowMs() >= *g_xreal.simulation->until_ms) {
+            endSimulation(true, "its time ran out");
+          }
+        },
+        nullptr);
+    g_pEventLoopManager->addTimer(g_xreal.simulationTimer);
+  } else {
+    g_xreal.simulationTimer->updateTimeout(wait);
+  }
+}
+
+// The monitor arrives as glasses would, through the same connection; only what needs real glasses
+// is left out (xreal::simulatedSettings, and Kind::kGlasses: no ultrawide switch, no wear watcher).
+void startSimulation(const PHLMONITOR& mon, std::optional<int64_t> seconds) {
+  const std::optional<int64_t> until =
+      seconds ? std::optional<int64_t>(nowMs() + *seconds * 1000) : std::nullopt;
+  if (simulatedOn(mon->m_name)) {
+    g_xreal.simulation->until_ms = until;  // asked again: only the deadline changes
+    scheduleSimulationEnd();
+    return;
+  }
+  endSimulation(false, "moved to another monitor");
+  g_xreal.simulation = xreal::Simulation{mon->m_name, until};
+  g_xreal.glasses[mon->m_name] = Kind::kGlasses;
+  g_xreal.connectionEndedMs.reset();
+  xrealTrace(std::format("simulate: {} shown as glasses{}", mon->m_name,
+                         seconds ? std::format(" for {} s", *seconds) : std::string()),
+             false, true);
+  const auto s = xreal::simulatedSettings(settings());
+  apply(g_xreal.connection.arrived(observe(mon, Kind::kGlasses), s, nowMs()), mon);
+  updateBar();
+  scheduleSimulationEnd();
+  syncGlassesRowsSoon();
+  damageAll();
+}
+
+std::string onSimulateCommand(std::string_view args) {
+  const auto req = xreal::parseSimulate(args);
+  if (!req) return "usage: tapestry-xreal-simulate on <monitor> [seconds] | off | status";
+  using Verb = xreal::SimulateRequest::Verb;
+  if (req->verb == Verb::kOff) endSimulation(true, "turned off");
+  if (req->verb == Verb::kOn) {
+    if (!g_xreal.simulation && (g_xreal.connection.connected() || g_xreal.connection.parked())) {
+      return "refused: XREAL glasses are plugged in";
+    }
+    PHLMONITOR target;
+    if (State::monitorState()) {
+      for (const auto& mon : State::monitorState()->monitors()) {
+        if (mon && mon->m_enabled && mon->m_name == req->connector) target = mon;
+      }
+    }
+    if (!target || target->m_name == "FALLBACK") return "refused: no monitor " + req->connector + " is showing";
+    startSimulation(target, req->seconds);
+  }
+  return xreal::simulateStatus(g_xreal.simulation,
+                               g_xreal.connection.connected() || g_xreal.connection.parked(), nowMs());
+}
+
 void onMonitorAdded(const PHLMONITOR& mon) {
   if (!mon) return;
+  // Already glasses (the plugin's first look after loading, say): left as they are.
+  if (simulatedOn(mon->m_name)) return;
   if (xreal::builtInConnector(mon->m_name)) {
     g_xreal.panelShownMs = nowMs();
     g_xreal.panelModeListener = mon->m_events.modeChanged.listen([] {
@@ -1210,6 +1310,8 @@ void onMonitorAdded(const PHLMONITOR& mon) {
     g_xreal.glasses.erase(mon->m_name);
     return;
   }
+  // Real glasses take over from simulated ones, as a fresh plug; the bar stays gathered.
+  endSimulation(false, "real glasses plugged in");
   g_xreal.glasses[mon->m_name] = kind;
   const xreal::Settings s = settings();
   if (!g_xreal.connection.connected()) g_xreal.connectionEndedMs.reset();
@@ -1239,8 +1341,10 @@ void onMonitorAdded(const PHLMONITOR& mon) {
 // it last showed, so the panel's workspace 2 can be on the glasses before monitor.added, the panel
 // left on a fresh workspace 1, and that is what the panel would show as it goes off.
 void onMonitorPreAdded(const PHLMONITOR& mon) {
-  if (!mon || xreal::builtInConnector(mon->m_name) || g_xreal.connection.connected()) return;
+  if (!mon || xreal::builtInConnector(mon->m_name)) return;
+  if (g_xreal.connection.connected() && !g_xreal.simulation) return;
   if (xreal::classify(connectorEdid(mon->m_name)) == Kind::kNone) return;
+  endSimulation(false, "real glasses plugged in");
   const auto panel = builtInMonitor();
   if (panel && panel->m_enabled) rememberWorkspace(panel);
 }
@@ -1254,6 +1358,10 @@ void onMonitorPreRemoved(const PHLMONITOR& mon) {
 
 void onMonitorRemoved(const PHLMONITOR& mon) {
   if (!mon) return;
+  if (simulatedOn(mon->m_name)) {
+    endSimulation(true, "its monitor went");
+    return;
+  }
   if (xreal::builtInConnector(mon->m_name)) {
     if (g_xreal.panelWatch.watching()) xrealTrace("panel: off; watch ends", false, true);
     stopPanelWatch();
@@ -1366,7 +1474,9 @@ bool xrealInTransition() {
 }
 
 bool xrealGlassesConnected() {
-  // Plugged in: showing, or switched off while not worn.
+  // Plugged in: showing, or switched off while not worn. Simulated glasses aren't: no time in them
+  // is counted (the connection is theirs alone while they are simulated).
+  if (g_xreal.simulation) return false;
   return g_xreal.connection.connected() || g_xreal.connection.parked();
 }
 
@@ -1479,6 +1589,19 @@ void installXreal(HANDLE handle) {
                     return std::string(off ? "parked" : "shown");
                   },
               });
+
+  // `tapestry glasses-simulate`: a showing monitor taken for glasses, until off, a deadline, the
+  // monitor going, real glasses or the end of the session.
+  g_xreal.simulateCommand = HyprlandAPI::registerHyprCtlCommand(
+      handle, IPC::Socket1::SCommand{
+                  "tapestry-xreal-simulate",
+                  IPC::Socket1::COMMAND_MATCH_PREFIX,
+                  [](const IPC::Socket1::SRequest& req) -> IPC::Socket1::SResponse {
+                    std::string_view arg = req.command;
+                    arg.remove_prefix(std::min(arg.size(), std::string_view("tapestry-xreal-simulate").size()));
+                    return onSimulateCommand(arg);
+                  },
+              });
   clearStalePark();
   // The lid as it is now; Hyprland's lid switch says when it changes from here.
   g_xreal.connection.lid(lidClosedNow(), settings(), nowMs());
@@ -1539,6 +1662,9 @@ void removeXreal(HANDLE handle) {
   if (g_xreal.focusTimer && g_pEventLoopManager) g_pEventLoopManager->removeTimer(g_xreal.focusTimer);
   releaseWatcherLock();
   releaseLidBlock();
+  // A simulation ends with the plugin; the next load's first look puts the laptop's bar back.
+  if (g_xreal.simulateCommand) HyprlandAPI::unregisterHyprCtlCommand(handle, g_xreal.simulateCommand);
+  if (g_xreal.simulationTimer && g_pEventLoopManager) g_pEventLoopManager->removeTimer(g_xreal.simulationTimer);
   g_xreal = {};
 }
 

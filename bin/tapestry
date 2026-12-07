@@ -26,6 +26,14 @@
 #                            CHECKOUT/bin/tapestry dev CHECKOUT
 #   tapestry dev off         Back to the packaged files (disable turns dev mode off too)
 #   tapestry dev             Say whether dev mode is on, and from which checkout
+#   tapestry glasses-simulate on [--monitor NAME] [--for DURATION]
+#                            Debug glasses mode without XREAL glasses: a monitor (the focused one
+#                            by default) shows as the glasses would, with the island bar, the
+#                            glasses theme, the black dotted ground and the edge fade. Ends with
+#                            off, after DURATION (90s, 30m, 2h), at logout, or when real glasses
+#                            are plugged in
+#   tapestry glasses-simulate off  End it, as an unplug: the laptop's bar and theme come back
+#   tapestry glasses-simulate  Say whether it is on, where, and for how long
 #   tapestry agent home      For a coding agent: the tapestry workspace it was started from.
 #                            Every agent verb exits 4 when the agent wasn't started from a
 #                            tapestry, and 5 when it must run outside the agent's sandbox.
@@ -784,6 +792,11 @@ cmd_status() {
   else
     echo "theme:     ${theme:-unknown}"
   fi
+  if [[ $loaded == yes ]]; then
+    local glasses
+    glasses=$(glasses_described "$(hyprctl tapestry-xreal-simulate status 2>/dev/null)")
+    [[ -z $glasses ]] || echo "glasses:   $glasses"
+  fi
   local saved=()
   if [[ -d $MODES_DIR ]]; then
     for f in "$MODES_DIR"/[0-9]*.lua; do
@@ -878,6 +891,137 @@ XREAL_ULTRAWIDE=${OMARCHY_CANVAS_XREAL_ULTRAWIDE:-/usr/lib/omarchy-tapestry/xrea
 cmd_xreal() {
   echo "Plugged-in XREAL glasses (see journalctl --user -t tapestry-xreal):"
   exec python3 -I "$XREAL_ULTRAWIDE" status
+}
+
+# --- Simulated glasses ----------------------------------------------------------------------
+#
+# `glasses-simulate on` asks the plugin to take a showing monitor for plugged-in XREAL glasses
+# (hyprctl tapestry-xreal-simulate, xreal::Simulation in the plugin). It goes through the plug's
+# own path, so the plugin runs `bar glasses` (the island and the glasses' theme), and draws the
+# black dotted ground, the edge fade and Working mode's row there. What needs real glasses stays
+# off: the panel stays on, no 32:9 switch, no veil, no wear watcher, no lid-switch block, and no
+# time counted in glasses-time.tsv. The plugin alone holds it, in memory: off, a deadline, the
+# monitor going, real glasses plugged in, a plugin reload or the end of the session ends it, and
+# each puts the laptop's bar and theme back as an unplug does (the session's end at the next
+# login). Nothing is written to disk for it.
+
+# Seconds in DURATION: 90, 90s, 30m, 2h or 1h30m. Nothing (and false) for anything else.
+duration_seconds() {
+  local d=$1 total=0 n unit
+  [[ $d =~ ^[0-9]+$ ]] && d="${d}s"
+  [[ $d =~ ^([0-9]+[hms])+$ ]] || return 1
+  while [[ $d =~ ^([0-9]+)([hms])(.*)$ ]]; do
+    n=$((10#${BASH_REMATCH[1]})) unit=${BASH_REMATCH[2]} d=${BASH_REMATCH[3]}
+    case $unit in
+      h) total=$((total + n * 3600)) ;;
+      m) total=$((total + n * 60)) ;;
+      s) total=$((total + n)) ;;
+    esac
+    ((total <= 604800)) || return 1
+  done
+  ((total > 0)) || return 1
+  echo "$total"
+}
+
+# 1799 -> "29m 59s"; 7200 -> "2h 0m"; 42 -> "42s".
+seconds_described() {
+  local s=$1
+  if ((s >= 3600)); then
+    echo "$((s / 3600))h $((s % 3600 / 60))m"
+  elif ((s >= 60)); then
+    echo "$((s / 60))m $((s % 60))s"
+  else
+    echo "${s}s"
+  fi
+}
+
+# The plugin's status reply, in words: nothing when the plugin doesn't know the command.
+glasses_described() {
+  local words
+  read -r -a words <<<"${1:-}"
+  case ${words[0]:-} in
+    simulated)
+      if [[ -n ${words[2]:-} ]]; then
+        echo "SIMULATED on ${words[1]} (ends in $(seconds_described "${words[2]}"); tapestry glasses-simulate off)"
+      else
+        echo "SIMULATED on ${words[1]} (until tapestry glasses-simulate off or logout)"
+      fi
+      ;;
+    connected) echo "XREAL plugged in" ;;
+    none) echo "none" ;;
+  esac
+}
+
+# hyprctl tapestry-xreal-simulate ARGS..., its reply in SIMULATE_REPLY. False, with the reason on
+# stderr, when the plugin refused or doesn't know the command.
+simulate_ask() {
+  SIMULATE_REPLY=$(hyprctl tapestry-xreal-simulate "$@" 2>&1) || true
+  case $SIMULATE_REPLY in
+    simulated* | connected | none) return 0 ;;
+    "unknown request")
+      echo "tapestry: the loaded tapestry plugin can't simulate glasses; update it (tapestry update)" >&2 ;;
+    refused:*) echo "tapestry: ${SIMULATE_REPLY#refused: }" >&2 ;;
+    *) echo "tapestry: tapestry-xreal-simulate: ${SIMULATE_REPLY:-no answer}" >&2 ;;
+  esac
+  return 1
+}
+
+cmd_glasses_simulate() {
+  local verb=${1:-}
+  case $verb in "" | status | on | off) ;; *) usage 1 ;; esac
+  if ! plugin_loaded; then
+    echo "tapestry: the tapestry plugin isn't loaded (see tapestry status), so there is nothing to simulate with" >&2
+    exit 1
+  fi
+  case $verb in
+    "" | status)
+      (($# <= 1)) || usage 1
+      simulate_ask status || exit 1
+      case $SIMULATE_REPLY in
+        simulated*) glasses_described "$SIMULATE_REPLY" ;;
+        connected) echo "off (real XREAL glasses are plugged in)" ;;
+        *) echo off ;;
+      esac
+      ;;
+    off)
+      (($# == 1)) || usage 1
+      simulate_ask status || exit 1
+      if [[ $SIMULATE_REPLY != simulated* ]]; then
+        echo "Glasses simulation is already off."
+        return 0
+      fi
+      simulate_ask off || exit 1
+      echo "Glasses simulation off: the laptop's bar and theme come back, as when glasses are unplugged."
+      ;;
+    on)
+      shift
+      local monitor="" seconds="" spec="" timed=""
+      while (($# > 0)); do
+        case $1 in
+          --monitor) (($# >= 2)) || usage 1; monitor=$2; shift 2 ;;
+          --monitor=*) monitor=${1#--monitor=}; shift ;;
+          --for) (($# >= 2)) || usage 1; spec=$2 timed=1; shift 2 ;;
+          --for=*) spec=${1#--for=} timed=1; shift ;;
+          *) usage 1 ;;
+        esac
+      done
+      if [[ -n $timed ]]; then
+        seconds=$(duration_seconds "$spec") || {
+          echo "tapestry: --for takes a duration up to a week such as 90s, 30m, 2h or 1h30m (not $spec)" >&2
+          exit 1
+        }
+      fi
+      if [[ -z $monitor ]]; then
+        monitor=$(hyprctl monitors -j 2>/dev/null | jq -r 'first(.[]? | select(.focused)) | .name // empty' 2>/dev/null) || true
+        [[ -n $monitor ]] || { echo "tapestry: couldn't find the focused monitor; name one with --monitor" >&2; exit 1; }
+      fi
+      [[ $monitor =~ ^[A-Za-z0-9._-]+$ ]] || { echo "tapestry: $monitor isn't a monitor name" >&2; exit 1; }
+      simulate_ask on "$monitor" ${seconds:+"$seconds"} || exit 1
+      echo "Simulating XREAL glasses on $monitor${spec:+ for $(seconds_described "$seconds")}: the bar becomes an island at the clock, the glasses' theme, the black dotted ground and the edge fade."
+      echo "It ends with 'tapestry glasses-simulate off', at logout, or when real glasses are plugged in."
+      ;;
+    *) usage 1 ;;
+  esac
 }
 
 SHELL_JSON="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/shell.json"
@@ -2235,6 +2379,7 @@ case ${1:-} in
   status) cmd_status ;;
   default) shift; cmd_default "$@" ;;
   xreal) cmd_xreal ;;
+  glasses-simulate) shift; cmd_glasses_simulate "$@" ;;
   bar) shift; cmd_bar "$@" ;;
   theme-changed) shift; cmd_theme_changed "$@" ;;
   wear) shift; cmd_wear "$@" ;;

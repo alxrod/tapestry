@@ -20,6 +20,10 @@
 #   tapestry rebuild         The same as update (its old name)
 #   tapestry wear [on|off]   XREAL wear detection (off by default): the laptop takes over while
 #                            the glasses are off the head; prints the setting when given none
+#   tapestry viewer [MODEL]  SPIKE, needs dev mode and a plugin built from the spike branch: pick
+#                            a glTF/GLB or OBJ model (or give its path) and arm the 3D viewer, so
+#                            the next plug of XREAL One glasses shows it in stereo instead of the
+#                            canvas. `viewer off` disarms; `viewer status` says what is armed
 #   tapestry dev CHECKOUT    Run tapestry.lua, the tapestry commands, the shell plugins and
 #                            passkey-push's watcher from a git checkout, with no package and no
 #                            sudo (the compiled plugin stays packaged). The first time:
@@ -122,6 +126,12 @@ RELEASE_URL=${TAPESTRY_RELEASE_URL:-https://github.com/alxrod/tapestry/releases/
 # from when it was on by default; enable deletes it.
 WEAR_ON="$STATE_HOME/tapestry/wear-switch-on"
 WEAR_OFF_OLD="$STATE_HOME/tapestry/wear-switch-off"
+# SPIKE: the 3D viewer (spikes/stereo-viewer). `tapestry viewer` writes the model's path to
+# VIEWER_STATE/model and arms it (VIEWER_STATE/armed), which tapestry.lua turns into
+# plugin:tapestry:xreal_viewer = true. The plugin then runs `tapestry viewer launch CONNECTOR` on the
+# next plug of XREAL One glasses, and `tapestry viewer stop` on the unplug.
+VIEWER_STATE="$STATE_HOME/tapestry/viewer"
+VIEWER_DIR=${TAPESTRY_VIEWER_DIR:-$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/.." && pwd)/spikes/stereo-viewer}
 # Written by the plugin at each load when some Hyprland function hooks didn't install (always, off
 # x86_64): why, and which features are off. Removed when every hook installed, and at unload.
 DISABLED_FEATURES="$STATE_HOME/tapestry/disabled-features"
@@ -1140,6 +1150,92 @@ cmd_wear() {
   else
     echo "Wear detection off: the XREAL glasses stay on whether worn or not."
   fi
+}
+
+# --- SPIKE: the 3D viewer (spikes/stereo-viewer) ---------------------------------------------
+
+viewer_model_ok() {
+  [[ -f $1 && -r $1 ]] || return 1
+  case $1 in
+    *.[gG][lL][bB] | *.[gG][lL][tT][fF] | *.[oO][bB][jJ]) return 0 ;;
+  esac
+  return 1
+}
+
+# A model from the desktop's file chooser: Omarchy's own (the portal), else zenity through the
+# portal. Nothing printed when nothing was picked.
+viewer_pick() {
+  if command -v omarchy-file-select >/dev/null 2>&1; then
+    omarchy-file-select --title "3D model for the glasses" --extensions "glb gltf obj" | head -n 1
+  elif command -v zenity >/dev/null 2>&1; then
+    GTK_USE_PORTAL=1 zenity --file-selection --title "3D model for the glasses" \
+      --file-filter "3D models (glb, gltf, obj) | *.glb *.gltf *.obj *.GLB *.GLTF *.OBJ" 2>/dev/null
+  else
+    echo "tapestry: no file chooser (omarchy-file-select or zenity); give the model's path" >&2
+    return 2
+  fi
+}
+
+viewer_running() {
+  local pid
+  pid=$(cat "${XDG_RUNTIME_DIR:-/nonexistent}/omarchy-canvas/stereo-viewer/pid" 2>/dev/null) || return 1
+  [[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null && echo "$pid"
+}
+
+cmd_viewer() {
+  case ${1:-} in
+    status)
+      if [[ -f $VIEWER_STATE/armed ]]; then
+        echo "armed: $(cat "$VIEWER_STATE/model" 2>/dev/null)"
+      else
+        echo "off"
+      fi
+      local pid
+      if pid=$(viewer_running); then echo "running (launcher $pid)"; fi
+      [[ -f $VIEWER_STATE/sbs-before.json ]] &&
+        echo "the glasses may still be side by side: $VIEWER_DIR/xreal_ctl.py sbs-off puts them back"
+      return 0
+      ;;
+    off)
+      rm -f "$VIEWER_STATE/armed"
+      reload
+      echo "3D viewer off: the next plug shows the canvas."
+      [[ -f $VIEWER_STATE/sbs-before.json ]] &&
+        echo "The glasses may still be side by side: $VIEWER_DIR/xreal_ctl.py sbs-off puts them back."
+      return 0
+      ;;
+    launch)
+      # From the plugin, as armed glasses arrive.
+      [[ -n ${2:-} ]] || usage 1
+      exec "$VIEWER_DIR/launch" "$2" "$(cat "$VIEWER_STATE/model" 2>/dev/null)"
+      ;;
+    stop)
+      # From the plugin, as the glasses go: the launcher stops the viewer and tidies up.
+      local pid
+      if pid=$(viewer_running); then kill -TERM "$pid"; fi
+      return 0
+      ;;
+  esac
+  local model=${1:-}
+  if [[ -z $model ]]; then
+    model=$(viewer_pick) || true
+    if [[ -z $model ]]; then
+      echo "Nothing picked; the 3D viewer stays $([[ -f $VIEWER_STATE/armed ]] && echo armed || echo off)." >&2
+      return 1
+    fi
+  fi
+  model=$(readlink -f -- "$model") || model=""
+  if [[ -z $model ]] || ! viewer_model_ok "$model"; then
+    echo "tapestry: not a readable .glb, .gltf or .obj file: ${1:-picked file}" >&2
+    return 1
+  fi
+  mkdir -p "$VIEWER_STATE" || exit 1
+  printf '%s\n' "$model" >"$VIEWER_STATE/model.tmp" && mv "$VIEWER_STATE/model.tmp" "$VIEWER_STATE/model"
+  : >"$VIEWER_STATE/armed"
+  reload
+  [[ -x $VIEWER_DIR/build/stereo-viewer ]] ||
+    echo "tapestry: the viewer isn't built yet: see $VIEWER_DIR/README.md" >&2
+  echo "armed, waiting for glasses: $model"
 }
 
 # --- Dev mode -------------------------------------------------------------------------------
@@ -2383,6 +2479,7 @@ case ${1:-} in
   bar) shift; cmd_bar "$@" ;;
   theme-changed) shift; cmd_theme_changed "$@" ;;
   wear) shift; cmd_wear "$@" ;;
+  viewer) shift; cmd_viewer "$@" ;;
   dev) shift; cmd_dev "$@" ;;
   agent) shift; cmd_agent "$@" ;;
   -h | --help | help) usage 0 ;;

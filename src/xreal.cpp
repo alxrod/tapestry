@@ -127,6 +127,7 @@ struct XrealConfig {
   SP<Config::Values::CBoolValue> wearSwitch;
   SP<Config::Values::CFloatValue> edgeFade;
   SP<Config::Values::CFloatValue> edgeFadeCorner;
+  SP<Config::Values::CBoolValue> viewer;  // SPIKE: the 3D viewer is armed
 };
 
 // The edge fade's two strips (left, right), built at the size they are drawn at.
@@ -230,6 +231,7 @@ xreal::Settings settings() {
   if (g_xreal.cfg.shareWorkspaces) s.share_workspaces = g_xreal.cfg.shareWorkspaces->value();
   if (g_xreal.cfg.veil) s.veil = g_xreal.cfg.veil->value();
   if (g_xreal.cfg.wearSwitch) s.wear_switch = g_xreal.cfg.wearSwitch->value();
+  if (g_xreal.cfg.viewer) s.viewer = g_xreal.cfg.viewer->value();
   return s;
 }
 
@@ -502,7 +504,10 @@ int luaXrealMonitorRules(lua_State* L) {
     if (!mon || !mon->m_enabled || !plainName(mon->m_name)) continue;
     const auto it = g_xreal.glasses.find(mon->m_name);
     if (it == g_xreal.glasses.end()) continue;
-    if (!xreal::scaleRuleWanted(observe(mon, it->second), s, g_xreal.connection.parked())) continue;
+    if (!xreal::scaleRuleWanted(observe(mon, it->second), s, g_xreal.connection.parked(),
+                                g_xreal.connection.viewing())) {
+      continue;
+    }
     lua_newtable(L);
     lua_pushstring(L, mon->m_name.c_str());
     lua_setfield(L, -2, "output");
@@ -563,7 +568,9 @@ void showWantedWorkspace() {
 // session that ended with the glasses in is put back at the first check.
 void updateBar() {
   if (!g_xreal.monitorsSeen) return;
-  const BarState state = barStateFor(g_xreal.connection.connected(), g_xreal.connection.parked());
+  // SPIKE: under the 3D viewer the glasses show no desktop: the laptop's bar and theme stay.
+  const BarState state = barStateFor(g_xreal.connection.connected() && !g_xreal.connection.viewing(),
+                                     g_xreal.connection.parked());
   if (g_xreal.barApplied == state) return;
   g_xreal.barApplied = state;
   spawn(barCommandFor(state));
@@ -935,7 +942,10 @@ void onRenderStage(const hc::RenderStageEvent& event) {
   auto& ctx = event.context->get();
   if (ctx.m_mode != Render::RENDER_MODE_NORMAL) return;
   if (!veiledMonitor(event.monitor) && !blackedOut(event.monitor)) {
-    if (g_xreal.glasses.contains(event.monitor->m_name)) renderEdgeFade(ctx, event.monitor);
+    // SPIKE: not over the 3D viewer, whose two halves go to the two eyes.
+    if (g_xreal.glasses.contains(event.monitor->m_name) && !g_xreal.connection.viewing()) {
+      renderEdgeFade(ctx, event.monitor);
+    }
     return;
   }
   CRectPassElement::SRectData rd;
@@ -1076,7 +1086,9 @@ void onWearCheck() {
   const bool ultrawide = std::ranges::any_of(g_xreal.glasses, [](const auto& g) {
     return g.second == Kind::kUltrawideGlasses;
   });
-  const bool wanted = g_xreal.connection.parked() || (g_xreal.connection.connected() && ultrawide);
+  // SPIKE: not under the 3D viewer, which reads the motion stream itself.
+  const bool wanted = g_xreal.connection.parked() ||
+                      (g_xreal.connection.connected() && ultrawide && !g_xreal.connection.viewing());
   if (wanted && !wearWatcherRunning()) {
     LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: xreal: wear watcher not running; starting it");
     spawn({"python3", "-I", kWearWatch});
@@ -1185,6 +1197,15 @@ void applyActions(const xreal::Actions& act, const PHLMONITOR& mon) {
     }
   }
   if (act.start_ultrawide_switch) spawn({"python3", "-I", kUltrawideSwitch, "switch"});
+  // SPIKE: the 3D viewer, through the tapestry command on Hyprland's PATH (dev mode's checkout).
+  if (act.start_viewer && mon && plainName(mon->m_name)) {
+    xrealTrace(std::format("viewer: starting on {}", mon->m_name), false, true);
+    spawn({"tapestry", "viewer", "launch", mon->m_name});
+  }
+  if (act.stop_viewer) {
+    xrealTrace("viewer: the glasses went; stopping it", false, true);
+    spawn({"tapestry", "viewer", "stop"});
+  }
   if (act.apply_ultrawide_scale && mon && plainName(mon->m_name)) {
     if (g_xreal.connection.settling()) g_xreal.settleScale = settings().ultrawide_scale;
     const std::string rule = std::format(
@@ -1447,7 +1468,8 @@ void onConfigReloaded() {
     const auto it = g_xreal.glasses.find(mon->m_name);
     if (it == g_xreal.glasses.end()) continue;
     xreal::Actions act;
-    act.apply_ultrawide_scale = xreal::Connection::wantsScale(observe(mon, it->second), settings());
+    act.apply_ultrawide_scale =
+        !g_xreal.connection.viewing() && xreal::Connection::wantsScale(observe(mon, it->second), settings());
     apply(act, mon);
   }
 }
@@ -1533,6 +1555,11 @@ void installXreal(HANDLE handle) {
       xreal::kEdgeFadeCorner, Config::Values::SFloatValueOptions{.min = 0.0, .max = 0.5});
   HyprlandAPI::addConfigValueV2(handle, g_xreal.cfg.edgeFade);
   HyprlandAPI::addConfigValueV2(handle, g_xreal.cfg.edgeFadeCorner);
+  // SPIKE: tapestry.lua sets it while `tapestry viewer` has armed the 3D viewer.
+  g_xreal.cfg.viewer = makeShared<Config::Values::CBoolValue>(
+      "plugin:tapestry:xreal_viewer",
+      "SPIKE: show the 3D viewer instead of the canvas on the next plug of XREAL One glasses", false);
+  HyprlandAPI::addConfigValueV2(handle, g_xreal.cfg.viewer);
   HyprlandAPI::addLuaFunction(handle, "tapestry", "xreal_transition", luaXrealTransition);
   HyprlandAPI::addLuaFunction(handle, "tapestry", "xreal_monitor_rules", luaXrealMonitorRules);
 

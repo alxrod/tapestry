@@ -1,0 +1,5 @@
+build*/
+screenshots/
+__pycache__/
+# Raw IMU captures and their analysis from the hardware runs: large, kept local.
+captures/

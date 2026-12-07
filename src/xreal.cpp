@@ -1578,11 +1578,13 @@ void installXreal(HANDLE handle) {
   HyprlandAPI::addConfigValueV2(handle, g_xreal.cfg.wearSwitch);
   g_xreal.cfg.edgeFade = makeShared<Config::Values::CFloatValue>(
       "plugin:tapestry:xreal_edge_fade",
-      "Fade XREAL glasses' screen to black at its left and right edges over this share of its height (0: off)",
+      "Fade XREAL glasses' screen to black at its left and right edges over this share of its height at 32:9, "
+      "scaled down to a fifth of it at 16:9 (0: off)",
       xreal::kEdgeFade, Config::Values::SFloatValueOptions{.min = 0.0, .max = 0.25});
   g_xreal.cfg.edgeFadeCorner = makeShared<Config::Values::CFloatValue>(
       "plugin:tapestry:xreal_edge_fade_corner",
-      "Round the corners of the XREAL glasses' edge fade by this share of the screen's height (0: square)",
+      "Round the corners of the XREAL glasses' edge fade by this share of the screen's height at 32:9, scaled "
+      "with the fade (0: square)",
       xreal::kEdgeFadeCorner, Config::Values::SFloatValueOptions{.min = 0.0, .max = 0.5});
   HyprlandAPI::addConfigValueV2(handle, g_xreal.cfg.edgeFade);
   HyprlandAPI::addConfigValueV2(handle, g_xreal.cfg.edgeFadeCorner);

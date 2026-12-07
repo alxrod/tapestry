@@ -1651,43 +1651,88 @@ void TestXrealEdgeFade() {
   CHECK(edgeFadeBlackAt(band / 2, 0.5, H, band, 0) == edgeFadeBlack(band / 2, band));
 }
 
+void TestXrealEdgeFadeScale() {
+  using namespace omarchy::canvas::xreal;
+  // The fade follows the screen's shape: a fifth of it on standard screens, all of it ultrawide.
+  CHECK(edgeFadeAspectScale(1920, 1080) == kEdgeFadeStandard);
+  CHECK(edgeFadeAspectScale(1920, 1200) == kEdgeFadeStandard);
+  CHECK(edgeFadeAspectScale(1200, 1920) == kEdgeFadeStandard);
+  CHECK(edgeFadeAspectScale(3840, 1080) == 1.0);
+  CHECK(edgeFadeAspectScale(5120, 1080) == 1.0);
+  CHECK(edgeFadeAspectScale(0, 1080) == 0.0 && edgeFadeAspectScale(1920, 0) == 0.0);
+  // In between it grows with the aspect ratio: 21:9 gets about half.
+  const double wide = edgeFadeAspectScale(3440, 1440);
+  CHECK(wide > 0.4 && wide < 0.55);
+  double last = 0;
+  for (double w = 1920; w <= 3840; w += 64) {
+    CHECK(edgeFadeAspectScale(w, 1080) >= last);
+    last = edgeFadeAspectScale(w, 1080);
+  }
+  // Not the scale: the same shape at any resolution fades the same share of its height.
+  CHECK(edgeFadeAspectScale(1536, 864) == edgeFadeAspectScale(1920, 1080));
+  // In pixels: slight on a standard screen, the full share on an ultrawide one, corners alike.
+  const auto standard = edgeFadeShape(kEdgeFade, kEdgeFadeCorner, 1920, 1200);
+  CHECK(standard.band == 36 && standard.corner == 36);
+  const auto ultrawide = edgeFadeShape(kEdgeFade, kEdgeFadeCorner, 3840, 1080);
+  CHECK(ultrawide.band == edgeFadePixels(kEdgeFade, 1080) && ultrawide.corner == edgeFadePixels(kEdgeFadeCorner, 1080));
+  CHECK(ultrawide.band == 162);
+
+  // Where the black falls to a given level, the other way round from edgeFadeBlack.
+  for (const double black : {0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0})
+    CHECK(std::abs(edgeFadeBlack(edgeFadeDepth(black, 100), 100) - black) < 1e-9);
+  CHECK(edgeFadeDepth(0.5, 162) == 81.0 && edgeFadeDepth(0.0, 162) == 162.0 && edgeFadeDepth(1.0, 162) == 0.0);
+  CHECK(edgeFadeDepth(0.5, 0) == 0.0);
+}
+
+// The safe area on a `W` x `H` pixel screen at `scale`, checked against the fade as drawn.
+void CheckSafeArea(double W, double H, double scale, omarchy::canvas::xreal::SafeInsets want) {
+  using namespace omarchy::canvas::xreal;
+  const auto fade = edgeFadeShape(kEdgeFade, kEdgeFadeCorner, W, H);
+  const auto safe = safeInsets(fade, scale);
+  CHECK(safe == want);
+  CHECK(safe.left == safe.right && safe.top == safe.bottom);
+  const auto black = [&](double x, double y) { return edgeFadeBlackAt(x, y, H, fade.band, fade.corner); };
+  // The sides: where the black falls to half, and the margin.
+  CHECK(safe.left * scale >= edgeFadeDepth(kSafeBlack, fade.band) + kSafeMargin * scale);
+  // The point of it: the fade is never darker than half inside the insets. Every pixel center
+  // along the rectangle's edges (where the fade comes nearest), from the left side (the right
+  // mirrors it).
+  const double l = safe.left * scale, t = safe.top * scale, b = H - safe.bottom * scale;
+  for (double y = t; y <= b; y += 1.0) CHECK(black(l, y) <= kSafeBlack);
+  for (double x = l; x <= W / 2; x += 1.0) CHECK(black(x, t) <= kSafeBlack && black(x, b) <= kSafeBlack);
+  // Past `reach`, the top and bottom are that clear right up to the edge: no top inset needed there.
+  for (double x = safe.reach * scale; x <= W / 2; x += 1.0)
+    CHECK(black(x, 0.5) <= kSafeBlack && black(x, H - 0.5) <= kSafeBlack);
+  // And they are tight: without the margin, the side is right where the fade is half black...
+  CHECK(std::abs(black(l - kSafeMargin * scale, H / 2) - kSafeBlack) < 0.02);
+  // ...and nearer than keeping clear of the whole fade would be...
+  CHECK(l < fade.band + kSafeMargin * scale);
+  // ...and the top inset stops where the corner's darker part starts.
+  if (safe.top > 0) CHECK(black(l, t - 3 * scale) > kSafeBlack);
+}
+
 void TestXrealSafeArea() {
   using namespace omarchy::canvas::xreal;
-  // Ultrawide One Pro: 3840x1080 pixels at 125%, the fade and its corners at their defaults.
+  // The numbers the docs give. A standard screen (the 1920x1200 test VM, unscaled): a slight fade,
+  // so small side insets and none at the top and bottom.
+  CheckSafeArea(1920, 1200, 1.0, {34, 0, 34, 0, 48});
+  // One Pro glasses at 1920x1080 (not ultrawide) at 125%.
+  CheckSafeArea(1920, 1080, 1.25, {29, 0, 29, 0, 39});
+  // One Pro in ultrawide: 3840x1080 pixels at 125%, the full fade.
   const double W = 3840, H = 1080, scale = 1.25;
+  CheckSafeArea(W, H, scale, {81, 53, 81, 53, 131});
   const auto fade = edgeFadeShape(kEdgeFade, kEdgeFadeCorner, W, H);
-  CHECK(fade.band == edgeFadePixels(kEdgeFade, H) && fade.corner == edgeFadePixels(kEdgeFadeCorner, H));
   const auto safe = safeInsets(fade, scale);
-  CHECK(safe.left == safe.right && safe.top == safe.bottom);
-  // The sides: the fade's width and the margin, in logical px; the top and bottom: only what the
-  // rounded corners need. The numbers the docs give.
-  CHECK(safe.left == 146 && safe.top == 68 && safe.reach == 260);
-  CHECK(safe.left * scale >= fade.band + kSafeMargin * scale);
-  CHECK(safe.reach * scale >= fade.band + fade.corner);
+  // A stricter level keeps further in: with none of the fade allowed, the whole band and margin.
+  CHECK(safeInsets(fade, scale, kSafeMargin, 0.0).left == std::ceil((fade.band + kSafeMargin * scale) / scale));
+  CHECK(safeInsets(fade, scale, kSafeMargin, 0.0).left > safe.left);
 
-  // The point of it: the fade covers nothing inside the insets. Every pixel center along the
-  // rectangle's edges (where the fade comes nearest), from the left side (the right mirrors it).
-  const double l = safe.left * scale, t = safe.top * scale, b = H - safe.bottom * scale;
-  for (double y = t; y <= b; y += 1.0) CHECK(edgeFadeBlackAt(l, y, H, fade.band, fade.corner) == 0.0);
-  for (double x = l; x <= W / 2; x += 1.0) {
-    CHECK(edgeFadeBlackAt(x, t, H, fade.band, fade.corner) == 0.0);
-    CHECK(edgeFadeBlackAt(x, b, H, fade.band, fade.corner) == 0.0);
-  }
-  // Past `reach`, the top and bottom are clear right up to the edge: no top inset needed there.
-  for (double x = safe.reach * scale; x <= W / 2; x += 1.0) {
-    CHECK(edgeFadeBlackAt(x, 0.5, H, fade.band, fade.corner) == 0.0);
-    CHECK(edgeFadeBlackAt(x, H - 0.5, H, fade.band, fade.corner) == 0.0);
-  }
-  // And the insets are tight: inside the side inset by the margin, the corner is still faded.
-  CHECK(edgeFadeBlackAt(fade.band / 2.0, H / 2, H, fade.band, fade.corner) > 0.0);
-  CHECK(edgeFadeBlackAt(l, t - 10 * scale, H, fade.band, fade.corner) > 0.0);
-
-  // Square corners need no top or bottom inset; a margin past the corner's radius neither.
+  // Square corners need no top or bottom inset; a margin past the corner's curve neither.
   CHECK(safeInsets({fade.band, 0}, scale).top == 0.0);
-  CHECK(safeInsets(fade, scale, fade.corner / scale).top == 0.0);
+  CHECK(safeInsets(fade, scale, (fade.corner + fade.band) / scale).top == 0.0);
   // No fade, no safe area: off, too narrow a screen, or no scale.
   CHECK(safeInsets(edgeFadeShape(0.0, kEdgeFadeCorner, W, H), scale) == SafeInsets{});
-  CHECK(edgeFadeShape(kEdgeFade, kEdgeFadeCorner, 500, H).band == 0);
+  CHECK(edgeFadeShape(kEdgeFade, kEdgeFadeCorner, 120, H).band == 0);
   CHECK(safeInsets(fade, 0.0) == SafeInsets{});
   CHECK(safeInsets({}, scale) == SafeInsets{});
   // The corner never rounds past half the height, as the fade draws it.
@@ -1696,7 +1741,7 @@ void TestXrealSafeArea() {
   // What the shell plugins read.
   CHECK(safeAreasJson({}) == "{}");
   CHECK(safeAreasJson({{"DP-3", safe}, {"eDP-1", {}}}) ==
-        R"({"DP-3":{"left":146,"top":68,"right":146,"bottom":68,"reach":260},)"
+        R"({"DP-3":{"left":81,"top":53,"right":81,"bottom":53,"reach":131},)"
         R"("eDP-1":{"left":0,"top":0,"right":0,"bottom":0,"reach":0}})");
   CHECK(safeAreasJson({{"a\"b", {}}}).starts_with(R"({"a\"b":)"));
 }
@@ -3290,6 +3335,7 @@ int main() {
   TestXrealLid();
   TestXrealSavedScale();
   TestXrealEdgeFade();
+  TestXrealEdgeFadeScale();
   TestXrealSafeArea();
   TestXrealPanelWatch();
   TestMapFollowsFourTileLayout();

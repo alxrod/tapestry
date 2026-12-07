@@ -3,8 +3,13 @@
 //
 // A throwaway spike for Tapestry. The glasses in SBS mode take a 3840x1080 signal and show its
 // left half to the left eye and its right half to the right one. This draws the model twice into
-// those halves, from two eyes an IPD apart, through off-axis frusta (stereo.hpp), and turns the
-// view with the head from the glasses' motion stream (imu.h) so the model stays put in the room.
+// those halves, from two eyes an IPD apart, through off-axis frusta (stereo.hpp).
+//
+// v2: the glasses anchor the image in the room themselves (3DoF, seen on a One Pro on
+// 2026-12-06), so the host no longer turns the view with the head. By default (--imu-mode neck)
+// the motion stream only drives a neck model (neck.hpp): the eyes' translation as the head turns
+// about the neck, applied to both eye cameras for motion parallax, the view still looking straight
+// ahead.
 //
 //   stereo-viewer MODEL [options]       fullscreen side by side, on the glasses' output
 //   --preview        a window on this screen instead (half size), for a check without glasses
@@ -12,15 +17,24 @@
 //   --mono           one 1920x1080 image from between the eyes: the glasses refused 3D
 //   --test-card      no model: a red L for the left eye, a blue R for the right, and a 0.2 m cube
 //                    1.1 m ahead
-//   --ipd MM (63)  --fov DEG (50, diagonal)  --screen-distance M (4)  --distance M (1.25)
-//   --size M (0.5, the model's largest side)  --output NAME  --window WxH
-//   --no-imu  --imu-host ADDR (169.254.2.1)  --imu-port N (52998)  --imu-axes x,-y,-z
+//   --ipd M (0.063; a value over 1 is taken as mm)  --fov DEG (57, diagonal)
+//   --screen-distance M (4)  --distance M (0.7)  --size M (0.25, the model's largest side)
+//   --output NAME  --window WxH (pixels)
+//   --imu-mode neck|rotate|off (neck)  --no-imu (= off)  --imu-host ADDR (169.254.2.1)
+//   --imu-port N (52998)  --imu-axes x,-y,-z  --neck-forward M (0.10)  --neck-up M (0.08)
+//   --neck-smooth S (0.015, low-pass time constant; 0 for none)
+//   --neck-debug yaw=DEG,pitch=DEG,roll=DEG   a fixed head pose instead of the IMU (tests, shots)
+//   --spin DEG_PER_S (15; 0 for still)  --no-grid
 //   --first-frame-cmd CMD    run CMD (sh -c) once the first frame is out
-//   --screenshot PNG [--frames N]   draw N frames (3), save the last, exit
+//   --screenshot PNG [--frames N]   draw N frames (3), save the last, exit (the spin holds still)
 //
-// Keys: Esc or Q quits, C recenters the head, arrows turn the model, space spins it.
+// Keys: Esc or Q quits, R (or C) recenters (the neck origin; the head in rotate mode), arrows turn
+// the model, Space starts and stops the spin, +/- or the wheel zoom, a left drag turns the model.
+// SIGINT, SIGTERM and SIGHUP end the loop cleanly, like Esc.
 #include "imu.h"
+#include "layout.hpp"
 #include "model.hpp"
+#include "neck.hpp"
 #include "stereo.hpp"
 
 #include <SDL3/SDL.h>
@@ -32,6 +46,7 @@
 
 #include <spawn.h>
 #include <algorithm>
+#include <cmath>
 #include <csignal>
 #include <cstddef>
 #include <cstdio>
@@ -47,23 +62,32 @@ namespace {
 using stereo::Eye;
 using stereo::Mat4;
 
+volatile std::sig_atomic_t g_stop = 0;
+void onSignal(int) { g_stop = 1; }
+
+enum class ImuMode { kNeck, kRotate, kOff };
+
 struct Options {
   std::string model;
   bool preview = false;
   bool anaglyph = false;
   bool mono = false;
   bool test_card = false;
-  bool imu = true;
-  bool spin = false;
+  ImuMode imu_mode = ImuMode::kNeck;
+  float spin_deg = 15.0f;  // degrees a second about the model's vertical axis
   bool grid = true;
   stereo::StereoSetup setup;
-  float distance = 1.25f;
-  float size = 0.5f;
+  float distance = 0.7f;
+  float size = 0.25f;
   std::string output;
   int window_w = 0, window_h = 0;
   std::string imu_host = "169.254.2.1";
   int imu_port = 52998;
   int axes[3] = {1, -2, -3};  // camera x, y, z from IMU axis (1-based, signed)
+  neck::Model neck;
+  float neck_smooth = 0.015f;
+  bool neck_debug = false;
+  float debug_yaw = 0, debug_pitch = 0, debug_roll = 0;
   std::string first_frame_cmd;
   std::string screenshot;
   int frames = 3;
@@ -72,30 +96,35 @@ struct Options {
 void usage() {
   std::fputs(
       "usage: stereo-viewer [MODEL.glb|.gltf|.obj] [--preview] [--anaglyph] [--mono] [--test-card]\n"
-      "       [--ipd MM] [--fov DEG] [--screen-distance M] [--distance M] [--size M] [--output NAME]\n"
-      "       [--window WxH] [--no-imu] [--imu-host ADDR] [--imu-port N] [--imu-axes x,-y,-z]\n"
-      "       [--spin] [--no-grid] [--first-frame-cmd CMD] [--screenshot PNG [--frames N]]\n",
+      "       [--ipd M] [--fov DEG] [--screen-distance M] [--distance M] [--size M] [--output NAME]\n"
+      "       [--window WxH] [--imu-mode neck|rotate|off] [--no-imu] [--imu-host ADDR] [--imu-port N]\n"
+      "       [--imu-axes x,-y,-z] [--neck-forward M] [--neck-up M] [--neck-smooth S]\n"
+      "       [--neck-debug yaw=DEG,pitch=DEG,roll=DEG] [--spin DEG_PER_S] [--no-grid]\n"
+      "       [--first-frame-cmd CMD] [--screenshot PNG [--frames N]]\n",
       stderr);
 }
 
-bool parseAxes(const char* text, int out[3]) {
-  int n = 0;
-  const char* p = text;
-  while (*p && n < 3) {
-    int sign = 1;
-    if (*p == '-') {
-      sign = -1;
-      ++p;
-    } else if (*p == '+') {
-      ++p;
-    }
-    const int axis = *p == 'x' ? 1 : *p == 'y' ? 2 : *p == 'z' ? 3 : 0;
-    if (!axis) return false;
-    out[n++] = sign * axis;
-    ++p;
-    if (*p == ',') ++p;
+// "yaw=20,pitch=-5,roll=0", any subset, any order.
+bool parsePose(const char* text, Options& o) {
+  const std::string t = text;
+  size_t at = 0;
+  while (at < t.size()) {
+    size_t end = t.find(',', at);
+    if (end == std::string::npos) end = t.size();
+    const std::string item = t.substr(at, end - at);
+    const size_t eq = item.find('=');
+    if (eq == std::string::npos) return false;
+    const std::string key = item.substr(0, eq);
+    char* stop = nullptr;
+    const float v = std::strtof(item.c_str() + eq + 1, &stop);
+    if (!stop || *stop || stop == item.c_str() + eq + 1) return false;
+    if (key == "yaw") o.debug_yaw = v;
+    else if (key == "pitch") o.debug_pitch = v;
+    else if (key == "roll") o.debug_roll = v;
+    else return false;
+    at = end + 1;
   }
-  return n == 3 && !*p;
+  return true;
 }
 
 bool parseArgs(int argc, char** argv, Options& o) {
@@ -105,20 +134,31 @@ bool parseArgs(int argc, char** argv, Options& o) {
     auto number = [&](float& out) {
       const char* v = next();
       if (!v) return false;
-      out = std::strtof(v, nullptr);
-      return true;
+      char* stop = nullptr;
+      out = std::strtof(v, &stop);
+      return stop && !*stop && stop != v;
     };
     if (a == "--preview") o.preview = true;
     else if (a == "--anaglyph") o.anaglyph = true;
     else if (a == "--mono") o.mono = true;
     else if (a == "--test-card") o.test_card = true;
-    else if (a == "--no-imu") o.imu = false;
-    else if (a == "--spin") o.spin = true;
-    else if (a == "--no-grid") o.grid = false;
-    else if (a == "--ipd") {
-      float mm;
-      if (!number(mm)) return false;
-      o.setup.ipd = mm / 1000.0f;
+    else if (a == "--no-imu") o.imu_mode = ImuMode::kOff;
+    else if (a == "--imu-mode") {
+      const char* v = next();
+      if (!v) return false;
+      const std::string m = v;
+      if (m == "neck") o.imu_mode = ImuMode::kNeck;
+      else if (m == "rotate") o.imu_mode = ImuMode::kRotate;
+      else if (m == "off") o.imu_mode = ImuMode::kOff;
+      else return false;
+    } else if (a == "--spin") {
+      if (!number(o.spin_deg)) return false;
+    } else if (a == "--no-grid") {
+      o.grid = false;
+    } else if (a == "--ipd") {
+      float v;
+      if (!number(v)) return false;
+      o.setup.ipd = v > 1.0f ? v / 1000.0f : v;  // 63 (mm, v1's unit) or 0.063 (m)
     } else if (a == "--fov") {
       if (!number(o.setup.diagonal_fov_deg)) return false;
     } else if (a == "--screen-distance") {
@@ -127,6 +167,16 @@ bool parseArgs(int argc, char** argv, Options& o) {
       if (!number(o.distance)) return false;
     } else if (a == "--size") {
       if (!number(o.size)) return false;
+    } else if (a == "--neck-forward") {
+      if (!number(o.neck.forward)) return false;
+    } else if (a == "--neck-up") {
+      if (!number(o.neck.up)) return false;
+    } else if (a == "--neck-smooth") {
+      if (!number(o.neck_smooth)) return false;
+    } else if (a == "--neck-debug") {
+      const char* v = next();
+      if (!v || !parsePose(v, o)) return false;
+      o.neck_debug = true;
     } else if (a == "--output") {
       const char* v = next();
       if (!v) return false;
@@ -144,7 +194,7 @@ bool parseArgs(int argc, char** argv, Options& o) {
       o.imu_port = std::atoi(v);
     } else if (a == "--imu-axes") {
       const char* v = next();
-      if (!v || !parseAxes(v, o.axes)) return false;
+      if (!v || !neck::parseAxes(v, o.axes)) return false;
     } else if (a == "--first-frame-cmd") {
       const char* v = next();
       if (!v) return false;
@@ -170,8 +220,10 @@ bool parseArgs(int argc, char** argv, Options& o) {
     std::fputs("stereo-viewer: give a model, or --test-card\n", stderr);
     return false;
   }
-  if (o.setup.ipd <= 0 || o.setup.ipd > 0.1f || o.setup.diagonal_fov_deg <= 5 || o.setup.diagonal_fov_deg >= 170 ||
-      o.setup.screen_distance <= 0.1f || o.distance <= 0.1f || o.size <= 0) {
+  if (o.setup.ipd < 0.03f || o.setup.ipd > 0.1f || o.setup.diagonal_fov_deg <= 5 ||
+      o.setup.diagonal_fov_deg >= 170 || o.setup.screen_distance <= 0.1f || o.distance <= 0.1f || o.size <= 0 ||
+      o.neck.forward < 0 || o.neck.forward > 0.3f || o.neck.up < 0 || o.neck.up > 0.3f || o.neck_smooth < 0 ||
+      o.neck_smooth > 1 || std::fabs(o.spin_deg) > 360) {
     std::fputs("stereo-viewer: a number is out of range\n", stderr);
     return false;
   }
@@ -368,8 +420,10 @@ Mesh gridMesh(float half, float z_near, float z_far, float step) {
     idx.push_back(static_cast<uint32_t>(v.size()));
     v.push_back(vertex(x1, 0, z1, 0, 1, 0, c));
   };
-  for (float x = -half; x <= half + 1e-4f; x += step) line(x, z_near, x, z_far);
-  for (float z = z_near; z >= z_far - 1e-4f; z -= step) line(-half, z, half, z);
+  const int across = static_cast<int>(std::lround(2 * half / step));
+  const int ahead = static_cast<int>(std::lround((z_near - z_far) / step));
+  for (int i = 0; i <= across; ++i) line(-half + i * step, z_near, -half + i * step, z_far);
+  for (int i = 0; i <= ahead; ++i) line(-half, z_near - i * step, half, z_near - i * step);
   return upload(v, idx, GL_LINES);
 }
 
@@ -456,22 +510,6 @@ bool saveScreenshot(const std::string& path, int w, int h) {
   return stbi_write_png(path.c_str(), w, h, 4, flipped.data(), static_cast<int>(row)) != 0;
 }
 
-// The head's turn in the camera's axes: R_cam = A R_imu A^T, A taking IMU axes to camera ones.
-Mat4 headFrom(const imu_quat& q, const int axes[3]) {
-  float r[9];
-  imu_quat_to_matrix(q, r);
-  float a[9] = {0};
-  for (int i = 0; i < 3; ++i) a[i * 3 + (std::abs(axes[i]) - 1)] = axes[i] > 0 ? 1.0f : -1.0f;
-  float ar[9] = {0}, out[9] = {0};
-  for (int i = 0; i < 3; ++i)
-    for (int j = 0; j < 3; ++j)
-      for (int k = 0; k < 3; ++k) ar[i * 3 + j] += a[i * 3 + k] * r[k * 3 + j];
-  for (int i = 0; i < 3; ++i)
-    for (int j = 0; j < 3; ++j)
-      for (int k = 0; k < 3; ++k) out[i * 3 + j] += ar[i * 3 + k] * a[j * 3 + k];
-  return stereo::fromRotation(out);
-}
-
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -480,6 +518,12 @@ int main(int argc, char** argv) {
     usage();
     return 2;
   }
+  // Before SDL_Init: SDL leaves a handler that isn't the default alone. The loop sees the flag and
+  // ends as Esc does, so the IMU thread joins and the launcher's sbs-off follows a clean exit.
+  struct sigaction sa {};
+  sa.sa_handler = onSignal;
+  sigemptyset(&sa.sa_mask);
+  for (int sig : {SIGINT, SIGTERM, SIGHUP}) sigaction(sig, &sa, nullptr);
 
   stereo::Model model;
   if (!o.test_card) {
@@ -492,7 +536,7 @@ int main(int argc, char** argv) {
                  model.images.size());
   }
 
-  SDL_SetAppMetadata("Tapestry stereo viewer", "0.1", "tapestry-stereo-viewer");
+  SDL_SetAppMetadata("Tapestry stereo viewer", "0.2", "tapestry-stereo-viewer");
   if (!SDL_Init(SDL_INIT_VIDEO)) {
     std::fprintf(stderr, "stereo-viewer: SDL: %s\n", SDL_GetError());
     return 1;
@@ -505,13 +549,21 @@ int main(int argc, char** argv) {
 
   const bool windowed = o.preview || !o.screenshot.empty();
   const SDL_DisplayID display = pickDisplay(o.output, windowed);
-  int ww = o.window_w, wh = o.window_h;
-  if (!ww || !wh) {
+  const SDL_DisplayMode* dm = SDL_GetDesktopDisplayMode(display);
+  const layout::Size display_logical = dm ? layout::Size{dm->w, dm->h} : layout::Size{};
+  const float density = dm && dm->pixel_density > 0 ? dm->pixel_density : 1.0f;
+  const layout::Size display_pixels = layout::framebuffer(display_logical, density);
+  layout::Size want{o.window_w, o.window_h};
+  if (!want.w || !want.h) {
     // Half size for a look on the laptop: 1920x540 side by side, 960x540 for one image.
     const bool one_image = o.mono || o.anaglyph;
-    ww = windowed ? (one_image ? 960 : 1920) : (o.mono ? 1920 : 3840);
-    wh = windowed ? 540 : 1080;
+    want = windowed ? layout::Size{one_image ? 960 : 1920, 540} : layout::Size{o.mono ? 1920 : 3840, 1080};
   }
+  // Sizes are pixels everywhere in this program; SDL wants points (layout.hpp).
+  const layout::Size request = layout::windowRequest(!windowed, display_logical, density, want);
+  std::fprintf(stderr, "stereo-viewer: window %dx%d pt at density %.2f (%s; display %dx%d pt = %dx%d px)\n",
+               request.w, request.h, density, windowed ? "windowed" : "fullscreen", display_logical.w,
+               display_logical.h, display_pixels.w, display_pixels.h);
   SDL_PropertiesID props = SDL_CreateProperties();
   SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, "Tapestry stereo viewer");
   SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_OPENGL_BOOLEAN, true);
@@ -519,14 +571,17 @@ int main(int argc, char** argv) {
   SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_FULLSCREEN_BOOLEAN, !windowed);
   SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X_NUMBER, SDL_WINDOWPOS_CENTERED_DISPLAY(display));
   SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, SDL_WINDOWPOS_CENTERED_DISPLAY(display));
-  SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, ww);
-  SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, wh);
+  SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, request.w);
+  SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, request.h);
   SDL_Window* window = SDL_CreateWindowWithProperties(props);
   SDL_DestroyProperties(props);
   if (!window) {
     std::fprintf(stderr, "stereo-viewer: window: %s\n", SDL_GetError());
     return 1;
   }
+  // Borderless fullscreen at the desktop mode, never an emulated "exclusive" mode: that is how v1
+  // ended up with a 4800x1350 framebuffer on a 3840x1080 output at scale 1.25.
+  if (!windowed) SDL_SetWindowFullscreenMode(window, nullptr);
   SDL_GLContext gl = SDL_GL_CreateContext(window);
   if (!gl) {
     std::fprintf(stderr, "stereo-viewer: GLES 3.0 context: %s\n", SDL_GetError());
@@ -548,7 +603,9 @@ int main(int argc, char** argv) {
     meshes.push_back(m);
   }
   const Mesh cube = cubeMesh();
-  const Mesh grid = gridMesh(1.5f, -0.5f, -(std::max(o.distance, 1.1f) + 1.5f), 0.25f);
+  // A table-top grid under the model, 10 cm squares, from a little ahead of the eyes to well past
+  // the farthest zoom: its foreshortening and the lines' disparity give the eyes a depth scale.
+  const Mesh grid = gridMesh(2.5f, -0.3f, -4.0f, 0.1f);
 
   // The model centered, its largest side `size`, `distance` ahead, tipped toward the eyes a little
   // so its top shows. The test card's cube is 0.2 m, its center 1.1 m ahead.
@@ -559,13 +616,32 @@ int main(int argc, char** argv) {
   }
   if (extent <= 0) extent = 1;
   const float model_scale = o.size / extent;
-  const float floor_y = o.test_card ? -0.35f : -0.5f * (model.max[1] - model.min[1]) * model_scale - 0.02f;
+  // The floor just under the model however it turns: its bounding sphere's radius below its center.
+  float radius = 0;
+  for (int i = 0; i < 3; ++i) radius += 0.25f * (model.max[i] - model.min[i]) * (model.max[i] - model.min[i]);
+  radius = std::sqrt(radius) * model_scale;
+  const float floor_y = o.test_card ? -0.35f : -std::max(radius, 0.05f) - 0.01f;
 
-  imu_reader* imu = o.imu && o.screenshot.empty() ? imu_start(o.imu_host.c_str(), o.imu_port, 1.5) : nullptr;
+  // The IMU: never for screenshots, never with a debug pose.
+  const bool imu_wanted = o.imu_mode != ImuMode::kOff && o.screenshot.empty() && !o.neck_debug;
+  imu_reader* imu = imu_wanted ? imu_start(o.imu_host.c_str(), o.imu_port, 1.5) : nullptr;
+  std::fprintf(stderr, "stereo-viewer: imu mode %s%s\n",
+               o.imu_mode == ImuMode::kNeck ? "neck" : o.imu_mode == ImuMode::kRotate ? "rotate" : "off",
+               o.neck_debug ? " (debug pose, no stream)" : imu ? "" : " (no stream)");
+  neck::Quat neck_origin;     // the IMU orientation that counts as "straight ahead"
+  float neck_t[3] = {0, 0, 0};  // the eyes' smoothed translation, camera axes, metres
+  if (o.neck_debug && o.imu_mode == ImuMode::kNeck) {
+    const neck::Quat pose = neck::imuFromHeadAngles(o.debug_yaw, o.debug_pitch, o.debug_roll, o.axes);
+    neck::offsetFromImu(neck::Quat{}, pose, o.axes, o.neck, neck_t);
+    std::fprintf(stderr, "stereo-viewer: debug pose yaw %.1f pitch %.1f roll %.1f deg: eyes moved %+.1f %+.1f %+.1f cm\n",
+                 o.debug_yaw, o.debug_pitch, o.debug_roll, neck_t[0] * 100, neck_t[1] * 100, neck_t[2] * 100);
+  }
 
   const float kTip = o.test_card ? 0.0f : 0.25f;
   float yaw = 0, pitch = kTip;
-  bool running = true, first = true;
+  float distance = o.distance;
+  bool spinning = o.spin_deg != 0.0f, dragging = false;
+  bool running = true, first = true, recenter_neck = false;
   int frame = 0;
   Uint64 last = SDL_GetTicksNS(), log_start = last, worst = 0;
   int log_frames = 0;
@@ -573,43 +649,98 @@ int main(int argc, char** argv) {
   while (running) {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
-      if (e.type == SDL_EVENT_QUIT) running = false;
-      if (e.type == SDL_EVENT_KEY_DOWN) {
-        switch (e.key.key) {
-          case SDLK_ESCAPE:
-          case SDLK_Q: running = false; break;
-          case SDLK_C:
-            if (imu) imu_recenter(imu);
-            yaw = 0;
-            pitch = kTip;
-            break;
-          case SDLK_LEFT: yaw -= 0.15f; break;
-          case SDLK_RIGHT: yaw += 0.15f; break;
-          case SDLK_UP: pitch -= 0.15f; break;
-          case SDLK_DOWN: pitch += 0.15f; break;
-          case SDLK_SPACE: o.spin = !o.spin; break;
-          default: break;
-        }
+      switch (e.type) {
+        case SDL_EVENT_QUIT: running = false; break;
+        case SDL_EVENT_KEY_DOWN:
+          switch (e.key.key) {
+            case SDLK_ESCAPE:
+            case SDLK_Q: running = false; break;
+            case SDLK_R:
+            case SDLK_C:
+              if (o.imu_mode == ImuMode::kRotate && imu) imu_recenter(imu);
+              recenter_neck = true;
+              yaw = 0;
+              pitch = kTip;
+              distance = o.distance;
+              break;
+            case SDLK_LEFT: yaw -= 0.15f; break;
+            case SDLK_RIGHT: yaw += 0.15f; break;
+            case SDLK_UP: pitch -= 0.15f; break;
+            case SDLK_DOWN: pitch += 0.15f; break;
+            case SDLK_SPACE: spinning = !spinning; break;
+            case SDLK_EQUALS:
+            case SDLK_PLUS:
+            case SDLK_KP_PLUS: distance = std::max(0.2f, distance * 0.9f); break;
+            case SDLK_MINUS:
+            case SDLK_KP_MINUS: distance = std::min(5.0f, distance / 0.9f); break;
+            default: break;
+          }
+          break;
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+          if (e.button.button == SDL_BUTTON_LEFT) dragging = true;
+          break;
+        case SDL_EVENT_MOUSE_BUTTON_UP:
+          if (e.button.button == SDL_BUTTON_LEFT) dragging = false;
+          break;
+        case SDL_EVENT_MOUSE_MOTION:
+          if (dragging) {
+            // About 180 degrees across a 1920-point drag.
+            yaw += e.motion.xrel * 0.0016f;
+            pitch = std::clamp(pitch + e.motion.yrel * 0.0016f, -1.5f, 1.5f);
+          }
+          break;
+        case SDL_EVENT_MOUSE_WHEEL:
+          // Wheel up brings the model closer.
+          distance = std::clamp(distance * std::pow(0.9f, e.wheel.y), 0.2f, 5.0f);
+          break;
+        default: break;
       }
     }
+    if (g_stop) running = false;
     const Uint64 now = SDL_GetTicksNS();
     const float dt = static_cast<float>(now - last) * 1e-9f;
     worst = std::max(worst, now - last);
     last = now;
-    if (o.spin) yaw += 0.4f * dt;
+    // Screenshots hold still, so they come out the same every time.
+    if (spinning && o.screenshot.empty()) yaw += o.spin_deg * 3.14159265f / 180.0f * dt;
 
     Mat4 head = stereo::identity();
     if (imu) {
-      imu_quat q;
-      const imu_state s = imu_get(imu, &q);
+      imu_quat raw;
+      const imu_state s = imu_get(imu, &raw);
+      const neck::Quat q{raw.w, raw.x, raw.y, raw.z};
       if (s != last_state) {
         std::fprintf(stderr, "stereo-viewer: imu: %s\n",
                      s == IMU_TRACKING ? "tracking" : s == IMU_CALIBRATING ? "calibrating" : "static view");
+        // Calibration done: the head's pose now is straight ahead.
+        if (s == IMU_TRACKING) recenter_neck = true;
         last_state = s;
       }
-      if (s != IMU_UNREACHABLE || q.w != 1.0f) head = headFrom(q, o.axes);
+      if (o.imu_mode == ImuMode::kRotate) {
+        if (s != IMU_UNREACHABLE || raw.w != 1.0f) {
+          float r[9];
+          neck::cameraRotation(q, o.axes, r);
+          head = stereo::fromRotation(r);
+        }
+      } else if (s == IMU_TRACKING) {
+        if (recenter_neck) {
+          neck_origin = q;
+          for (float& v : neck_t) v = 0;
+          recenter_neck = false;
+          std::fprintf(stderr, "stereo-viewer: neck origin set\n");
+        }
+        float target[3];
+        neck::offsetFromImu(neck_origin, q, o.axes, o.neck, target);
+        neck::smooth(neck_t, target, dt, o.neck_smooth);
+      }
+    } else if (o.neck_debug && o.imu_mode == ImuMode::kRotate) {
+      float r[9];
+      neck::cameraRotation(neck::imuFromHeadAngles(o.debug_yaw, o.debug_pitch, o.debug_roll, o.axes), o.axes, r);
+      head = stereo::fromRotation(r);
     }
+    const bool shifted = o.imu_mode == ImuMode::kNeck;
 
+    // Everything below is in pixels: the framebuffer's true size, never points times a scale.
     int pw = 0, ph = 0;
     SDL_GetWindowSizeInPixels(window, &pw, &ph);
     glViewport(0, 0, pw, ph);
@@ -632,8 +763,10 @@ int main(int argc, char** argv) {
       views.push_back({Eye::kLeft, 0, pw, {GL_TRUE, GL_FALSE, GL_FALSE}});
       views.push_back({Eye::kRight, 0, pw, {GL_FALSE, GL_TRUE, GL_TRUE}});
     } else {
-      views.push_back({Eye::kLeft, 0, pw / 2, {GL_TRUE, GL_TRUE, GL_TRUE}});
-      views.push_back({Eye::kRight, pw / 2, pw - pw / 2, {GL_TRUE, GL_TRUE, GL_TRUE}});
+      layout::Viewport l, r;
+      layout::halves(pw, l, r);
+      views.push_back({Eye::kLeft, l.x, l.w, {GL_TRUE, GL_TRUE, GL_TRUE}});
+      views.push_back({Eye::kRight, r.x, r.w, {GL_TRUE, GL_TRUE, GL_TRUE}});
     }
     for (const View& v : views) {
       glViewport(v.x, 0, v.w, ph);
@@ -641,7 +774,7 @@ int main(int argc, char** argv) {
       glClear(GL_DEPTH_BUFFER_BIT);
       glEnable(GL_DEPTH_TEST);
       const float aspect = static_cast<float>(v.w) / static_cast<float>(ph);
-      const stereo::EyeCamera cam = stereo::eyeCamera(v.eye, aspect, o.setup, head);
+      const stereo::EyeCamera cam = stereo::eyeCamera(v.eye, aspect, o.setup, head, shifted ? neck_t : nullptr);
       glUniform3fv(prog.eye, 1, cam.position);
       const Mat4 vp = cam.projection * cam.view;
       if (o.grid) {
@@ -653,7 +786,7 @@ int main(int argc, char** argv) {
                        stereo::scale(0.2f);
         draw(prog, cube, vp * m, m, false);
       } else {
-        const Mat4 m = stereo::translate(0, 0, -o.distance) * stereo::rotateX(pitch) * stereo::rotateY(yaw) *
+        const Mat4 m = stereo::translate(0, 0, -distance) * stereo::rotateX(pitch) * stereo::rotateY(yaw) *
                        stereo::scale(model_scale) * stereo::translate(-center[0], -center[1], -center[2]);
         for (const Mesh& mesh : meshes) draw(prog, mesh, vp * m, m, false);
       }
@@ -683,19 +816,28 @@ int main(int argc, char** argv) {
     SDL_GL_SwapWindow(window);
     if (first) {
       first = false;
-      std::fprintf(stderr, "stereo-viewer: first frame out at %dx%d px (%s)\n", pw, ph,
-                   o.mono ? "mono" : o.anaglyph ? "anaglyph" : "side by side");
+      int lw = 0, lh = 0;
+      SDL_GetWindowSize(window, &lw, &lh);
+      std::fprintf(stderr, "stereo-viewer: first frame out at %dx%d px (%s; window %dx%d pt, density %.2f)\n", pw, ph,
+                   o.mono ? "mono" : o.anaglyph ? "anaglyph" : "side by side", lw, lh,
+                   SDL_GetWindowPixelDensity(window));
+      if (!windowed && !(layout::Size{pw, ph} == display_pixels)) {
+        std::fprintf(stderr, "stereo-viewer: WARNING: the framebuffer is %dx%d px but the output is %dx%d px\n", pw, ph,
+                     display_pixels.w, display_pixels.h);
+      }
       runDetached(o.first_frame_cmd);
     }
     ++log_frames;
     if (now - log_start >= 5'000'000'000ull) {
-      std::fprintf(stderr, "stereo-viewer: %.1f fps, worst frame %.1f ms, imu %.0f records/s\n",
-                   log_frames / ((now - log_start) * 1e-9), worst * 1e-6, imu ? imu_rate(imu) : 0.0);
+      std::fprintf(stderr, "stereo-viewer: %.1f fps, worst frame %.1f ms, imu %.0f records/s, eyes %+.1f %+.1f %+.1f cm\n",
+                   log_frames / ((now - log_start) * 1e-9), worst * 1e-6, imu ? imu_rate(imu) : 0.0, neck_t[0] * 100,
+                   neck_t[1] * 100, neck_t[2] * 100);
       log_start = now;
       log_frames = 0;
       worst = 0;
     }
   }
+  if (g_stop) std::fprintf(stderr, "stereo-viewer: stopped by a signal\n");
   imu_stop(imu);
   SDL_GL_DestroyContext(gl);
   SDL_DestroyWindow(window);

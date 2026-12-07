@@ -38,6 +38,21 @@ target_link_libraries(stereo_test PRIVATE stereo_model)
 target_compile_options(stereo_test PRIVATE ${warnings})
 add_test(NAME stereo COMMAND stereo_test "${CMAKE_CURRENT_SOURCE_DIR}/models")
 
+add_executable(neck_test tests/neck_test.cpp)
+target_link_libraries(neck_test PRIVATE stereo_imu)
+target_compile_options(neck_test PRIVATE ${warnings})
+add_test(NAME neck COMMAND neck_test)
+
+# The Python and shell tests, when the tools are there (tools/check.sh runs them too).
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+  add_test(NAME xreal_ctl COMMAND ${Python3_EXECUTABLE} -B -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/xreal_ctl_test.py")
+endif()
+find_program(FLOCK flock)
+if(FLOCK)
+  add_test(NAME launch COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/launch_test.sh")
+endif()
+
 if(NOT STEREO_VIEWER_TESTS_ONLY)
   find_package(SDL3 REQUIRED CONFIG)
   find_package(PkgConfig REQUIRED)
@@ -46,4 +61,6 @@ if(NOT STEREO_VIEWER_TESTS_ONLY)
   target_include_directories(stereo-viewer SYSTEM PRIVATE vendor)
   target_link_libraries(stereo-viewer PRIVATE stereo_imu stereo_model SDL3::SDL3 PkgConfig::GLES)
   target_compile_options(stereo-viewer PRIVATE ${warnings})
+  # The built viewer offscreen: signals, framebuffer size, the debug pose (no glasses, IMU off).
+  add_test(NAME viewer COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/tests/viewer_test.sh" "${CMAKE_CURRENT_BINARY_DIR}")
 endif()

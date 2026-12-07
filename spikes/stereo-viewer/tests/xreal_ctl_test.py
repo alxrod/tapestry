@@ -2,6 +2,7 @@
 
     python3 -B -I spikes/stereo-viewer/tests/xreal_ctl_test.py
 """
+import json
 from pathlib import Path
 import runpy
 import socket
@@ -30,8 +31,11 @@ class FakeGlasses:
     """The control port: answers the getters, and the input-mode setter by changing the modes the
     connector offers, as the real glasses are expected to."""
 
-    def __init__(self, connector, input_mode=0, refuse=0):
-        self.values = {0x275E: 9, 0x2821: input_mode, 0x2825: 0}
+    def __init__(self, connector, input_mode=0, refuse=0, ultrawide=0, sbs_clears_ultrawide=False):
+        self.values = {0x275E: 9, 0x2821: input_mode, 0x2825: ultrawide}
+        # What a One Pro did on 2026-12-06: side by side on turned the ultrawide flag off, and
+        # side by side off left it off.
+        self.sbs_clears_ultrawide = sbs_clears_ultrawide
         self.texts = {0x271D: '2.1.0', 0x272D: '15.A.01.103'}
         self.refuse = refuse
         self.connector = connector
@@ -66,6 +70,8 @@ class FakeGlasses:
                         fields = b'\x08' + bytes(uw['varint'](self.refuse))
                     elif message == 0x2822:
                         self.values[0x2821] = body[-1]
+                        if body[-1] and self.sbs_clears_ultrawide:
+                            self.values[0x2825] = 0
                         (self.connector / 'modes').write_text('3840x1080\n' if body[-1] else '1920x1080\n')
                         fields = b''
                     else:
@@ -203,6 +209,74 @@ class XrealCtlTest(unittest.TestCase):
         self.assertTrue(fake.requests)
         self.assertFalse([m for m, _ in fake.requests if m == 0x2822])
         self.assertOnlyAllowed(fake)
+
+    def test_before_state_records_the_ultrawide_flag_and_display_configuration(self):
+        f = self.fixture()
+        fake = self.fake(f, ultrawide=1, sbs_clears_ultrawide=True)
+        glasses = f.glasses(fake)
+        self.assertEqual(ctl['sbs_on'](glasses), 'on')
+        record = json.loads(f.before.read_text())
+        self.assertEqual(record['input_mode'], 0)
+        self.assertEqual(record['ultrawide_enable'], 1)
+        self.assertEqual(record['display_configuration'], 9)
+        self.assertEqual(record['software_version'], '2.1.0')
+        self.assertEqual(glasses.read_before_ultrawide(), 1)
+        # The flag is read before the setter goes out, so the record holds the value from before.
+        messages = [m for m, _ in fake.requests]
+        self.assertLess(messages.index(0x2825), messages.index(0x2822))
+        self.assertEqual(fake.values[0x2825], 0)  # as the real glasses did
+        # A second sbs-on (after a crash, say) keeps the first record: the flag is 0 by now.
+        self.assertEqual(ctl['sbs_on'](glasses), 'already')
+        self.assertEqual(json.loads(f.before.read_text())['ultrawide_enable'], 1)
+        self.assertEqual(ctl['status'](glasses)['before_ultrawide_enable'], 1)
+
+    def test_sbs_off_reports_a_lost_ultrawide_flag_and_never_sets_it(self):
+        f = self.fixture()
+        fake = self.fake(f, ultrawide=1, sbs_clears_ultrawide=True)
+        glasses = f.glasses(fake)
+        self.assertEqual(ctl['sbs_on'](glasses), 'on')
+        start = len(fake.requests)
+        outcome = ctl['sbs_off'](glasses)
+        self.assertEqual(outcome, 'off-ultrawide-lost')
+        self.assertEqual(ctl['EXIT'][outcome], 7)
+        self.assertEqual(fake.values[0x2821], 0)  # the input mode is back
+        self.assertEqual(fake.values[0x2825], 0)  # the flag is not: nothing may set it
+        after = fake.requests[start:]
+        messages = [m for m, _ in after]
+        # The order: the input mode back first, then the flag read (only read).
+        self.assertIn(0x2822, messages)
+        self.assertGreater(len(messages) - 1 - messages[::-1].index(0x2825), messages.index(0x2822))
+        self.assertNotIn(0x2826, [m for m, _ in fake.requests])
+        self.assertFalse(f.before.exists())
+        self.assertOnlyAllowed(fake)
+
+    def test_sbs_off_with_the_flag_unchanged_is_plain_off(self):
+        f = self.fixture()
+        fake = self.fake(f, ultrawide=1)
+        glasses = f.glasses(fake)
+        self.assertEqual(ctl['sbs_on'](glasses), 'on')
+        self.assertEqual(ctl['sbs_off'](glasses), 'off')
+        self.assertOnlyAllowed(fake)
+
+    def test_the_ultrawide_setter_stays_refused(self):
+        # The plugin's setter for the flag is 0x2826, on the never-send list: not added, not sendable.
+        self.assertEqual(ctl['ULTRAWIDE_SETTER'], 0x2826)
+        self.assertEqual(uw['SETTERS']['ultrawide_enable'], 0x2826)
+        self.assertIn(0x2826, ctl['NEVER'])
+        self.assertTrue(ctl['NEVER'] >= {0x2826, 0x2711, 0x275F})
+        self.assertFalse(ctl['ALLOWED_IDS'] & ctl['NEVER'])
+        f = self.fixture()
+        fake = self.fake(f, ultrawide=1)
+        control = ctl['SafeControl'](fake.address)
+        self.addCleanup(control.close)
+        for value in (0, 1):
+            with self.assertRaises(PermissionError):
+                control._exchange(0x2826, uw['setter_body'](value))
+            with self.assertRaises(PermissionError):
+                control.set('ultrawide_enable', value)
+            with self.assertRaises(PermissionError):
+                control._exchange(0x275F, uw['setter_body'](value))
+        self.assertEqual(fake.requests, [])
 
     def test_the_allowlist_stops_anything_else_before_it_is_sent(self):
         f = self.fixture()

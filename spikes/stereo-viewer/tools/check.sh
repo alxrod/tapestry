@@ -14,16 +14,17 @@ docker run --rm --platform linux/arm64 -v "$repo:/repo:ro" -v "$here/screenshots
   ln -s /repo/spikes/stereo-viewer /src
   cmake -S /src -B /tmp/build -DCMAKE_BUILD_TYPE=Release >/dev/null
   cmake --build /tmp/build --parallel 4 2>&1 | grep -E "warning|error" || true
-  ctest --test-dir /tmp/build --output-on-failure | tail -n 4
-  python3 -B -I /src/tests/xreal_ctl_test.py 2>&1 | tail -n 3
-  bash /src/tests/launch_test.sh | tail -n 1
+  ctest --test-dir /tmp/build --output-on-failure | tail -n 4   # imu, stereo, neck, xreal_ctl, launch, viewer
   export SDL_VIDEO_DRIVER=x11 LIBGL_ALWAYS_SOFTWARE=1
-  shot() { xvfb-run -a -s "-screen 0 4000x1200x24" /tmp/build/stereo-viewer --no-imu "$@" 2>&1 | grep -E "saved|could not|error|GL " ; }
-  shot /src/models/knot.glb --preview --screenshot /shots/knot-preview-sbs.png
-  shot /src/models/knot.glb --preview --anaglyph --screenshot /shots/knot-preview-anaglyph.png
-  shot /src/models/steps.obj --preview --screenshot /shots/steps-preview-sbs.png
-  shot --test-card --preview --screenshot /shots/test-card-preview-sbs.png
-  shot --test-card --window 3840x1080 --screenshot /shots/test-card-full-3840x1080.png
-  shot /src/models/knot.glb --mono --window 1920x1080 --screenshot /shots/knot-mono-1920x1080.png
+  shot() { xvfb-run -a -s "-screen 0 4000x1200x24" /tmp/build/stereo-viewer --imu-mode off "$@" 2>&1 | grep -E "saved|could not|error|GL " ; }
+  shot /src/models/knot.glb --window 3840x1080 --screenshot /shots/v2-knot-default-sbs.png
+  shot /src/models/knot.glb --anaglyph --window 1920x1080 --screenshot /shots/v2-knot-anaglyph.png
+  shot /src/models/steps.obj --window 3840x1080 --screenshot /shots/v2-steps-default-sbs.png
+  shot --test-card --window 3840x1080 --screenshot /shots/v2-test-card-3840x1080.png
+  shot /src/models/knot.glb --mono --window 1920x1080 --screenshot /shots/v2-knot-mono-1920x1080.png
+  # The neck model with a fixed head pose (the IMU is never opened for screenshots).
+  for pose in yaw=20 yaw=-20 pitch=20; do
+    shot /src/models/knot.glb --window 3840x1080 --imu-mode neck --neck-debug "$pose" --screenshot "/shots/v2-knot-neck-${pose/=/}-sbs.png"
+  done
 '
 ls -1 "$here/screenshots"

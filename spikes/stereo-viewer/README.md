@@ -13,19 +13,91 @@ turns, using the glasses' own motion sensor.
 This half covers what can be built and checked without glasses. Everything that needs them is in
 the hardware checklist below.
 
+## v2 (after the first hardware run, 2026-12-06)
+
+What the first run on a One Pro showed, and what v2 changed because of it:
+
+| Seen on the glasses | v2 |
+| --- | --- |
+| With `--no-imu` the knot stayed put in the room and followed XREAL's own recenter: in SBS mode the glasses do their own 3DoF anchoring. With host rotation on, the knot moved about opposite to the head. | The host no longer turns the view. `--imu-mode neck` (the default) uses the head's turn only for a neck model: the eyes' translation, for motion parallax. `--imu-mode rotate` keeps v1's behavior for reference; `--imu-mode off` (alias `--no-imu`) uses no IMU. |
+| No depth, too far and too small (1.25 m, 0.5 m). | The model sits 0.7 m away, 0.25 m across, with real-scale disparity (about 150 px crossed per eye), over a 10 cm floor grid. |
+| The first frame was 4800x1350 on the 3840x1080 DP-2 output at Hyprland scale 1.25: the scale was applied twice. | The fullscreen window asks for the display's logical size (3072x864 there) as borderless desktop fullscreen, so the framebuffer is the output's true 3840x1080; everything is sized from the window's pixels (`src/layout.hpp`, unit-tested). The log says `first frame out at WxH px` and warns when that differs from the output. |
+| `sbs-on` flipped `ultrawide_enable` 1 -> 0 and `sbs-off` didn't restore it; the plugin only restores it once per plug-in. | `sbs-on` records `ultrawide_enable` and `display_configuration` in the before-state file. Restoring the flag is **refused**: see "The ultrawide flag" below. `sbs-off` reports a lost flag (exit 7) and the launcher notifies to re-plug. |
+| | The launcher always runs `sbs-off`: normal exit, Ctrl-C, SIGTERM (`timeout`, the unplug), SIGHUP, the viewer killed, and the launcher itself SIGKILLed (a guard process). |
+| | Slow auto-spin (15 deg/s), mouse-drag orbit, wheel zoom. |
+
+### What the motion capture showed
+
+A 98 s raw capture of TCP 52998 (`captures/`, kept out of git) with scripted head moves:
+
+- 1000 Hz of message `0x2836` with record type `0x0B` at byte 30: gyro x, y, z (rad/s) at byte
+  34, then accel x, y, z (m/s^2). Also about 400 Hz of type `0x04` (magnetometer-like). Nothing
+  else: **no recenter event**. When XREAL recenters (its button or its own logic) the stream shows
+  nothing, so the viewer can't follow it; press R in the viewer to reset the neck origin.
+- The sensor frame is right-handed and the gyro and accelerometer agree. Turning left is -y on the
+  gyro, turning right +y, looking up +x (medium confidence), tilting toward the right shoulder +z
+  (predicted from the frame, low confidence: no clean roll in the capture). At rest (reclined) the
+  accelerometer read (+1.08, -3.37, +9.14) m/s^2: it reports the upward reaction to gravity.
+- The default `--imu-axes x,-y,-z` (camera x = imu x, camera y = -imu y, camera z = -imu z) already
+  matches this frame: no axis flip was needed or is supported.
+
+### The neck model
+
+Camera frame: x right, y up, z back (the eyes look down -z); at the neck origin it is the head's
+frame and the frame the glasses hold the virtual screen in. The head turns about a pivot at the
+base of the neck; the point between the eyes sits `--neck-up` (0.08 m) above it and
+`--neck-forward` (0.10 m) ahead, so the eyes are at e = (0, up, -forward) from it. With R the
+head's turn since the neck origin (in camera axes, through `--imu-axes`), the eyes moved by
+
+    t = R e - e        (clamped to 0.3 m; a one-pole low-pass, --neck-smooth 0.015 s)
+
+Both eye cameras move by t and do **not** turn; the off-axis frusta are re-skewed so they still
+pass through the same virtual-screen rectangle (head-coupled perspective). Turning 30 degrees left
+moves the eyes 5 cm left (forward * sin 30) and 1.3 cm back; a near model then slides right on the
+screen, the far grid left, which is the parallax a real object 0.7 m away would show. The origin
+is set when the IMU's calibration ends (keep the head still and straight for 1.5 s after start)
+and by R. The math is `src/neck.hpp`, tested by `tests/neck_test.cpp`.
+
+### Depth, size and the screen distance
+
+`--screen-distance` (4 m) is where identical pixels in the two halves meet: it should be where the
+glasses' optics put their virtual image (XREAL quote the One Pro as a 171" screen at 4 m, which is
+also where its 57 degree diagonal comes from; `--fov 57` is the default now, use 50 for a One).
+With that right, the model at `--distance` gets the vergence of a real object there; at 0.7 m that
+is about 150 px of crossed disparity per 1920 px eye. If it's hard to fuse, try
+`--screen-distance 1.5`; `--screen-distance 0.7` puts the model's center at zero parallax
+(easy to fuse, but it then reads as far away with stretched depth).
+
+### The ultrawide flag (refused restore)
+
+The only setter for `ultrawide_enable` is the one the plugin uses: `libexec/xreal-ultrawide` line
+80, `SETTERS = {..., 'ultrawide_enable': 0x2826}`, sent by `switch()` as
+`control.set('ultrawide_enable', FLAG_ON)` (lines 556 and 591) through `Control.set` (line 285).
+**0x2826 is on the do-not-send list**, so v2 does not add it to `xreal_ctl.py`'s allowlist (an
+import-time assert keeps it that way: `ULTRAWIDE_SETTER in NEVER`). `sbs-off` restores the input
+mode, then only *reads* the flag (getter 0x2825) and, when it differs from the before-state,
+logs it and exits 7 (`off-ultrawide-lost`); the launcher shows a notification. Ways back, for
+the owner to choose:
+
+1. Unplug and re-plug the glasses: a new attach, so the plugin's one-shot sets the flag again.
+2. Decide to allow 0x2826 (value 0/1 only) in `xreal_ctl.py`. Not done here.
+
 ## What's here
 
 | Path | What it is |
 | --- | --- |
 | `src/main.cpp` | The viewer: SDL3 + GLES 3.0, side by side, anaglyph, mono, test card, screenshots |
-| `src/stereo.hpp` | The per-eye cameras: off-axis frusta through one shared virtual screen |
+| `src/stereo.hpp` | The per-eye cameras: off-axis frusta through one shared virtual screen, re-skewed for the neck's eye shift |
+| `src/neck.hpp` | v2: the IMU axis mapping and the neck model (quaternion -> the eyes' translation) |
+| `src/layout.hpp` | v2: window points vs framebuffer pixels, and the side-by-side halves |
 | `src/model.{hpp,cpp}` | glTF/GLB (cgltf + stb_image) and OBJ (tinyobjloader) into flat triangle lists |
 | `src/imu.{h,c}` | Reads the motion stream on TCP 52998, records 0x0B, gyro bias calibration, 3DoF with gravity-corrected pitch and roll |
 | `xreal_ctl.py` | `status`, `sbs-on` and `sbs-off`. Uses `libexec/xreal-ultrawide`'s framing, behind an allowlist |
 | `launch` | What the plugin runs: once per attach, sbs-on (or flat on refusal), the viewer, sbs-off on exit |
 | `models/` | `knot.glb` and `steps.obj`/`.mtl`, generated by `tools/make_models.py` (CC0) |
 | `vendor/` | cgltf 1.14 (MIT), stb_image 2.30 and stb_image_write 1.16 (public domain), tinyobjloader 2.0.0rc13 (MIT) |
-| `tests/` | IMU parser and filter, stereo projection and model loading, `xreal_ctl.py` against fake glasses, the launcher against fakes |
+| `tests/` | IMU parser and filter, stereo projection, sizes and model loading, the neck model, `xreal_ctl.py` against fake glasses, the launcher against fakes, the built viewer offscreen |
+| `captures/` | Not in git (ignored): the 2026-12-06 raw IMU capture and its analysis scripts |
 | `tools/check.sh` | Builds, tests and renders screenshots in a Linux arm64 container (Debian SDL3 and Mesa llvmpipe under Xvfb) |
 
 The rest of the spike is outside this folder:
@@ -85,12 +157,12 @@ ctest --test-dir spikes/stereo-viewer/build        # imu + stereo/model tests
 
 ```sh
 v=spikes/stereo-viewer/build/stereo-viewer
-$v spikes/stereo-viewer/models/knot.glb --preview --no-imu              # 1920x540 window, L|R
+$v spikes/stereo-viewer/models/knot.glb --preview --no-imu              # 1920x540 px window, L|R
 $v spikes/stereo-viewer/models/knot.glb --preview --anaglyph --no-imu   # red/cyan glasses
 $v --test-card --preview --no-imu
 ```
 
-Keys: Esc or Q quits, C recenters, the arrow keys turn the model, Space spins it.
+Keys and mouse: see the flags below.
 
 On any machine with Docker (the build, every test and screenshots in `screenshots/`):
 
@@ -98,25 +170,60 @@ On any machine with Docker (the build, every test and screenshots in `screenshot
 spikes/stereo-viewer/tools/check.sh
 ```
 
+Headless on the laptop (no display needed; screenshots never open the motion stream):
+
+```sh
+SDL_VIDEODRIVER=offscreen $v spikes/stereo-viewer/models/knot.glb --window 3840x1080 \
+  --screenshot spikes/stereo-viewer/screenshots/v2-knot-default-sbs.png
+SDL_VIDEODRIVER=offscreen $v spikes/stereo-viewer/models/knot.glb --window 3840x1080 \
+  --neck-debug yaw=20 --screenshot spikes/stereo-viewer/screenshots/v2-knot-neck-yaw20-sbs.png
+```
+
+`ctest` runs every test: `imu`, `stereo` (projection, framebuffer sizes, models), `neck`,
+`xreal_ctl` (Python, fake glasses), `launch` (the launcher against fakes) and `viewer` (the built
+viewer offscreen: signals, the 3840x1080 frame, the debug pose).
+
 ### The flags
 
 | Flag | Default | What it does |
 | --- | --- | --- |
-| `--ipd MM` | 63 | The distance between the eyes |
-| `--fov DEG` | 50 | The per-eye diagonal field of view. The One is about 50, the One Pro about 57 |
-| `--screen-distance M` | 4 | Where both eyes' pixels meet: the plane with zero parallax |
-| `--distance M` | 1.25 | How far ahead the model sits |
-| `--size M` | 0.5 | The model's largest side, after auto-scaling |
+| `--ipd M` | 0.063 | The distance between the eyes (a value over 1 is taken as mm, v1's unit) |
+| `--fov DEG` | 57 | The per-eye diagonal field of view. The One Pro is about 57, the One about 50 |
+| `--screen-distance M` | 4 | Where both eyes' pixels meet: the zero-parallax plane (see above) |
+| `--distance M` | 0.7 | How far ahead the model sits (the wheel and +/- change it) |
+| `--size M` | 0.25 | The model's largest bounding-box side, after auto-scaling |
+| `--spin DEG_PER_S` | 15 | Auto-spin about the model's vertical axis; 0 for still (Space toggles) |
+| `--imu-mode MODE` | `neck` | `neck`: eyes translate with the neck model; `rotate`: v1's head-rotated view; `off`: no IMU |
+| `--no-imu` | | Same as `--imu-mode off` |
+| `--neck-forward M` / `--neck-up M` | 0.10 / 0.08 | Where the eyes sit from the neck's pivot |
+| `--neck-smooth S` | 0.015 | Low-pass time constant of the eyes' translation; 0 for none |
+| `--neck-debug yaw=D,pitch=D,roll=D` | | A fixed head pose instead of the IMU (degrees; yaw + is left, pitch + up, roll + right shoulder) |
+| `--imu-axes x,-y,-z` | `x,-y,-z` | Maps the motion sensor's axes to the camera's (matches the capture) |
 | `--output NAME` | | The display to go fullscreen on |
-| `--imu-axes x,-y,-z` | `x,-y,-z` | Maps the motion sensor's axes to the camera's |
-| `--no-imu` | | Skips the motion stream: a fixed view |
 | `--mono` | | One 1920x1080 image |
-| `--window WxH` | | The window size |
+| `--window WxH` | | The window size, in pixels |
 | `--first-frame-cmd CMD` | | A command to run once the first frame is out |
-| `--screenshot PNG --frames N` | | Saves frame N to a PNG and exits |
+| `--screenshot PNG --frames N` | | Saves frame N to a PNG and exits (the spin holds still, the IMU stays closed) |
+
+Keys: Esc or Q quits, R (or C) recenters the neck origin and resets the model, the arrow keys
+turn the model, Space starts and stops the spin, +/- zoom. Mouse: a left drag turns the model, the
+wheel zooms. SIGINT, SIGTERM and SIGHUP end the viewer's loop cleanly, like Esc.
 
 The viewer picks its display in this order: `--output` (matched against SDL's display name), then
 a 3840x1080 display, then the primary one.
+
+### The launcher, and putting the glasses back
+
+`launch [--again] CONNECTOR MODEL [-- VIEWER-ARGS...]`. `--again` skips the once-per-attach
+check (for runs by hand); VIEWER-ARGS go to the viewer. After `sbs-on` it always runs `sbs-off`
+once the viewer is gone:
+
+| How it ends | What runs sbs-off |
+| --- | --- |
+| Esc/Q, a crash, the viewer SIGKILLed | the launcher's EXIT trap, after `wait` returns |
+| Ctrl-C, SIGTERM (`timeout`, `tapestry viewer stop`), SIGHUP | the trap stops the viewer (SIGTERM, SIGKILL after 3 s), then sbs-off, ignoring further signals |
+| the launcher SIGKILLed | a guard started before sbs-on in its own session: it waits for the launcher to go, takes the lock, stops the orphaned viewer, then sbs-off |
+| everything killed at once (the cgroup, a power cut) | nothing: run `xreal_ctl.py sbs-off` by hand |
 
 ## What's verified, and what isn't
 
@@ -144,42 +251,85 @@ Verified away from the glasses:
 - The policy (`TestXrealViewer`) and `tapestry viewer` (`tests/cli_test.sh`) are covered by tests.
 - The plugin compiles against Hyprland's headers in the CI image.
 
-Not verified (none of this has touched glasses or a live Hyprland):
+Verified for v2, away from the glasses (2026-12-06, offscreen on the Omarchy laptop):
 
-- Whether `0x2822` with `1a 02 08 01` really switches a One or One Pro to side by side, what the
-  EDID offers then, and whether it re-plugs like the ultrawide switch does.
-- Whether side-by-side mode survives an unplug. If it does, the next plug (even unarmed) would
-  come up side by side, and the ultrawide one-shot would refuse to switch ("side-by-side").
-  `xreal_ctl.py sbs-off` would then put the glasses back.
+- The neck math: no turn no shift; 30 degrees left moves the eyes forward * sin 30 left; looking
+  up moves them up and back; the right-shoulder tilt; the origin is relative; the clamp; the
+  filter fed a -y gyro turn moves the eyes left; `--neck-debug` matches a real turn.
+- Head-coupled frusta: the screen's corners stay the image's corners, points on the screen don't
+  move, a near point slides against the head's motion, a far one with it.
+- The defaults: 0.7 m gives ~150 px crossed disparity per 1920 px eye; a 0.25 m model spans ~38%
+  of the eye's width. The screenshots measure 153 px, and the knot is centered.
+- The framebuffer: 3072x864 pt at 1.25 gives 3840x1080 px (v1's 3840x1080 pt gave 4800x1350);
+  the offscreen 3840x1080 frame is 3840x1080.
+- `xreal_ctl.py`: the before-state holds input_mode, ultrawide_enable and display_configuration
+  as read before the setter; sbs-off restores the mode first, then reads the flag; 0x2826 (0 and 1)
+  and 0x275F stay refused before a byte is sent; the allowlist is unchanged.
+- The launcher: every way out in the table above, against fakes.
+
+Not verified (v2 hasn't touched glasses or a live Hyprland; no session was available for
+`--preview` either):
+
+- Whether the fullscreen fix gives exactly 3840x1080 on DP-2 at scale 1.25 under Wayland (the
+  log line and its WARNING will say).
+- Whether the neck parallax and the 0.7 m disparity feel right, and whether `--screen-distance 4`
+  is where the One Pro's halves converge.
+- The look-up and roll signs on the glasses (from the capture: medium and low confidence), and
+  the neck's latency (the IMU runs at 1000 Hz; the low-pass adds about 15 ms).
 - Whether the glasses' motion stream accepts a second reader. The viewer is meant to be the only
   one: the wear watcher isn't started in viewer mode.
-- The IMU axis mapping (`--imu-axes`), the sign of each turn, the rate, and the latency.
-- SDL3 on Wayland: whether `SDL_GetDisplayName` matches the connector name, and whether Hyprland
-  honors the fullscreen output (with the panel off, the glasses are the only output anyway).
-  Also whether the window really gets 3840x1080 pixels at any monitor scale.
 - That the plugin hook behaves live: the veil lifting on the first frame, the hold through the
   re-plug, and the stop on unplug.
 - Whether 60 fps holds on Asahi AGX. The frame log prints fps and the worst frame every 5 s.
-- `--screen-distance 4` and `--fov 50` are guesses for where the glasses' images converge. If
-  depth feels off, they are the knobs.
 
-## Hardware checklist
+Seen on the One Pro in the v1 run (2026-12-06): `0x2822` with `1a 02 08 01`/`00` switches side by
+side on and off; SDL's display name contains the connector (`Nreal XREAL One Pro  (DP-2)`); 60 fps
+with a worst frame of about 18 ms.
 
-Run these on the Omarchy laptop with the glasses. First set the glasses' own Follow / Stabilizer
-modes to off. Watch the journal with `journalctl --user -t tapestry-xreal -f`. If anything goes
-wrong, `python3 spikes/stereo-viewer/xreal_ctl.py sbs-off` puts the glasses back.
+## Hardware checklist (v2)
 
-- [ ] **T1: the model is visible with depth after plug-in.** Armed, plug in the glasses. The
-  screen stays black until the first frame, then the model appears in front of the screen
-  plane, comfortably fused.
-- [ ] **T2: the test card reaches the correct eyes.** Run the viewer with `--test-card`. Close
-  one eye at a time: the left eye sees only the red L, the right eye only the blue R, and the
-  cube looks about 1.1 m away.
-- [ ] **T3: head turns are smooth at 60 fps (Follow and Stabilizer off).** The model stays put
-  in the room as the head turns. The log shows about 60 fps, a worst frame under about 20 ms, and
-  about 1000 IMU records/s. If a turn goes the wrong way, try other `--imu-axes`.
-- [ ] **T5: the mono fallback.** If the glasses refuse side by side (or the viewer is run with
-  `--mono`), it shows a flat 1920x1080 image and a notification says why.
+Run these on the Omarchy laptop with the glasses on DP-2 (`hyprctl monitors` names the output).
+Leave XREAL's Follow / Stabilizer off. If anything goes wrong,
+`python3 spikes/stereo-viewer/xreal_ctl.py sbs-off` puts the glasses back.
 
-On exit or unplug, the glasses go back to flat. Check with `xreal_ctl.py status`:
-`input_mode` should be 0 and `before_state_file` should be null.
+```sh
+cd ~/git/tapestry-stereo-viewer
+git pull --ff-only origin spike/stereo-viewer
+cmake -S spikes/stereo-viewer -B spikes/stereo-viewer/build
+cmake --build spikes/stereo-viewer/build
+ctest --test-dir spikes/stereo-viewer/build
+
+python3 spikes/stereo-viewer/xreal_ctl.py status     # input_mode 0, note ultrawide_enable
+
+# sbs-on, the knot on DP-2 with the v2 defaults, and sbs-off however it ends (Esc, Ctrl-C):
+spikes/stereo-viewer/launch --again DP-2 spikes/stereo-viewer/models/knot.glb
+
+python3 spikes/stereo-viewer/xreal_ctl.py status     # input_mode 0, before_state_file null
+```
+
+- [ ] **T1: depth.** The knot floats about 0.7 m away, about 25 cm across, clearly in front of the
+  screen plane, comfortably fused, spinning slowly. If it doesn't fuse, try
+  `... knot.glb -- --screen-distance 1.5`.
+- [ ] **T2: the eyes.** `launch --again DP-2 spikes/stereo-viewer/models/knot.glb -- --test-card`:
+  the left eye sees only the red L, the right eye only the blue R.
+- [ ] **T3: the frame size.** The log says `first frame out at 3840x1080 px` and no WARNING.
+- [ ] **T4: neck parallax.** Keep still for 1.5 s at the start (the log says `neck origin set`).
+  Turning the head left, the knot stays anchored (XREAL does that), shifts a little against the
+  far grid, and you see a little more of its left side; R resets the origin after XREAL recenters. If it slides the
+  wrong way, `-- --imu-mode off` is the baseline to compare with.
+- [ ] **T5: mouse and keys.** A left drag turns the knot, the wheel and +/- zoom, Space stops
+  the spin.
+- [ ] **T6: always restored.** Quit with Esc, then again with Ctrl-C, then with
+  `timeout 20 spikes/stereo-viewer/launch --again DP-2 spikes/stereo-viewer/models/knot.glb`:
+  each time the glasses come back flat (`status`: input_mode 0, no before-state file).
+- [ ] **T7: the ultrawide flag.** After each exit, `status` shows `ultrawide_enable`. If it is 0
+  (the launcher notified "ultrawide mode did not come back"), unplug and re-plug the glasses to
+  get the ultrawide canvas back.
+
+By hand, the pieces separately (the launcher does all of this for you):
+
+```sh
+python3 spikes/stereo-viewer/xreal_ctl.py sbs-on
+spikes/stereo-viewer/build/stereo-viewer spikes/stereo-viewer/models/knot.glb --output DP-2
+python3 spikes/stereo-viewer/xreal_ctl.py sbs-off
+```

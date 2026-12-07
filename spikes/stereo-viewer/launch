@@ -1,26 +1,50 @@
 #!/usr/bin/env bash
 # The viewer's launcher: the plugin starts it, through `tapestry viewer launch CONNECTOR`, when
-# armed XREAL glasses are plugged in. It
+# armed XREAL glasses are plugged in; by hand it is the safe way to try the viewer on the glasses:
+#
+#   launch [--again] CONNECTOR MODEL [-- VIEWER-ARGS...]
+#
+# It
 #   1. runs once per attach of the glasses (a stamp per USB bus and device number, as the
-#      ultrawide one-shot keeps), and one at a time (a lock);
+#      ultrawide one-shot keeps; --again skips that check, for runs by hand), and one at a time
+#      (a lock);
 #   2. asks the glasses for side by side (xreal_ctl.py sbs-on). Refused, or no change: the viewer
 #      runs flat (--mono) and a notification says so;
-#   3. runs the viewer fullscreen on the glasses' output. Its first frame lifts the plugin's veil
-#      (hyprctl tapestry-xreal-unveil); every way out before that lifts it too;
-#   4. when the viewer ends (Esc/Q, a crash) or this is told to stop (`tapestry viewer stop`, which
-#      the plugin runs on the unplug): the viewer goes and, if this turned side by side on,
-#      sbs-off puts the glasses back. Unplugged, sbs-off finds no glasses and keeps the
-#      before-state file for the next one.
-# Output goes to the journal (the plugin starts it under systemd-cat -t tapestry-xreal).
+#   3. runs the viewer fullscreen on the glasses' output, with VIEWER-ARGS added. Its first frame
+#      lifts the plugin's veil (hyprctl tapestry-xreal-unveil); every way out before that lifts it
+#      too;
+#   4. puts the glasses back (xreal_ctl.py sbs-off) whenever this ends after sbs-on:
+#      - the viewer ends (Esc/Q, a crash, even SIGKILL): the wait returns and the EXIT trap runs;
+#      - this is told to stop: SIGTERM (`tapestry viewer stop` on the unplug, `timeout`), SIGINT
+#        (Ctrl-C) or SIGHUP (the terminal went): the trap stops the viewer (SIGTERM, then SIGKILL
+#        after 3 s) and then runs sbs-off, ignoring further signals until it is done;
+#      - this is killed outright (SIGKILL, which no trap sees): a guard started before sbs-on, in
+#        its own session, notices this process is gone and runs sbs-off itself.
+#      Unplugged, sbs-off finds no glasses and keeps the before-state file for the next one. The
+#      ultrawide flag is not restored (its setter, 0x2826, is never sent: see xreal_ctl.py); when
+#      sbs-off says it was lost (exit 7), a notification says to re-plug the glasses.
+#      Only a kill of everything at once (the whole cgroup, the machine going down) skips sbs-off;
+#      then run `xreal_ctl.py sbs-off` by hand.
+# Output goes to the journal (the plugin starts it under systemd-cat -t tapestry-xreal), or to
+# the terminal when run by hand.
 set -uo pipefail
 
 here=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
-connector=${1:?usage: launch CONNECTOR MODEL}
-model=${2:?usage: launch CONNECTOR MODEL}
+again=0
+if [[ ${1:-} == --again ]]; then
+  again=1
+  shift
+fi
+connector=${1:?usage: launch [--again] CONNECTOR MODEL [-- VIEWER-ARGS...]}
+model=${2:?usage: launch [--again] CONNECTOR MODEL [-- VIEWER-ARGS...]}
+shift 2
+[[ ${1:-} == -- ]] && shift
+extra=("$@")
 run="${XDG_RUNTIME_DIR:?no XDG_RUNTIME_DIR}/omarchy-canvas/stereo-viewer"
 # Replaceable for tests/launch_test.sh, which runs this against fakes.
 viewer=${STEREO_VIEWER_BIN:-$here/build/stereo-viewer}
 sysfs=${STEREO_VIEWER_SYSFS:-/sys}
+stop_wait=${STEREO_VIEWER_STOP_WAIT:-30}  # tenths of a second before SIGKILL
 if [[ -n ${STEREO_VIEWER_CTL:-} ]]; then
   ctl=("$STEREO_VIEWER_CTL")
 else
@@ -51,8 +75,8 @@ if [[ -z $stamp ]]; then
   unveil
   exit 0
 fi
-if [[ -e $stamp ]]; then
-  log "already ran for this attach ($stamp)"
+if [[ -e $stamp ]] && ((!again)); then
+  log "already ran for this attach ($stamp); --again runs it anyway"
   unveil
   exit 0
 fi
@@ -72,45 +96,126 @@ if [[ ! -r $model ]]; then
   exit 1
 fi
 
+# The glasses need sbs-off while this marker exists: from just before sbs-on until sbs-off ran
+# (or sbs-on said there is nothing to undo).
+marker="$run/sbs-active"
+
+sbs_off() {
+  log "putting the glasses back (sbs-off)"
+  "${ctl[@]}" sbs-off >/dev/null 9>&-
+  local rc=$?
+  log "sbs-off: exit $rc"
+  if ((rc == 7)); then
+    notify "3D is off, but the glasses' ultrawide mode did not come back: unplug and re-plug them"
+  fi
+  rm -f "$marker"
+}
+
+# The guard: outlives a SIGKILL of this script (its own session, so group signals miss it too) and
+# runs sbs-off if this went without doing so. It takes the lock first, so it never races a new
+# launch (which would own the glasses, and the marker, by then).
+guard() {
+  local launcher=$1
+  trap '' INT TERM HUP
+  trap 'exit 0' USR1  # the launcher's own cleanup is done
+  while kill -0 "$launcher" 2>/dev/null; do
+    sleep 0.2 &
+    wait $!
+  done
+  exec 9>"$run/lock"
+  flock -w 15 9 || exit 0
+  # The viewer outlives a SIGKILLed launcher: stop it first, as the cleanup would.
+  local viewer_pid
+  viewer_pid=$(cat "$run/viewer-pid" 2>/dev/null)
+  if [[ $viewer_pid =~ ^[0-9]+$ ]] && kill -0 "$viewer_pid" 2>/dev/null; then
+    log "the guard stops the viewer ($viewer_pid)"
+    kill -TERM "$viewer_pid" 2>/dev/null
+    for ((i = 0; i < 30; i++)); do
+      kill -0 "$viewer_pid" 2>/dev/null || break
+      sleep 0.1
+    done
+    kill -KILL "$viewer_pid" 2>/dev/null
+  fi
+  rm -f "$run/viewer-pid"
+  if [[ -e $marker ]]; then
+    log "the launcher ($launcher) went without putting the glasses back: the guard runs sbs-off"
+    sbs_off
+    unveil
+  fi
+}
+
 sbs=0
 child=""
-# shellcheck disable=SC2329  # the EXIT trap runs it
+guard_pid=""
+# shellcheck disable=SC2329  # cleanup runs it
+running_job() { jobs -rp | grep -qx "$1"; }
+# shellcheck disable=SC2329  # the traps run it
 cleanup() {
-  trap - EXIT TERM INT
-  if [[ -n $child ]] && kill -0 "$child" 2>/dev/null; then
+  trap '' INT TERM HUP  # a second Ctrl-C must not cut sbs-off short (its children inherit this)
+  trap - EXIT
+  if [[ -n $child ]] && running_job "$child"; then
+    log "stopping the viewer"
     kill -TERM "$child" 2>/dev/null
+    for ((i = 0; i < stop_wait; i++)); do
+      running_job "$child" || break
+      sleep 0.1
+    done
+    if running_job "$child"; then
+      log "the viewer ignored SIGTERM: SIGKILL"
+      kill -KILL "$child" 2>/dev/null
+    fi
     wait "$child" 2>/dev/null
   fi
-  if ((sbs)); then
-    log "putting the glasses back (sbs-off)"
-    "${ctl[@]}" sbs-off >/dev/null
+  if ((sbs)) && [[ -e $marker ]]; then
+    sbs_off
   fi
-  rm -f "$run/pid"
+  rm -f "$run/pid" "$run/viewer-pid"
+  if [[ -n $guard_pid ]]; then kill -USR1 "$guard_pid" 2>/dev/null; fi
   unveil
 }
 trap cleanup EXIT
-trap 'exit 143' TERM INT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+trap 'exit 129' HUP
 echo $$ >"$run/pid"
 
-outcome=$("${ctl[@]}" sbs-on)
+: >"$marker"
+if command -v setsid >/dev/null; then
+  setsid bash -c "$(declare -f log notify unveil sbs_off guard); $(declare -p ctl marker run); guard $$" \
+    </dev/null 9>&- &
+else
+  (guard $$) </dev/null 9>&- &
+fi
+guard_pid=$!
+
+# A signal now waits for sbs-on to finish (bash runs traps between commands), so `sbs` is 1 from
+# here: the cleanup runs sbs-off unless sbs-on said there is nothing to undo.
+sbs=1
+outcome=$("${ctl[@]}" sbs-on 9>&-)
 rc=$?
 mode=()
 case $rc in
-  0) sbs=1 ;;
+  0) ;;
   3)
     log "the glasses went before sbs-on"
+    sbs=0
+    rm -f "$marker"
     exit 0
     ;;
   *)
     log "sbs-on: ${outcome:-failed} (exit $rc); showing the model flat"
     notify "The glasses didn't switch to 3D (${outcome:-failed}): showing the model flat"
+    sbs=0
+    rm -f "$marker"
     mode=(--mono)
     ;;
 esac
 
-log "starting the viewer on $connector: $model ${mode[*]}"
-"$viewer" "$model" --output "$connector" "${mode[@]}" --first-frame-cmd "hyprctl tapestry-xreal-unveil" &
+log "starting the viewer on $connector: $model ${mode[*]} ${extra[*]}"
+# Without the lock's fd: a viewer that outlives this (SIGKILL) must not keep the guard out.
+"$viewer" "$model" --output "$connector" "${mode[@]}" "${extra[@]}" --first-frame-cmd "hyprctl tapestry-xreal-unveil" 9>&- &
 child=$!
+echo "$child" >"$run/viewer-pid"
 wait "$child"
 rc=$?
 log "viewer exited ($rc)"

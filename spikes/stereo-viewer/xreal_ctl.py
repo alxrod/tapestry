@@ -5,7 +5,7 @@
     xreal_ctl.py sbs-on     input mode 1 (side by side): their signal becomes 3840x1080, the left
                             half to the left eye
     xreal_ctl.py sbs-off    back to the input mode they had before the first sbs-on (flat if
-                            unknown), from the before-state file
+                            unknown), from the before-state file; then checks the ultrawide flag
 
 It speaks the glasses' control port (TCP 52999 on 169.254.2.1, over their USB network link)
 through libexec/xreal-ultrawide's own framing, connection and sysfs code, loaded from this
@@ -17,19 +17,32 @@ anything else before a byte leaves:
 - the input-mode setter 0x2822 with the body `1a 02 08 01` (on) or `1a 02 08 00` (off). The id
   and the body come from pablo-collantes/xreal-spatial-desk (MIT), not from tests on our glasses.
 
-Never 0x2826 (the ultrawide flag), never 0x2711, nothing firmware, reboot or calibration, and
-never the HID interface.
+Never 0x2826 (the ultrawide flag), never 0x2711, never 0x275F, nothing firmware, reboot or
+calibration, and never the HID interface.
 
 sbs-on writes the before-state file (~/.local/state/tapestry/viewer/sbs-before.json) before it
 changes anything, and only when there isn't one already, so after a crash it still holds what the
-glasses had before the viewer first touched them; sbs-off restores that and deletes it. Like the
-ultrawide switch, a mode change re-plugs the glasses' DisplayPort side for about 1.6 s, so both ask
-the plugin to keep the laptop panel off through it (`hyprctl tapestry-xreal-hold`).
+glasses had before the viewer first touched them: input_mode, ultrawide_enable and
+display_configuration (the last two for reference and the check below). sbs-off restores the
+input mode and deletes the file. Like the ultrawide switch, a mode change re-plugs the glasses'
+DisplayPort side for about 1.6 s, so both ask the plugin to keep the laptop panel off through it
+(`hyprctl tapestry-xreal-hold`).
+
+The ultrawide flag is NOT restored. On a One Pro (2026-12-06) sbs-on flipped ultrawide_enable
+1 -> 0 and sbs-off left it at 0, and the plugin's one-shot only sets it once per plug-in ("already
+handled for this attach"). The only setter for it is the one the plugin itself uses:
+libexec/xreal-ultrawide's SETTERS['ultrawide_enable'] = 0x2826, sent by `switch()` as
+`control.set('ultrawide_enable', FLAG_ON)`. 0x2826 is on this tool's never-send list, so after
+the input mode is back sbs-off only reads the flag (getter 0x2825) and, when it differs from the
+before-state, says so and exits 7 (`off-ultrawide-lost`). Ways back, for the owner to choose:
+unplug and re-plug the glasses (a new attach: the plugin's one-shot sets the flag again), or
+deliberately allow 0x2826 here, which this spike doesn't do.
 
 Exit codes: 0 done (or already so), 3 no glasses, 4 something unexpected (unknown mode, a read
-failed: nothing was sent), 5 the glasses refused, 6 accepted but the signal didn't change.
+failed: nothing was sent), 5 the glasses refused, 6 accepted but the signal didn't change,
+7 the input mode is back but the ultrawide flag isn't what it was (see above).
 
-Not yet run against real glasses.
+First run against real glasses (a One Pro) on 2026-12-06: sbs-on and sbs-off worked.
 """
 import argparse
 import json
@@ -60,6 +73,12 @@ GETTER_IDS = frozenset(message_id for message_id, _ in uw['GETTERS'].values())
 ALLOWED_IDS = GETTER_IDS | {INPUT_MODE_SET}
 NEVER = frozenset({0x2826, 0x2711, 0x275F})
 assert not ALLOWED_IDS & NEVER
+# The ultrawide flag's setter, as the plugin sends it. Checked against NEVER at import: restoring
+# the flag would take this id, which is why sbs-off only reports it (see the docstring).
+ULTRAWIDE_SETTER = uw['SETTERS']['ultrawide_enable']
+assert ULTRAWIDE_SETTER in NEVER and ULTRAWIDE_SETTER not in ALLOWED_IDS
+FLAG_OFF = uw['FLAG_OFF']
+FLAG_ON = uw['FLAG_ON']
 GETTER_BODY = uw['getter_body']()
 SETTER_BODIES = {uw['setter_body'](FLAT), uw['setter_body'](SIDE_BY_SIDE)}
 assert SETTER_BODIES == {bytes.fromhex('1a020800'), bytes.fromhex('1a020801')}
@@ -67,7 +86,8 @@ assert SETTER_BODIES == {bytes.fromhex('1a020800'), bytes.fromhex('1a020801')}
 ULTRAWIDE_MODE = uw['ULTRAWIDE_MODE']  # 3840x1080, which side by side uses too
 SWITCH_WAIT = 8.0
 
-EXIT = {'on': 0, 'off': 0, 'already': 0, 'absent': 3, 'unknown': 4, 'failed': 4, 'refused': 5, 'no-change': 6}
+EXIT = {'on': 0, 'off': 0, 'already': 0, 'absent': 3, 'unknown': 4, 'failed': 4, 'refused': 5, 'no-change': 6,
+        'off-ultrawide-lost': 7}
 
 
 def log(message):
@@ -125,18 +145,28 @@ class Glasses:
         found = self.machine.connector()
         return bool(found and found[1] and (ULTRAWIDE_MODE in found[2]) == wide)
 
-    def read_before(self):
+    def read_before_state(self):
         try:
-            mode = json.loads(self.before.read_text()).get('input_mode')
-        except (OSError, ValueError, AttributeError):
-            return None
+            record = json.loads(self.before.read_text())
+        except (OSError, ValueError):
+            return {}
+        return record if isinstance(record, dict) else {}
+
+    def read_before(self):
+        mode = self.read_before_state().get('input_mode')
         return mode if mode in (FLAT, SIDE_BY_SIDE) else None
+
+    def read_before_ultrawide(self):
+        flag = self.read_before_state().get('ultrawide_enable')
+        return flag if flag in (FLAG_OFF, FLAG_ON) else None
 
     def write_before(self, state):
         if self.before.exists():
             return
         self.before.parent.mkdir(parents=True, exist_ok=True)
-        record = {'input_mode': state.get('input_mode'), 'software_version': state.get('software_version'),
+        record = {'input_mode': state.get('input_mode'), 'ultrawide_enable': state.get('ultrawide_enable'),
+                  'display_configuration': state.get('display_configuration'),
+                  'software_version': state.get('software_version'),
                   'written': time.strftime('%Y-%m-%dT%H:%M:%S%z')}
         tmp = self.before.with_suffix('.tmp')
         tmp.write_text(json.dumps(record, indent=2) + '\n')
@@ -206,6 +236,35 @@ def sbs_on(glasses):
         control.close()
 
 
+def ultrawide_check(glasses, device, saved):
+    """After the input mode is back: is the ultrawide flag what it was before sbs-on? Reads only
+    (getter 0x2825). Restoring it would take 0x2826, which is never sent (see the docstring).
+    Returns 'same', 'lost' or 'unknown'."""
+    if saved is None:
+        return 'unknown'
+    try:
+        control = glasses.control(device)
+    except OSError as error:
+        log(f'control port (ultrawide check): {error}')
+        return 'unknown'
+    if control is None:
+        return 'unknown'
+    try:
+        flag = control.get('ultrawide_enable')
+    except (OSError, TimeoutError, ConnectionError, ValueError, RuntimeError) as error:
+        log(f'ultrawide check: {error}')
+        return 'unknown'
+    finally:
+        control.close()
+    if flag == saved:
+        log(f'ultrawide_enable is {flag}, as before sbs-on')
+        return 'same'
+    log(f'ultrawide_enable is {flag}, it was {saved} before sbs-on. NOT restoring it: its setter '
+        f"{ULTRAWIDE_SETTER:#06x} (libexec/xreal-ultrawide SETTERS['ultrawide_enable']) is on the never-send "
+        'list. Unplug and re-plug the glasses to get it back (the plugin sets it once per plug-in).')
+    return 'lost'
+
+
 def sbs_off(glasses):
     device = glasses.device(wait=False)
     if device is None:
@@ -213,6 +272,7 @@ def sbs_off(glasses):
         return 'absent'
     target = glasses.read_before()
     target = FLAT if target is None else target
+    saved_flag = glasses.read_before_ultrawide()
     try:
         control = glasses.control(device)
     except OSError as error:
@@ -230,6 +290,11 @@ def sbs_off(glasses):
         else:
             outcome = change(glasses, device, control, target)
         if outcome in ('already', 'off', 'on'):
+            # The input mode first, then the flag: it is only worth reading once the glasses have
+            # settled in the mode they will stay in.
+            control.close()
+            if ultrawide_check(glasses, device, saved_flag) == 'lost' and outcome != 'on':
+                outcome = 'off-ultrawide-lost'
             glasses.before.unlink(missing_ok=True)
         return outcome
     except (OSError, TimeoutError, ConnectionError, ValueError) as error:
@@ -243,6 +308,7 @@ def status(glasses):
     report = uw['status'](glasses.machine, glasses.address, glasses.source_of)
     report['before_state_file'] = str(glasses.before) if glasses.before.exists() else None
     report['before_input_mode'] = glasses.read_before()
+    report['before_ultrawide_enable'] = glasses.read_before_ultrawide()
     return report
 
 

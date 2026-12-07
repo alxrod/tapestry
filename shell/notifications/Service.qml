@@ -3,6 +3,12 @@
 // marks those bar entries "canvasGlasses"). The surface stays anchored right and only gets a
 // wider right margin, so nothing is remapped. Installed by `tapestry enable`.
 //
+// And on the glasses the deck keeps inside the tapestry plugin's safe area, clear of the black
+// fade at the screen's sides: $XDG_RUNTIME_DIR/tapestry/safe-area.json, by screen name,
+// { left, top, right, bottom, reach } in logical px (all 0 off the glasses). In its top-right
+// corner the deck takes the right inset and, being within `reach` of the side, the top one;
+// centered under the clock it is far from both sides and needs neither.
+//
 // The marks are read from shell.json itself: the bar config the shell hands plugins lags one
 // change behind (it is published from onShellConfigChanged, before shell.barConfig follows).
 //
@@ -28,6 +34,19 @@ Omarchy.Service {
     onFileChanged: reload()
     onLoaded: canvasNotifications.centered = text().indexOf('"canvasGlasses"') !== -1
     onLoadFailed: canvasNotifications.centered = false
+  }
+
+  property var safeAreas: ({})
+
+  FileView {
+    path: (Quickshell.env("XDG_RUNTIME_DIR") || "/nonexistent") + "/tapestry/safe-area.json"
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: {
+      try { canvasNotifications.safeAreas = JSON.parse(text()) || {} } catch (e) { canvasNotifications.safeAreas = {} }
+    }
+    onLoadFailed: canvasNotifications.safeAreas = {}
   }
 
   // Omarchy's Service.qml asks Delivery.quietReason, through its own import of Delivery.js,
@@ -88,8 +107,13 @@ Omarchy.Service {
 
   function marginsFor(screenName) {
     var m = Delivery.deckMargins(barPosition, Delivery.barThickness(barRef, screenName, defaultBarSize), Style.gapsOut)
-    if (!centered) return m
-    var screen = Quickshell.screens.find(function(s) { return String(s.name) === screenName })
-    return { top: m.top, right: screen ? Math.max(m.right, Math.round((screen.width - notificationWidth) / 2)) : m.right }
+    if (centered) {
+      var screen = Quickshell.screens.find(function(s) { return String(s.name) === screenName })
+      if (screen) m = { top: m.top, right: Math.max(m.right, Math.round((screen.width - notificationWidth) / 2)) }
+    }
+    var safe = canvasNotifications.safeAreas[screenName]
+    if (!safe) return m
+    var right = Math.max(m.right, Number(safe.right) || 0)
+    return { top: right < (Number(safe.reach) || 0) ? Math.max(m.top, Number(safe.top) || 0) : m.top, right: right }
   }
 }

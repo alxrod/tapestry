@@ -18,7 +18,8 @@ checks. Contributors and agents working on the code: see [AGENTS.md](../AGENTS.m
   it with a three-finger swipe straight down, `SUPER+E`, Esc, or by picking a card. A window
   whose card is off screen shows as its app's icon on that edge, at the card's height, with an
   arrow pointing out (past five on one side, the farthest share a "+N"); clicking one scrolls the
-  Map to that window.
+  Map to that window. On XREAL glasses these icons keep inside the safe area (below), clear of
+  the black fade down the glasses' sides.
   `SUPER+Q` or `SUPER+W` closes the window whose card is under the pointer (its title bar
   counts); with the pointer over the bare ground, the bar or a dialog, they close nothing.
   To take windows that aren't next to each other, hold Shift and click each card (click again
@@ -384,6 +385,28 @@ where they were measured on a One Pro.
   picture to start, so black is what can be hidden; without one they show their own "no signal"
   screen. It lifts after 12 s whatever happens, or at once when the switch has nothing to do.
   What happened at the last plug is in `~/.local/state/tapestry/xreal-plug.log`.
+- **The edge fade**: the glasses' picture fades to black down its left and right sides, so it
+  dissolves into the dark (black is see-through on them) instead of stopping at a hard line. The
+  fade is the last thing drawn in each frame, over everything, the shell included: 15% of the
+  screen's height wide at each side, easing in, and around rounded corners (another 15%) that
+  carry it a way along the top and bottom. `xreal_edge_fade` and `xreal_edge_fade_corner` set
+  both; 0 turns it off.
+- **The safe area**: what Tapestry draws itself, and the shell plugins it installs, keep out of
+  the fade. The plugin works out, from the fade as it is drawn, insets from each edge that leave
+  a rectangle the fade doesn't touch: the fade's width and 16 px at the sides, and at the top and
+  bottom only what the rounded corners need. On One Pro glasses in ultrawide at 125% that is
+  146 px at the sides and 68 px at the top and bottom, and the top and bottom insets matter only
+  within 260 px (`reach`) of a side: UI centered on the top or bottom edge needs none. Every
+  other screen's insets are 0, so nothing moves on the laptop. The Map's off-screen window icons
+  sit inside it; the notification deck in its top-right corner (when the bar isn't gathered)
+  stands in from the side and, there, from the top; the omnibar's card keeps inside it wherever
+  it is placed; a dock on the left or right edge stands in from it (on a workspace that isn't a
+  tapestry; on a tapestry the dock is hidden). `hyprctl tapestry-safe-area` prints every
+  screen's, and the plugin writes the same to `$XDG_RUNTIME_DIR/tapestry/safe-area.json`
+  whenever one changes, which the shell plugins watch:
+  `{"DP-3":{"left":146,"top":68,"right":146,"bottom":68,"reach":260},"eDP-1":{...all 0}}`, in
+  logical px. Omarchy's own shell parts that Tapestry doesn't replace (such as its OSD and
+  panels) don't read it; the fade still covers them near the sides.
 - **The re-plug**: changing mode drops the glasses' display for about 1.6 s while their USB stays.
   The plugin holds Omarchy's monitor-watcher lock until they come back, their USB goes, or 4 s pass,
   so the panel doesn't flash on in between. The ultrawide switch asks for that hold first
@@ -443,8 +466,8 @@ hl.config({ plugin = { tapestry = {
   xreal_ultrawide_scale = 1.25,    -- 0 leaves the scale to Omarchy
   xreal_share_workspaces = true,   -- the glasses use the laptop panel's workspaces
   xreal_veil = true,               -- keep the glasses black from the plug until ultrawide is ready
-  xreal_edge_fade = 0.15,          -- fade the glasses' left and right edges to black over this share of the height (0: off)
-  xreal_edge_fade_corner = 0.15,   -- round the fade's corners at the top and bottom by this share of the height (0: square)
+  xreal_edge_fade = 0.15,          -- fade the glasses' left and right edges to black over this share of the height (0: off); the safe area follows
+  xreal_edge_fade_corner = 0.15,   -- round the fade's corners at the top and bottom by this share of the height (0: square); so does this
 } } })
 ```
 
@@ -503,7 +526,7 @@ workspaces (dwindle, scrolling, floating) and the Map are unchanged.
 - **The bar and notifications**: while the glasses are plugged in and showing, the bar's left widgets (menu,
   workspaces) move in just before the clock and its right ones (tray, network, battery and the rest)
   just after it, with a 24 px spacer either side of the clock, on every screen, and notifications
-  show under the clock instead of top-right. Unplugging, or taking the glasses off, puts back exactly the widgets that moved and
+  show under the clock instead of top-right (inside the safe area, above, if the bar isn't gathered). Unplugging, or taking the glasses off, puts back exactly the widgets that moved and
   keeps any other change made to the bar meanwhile. `tapestry bar glasses` and `bar laptop`
   do the same by hand, to try it without the glasses. The notifications are Omarchy's own: `enable`
   installs `tapestry.notifications`, a shell plugin that subclasses the built-in one and only

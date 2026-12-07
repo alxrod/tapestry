@@ -875,7 +875,9 @@ Each start and end is noted in `~/.local/state/tapestry/xreal-plug.log`.
 ## Agents
 
 A coding agent started from a tapestry workspace (Claude Code or Codex in a terminal, a T3 Code
-thread) can act on the app windows there through the `tapestry agent` verbs. Input goes through
+thread) can act on the app windows there through the `tapestry agent` verbs; one started anywhere
+else (a T3 Code thread whose window is on another machine, an ssh session, a cron job) attaches a
+tapestry first (`tapestry agent attach`, below). Input goes through
 [deskpilot](https://github.com/agent-labs-dev/deskpilot)'s Hyprland plugin straight to the target
 window's own pointer and keyboard, so your cursor and focus never move; the tapestry plugin rings
 the windows the agent is working in (see [Windows an agent is using](#windows-an-agent-is-using)
@@ -905,6 +907,8 @@ Without it an agent would get half the feature, claims and the ring but no click
 
 ```sh
 tapestry agent home                          # the tapestry workspace the agent was started from
+tapestry agent attach [--workspace N] [--name NAME]  # give a session started elsewhere a home
+tapestry agent detach                        # release its claimed windows and forget its home
 tapestry agent claim ADDR [NAME]             # ring a window as the agent's
 tapestry agent claim --home ADDR [NAME]      # ...and move it to the agent's home, silently
 tapestry agent claim --pid PID               # ...or the next window that process opens, there
@@ -938,8 +942,9 @@ launched in the background: hypruse's own `move_window` refuses a workspace on s
 (`/usr/share/omarchy-tapestry/skills/tapestry-agent`, from `agents/skills/tapestry-agent` in the
 repo) into `~/.claude/skills`, `~/.codex/skills` and `~/.agents/skills`, each only when the agent's
 own folder (`~/.claude`, `~/.codex`, `~/.agents`) is there, so Claude Code, Codex and other agents
-load it for computer use. It teaches the steps: check `tapestry agent home` first (and use hypruse
-as usual on exit 4), look with `tapestry agent hypruse`, claim a window the app already has or
+load it for computer use. It teaches the steps: check `tapestry agent home` first (on exit 4,
+`tapestry agent attach`, and `detach` when done; hypruse as usual only when attach finds no
+tapestry either), look with `tapestry agent hypruse`, claim a window the app already has or
 launch one in the background and `claim --home` it, then click and type only through
 `tapestry agent`. It has Codex ask once for the `["tapestry", "agent"]` prefix outside the
 sandbox, and, when Codex's approval policy rejects that request outright, ask the user to choose
@@ -960,7 +965,8 @@ it uses the tapestry layout (`hyprctl workspaces`, `tiledLayout`), before it rea
 arguments. First hit wins:
 
 1. `TAPESTRY_AGENT_WORKSPACE=<id>` in the agent's environment.
-2. The window of the nearest ancestor process that has one. A detached multiplexer server (a
+2. The workspace attached to the agent's session (`tapestry agent attach`, below).
+3. The window of the nearest ancestor process that has one. A detached multiplexer server (a
    windowless ancestor whose parent is pid 1 or `systemd --user`: tmux, herdr, zellij) leads on, one
    hop and no further, to the processes connected to its Unix sockets (`ss -xp`), its attached
    clients, and their terminals. A tmux server is asked which of its clients show the session of the
@@ -994,7 +1000,7 @@ arguments. First hit wins:
    agent ...`. The app server keeps the environment of the session that started it, so
    `TAPESTRY_AGENT_WORKSPACE` set in a Codex session's terminal may not reach its commands. When
    `ss` fails or shows no socket's process, the sessions can't be found: exit 5 (or 1 without `ss`).
-3. The host table, for agents a background service starts: rows `ENV_VAR window_class`, the first
+4. The host table, for agents a background service starts: rows `ENV_VAR window_class`, the first
    whose variable is set in the agent's environment names the window. Rows in
    `~/.config/tapestry/agent-hosts` (`#` comments) come first, then the built-in
    `T3CODE_HOME com.t3tools.T3Code`.
@@ -1009,9 +1015,52 @@ another Codex session reached too, isn't kept: which session ran the command isn
 `HYPRLAND_INSTANCE_SIGNATURE` (a service's environment) the live Hyprland instance with the newest
 `hyprland.lock` is used.
 
+**Agents started elsewhere.** An agent no tapestry window started has no home to find (exit 4,
+whose message says to attach): a T3 Code thread whose window is on another machine, an ssh
+session, a cron job, any service's agent. `tapestry agent attach` gives its session one:
+
+- **Which tapestry.** `--workspace N`, else `TAPESTRY_AGENT_WORKSPACE`, else the session's
+  attached workspace while it is still a tapestry (attach is idempotent), else the first that is a
+  tapestry of: the home the agent's own windows give it (as above, so attaching never moves an
+  agent a window started), the workspace on the focused monitor, on the other monitors, and that of
+  the most recently focused window. None: exit 4, saying how to make one. The agent works in a
+  tapestry the user has, not one of its own: Hyprland deletes an empty workspace no monitor shows,
+  so one made for the agent would come and go and would need the tapestry layout forced on it, and
+  in a tapestry its windows are Map-only cards, out of the working set, which the user can watch
+  and take over.
+- **What it prints.** On stdout only `export TAPESTRY_AGENT_WORKSPACE=N`, for
+  `eval "$(tapestry agent attach)"` in a shell that runs on; on stderr which workspace and why.
+- **How later commands find it.** Most agents run each command in a fresh shell, where an exported
+  variable is gone by the next one. So attach records the home in
+  `$XDG_RUNTIME_DIR/tapestry/agent-attach/<pid>-<start time>`, keyed on the session's anchor: from
+  the command, its nearest ancestor that isn't a shell (sh, bash, zsh, fish and the like, or env,
+  nice, nohup, timeout, stdbuf, setsid), which is the agent itself for Claude Code, Codex or a T3
+  Code thread. When that process hosts many sessions (pid 1 or `systemd --user`, Hyprland, a
+  tmux, zellij, herdr, screen, abduco or dtach server, or a window's owner such as a terminal), the
+  anchor is the process just below it: the pane's, tab's or login shell's. Every verb of the same
+  session finds the same anchor. The start time keeps a later process given the anchor's pid from
+  inheriting the record. Under Codex, whose app server may run several threads' commands, the
+  record is per thread too (`@<CODEX_THREAD_ID>`). A command whose own parent hosts many sessions
+  (one a service manager runs directly) has no anchor: attach refuses with exit 1 and says to set
+  `TAPESTRY_AGENT_WORKSPACE` in the agent's environment instead.
+- **Claims.** While attached, `claim` and `claim --home` without a name claim under the session's
+  name (`--name`, else the anchor's command and pid, such as `claude-4242`).
+- **When the home goes.** If the attached workspace stops being a tapestry, or Hyprland deletes it
+  (empty, and no monitor shows it), every verb exits 4 saying to attach again, which picks afresh.
+- **Detach.** `tapestry agent detach` releases the windows claimed under the session's name (they
+  stay open), forgets the record and prints `unset TAPESTRY_AGENT_WORKSPACE`. A claim made without
+  the name (a click on a window whose claim had lapsed) lapses on its own, two minutes after its
+  last action. Attach and detach drop the records of sessions that ended, and take a lock
+  (`flock`), so two commands of one session attach once.
+- **Input.** Nothing else changes: `click` and `type` go to the window through deskpilot's hidden
+  input, and `tapestry agent hypruse` runs `launch` and `click_ui` only with `--background`,
+  whatever `HYPRUSE_BACKGROUND` the agent's environment has (a call's own `--background` wins over
+  `HYPRUSE_BACKGROUND=0`). It doesn't set `HYPRUSE_BACKGROUND=1`: that confines `click_ui` to
+  hypruse's own workspaces, so it would refuse the agent's windows in its home.
+
 | Exit | Meaning |
 | --- | --- |
-| 4 | Not started from a tapestry |
+| 4 | No home: not started from a tapestry, and no workspace attached (`tapestry agent attach`) |
 | 5 | Run `tapestry agent` outside the agent's sandbox: Hyprland can't be reached, or the sandbox has a process list of its own |
 | 6 | `hypruse` only: hypruse found no result (its own exit 4), e.g. a `launch` or `wait_for` timed out |
 | 1 | Anything else refused: the reason is on stderr. On Hyprland 0.56 (Omarchy 4.5) every verb refuses so, before it looks for the home: computer use needs Omarchy 4.6 or newer |

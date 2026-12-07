@@ -42,8 +42,15 @@
 #   tapestry glasses-simulate  Say whether it is on, where, and for how long
 #   tapestry agent home      For a coding agent: the tapestry workspace it was started from.
 #                            Every agent verb exits 4 when the agent wasn't started from a
-#                            tapestry, and 5 when it must run outside the agent's sandbox.
+#                            tapestry and has none attached, and 5 when it must run outside the
+#                            agent's sandbox.
 #                            Agent verbs need Omarchy 4.6 or newer (Hyprland 0.57)
+#   tapestry agent attach [--workspace N] [--name NAME]
+#                            For an agent no tapestry window started (T3 Code, ssh, cron): give
+#                            its session a tapestry workspace as its home, the one on screen
+#                            unless named; prints `export TAPESTRY_AGENT_WORKSPACE=N` for eval,
+#                            and later agent verbs from the same session find it without it
+#   tapestry agent detach    Release the session's claimed windows and forget its home
 #   tapestry agent claim ADDR [NAME] | claim --home ADDR [NAME] | claim --pid PID | release ADDR
 #                            Show a window as the agent's (--home: and move it to the home
 #                            workspace, silently; --pid: the next window PID opens, there), or stop
@@ -1539,13 +1546,14 @@ cmd_dev() {
 # never move. The tapestry plugin shows the agent's ring on the windows it claims and marks
 # (`hyprctl tapestry-agent`). Every verb first finds the agent's home, the workspace it was started
 # from, and refuses unless it is a tapestry, before it reads its own arguments:
-#   exit 4  not started from a tapestry;
+#   exit 4  not started from a tapestry, and no workspace attached (`tapestry agent attach`);
 #   exit 5  sandboxed: Hyprland can't be reached, or the process list is a private one (the agent
 #           runs `tapestry agent` inside its sandbox; it has to run it outside).
 # `agent hypruse` passes hypruse's own exit code on, except its 4 ("no result": a launch or
 # wait_for that timed out), which would read as the 4 above:
 #   exit 6  hypruse found no result.
-# The home is, first hit wins: the workspace TAPESTRY_AGENT_WORKSPACE names; the window of the
+# The home is, first hit wins: the workspace TAPESTRY_AGENT_WORKSPACE names; the workspace attached
+# to the agent's session (agent_attachment, below); the window of the
 # nearest ancestor process that has one (or, past a detached multiplexer server such as tmux, herdr
 # or zellij, of the nearest ancestor of a client attached to it: for tmux, of a client showing the
 # agent's session, if one does); at Codex's shared app server, which runs the commands of every Codex session
@@ -1572,6 +1580,13 @@ AGENT_BUILTIN_HOSTS='T3CODE_HOME com.t3tools.T3Code'
 # One file per terminal session: <pid>-<start time> of the walked process whose parent owns the
 # window (the tab's or window's shell), holding the home workspace found through it.
 AGENT_HOME_CACHE="$AGENT_RUNTIME/tapestry/agent-home"
+# One file per attached session (agent_attachment): <pid>-<start time>[@<Codex thread>] of the
+# session's anchor process, holding its home workspace and its name for claims.
+AGENT_ATTACH_DIR="$AGENT_RUNTIME/tapestry/agent-attach"
+# Processes that only run a command: an anchor is never one (agent_session_anchor).
+AGENT_SHELLS=" sh bash dash zsh fish ksh mksh oksh yash tcsh csh nu elvish xonsh busybox env nice nohup timeout stdbuf setsid "
+# What every "no home" refusal ends with.
+AGENT_ATTACH_HINT="run \`tapestry agent attach\` first: it gives this session a tapestry workspace (the one on screen; --workspace N names one) that later tapestry agent commands find, or name one inline: TAPESTRY_AGENT_WORKSPACE=N tapestry agent ..."
 # deskpilot at one commit, the only one whose requests this file speaks. Installed per user by uv,
 # which builds its Hyprland plugin for the running Hyprland when it is first loaded. It comes from
 # tapestry's fork: upstream f2ce007 plus two fixes, until upstream releases them; then pin upstream
@@ -1596,6 +1611,13 @@ AGENT_CLICK_HOVER_MS=52
 AGENT_CLIENTS=""
 AGENT_WORKSPACES=""
 AGENT_HOME=""
+# Set by agent_home when the home is the session's attachment (or the variable names its
+# workspace): the name its claims carry.
+AGENT_NAME=""
+# The session's attachment file, whether or not it exists (agent_attachment), and what it holds.
+AGENT_ATTACH_FILE=""
+ATTACH_WS=""
+ATTACH_NAME=""
 # The walk's state (agent_walk).
 AGENT_HYPRLAND_PID=""
 AGENT_OWNERS=" "
@@ -2091,7 +2113,7 @@ agent_codex_narrow() {
   rows=$(agent_codex_rows $keep)
   # All of them windowless: this session has none. Some: exit 1 below, as which ran it isn't known.
   if ! grep -qv '^none ' <<<"$rows"; then
-    agent_fail 4 "not started from a tapestry (the Codex session in $CODEX_CWD has no window)"
+    agent_fail 4 "not started from a tapestry (the Codex session in $CODEX_CWD has no window); $AGENT_ATTACH_HINT"
   fi
   AGENT_CODEX_WS=$(agent_codex_one "$rows") ||
     agent_fail 1 "several Codex sessions share Codex's app server, and those in this thread's folder $CODEX_CWD are $(agent_codex_where "$rows"); $how"
@@ -2130,8 +2152,8 @@ agent_home_save() {
   { printf '%s\n' "$home" >"$file.$$" && mv -f "$file.$$" "$file"; } 2>/dev/null || rm -f "$file.$$"
 }
 
-# Sets AGENT_CLIENTS, AGENT_WORKSPACES and AGENT_HOME, or exits 4 or 5.
-agent_home() {
+# Sets AGENT_CLIENTS and AGENT_WORKSPACES, or exits 5.
+agent_hypr_read() {
   agent_hypr_env
   local sandboxed="run tapestry agent outside your sandbox"
   AGENT_CLIENTS=$(hyprctl clients -j 2>/dev/null) || agent_fail 5 "$sandboxed (Hyprland can't be reached)"
@@ -2144,12 +2166,33 @@ agent_home() {
   done
   [[ -z $pids || -n $visible ]] || agent_fail 5 "$sandboxed (its process list is a private one)"
   AGENT_WORKSPACES=$(hyprctl workspaces -j 2>/dev/null) || agent_fail 5 "$sandboxed (Hyprland can't be reached)"
+}
 
-  local found="" how cache="" cached
+# Sets AGENT_CLIENTS, AGENT_WORKSPACES and AGENT_HOME, or exits 4 or 5.
+agent_home() {
+  agent_hypr_read
+  agent_home_find
+}
+
+# AGENT_HOME (and AGENT_NAME) from what agent_hypr_read read, or exits. With AGENT_IGNORE_ATTACH set,
+# the session's attachment doesn't count: attach asks for the home the agent has without one.
+agent_home_find() {
+  local found="" how cache="" cached sandboxed="run tapestry agent outside your sandbox"
   if [[ -n ${TAPESTRY_AGENT_WORKSPACE:-} ]]; then
     agent_number "$TAPESTRY_AGENT_WORKSPACE" || agent_fail 1 "TAPESTRY_AGENT_WORKSPACE=$TAPESTRY_AGENT_WORKSPACE isn't a workspace id"
     AGENT_HOME=$TAPESTRY_AGENT_WORKSPACE
     how="TAPESTRY_AGENT_WORKSPACE"
+    # The variable attach printed (eval'd in a shell that runs on): its claims carry the session's
+    # name, so detach finds them.
+    if [[ -z ${AGENT_IGNORE_ATTACH:-} ]] && agent_attachment && [[ $ATTACH_WS == "$AGENT_HOME" ]]; then
+      AGENT_NAME=$ATTACH_NAME
+    fi
+  elif [[ -z ${AGENT_IGNORE_ATTACH:-} ]] && agent_attachment; then
+    AGENT_HOME=$ATTACH_WS
+    AGENT_NAME=$ATTACH_NAME
+    agent_is_tapestry "$AGENT_HOME" ||
+      agent_fail 4 "workspace $AGENT_HOME, attached to this session, is gone or isn't a tapestry any more (Hyprland deletes an empty workspace no monitor shows): run \`tapestry agent attach\` again to attach one afresh"
+    return 0
   else
     local class i filter
     agent_walk "${OMARCHY_CANVAS_AGENT_PID:-$$}"
@@ -2183,12 +2226,232 @@ agent_home() {
     if [[ -z $found && -n $AGENT_CODEX_BLIND ]]; then
       agent_fail 5 "$sandboxed (it can't see which processes are connected to Codex's app server)"
     fi
-    [[ -n $found ]] || agent_fail 4 "not started from a tapestry (no window started this agent; TAPESTRY_AGENT_WORKSPACE names one)"
+    [[ -n $found ]] || agent_fail 4 "not started from a tapestry (no tapestry window started this agent, and its session has no workspace attached); $AGENT_ATTACH_HINT"
     found=${found% *}
     AGENT_HOME=${found##* }
   fi
-  agent_is_tapestry "$AGENT_HOME" || agent_fail 4 "not started from a tapestry ($how is on workspace $AGENT_HOME, which isn't one)"
+  agent_is_tapestry "$AGENT_HOME" || agent_fail 4 "not started from a tapestry ($how is on workspace $AGENT_HOME, which isn't one); $AGENT_ATTACH_HINT"
   if [[ -n $cache ]]; then agent_home_save "$cache" "$AGENT_HOME"; fi
+}
+
+# --- Attached sessions ---
+#
+# An agent no tapestry window started (a T3 Code thread whose window isn't on this machine, an ssh
+# session, a cron job, any service's agent) has no home to find: `tapestry agent attach` gives its
+# session one. It records, per session, the home and a name for the session's claims, and prints
+# `export TAPESTRY_AGENT_WORKSPACE=N` for a shell that runs on to eval. Most agents run each command
+# in a fresh shell, where an exported variable is gone by the next command, so the record is what
+# later verbs find: keyed by the session's anchor process (agent_session_anchor), which every one
+# of the session's commands finds the same way, with its start time, so a later process given the
+# same pid never inherits it. Attach is idempotent (a session attached to a tapestry that is still
+# one keeps it); records of anchors that ended are dropped on every attach and detach; detach
+# releases the windows claimed under the session's name and forgets the record.
+#
+# The home attach picks is a tapestry the user has: the one the agent's own windows would give it,
+# else the one on screen. Not a workspace of its own: Hyprland deletes an empty workspace no
+# monitor shows, so one made for the agent would come and go, and its layout would have to be
+# forced on Omarchy's per-workspace settings. The agent's windows arrive Map-only there and its
+# input goes to them alone, so the user's working set, pointer and keyboard stay theirs.
+
+AGENT_NAME_RE='^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
+
+# Whether PID (COMM) hosts many sessions, so the session is the process just below it: pid 1 or the
+# user's service manager, Hyprland, a multiplexer's server (tmux, zellij, herdr, screen, abduco,
+# dtach), or a window's owner (a terminal running all its windows from one process, an editor).
+agent_shared_host() { # agent_shared_host PID COMM
+  proc_manager "$1" && return 0
+  local hypr
+  hypr=$(head -n 1 "$AGENT_RUNTIME/hypr/${HYPRLAND_INSTANCE_SIGNATURE:-}/hyprland.lock" 2>/dev/null || true)
+  [[ $1 != "$hypr" ]] || return 0
+  case $2 in tmux* | zellij | herdr | screen | SCREEN | abduco | dtach) return 0 ;; esac
+  jq -e --argjson p "$1" 'any(.[]; .mapped and .pid == $p)' >/dev/null 2>&1 <<<"$AGENT_CLIENTS"
+}
+
+# The session's anchor: from this command (OMARCHY_CANVAS_AGENT_PID in the tests), its nearest
+# ancestor that isn't a shell (AGENT_SHELLS), the agent itself when it runs each command in a fresh
+# shell (Claude Code, Codex, T3's agents), unless that one hosts many sessions (agent_shared_host):
+# then the process just below it (a tmux pane's shell, a terminal tab's, an ssh login shell's).
+# Sets AGENT_ANCHOR, AGENT_ANCHOR_COMM and AGENT_ANCHOR_KEY: PID-STARTTIME, and @THREAD when Codex
+# names the command's thread (CODEX_THREAD_ID), since one Codex app server may run the commands of
+# several sessions. Fails when the command's own parent hosts many sessions: no anchor would last.
+agent_session_anchor() {
+  local start=${OMARCHY_CANVAS_AGENT_PID:-$$} below pid comm started
+  below=$start
+  pid=$(proc_ppid "$start") || return 1
+  while :; do
+    comm=$(cat "$AGENT_PROC/$pid/comm" 2>/dev/null) || return 1
+    [[ $AGENT_SHELLS == *" $comm "* ]] || break
+    below=$pid
+    pid=$(proc_ppid "$pid") || return 1
+  done
+  if agent_shared_host "$pid" "$comm"; then
+    [[ $below != "$start" ]] || return 1
+    pid=$below
+    comm=$(cat "$AGENT_PROC/$pid/comm" 2>/dev/null) || return 1
+  fi
+  started=$(proc_start "$pid") || return 1
+  AGENT_ANCHOR=$pid AGENT_ANCHOR_COMM=$comm AGENT_ANCHOR_KEY="$pid-$started"
+  if [[ ${CODEX_THREAD_ID:-} =~ ^[A-Za-z0-9_-]{1,128}$ ]]; then AGENT_ANCHOR_KEY+="@$CODEX_THREAD_ID"; fi
+}
+
+# The session's attachment: sets AGENT_ATTACH_FILE (also when there is none yet, for attach; empty
+# when the session has no anchor) and, from a well-formed record, ATTACH_WS and ATTACH_NAME. Fails
+# when there is none.
+agent_attachment() {
+  AGENT_ATTACH_FILE="" ATTACH_WS="" ATTACH_NAME=""
+  agent_session_anchor || return 1
+  AGENT_ATTACH_FILE="$AGENT_ATTACH_DIR/$AGENT_ANCHOR_KEY"
+  [[ -f $AGENT_ATTACH_FILE ]] || return 1
+  local key value
+  while read -r key value; do
+    case $key in
+      workspace) ATTACH_WS=$value ;;
+      name) ATTACH_NAME=$value ;;
+    esac
+  done <"$AGENT_ATTACH_FILE"
+  agent_number "$ATTACH_WS" && [[ $ATTACH_NAME =~ $AGENT_NAME_RE ]]
+}
+
+# Drops the records of sessions that ended: their anchor's pid is gone, or another process's now.
+agent_attachments_prune() {
+  local file name pid rest
+  for file in "$AGENT_ATTACH_DIR"/*; do
+    [[ -f $file ]] || continue
+    name=${file##*/}
+    # Another call's record on its way in (NAME.PID) is that call's.
+    [[ $name != *.* ]] || continue
+    pid=${name%%-*} rest=${name#*-}
+    [[ $(proc_start "$pid" 2>/dev/null) == "${rest%%@*}" ]] || rm -f "$file"
+  done
+}
+
+# One attach or detach at a time: two commands of one session (an agent's parallel tool calls)
+# would otherwise both find no record and attach twice. Without flock, records are still written
+# whole (agent_attach_write), and the last one wins.
+agent_attach_lock() {
+  mkdir -p "$AGENT_ATTACH_DIR" 2>/dev/null || agent_fail 1 "can't make $AGENT_ATTACH_DIR"
+  command -v flock >/dev/null 2>&1 || return 0
+  exec 9>>"$AGENT_ATTACH_DIR/.lock"
+  flock -w 10 9 || agent_fail 1 "another tapestry agent attach or detach has held $AGENT_ATTACH_DIR/.lock for 10 s"
+}
+
+# The tapestry to attach when none is named, the first that is one: the home the agent's windows
+# give it (as without an attachment), the workspace on the focused monitor, on another monitor, then
+# that of the most recently focused window. Sets PICK_WS and PICK_HOW.
+agent_attach_pick() {
+  local ws monitors
+  PICK_WS="" PICK_HOW=""
+  if ws=$(
+    AGENT_IGNORE_ATTACH=1
+    agent_home_find 2>/dev/null
+    echo "$AGENT_HOME"
+  ); then
+    PICK_WS=$ws PICK_HOW="the workspace of the window that started this agent"
+    return 0
+  fi
+  monitors=$(hyprctl monitors -j 2>/dev/null) || monitors="[]"
+  for ws in $(jq -r '(map(select(.focused == true)) + map(select(.focused != true)))[] | .activeWorkspace.id' <<<"$monitors" 2>/dev/null); do
+    if agent_number "$ws" && agent_is_tapestry "$ws"; then
+      PICK_WS=$ws PICK_HOW="the workspace on screen"
+      return 0
+    fi
+  done
+  for ws in $(jq -r '[.[] | select(.mapped)] | sort_by(if .focusHistoryID < 0 then infinite else .focusHistoryID end) | .[].workspace.id' <<<"$AGENT_CLIENTS" 2>/dev/null); do
+    if agent_number "$ws" && agent_is_tapestry "$ws"; then
+      PICK_WS=$ws PICK_HOW="the tapestry of the most recently focused window"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# The record, written whole: a file renamed into place.
+agent_attach_write() { # agent_attach_write WORKSPACE NAME
+  { printf 'workspace %s\nname %s\nanchor %s %s\n' "$1" "$2" "$AGENT_ANCHOR" "$AGENT_ANCHOR_COMM" >"$AGENT_ATTACH_FILE.$$" &&
+    mv -f "$AGENT_ATTACH_FILE.$$" "$AGENT_ATTACH_FILE"; } 2>/dev/null || {
+    rm -f "$AGENT_ATTACH_FILE.$$"
+    agent_fail 1 "couldn't write $AGENT_ATTACH_FILE"
+  }
+}
+
+# attach [--workspace N] [--name NAME]: on stdout only `export TAPESTRY_AGENT_WORKSPACE=N`, for
+# eval; what it did on stderr. N: --workspace, else TAPESTRY_AGENT_WORKSPACE, else the session's
+# home if it still is a tapestry, else agent_attach_pick's. NAME (its claims'): --name, else the
+# session's, else the anchor's command and pid (claude-4242).
+agent_attach() {
+  local want="" name=""
+  while (($#)); do
+    case $1 in
+      --workspace) (($# >= 2)) || usage 1; want=$2; shift 2 ;;
+      --name) (($# >= 2)) || usage 1; name=$2; shift 2 ;;
+      *) usage 1 ;;
+    esac
+  done
+  [[ -z $name || $name =~ $AGENT_NAME_RE ]] ||
+    agent_fail 1 "--name takes 1 to 64 letters, digits, dots, dashes and underscores, starting with a letter or digit, not $name"
+  [[ -n $want ]] || want=${TAPESTRY_AGENT_WORKSPACE:-}
+  if [[ -n $want ]] && ! agent_number "$want"; then agent_fail 1 "$want isn't a workspace id"; fi
+  agent_attach_lock
+  agent_attachments_prune
+  local had="" ws how
+  if agent_attachment; then had=1; fi
+  [[ -n $AGENT_ATTACH_FILE ]] ||
+    agent_fail 1 "can't tell which session runs this command: the process that started it runs many sessions' commands. Set TAPESTRY_AGENT_WORKSPACE=N in the agent's own environment instead"
+  if [[ -n $want ]]; then
+    agent_is_tapestry "$want" ||
+      agent_fail 4 "workspace $want isn't a tapestry: a numbered workspace with the tapestry layout (SUPER+L) that exists (it has a window, or a monitor shows it)"
+    ws=$want how="as asked"
+  elif [[ -n $had ]] && agent_is_tapestry "$ATTACH_WS"; then
+    ws=$ATTACH_WS how=""
+  else
+    if [[ -n $had ]]; then
+      echo "tapestry: workspace $ATTACH_WS, attached before, is gone or isn't a tapestry any more; attaching afresh" >&2
+    fi
+    agent_attach_pick ||
+      agent_fail 4 "no tapestry to attach: neither a workspace on screen nor one with a window has the tapestry layout. Switch one to it (SUPER+L), or name one: tapestry agent attach --workspace N"
+    ws=$PICK_WS how=$PICK_HOW
+  fi
+  if [[ -z $name ]]; then
+    if [[ -n $had ]]; then
+      name=$ATTACH_NAME
+    else
+      name="${AGENT_ANCHOR_COMM//[^A-Za-z0-9._-]/-}-$AGENT_ANCHOR"
+      [[ $name =~ $AGENT_NAME_RE ]] || name="agent-$AGENT_ANCHOR"
+    fi
+  fi
+  agent_attach_write "$ws" "$name"
+  echo "export TAPESTRY_AGENT_WORKSPACE=$ws"
+  if [[ -z $how ]]; then
+    echo "tapestry: this session is attached to workspace $ws already, as $name" >&2
+  else
+    echo "tapestry: attached workspace $ws ($how) to this session as $name; its later tapestry agent commands find it (the session: $AGENT_ANCHOR_COMM, pid $AGENT_ANCHOR). When done: tapestry agent detach" >&2
+  fi
+}
+
+# detach: releases the windows claimed under the session's name (they stay open), forgets the
+# record, and prints `unset TAPESTRY_AGENT_WORKSPACE` for eval. Without a record, nothing to do.
+# Claims made without the name (a click on a window whose claim had lapsed, a claim-pid window not
+# yet claimed --home) lapse on their own, two minutes after their last action.
+agent_detach() {
+  (($# == 0)) || usage 1
+  agent_attach_lock
+  agent_attachments_prune
+  if ! agent_attachment; then
+    if [[ -n $AGENT_ATTACH_FILE ]]; then rm -f "$AGENT_ATTACH_FILE"; fi
+    echo "unset TAPESTRY_AGENT_WORKSPACE"
+    echo "tapestry: this session has no workspace attached: nothing to detach" >&2
+    return 0
+  fi
+  local status addrs addr released=0 failed=0
+  status=$(hyprctl tapestry-status 2>/dev/null) || status=""
+  addrs=$(jq -r --arg n "$ATTACH_NAME" '.agent_claims[]? | select(.agent == $n) | .address' <<<"$status" 2>/dev/null) || addrs=""
+  for addr in $addrs; do
+    if agent_plugin --or "no such window" release "$addr"; then released=$((released + 1)); else failed=1; fi
+  done
+  rm -f "$AGENT_ATTACH_FILE"
+  echo "unset TAPESTRY_AGENT_WORKSPACE"
+  echo "tapestry: detached workspace $ATTACH_WS from this session ($ATTACH_NAME); released $released claimed window(s), which stay open" >&2
+  ((failed == 0)) || exit 1
 }
 
 # `hyprctl tapestry-agent ARGS...`, which answers `ok` or why not. After `--`, so an argument
@@ -2524,6 +2787,7 @@ cmd_agent() {
   # learns it is one.
   case $verb in
     home | claim | release | click | type | hypruse) agent_require_hyprland; agent_home ;;
+    attach | detach) agent_require_hyprland; agent_hypr_read ;;
     *) usage 1 ;;
   esac
   case $verb in
@@ -2532,9 +2796,11 @@ cmd_agent() {
       echo "$AGENT_HOME"
       ;;
     claim)
+      # Without a name: the attached session's, so detach finds the claim.
       if [[ ${1:-} == --home ]]; then
         (($# == 2 || $# == 3)) || usage 1
         shift
+        if (($# == 1)) && [[ -n $AGENT_NAME ]]; then set -- "$1" "$AGENT_NAME"; fi
         agent_claim_home "$@"
       elif [[ ${1:-} == --pid ]]; then
         (($# == 2)) && [[ $2 =~ ^[1-9][0-9]*$ ]] || usage 1
@@ -2542,6 +2808,7 @@ cmd_agent() {
         agent_plugin claim-pid "$2" "$AGENT_HOME" || exit 1
       else
         (($# >= 1)) || usage 1
+        if (($# == 1)) && [[ -n $AGENT_NAME ]]; then set -- "$1" "$AGENT_NAME"; fi
         agent_plugin claim "$@" || exit 1
       fi
       ;;
@@ -2550,6 +2817,8 @@ cmd_agent() {
       # A window that closed took its claim with it: nothing is left to release.
       agent_plugin --or "no such window" release "$1" || exit 1
       ;;
+    attach) agent_attach "$@" ;;
+    detach) agent_detach "$@" ;;
     click) agent_click "$@" ;;
     type) agent_type "$@" ;;
     hypruse) agent_hypruse "$@" ;;

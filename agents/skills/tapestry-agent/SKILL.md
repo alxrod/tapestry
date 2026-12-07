@@ -72,7 +72,9 @@ tapestry agent hypruse ui --window ADDR          # named controls, with global p
 tapestry agent hypruse screenshot --window ADDR  # line 2: {"geometry":[x,y,w,h],"scale":S,"image":[w,h]}
 ```
 
-A window marked `hidden` is Map-only: it is fine to read and act on. When
+A window marked `hidden` is Map-only: it is fine to read, screenshot with
+`screenshot --window ADDR`, and act on. hypruse may call it "an inactive tab
+in a group": it isn't grouped, that is just how hypruse reads `hidden`. When
 hypruse says it is "not on screen" and suggests focusing it, bringing it
 forward or pressing controls with `click_ui`, ignore that: act through
 `tapestry agent` (step 5), and never focus it (step 6). A hidden app may draw

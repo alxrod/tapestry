@@ -602,6 +602,16 @@ The agent's windows stay in the Map and off the user's focus:
   tools open apps, brought home with `tapestry agent claim --home`, say) arrives Map-only: its card
   joins the Map, the working set doesn't change, and a Map open there stays open. A window the
   user moves from a workspace on screen tiles as usual, claimed or not.
+- **Map-only windows can still be screenshotted on their own.** Hidden, a window isn't drawn on
+  any screen and takes no pointer or keys, but a capture of that one window (`grim -T`, hypruse's
+  `screenshot --window`) still renders it: Hyprland draws it on its own for the capture. It copies
+  that frame only when the window has a real size and its box overlaps its monitor, so tapestry
+  parks every window it hides there. One already on screen stays where it is; one hidden from a
+  row scrolled past the screen's edge moves onto the work area's top left at the size it has; one
+  that arrives Map-only, which no layout ever placed (it showed `-10x-10` in `hyprctl clients`),
+  gets the size a new tile would get there. A claimed window also keeps drawing frames while
+  hidden (above), so its capture is current. `hyprctl clients` shows the parked `at`; picking the
+  window in the Map tiles it as usual.
 - **Where its card goes.** A window that arrives Map-only (either way here) gets its card beside
   the working set, in the part of the Map that opening it shows (the free spot nearest the right
   of the working set's cards, else just right of them), wherever the Map was scrolled before. Its

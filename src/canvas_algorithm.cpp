@@ -3,6 +3,7 @@
 #include "canvas_algorithm.hpp"
 #include "aspect_lock.hpp"
 #include "glasses_row.hpp"
+#include "hypr_compat.hpp"
 
 #include <hyprland/src/layout/algorithm/Algorithm.hpp>
 #include <hyprland/src/layout/space/Space.hpp>
@@ -64,6 +65,47 @@ TargetArrangement arrangementOf(const row::Tree& node, const std::vector<SP<Layo
 }
 
 }  // namespace
+
+void CCanvasAlgorithm::park(const SP<Layout::ITarget>& target) {
+  if (!target || !isHiddenByCanvas(target)) return;
+  const auto w = target->window();
+  const auto space = target->space();
+  if (!w || !hc::mapped(w) || !space) return;
+  // The monitor a capture of the window renders on (CScreenshareSession::monitor).
+  const auto mon = w->m_monitor.lock();
+  if (!mon) return;
+  const auto pos = w->position(Desktop::View::IGeometric::GEOMETRIC_GOAL);
+  const auto size = w->size(Desktop::View::IGeometric::GEOMETRIC_GOAL);
+  const park::Box now{pos.x, pos.y, size.x, size.y};
+  const park::Box screen{mon->m_position.x, mon->m_position.y, mon->m_size.x, mon->m_size.y};
+  // Most calls (every recalculate) end here, before asking the layout for a new tile's size.
+  if (park::realSize(now.w, now.h) && park::overlaps(now, screen)) return;
+  std::optional<park::Size> new_tile;
+  // Dwindle's prediction reads the focused monitor when the workspace has no window to split.
+  if (!park::realSize(now.w, now.h) && Desktop::focusState() && Desktop::focusState()->monitor()) {
+    if (const auto predicted = predictSizeForNewTarget()) new_tile = park::Size{predicted->x, predicted->y};
+  }
+  const CBox area = space->workArea();
+  const auto box = park::parkedBox(now, screen, {area.x, area.y, area.w, area.h}, new_tile);
+  if (!box) return;
+  // Hyprland lays a tile out inside the box it is given (CWindowTarget::updatePos): it takes the
+  // gaps off every side away from the work area's edge, and the border off every side. A window
+  // that only moves would shrink by those. So the box is tried without telling the app, grown by
+  // what was lost, and tried again until the window has the size wanted; the app then gets one
+  // configure. The box stays at the work area's corner, so its top and left keep no gap (moving
+  // it off the corner would add theirs).
+  CBox placed{box->x, box->y, box->w, box->h};
+  const Vector2D wanted{box->w, box->h};
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    target->setPositionGlobal(placed, Layout::TARGET_UPDATE_NO_CLIENT_CONFIGURE);
+    const auto lost = wanted - w->size(Desktop::View::IGeometric::GEOMETRIC_GOAL);
+    if (std::abs(lost.x) < 0.5 && std::abs(lost.y) < 0.5) break;
+    placed.w += lost.x;
+    placed.h += lost.y;
+  }
+  target->setPositionGlobal(placed);
+  target->warpPositionSize();  // no animation to watch: it is hidden
+}
 
 std::optional<CBox> CCanvasAlgorithm::rowArea() const {
   if (!m_parent || !m_parent->space()) return std::nullopt;

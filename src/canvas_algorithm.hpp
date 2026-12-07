@@ -5,7 +5,8 @@
 // Working mode is Hyprland's own dwindle, restricted to the windows selected in Map. Every
 // other window on the workspace stays on the workspace but is hidden (CWindow::setHidden),
 // which Hyprland already skips for rendering, pointer focus, and keyboard cycling, and
-// suspends. Map draws all of them from their last buffers.
+// suspends. Map draws all of them from their last buffers. A hidden window is parked on its
+// monitor at a real size (map_only_park.hpp), so a capture of that one window still works.
 //
 // Hyprland unhides every target when a workspace switches to another layout or this
 // plugin unloads (CAlgorithm::updateTiledAlgo), so no window can be stranded hidden.
@@ -17,6 +18,7 @@
 
 #include "agent.hpp"
 #include "glasses_row.hpp"
+#include "map_only_park.hpp"
 #include "working_row.hpp"
 
 #include <hyprland/src/desktop/state/FocusState.hpp>
@@ -208,6 +210,13 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
     }
     m_hidden.emplace_back(target);
     if (auto w = target->window()) w->setHidden(true);
+    park(target);
+  }
+
+  // Every window this layout hides, parked where a capture of it works (park).
+  void parkHidden() {
+    for (const auto& ref : m_hidden)
+      if (auto t = ref.lock()) park(t);
   }
 
   // `target` is about to reach this layout (a window an agent's app opens, or a claimed window moved
@@ -246,9 +255,11 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
     if (rowModeStale()) syncGlassesRowsSoon();
     if (m_row) {
       rowRecalculate();
-      return;
+    } else {
+      CDwindleAlgorithm::recalculate(reason);
     }
-    CDwindleAlgorithm::recalculate(reason);
+    // The monitor or its work area may have changed under the hidden windows.
+    parkHidden();
   }
 
   void setFrozen(bool frozen) {
@@ -276,23 +287,27 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
     syncRowMode();
     if (m_row) {
       rowArrange(tree, center_at);
-      return;
-    }
-
-    // Take everything out of dwindle. Windows stay hidden until placed, so a placement that
-    // hit-tests (dwindle:use_active_for_splits off) only finds windows already in the tree.
-    for (const auto& t : targets()) {
-      if (!isHiddenByCanvas(t)) {
-        CDwindleAlgorithm::removeTarget(t);
-        m_hidden.emplace_back(t);
+    } else {
+      // Take everything out of dwindle. Windows stay hidden until placed, so a placement that
+      // hit-tests (dwindle:use_active_for_splits off) only finds windows already in the tree.
+      for (const auto& t : targets()) {
+        if (!isHiddenByCanvas(t)) {
+          CDwindleAlgorithm::removeTarget(t);
+          m_hidden.emplace_back(t);
+        }
+        if (auto w = t->window()) w->setHidden(true);
       }
-      if (auto w = t->window()) w->setHidden(true);
+      arrangeDwindle(tree);
     }
-
-    arrangeDwindle(tree);
+    // The windows left out keep the tiles they had, which in a row may be past the screen's edge.
+    parkHidden();
   }
 
  private:
+  // A hidden window moved where a capture of that one window works, if it isn't there already
+  // (park::parkedBox): on its monitor, at a real size. Never drawn there: it is hidden.
+  void park(const SP<Layout::ITarget>& target);
+
   // Dwindle rebuilt from `tree`, every window in it already out of dwindle and hidden.
   void arrangeDwindle(const TargetArrangement& tree) {
     placeNext(tree.first(), std::nullopt, nullptr);
@@ -375,10 +390,12 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
 
   // A target marked to arrive Map-only, just remembered: hidden, never handed to dwindle or the
   // row (before syncRowMode, which would otherwise place it with the working set).
+  // No layout places it, so park gives it its first real size: the size a new tile would get.
   bool arriveHidden(const SP<Layout::ITarget>& target) {
     if (m_arriveHidden.empty() || !m_arriveHidden.take(target, agent::steadyNowMs())) return false;
     if (!isHiddenByCanvas(target)) m_hidden.emplace_back(target);
     if (auto w = target->window()) w->setHidden(true);
+    park(target);
     return true;
   }
 

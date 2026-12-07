@@ -520,6 +520,26 @@ Stock.Menu {
     onStarted: write(bar.glowFrame + "\n")   // required: a close+reopen in one turn writes to the exiting bridge
   }
 
+  // ---- the glasses' safe area -------------------------------------------
+  // The tapestry plugin's safe area on each screen, clear of the black fade at the glasses' sides
+  // ({ left, top, right, bottom, reach }, logical px; all 0 elsewhere). The card is kept inside
+  // it: at the sides always, and at the top and bottom only within `reach` of a side, where the
+  // fade's rounded corners are. Centered, as it opens by default, it is nowhere near them.
+  property var safeAreas: ({})
+  FileView {
+    path: (Quickshell.env("XDG_RUNTIME_DIR") || "/nonexistent") + "/tapestry/safe-area.json"
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: { try { bar.safeAreas = JSON.parse(text()) || {} } catch (e) { bar.safeAreas = {} } }
+    onLoadFailed: bar.safeAreas = {}
+  }
+  function safeAreaOf(panel) { return panel && panel.screen ? bar.safeAreas[String(panel.screen.name)] : null }
+  // `pos` (the card's x or y) moved inside [low, size - high - extent] when the card fits there.
+  function within(pos, extent, size, low, high) {
+    return Math.max(low, Math.min(pos, size - high - extent))
+  }
+
   // ---- reach into the stock card --------------------------------------
   property var ui: ({})                // panel, card, list, input, header once found
   function child(list, p) { return Array.prototype.find.call(list || [], function(o) { return !!o && p in o }) }
@@ -534,10 +554,19 @@ Stock.Menu {
     bar.cardWidth = Qt.binding(function() { return Math.min(bar.widthSpec <= 1 ? Math.round(panel.width * bar.widthSpec) : bar.widthSpec, panel.width - Style.gapsOut * 2) })
     card.anchors.horizontalCenter = undefined
     function px(v, size) { return Math.abs(v) < 1 ? v * size : v }
-    card.x = Qt.binding(function() { return Math.round((panel.width - card.width) * bar.alignX + px(bar.offsetX, panel.width)) })
+    card.x = Qt.binding(function() {
+      var x = Math.round((panel.width - card.width) * bar.alignX + px(bar.offsetX, panel.width))
+      var safe = bar.safeAreaOf(panel)
+      return safe ? bar.within(x, card.width, panel.width, Number(safe.left) || 0, Number(safe.right) || 0) : x
+    })
     // Stock caps the card at the top it froze on the first keystroke (centered); ignore that.
     card.height = Qt.binding(function() { return Math.min(bar.cardHeight, panel.height - Style.gapsOut * 2) })
-    card.y = Qt.binding(function() { return Math.round((panel.height - card.height) * bar.alignY + px(bar.offsetY, panel.height)) })
+    card.y = Qt.binding(function() {
+      var y = Math.round((panel.height - card.height) * bar.alignY + px(bar.offsetY, panel.height))
+      var safe = bar.safeAreaOf(panel), reach = safe ? Number(safe.reach) || 0 : 0
+      if (!safe || (card.x >= reach && card.x + card.width <= panel.width - reach)) return y
+      return bar.within(y, card.height, panel.height, Number(safe.top) || 0, Number(safe.bottom) || 0)
+    })
     card.radius = Qt.binding(function() { return bar.radius })
     input.font.pixelSize = Qt.binding(function() { return bar.inputPx })
     // Wrap long queries: the search line grows a line at a time (card grows upward),

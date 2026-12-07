@@ -3,7 +3,7 @@
 # builds the plugin.
 pkgbase=omarchy-tapestry
 pkgname=(omarchy-tapestry passkey-push)
-pkgver=0.1.3
+pkgver=0.1.4
 pkgrel=1
 pkgdesc="Tapestry workspace layout for Omarchy: an infinite, scrolling Map over native dwindle tiling"
 arch=('x86_64' 'aarch64')

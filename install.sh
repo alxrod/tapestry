@@ -233,8 +233,16 @@ install_prebuilt() {
   write_install_source prebuilt
 }
 
+# The library sonames a package file depends on that nothing installed provides (libssl.so=4-64 on
+# Omarchy 4.5, which has OpenSSL 3.6). Nothing when it has none or all are there.
+missing_sonames() { # FILE
+  local deps
+  mapfile -t deps < <(pacman -Qip "$1" | sed -n 's/^Depends On *: //p' | tr -s ' ' '\n' | grep '\.so=' || true)
+  ((${#deps[@]} == 0)) || pacman -T "${deps[@]}" || true
+}
+
 # makepkg --printsrcinfo's dependencies that come from the repositories, without versions except
-# a soname's (libssl.so=3-64: openssl-3 on rc, not the OpenSSL 4 that plain libssl.so would pick).
+# a soname's (libssl.so=3-64 asks for that OpenSSL, where plain libssl.so would take any).
 srcinfo_deps() { # DIR
   (cd "$1" && makepkg --printsrcinfo) |
     sed -n 's/^[[:space:]]*\(make\|check\)\{0,1\}depends = //p' |
@@ -252,8 +260,8 @@ sudo_keepalive() {
 }
 
 # The release tag, built here: clone it, install what the builds need with one pacman -S, build
-# the plugin and passkey-push (and the bridge, unless the release has it built for this CPU or it
-# is installed), then install them with one pacman -U.
+# the plugin and passkey-push (and the bridge, unless it is installed or the release has it built
+# for this CPU against libraries this system has), then install them with one pacman -U.
 install_from_source() {
   local tag=${RELEASE_TAG:-}
   [[ -n $tag && $tag != null ]] || die "don't know which release to build (no manifest)"
@@ -266,12 +274,19 @@ install_from_source() {
   mkdir -p "$CACHE_DIR/src"
   git clone --quiet --depth 1 --branch "$tag" "$REPO_URL" "$src" </dev/null || die "couldn't clone $tag from $REPO_URL"
 
-  local bridge_dir="$src/packaging/aur/cable-uhid-bridge" bridge_entry="" bridge_file="" build_bridge=0
+  local bridge_dir="$src/packaging/aur/cable-uhid-bridge" bridge_entry="" bridge_file="" build_bridge=0 missing
   bridge_entry=$(manifest_entry cable-uhid-bridge)
   if [[ -n $bridge_entry ]]; then
     if [[ $(installed_version cable-uhid-bridge) != "$(jq -r '.version' <<<"$bridge_entry")" ]]; then
       download_verified "$bridge_entry"
-      bridge_file=$DOWNLOADED
+      # The release builds the bridge against OpenSSL 4; without it (Omarchy 4.5), build it here.
+      missing=$(missing_sonames "$DOWNLOADED")
+      if [[ -z $missing ]]; then
+        bridge_file=$DOWNLOADED
+      else
+        say "the prebuilt cable-uhid-bridge needs ${missing//$'\n'/ }, which this system doesn't have; building it"
+        build_bridge=1
+      fi
     fi
   elif [[ -z $(installed_version cable-uhid-bridge) ]]; then
     build_bridge=1

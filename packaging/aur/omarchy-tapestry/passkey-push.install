@@ -1,0 +1,17 @@
+post_install() {
+  echo "passkey-push: installing sets nothing up. Each user who wants it runs 'passkey-push pair'"
+  echo "  (or opens \"Connect phone for passkeys\" from the app launcher): that turns on the bridge"
+  echo "  and the watcher, loads the Chromium extension and connects a phone through ntfy or Bark."
+}
+
+post_upgrade() {
+  echo "passkey-push: users who paired get the new version at their next login, or now with"
+  echo "  'systemctl --user restart passkey-push.service'. 'passkey-push pair' brings their copy"
+  echo "  of the Connect your phone panel up to date."
+}
+
+pre_remove() {
+  echo "passkey-push: run 'passkey-push unpair' as each user who paired, first: it turns off the"
+  echo "  bridge and the watcher and removes the Chromium extension flag, the panel and the menu row"
+  echo "  ('passkey-push unpair --keep-settings' keeps the ntfy topic and Bark keys)."
+}

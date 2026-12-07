@@ -43,6 +43,23 @@ and channel with `ci/build-release.sh` and publishes the GitHub release `install
 `ci/release-manifest.py`; `install.sh` reads format 1, so a change to it needs a new format number.
 Coordinate before changing packaging or CI.
 
+**Publishing to the AUR is a required step of every release.** A release isn't finished until
+the AUR serves it. Once the tag's `release.yml` run is green, on an Arch machine (makepkg) with an
+SSH key on the AUR account:
+
+1. `packaging/aur/release.sh` writes `packaging/aur/omarchy-tapestry/` from the published tag's
+   tarball.
+2. Commit `packaging/aur/` in a PR and merge it.
+3. `packaging/aur/release.sh --publish` on the merged commit pushes `omarchy-tapestry` (every
+   release) and `cable-uhid-bridge` (only when its recipe changed; an unchanged one is skipped)
+   to `ssh://aur@aur.archlinux.org/<pkgbase>.git`.
+4. Check that the AUR lists the new versions. `--publish` checks the AUR RPC itself; also open
+   https://aur.archlinux.org/packages/omarchy-tapestry. Note the versions you saw in a comment on
+   the step 2 PR.
+
+If the AUR refuses SSH, the release isn't finished: report that and publish once a key is in
+place. Never publish from a `RELEASE_TARBALL` test run (`--publish` refuses one).
+
 ## The rename
 
 Everything users see says tapestry: the layout name, the CLI `tapestry` (and

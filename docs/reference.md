@@ -177,6 +177,12 @@ it asks for no OpenSSL symbol newer than stable's `openssl` (4.1). Omarchy 4.5 (
 use the prebuilt bridge: `install.sh` builds the bridge there instead. The plugin's file name
 carries the Hyprland build it loads into: `omarchy-tapestry-<ver>-<rel>-<arch>-hypr<12 hex>.pkg.tar.zst`.
 
+Once that run is green, the release is published to the AUR, which is a required step of every
+release: `packaging/aur/release.sh` writes the AUR recipe from the tag's tarball, the recipe is
+committed, and `packaging/aur/release.sh --publish` pushes `omarchy-tapestry` (and
+`cable-uhid-bridge` when its recipe changed) and checks that the AUR lists the new versions.
+`packaging/aur/README.md` has the steps.
+
 Every 6 hours `.github/workflows/hyprland-watch.yml` reads which Hyprland each channel (stable, rc,
 edge) serves (`ci/hyprland-watch.sh`, from the repository databases), skipping a channel whose
 Hyprland is older than the release's `min_hyprland`. One the latest release has no plugin for

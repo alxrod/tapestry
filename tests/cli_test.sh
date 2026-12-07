@@ -203,9 +203,10 @@ s = re.sub(r",(\s*[}\]])", r"\1", s)
 print(" ".join(sorted(json.loads(s))))
 PY
 }
-check "menu keeps user entries and adds tapestry" '[[ $(parse_menu "$menu") == "appearance.workspace-layout.tapestry personal personal.notes trigger.toggle.xreal-wear-off trigger.toggle.xreal-wear-on" ]]'
+check "menu keeps user entries and adds tapestry" '[[ $(parse_menu "$menu") == "appearance.workspace-layout.tapestry personal personal.notes tapestry tapestry.glasses-theme-dark tapestry.glasses-theme-light trigger.toggle.xreal-wear-off trigger.toggle.xreal-wear-on" ]]'
 "$cli" enable >/dev/null
 check "enabling twice adds one row" '[[ $(grep -c "appearance.workspace-layout.tapestry" "$menu") == 1 && $(grep -c "trigger.toggle.xreal-wear-on" "$menu") == 1 ]]'
+check "enabling twice adds one Tapestry submenu" '[[ $(grep -c "\"tapestry\":" "$menu") == 1 && $(grep -cF "\"tapestry.glasses-theme-dark\"" "$menu") == 1 ]]'
 check "enable reloads Hyprland" 'grep -q "omarchy-restart-hyprctl" "$log"'
 check "enable leaves the theme alone" '[[ $(<"$theme_name") == tokyo-night ]] && ! grep -q "omarchy theme set" "$log"'
 check "the stub loads tapestry.lua when it is there" '[[ $(lua -e "dofile = function(p) io.write(p) end" "$stub") == "$OMARCHY_CANVAS_LUA" ]]'
@@ -290,7 +291,7 @@ check "disable removes the theme-set hook" '[[ ! -e $theme_hook ]]'
 # A user with no menu file gets a valid one.
 rm -f "$menu"
 "$cli" enable >/dev/null
-check "fresh menu file parses" '[[ $(parse_menu "$menu") == "appearance.workspace-layout.tapestry trigger.toggle.xreal-wear-off trigger.toggle.xreal-wear-on" ]]'
+check "fresh menu file parses" '[[ $(parse_menu "$menu") == "appearance.workspace-layout.tapestry tapestry tapestry.glasses-theme-dark tapestry.glasses-theme-light trigger.toggle.xreal-wear-off trigger.toggle.xreal-wear-on" ]]'
 
 # wear: a flag tapestry.lua reads, applied with a reload; off by default.
 wear_flag="$HOME/.local/state/tapestry/wear-switch-on"
@@ -298,7 +299,7 @@ check "wear detection is off by default" '[[ $("$cli" wear) == off ]]'
 : >"$log"
 "$cli" wear on >/dev/null
 check "wear on sets the flag and reloads" '[[ -f $wear_flag && $("$cli" wear) == on ]] && grep -q "omarchy-restart-hyprctl" "$log"'
-check "status shows wear detection on" '"$cli" status | grep -qx "wear detection: on"'
+check "status shows wear detection on" '"$cli" status >"$tmp/status" && grep -qx "wear detection: on" "$tmp/status"'
 "$cli" wear off >/dev/null
 check "wear off clears the flag" '[[ ! -e $wear_flag && $("$cli" wear) == off ]]'
 check "wear rejects other values" '! "$cli" wear maybe >/dev/null 2>&1'
@@ -316,6 +317,12 @@ check "the old-style rows are set up for the refresh test" 'grep -q "wear-switch
 "$cli" refresh >/dev/null
 check "refresh deletes the old off flag" '[[ ! -e $old_off ]]'
 check "refresh replaces the old wear rows" '! grep -q "wear-switch-off" "$menu" && grep -q "\"trigger.toggle.xreal-wear-on\".*! -f ~/.local/state/tapestry/wear-switch-on" "$menu"'
+# A menu written before the Tapestry submenu existed gets it from a refresh (the plugin's bar calls).
+grep -vF -e '"tapestry":' -e tapestry.glasses-theme "$menu" >"$tmp/m" && cat "$tmp/m" >"$menu"
+check "the pre-submenu menu is set up for the refresh test" '! grep -q tapestry.glasses-theme "$menu"'
+"$cli" refresh >/dev/null
+check "refresh adds the Tapestry submenu to an older menu" \
+  '[[ $(grep -c "\"tapestry\":" "$menu") == 1 && $(grep -c "\"tapestry.glasses-theme-dark\"" "$menu") == 1 && $(grep -c "\"tapestry.glasses-theme-light\"" "$menu") == 1 ]]'
 cp "$menu" "$tmp/menu-after-refresh"
 "$cli" refresh >/dev/null
 check "a second refresh leaves the menu file alone" 'cmp -s "$menu" "$tmp/menu-after-refresh"'
@@ -561,6 +568,65 @@ mv "$tmp/shell.keep" "$shell_json"
 "$cli" bar glasses parked >/dev/null 2>&1 && bad_rc=0 || bad_rc=$?
 check "parked only goes with laptop" '[[ $bad_rc == 1 ]]'
 
+# glasses-theme: light (Lupine) by default; dark (Vantablack) is a flag, kept across plugs.
+dark_flag="$HOME/.local/state/tapestry/glasses-theme-dark"
+before_file="$HOME/.local/state/tapestry/theme-before"
+check "the glasses theme is light by default" '[[ $("$cli" glasses-theme) == light && ! -e $dark_flag ]]'
+check "status shows the glasses theme" '"$cli" status >"$tmp/status" && grep -qx "glasses theme: light (lupine)" "$tmp/status"'
+check "glasses-theme rejects other values" '! "$cli" glasses-theme blue >/dev/null 2>&1'
+check "the menu offers Dark while it is light" 'grep -q "\"tapestry.glasses-theme-dark\".*! -f ~/.local/state/tapestry/glasses-theme-dark.*\"action\":\"tapestry glasses-theme dark\"" "$menu"'
+check "the menu offers Light while it is dark" 'grep -q "\"tapestry.glasses-theme-light\".*&& -f ~/.local/state/tapestry/glasses-theme-dark.*\"action\":\"tapestry glasses-theme light\"" "$menu"'
+# Picked while the laptop shows: saved, nothing switches until the glasses take over.
+"$cli" bar laptop
+echo tokyo-night >"$theme_name"
+: >"$log"
+"$cli" glasses-theme dark >/dev/null
+check "dark on the laptop sets the flag and leaves the theme" '[[ -f $dark_flag && $("$cli" glasses-theme) == dark && $(<"$theme_name") == tokyo-night ]] && ! grep -q "omarchy theme set" "$log"'
+check "status shows the dark glasses theme" '"$cli" status >"$tmp/status" && grep -qx "glasses theme: dark (vantablack)" "$tmp/status"'
+"$cli" bar glasses
+check "dark: the glasses show Vantablack" '[[ $(<"$theme_name") == vantablack && $(<"$before_file") == tokyo-night ]] && ! grep -q "omarchy theme set lupine" "$log"'
+"$cli" theme-changed vantablack
+check "Vantablack on the glasses changes nothing" '[[ $(<"$before_file") == tokyo-night ]]'
+# A theme picked by hand on the glasses, Lupine too, gives way to the dark glasses theme.
+omarchy theme set lupine
+"$cli" theme-changed lupine
+check "a Lupine picked on dark glasses gives way to Vantablack" '[[ $(<"$theme_name") == vantablack && $(<"$before_file") == lupine ]]'
+echo tokyo-night >"$before_file"
+"$cli" bar laptop
+check "dark: unplugging gives back the laptop theme" '[[ $(<"$theme_name") == tokyo-night ]]'
+# Switched while the glasses show: at once, and the laptop theme stays the one unplugging gives back.
+"$cli" bar glasses
+: >"$log"
+"$cli" glasses-theme light >/dev/null
+check "light on the glasses switches to Lupine at once" '[[ ! -e $dark_flag && $(<"$theme_name") == lupine && $(grep -c "omarchy theme set lupine" "$log") == 1 ]]'
+check "  keeping the laptop theme" '[[ $(<"$before_file") == tokyo-night ]]'
+"$cli" theme-changed lupine
+check "  and its theme-set hook changes nothing" '[[ $(<"$theme_name") == lupine && $(<"$before_file") == tokyo-night ]]'
+: >"$log"
+"$cli" glasses-theme dark >/dev/null
+check "dark on the glasses switches to Vantablack at once" '[[ $(<"$theme_name") == vantablack && $(grep -c "omarchy theme set vantablack" "$log") == 1 && $(<"$before_file") == tokyo-night ]]'
+"$cli" theme-changed vantablack
+: >"$log"
+"$cli" glasses-theme dark >/dev/null
+check "dark again changes nothing" '[[ $(<"$theme_name") == vantablack ]] && ! grep -q "omarchy theme set" "$log"'
+"$cli" bar laptop
+check "after switching on the glasses, unplugging still gives back the laptop theme" '[[ $(<"$theme_name") == tokyo-night ]]'
+# A switch that didn't go through leaves Lupine on the dark glasses; unplugging still gives way.
+"$cli" bar glasses
+echo lupine >"$theme_name"
+"$cli" bar laptop
+check "a light theme left on dark glasses still gives way" '[[ $(<"$theme_name") == tokyo-night ]]'
+# The user's own laptop theme is Lupine: dark glasses give it back.
+omarchy theme set lupine
+"$cli" theme-changed lupine
+"$cli" bar glasses
+check "a Lupine laptop: dark glasses show Vantablack" '[[ $(<"$theme_name") == vantablack ]]'
+"$cli" bar laptop
+check "  and give Lupine back" '[[ $(<"$theme_name") == lupine ]]'
+"$cli" glasses-theme light >/dev/null
+echo tokyo-night >"$theme_name"
+"$cli" theme-changed tokyo-night
+
 # A disable the shell refuses leaves the plugin in place, so Omarchy can still give its own back.
 "$cli" enable >/dev/null
 OMARCHY_PLUGIN_FAILS=1 "$cli" disable >/dev/null 2>&1
@@ -731,7 +797,7 @@ HOME=$old_home "$cli" bar glasses
 old_menu="$old_home/.config/omarchy/extensions/omarchy-menu.jsonc"
 check "migration: the old menu mark and row are gone" '! grep -q "omarchy-canvas" "$old_menu"'
 check "migration: the menu has the new rows once, and the user's" \
-  '[[ $(parse_menu "$old_menu") == "appearance.workspace-layout.tapestry personal trigger.toggle.xreal-wear-off trigger.toggle.xreal-wear-on" && $(grep -c "xreal-wear-on" "$old_menu") == 1 ]]'
+  '[[ $(parse_menu "$old_menu") == "appearance.workspace-layout.tapestry personal tapestry tapestry.glasses-theme-dark tapestry.glasses-theme-light trigger.toggle.xreal-wear-off trigger.toggle.xreal-wear-on" && $(grep -c "xreal-wear-on" "$old_menu") == 1 ]]'
 check "migration: the old post-update hook is gone" '[[ ! -e $old_home/.config/omarchy/hooks/post-update.d/60-omarchy-canvas && -f $old_home/.config/omarchy/hooks/post-update.d/60-tapestry ]]'
 HOME=$old_home "$cli" status >"$tmp/old-status"
 check "migration: status lists the tapestry" 'grep -qx "tapestries: 1" "$tmp/old-status"'

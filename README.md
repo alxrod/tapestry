@@ -20,6 +20,8 @@ Needs Omarchy, on any channel (Hyprland 0.56 or newer). Site: https://tapestry.a
   pick.
 - **Glasses mode**: on XREAL glasses the bar becomes an island at the clock, the theme switches to
   Omarchy's light Lupine, and the ground goes black with dots. Black is see-through on the glasses.
+  Prefer dark? Tapestry > Dark Glasses Theme in the Omarchy menu (`tapestry glasses-theme dark`)
+  makes the glasses use Omarchy's Vantablack instead.
 - **XREAL support**: One, One Pro and 1S switch to 32:9 ultrawide when plugged in. With wear
   detection on (`tapestry wear on`), take them off and the laptop screen takes over. Closing the
   lid with the glasses plugged in keeps the laptop awake and showing on them.

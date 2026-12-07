@@ -800,7 +800,7 @@ yes for it:
 
 - the bar gathers at the clock as an island (`tapestry bar glasses`, run by the plugin as on a
   plug);
-- the glasses' theme (Lupine), with your own theme kept as the laptop's;
+- the glasses theme you chose (Lupine, or Vantablack), with your own theme kept as the laptop's;
 - the black dotted ground, and the Map's dots on it;
 - the edge fade (`xreal_edge_fade`);
 - Working mode as a row, at the glasses' window widths.

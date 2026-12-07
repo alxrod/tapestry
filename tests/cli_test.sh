@@ -1116,6 +1116,23 @@ check "  and says off" '[[ $(sim glasses-simulate) == off ]]'
 sim_rc glasses-simulate off
 check "off again: nothing to do, nothing sent" '[[ $rc == 0 && $out == "Glasses simulation is already off." ]] && ! grep -q "tapestry-xreal-simulate off" "$log"'
 
+# Simulation shows whichever glasses theme is chosen, and the choice applies to it at once.
+sim glasses-theme dark >/dev/null
+: >"$log"
+sim_rc glasses-simulate on
+check "dark chosen: simulation shows Vantablack" '[[ $rc == 0 && $(<"$theme_name") == vantablack ]] && ! grep -q "omarchy theme set lupine" "$log"'
+sim glasses-theme light >/dev/null
+check "  light while simulating: Lupine at once" '[[ $(<"$theme_name") == lupine && $(<"$HOME/.local/state/tapestry/theme-before") == tokyo-night ]]'
+sim glasses-theme dark >/dev/null
+check "  dark again: Vantablack at once" '[[ $(<"$theme_name") == vantablack ]]'
+sim glasses-simulate off >/dev/null
+check "  off from dark: the laptop theme back" '[[ $(<"$theme_name") == tokyo-night ]]'
+sim glasses-simulate on >/dev/null
+check "  on again: the saved dark choice" '[[ $(<"$theme_name") == vantablack ]]'
+sim glasses-simulate off >/dev/null
+sim glasses-theme light >/dev/null
+: >"$log"
+
 sim_rc glasses-simulate on
 check "on with no --for: no deadline" '[[ $rc == 0 ]] && grep -qx "hyprctl tapestry-xreal-simulate on HDMI-A-1" "$log" && [[ $(sim glasses-simulate) == "SIMULATED on HDMI-A-1 (until tapestry glasses-simulate off or logout)" ]]'
 sim glasses-simulate off >/dev/null

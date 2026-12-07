@@ -15,6 +15,7 @@
 #include "hook_status.hpp"
 #include "island.hpp"
 #include "json_escape.hpp"
+#include "map_only_park.hpp"
 #include "working_row.hpp"
 #include "working_set.hpp"
 #include "xreal_edge_fade.hpp"
@@ -2971,6 +2972,46 @@ void TestArriveHiddenMarks() {
   CHECK(marks.empty());
 }
 
+// A hidden Map-only window is parked where a capture of that one window works (grim -T, hypruse's
+// screenshot --window): on its monitor, at a real size. Figures from a 2560x1600 laptop panel at
+// scale 1.5 (1706x1066 logical, rounded here to 1707x1067) with the bar on top.
+void TestMapOnlyWindowsStayCapturable() {
+  using namespace omarchy::canvas::park;
+  const Box panel{0, 0, 1707, 1067};
+  const Box area{10, 38, 1687, 1019};
+  const auto same = [](const std::optional<Box>& b, const Box& want) {
+    return b && b->x == want.x && b->y == want.y && b->w == want.w && b->h == want.h;
+  };
+
+  // On the panel at a real size: left where it is, so the app isn't moved or resized.
+  CHECK(!parkedBox({243, 38, 794, 750}, panel, area, Size{800, 1019}));
+  // Partly off the edge still overlaps the panel, which is all a capture needs.
+  CHECK(!parkedBox({1500, 38, 1246, 750}, panel, area, std::nullopt));
+
+  // Hidden from a row scrolled sideways: its tile was past the panel's right edge. It moves onto
+  // the work area at the size it has, so its pixels and the agent's coordinates stay the same.
+  CHECK(same(parkedBox({3797, 38, 1246, 750}, panel, area, Size{800, 1019}), {10, 38, 1246, 750}));
+  CHECK(same(parkedBox({-1300, 38, 1246, 750}, panel, area, std::nullopt), {10, 38, 1246, 750}));
+
+  // Arrived Map-only (an agent's new window): no layout placed it, so it has no size. It takes
+  // the size a new tile would get, or the whole work area when the layout can't say.
+  CHECK(same(parkedBox({0, 0, -10, -10}, panel, area, Size{843, 1019}), {10, 38, 843, 1019}));
+  CHECK(same(parkedBox({0, 0, 0, 0}, panel, area, std::nullopt), {10, 38, 1687, 1019}));
+  CHECK(same(parkedBox({0, 0, -10, -10}, panel, area, Size{0, 0}), {10, 38, 1687, 1019}));
+  // A size with no position on the panel either way (-10x-10 at the panel's corner): still parked.
+  CHECK(same(parkedBox({20, 40, -10, -10}, panel, area, Size{843, 1019}), {10, 38, 843, 1019}));
+
+  // A work area on another monitor (or none) can't help a capture on this one: left alone, so
+  // every recalculate doesn't move it again.
+  const Box glasses_area{1717, 0, 1920, 1080};
+  CHECK(!parkedBox({3797, 38, 1246, 750}, panel, glasses_area, std::nullopt));
+  CHECK(!parkedBox({0, 0, -10, -10}, panel, Box{10, 38, 0, 0}, Size{843, 1019}));
+
+  // Parking is settled: a parked window is left where it was put.
+  const auto parked = parkedBox({3797, 38, 1246, 750}, panel, area, std::nullopt);
+  CHECK(parked && !parkedBox(*parked, panel, area, std::nullopt));
+}
+
 // The Map's agent cursor: where a window-local mark lands on its card, and its fade.
 void TestAgentCursor() {
   using omarchy::canvas::fitWindowInCard;
@@ -3142,6 +3183,7 @@ int main() {
   TestFocusReasonSets();
   TestTapestryKeepsWindowsTiled();
   TestArriveHiddenMarks();
+  TestMapOnlyWindowsStayCapturable();
   TestAgentCursor();
   TestAgentDialogOnCard();
   TestAgentDialogOnTile();

@@ -10,3 +10,24 @@ packaging/src/
 plan/
 shell/omnibar/plan/
 out/
+
+# rstack skills and rules: symlinks into a local rstack clone (see AGENTS.md).
+# Named one by one because .agents/skills/omarchy-vm and its .claude/skills link are committed.
+/.agents/skills/auto-plan
+/.agents/skills/delete-requirements
+/.agents/skills/measure-dev-cycle
+/.agents/skills/question-requirements
+/.agents/skills/scope-work
+/.agents/skills/state-requirements
+/.agents/skills/status-report
+/.agents/skills/system-diagram
+/.claude/skills/auto-plan
+/.claude/skills/delete-requirements
+/.claude/skills/measure-dev-cycle
+/.claude/skills/question-requirements
+/.claude/skills/scope-work
+/.claude/skills/state-requirements
+/.claude/skills/status-report
+/.claude/skills/system-diagram
+/.cursor/skills/
+/.cursor/rules/

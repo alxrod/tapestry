@@ -20,9 +20,10 @@
 #        after 3 s) and then runs sbs-off, ignoring further signals until it is done;
 #      - this is killed outright (SIGKILL, which no trap sees): a guard started before sbs-on, in
 #        its own session, notices this process is gone and runs sbs-off itself.
-#      Unplugged, sbs-off finds no glasses and keeps the before-state file for the next one. The
-#      ultrawide flag is not restored (its setter, 0x2826, is never sent: see xreal_ctl.py); when
-#      sbs-off says it was lost (exit 7), a notification says to re-plug the glasses.
+#      Unplugged, sbs-off finds no glasses and keeps the before-state file for the next one.
+#      sbs-off also turns the ultrawide flag back on when sbs-on lost it (0x2826, restore only:
+#      see xreal_ctl.py); restored, it exits 0 and nothing more is said. Only when that restore
+#      fails (refused, or no ultrawide after its wait: exit 7) a notification says to re-plug.
 #      Only a kill of everything at once (the whole cgroup, the machine going down) skips sbs-off;
 #      then run `xreal_ctl.py sbs-off` by hand.
 # Output goes to the journal (the plugin starts it under systemd-cat -t tapestry-xreal), or to
@@ -106,6 +107,7 @@ sbs_off() {
   local rc=$?
   log "sbs-off: exit $rc"
   if ((rc == 7)); then
+    # The ultrawide restore failed: the plugin's one-shot sets the flag again on a new attach.
     notify "3D is off, but the glasses' ultrawide mode did not come back: unplug and re-plug them"
   fi
   rm -f "$marker"

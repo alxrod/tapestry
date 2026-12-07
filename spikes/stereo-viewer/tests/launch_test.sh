@@ -169,10 +169,29 @@ kill -TERM "$lpid" || true; wait "$lpid" || true
 check "stopped during sbs-on: sbs-off follows, no viewer" \
   '[[ $(grep -E "^(ctl|sbs-on done)" "$log" | tr "\n" " ") == "ctl sbs-on sbs-on done ctl sbs-off " ]] && ! grep -q "^viewer" "$log"'
 
-# sbs-off says the ultrawide flag was lost (exit 7): a notification says to re-plug.
+# sbs-off restored the ultrawide flag (exit 0): no re-plug notice.
+: >"$log"
+CTL_OFF_RC=0 "$here/launch" --again DP-3 "$model" 2>>"$tmp/stderr"
+check "ultrawide restored: sbs-off ran, no re-plug notice" \
+  'grep -q "^ctl sbs-off" "$log" && ! grep -q "^notify" "$log"'
+
+# The restore failed (refused, or still 0 after the wait: exit 7): a notification says to re-plug.
 : >"$log"
 CTL_OFF_RC=7 "$here/launch" --again DP-3 "$model" 2>>"$tmp/stderr"
-check "ultrawide lost: a notification says to re-plug" 'grep -q "^notify .*ultrawide.*re-plug" "$log"'
+check "ultrawide restore failed: a notification says to re-plug" 'grep -q "^notify .*ultrawide.*re-plug" "$log"'
+
+# The same through the guard (the launcher SIGKILLed): restored, no notice; failed, the notice.
+for off_rc in 0 7; do
+  CTL_OFF_RC=$off_rc VIEWER_RUN_FOR=30 start
+  kill -KILL "$lpid" || true; wait "$lpid" 2>/dev/null || true
+  await "^ctl sbs-off" || true
+  for _ in $(seq 100); do [[ -e $rundir/sbs-active ]] || break; sleep 0.05; done
+  if ((off_rc)); then
+    check "guard, restore failed: the re-plug notice" 'grep -q "^notify .*ultrawide.*re-plug" "$log"'
+  else
+    check "guard, restored: no re-plug notice" 'grep -q "^ctl sbs-off" "$log" && ! grep -q "^notify" "$log"'
+  fi
+done
 
 if ((fail)); then
   echo "--- calls" >&2; cat "$log" >&2

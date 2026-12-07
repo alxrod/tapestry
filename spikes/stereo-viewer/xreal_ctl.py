@@ -5,7 +5,8 @@
     xreal_ctl.py sbs-on     input mode 1 (side by side): their signal becomes 3840x1080, the left
                             half to the left eye
     xreal_ctl.py sbs-off    back to the input mode they had before the first sbs-on (flat if
-                            unknown), from the before-state file; then checks the ultrawide flag
+                            unknown), from the before-state file; then turns the ultrawide flag
+                            back on if sbs-on lost it (0x2826, restore only: see below)
 
 It speaks the glasses' control port (TCP 52999 on 169.254.2.1, over their USB network link)
 through libexec/xreal-ultrawide's own framing, connection and sysfs code, loaded from this
@@ -17,30 +18,43 @@ anything else before a byte leaves:
 - the input-mode setter 0x2822 with the body `1a 02 08 01` (on) or `1a 02 08 00` (off). The id
   and the body come from pablo-collantes/xreal-spatial-desk (MIT), not from tests on our glasses.
 
-Never 0x2826 (the ultrawide flag), never 0x2711, never 0x275F, nothing firmware, reboot or
-calibration, and never the HID interface.
+Never 0x2711, never 0x275F, nothing firmware, reboot or calibration, and never the HID interface.
+0x2826 (the ultrawide flag's setter) is not on the allowlist either, and SafeControl refuses it
+like anything else; the one exception is below.
 
 sbs-on writes the before-state file (~/.local/state/tapestry/viewer/sbs-before.json) before it
 changes anything, and only when there isn't one already, so after a crash it still holds what the
 glasses had before the viewer first touched them: input_mode, ultrawide_enable and
-display_configuration (the last two for reference and the check below). sbs-off restores the
-input mode and deletes the file. Like the ultrawide switch, a mode change re-plugs the glasses'
-DisplayPort side for about 1.6 s, so both ask the plugin to keep the laptop panel off through it
+display_configuration. sbs-off restores the input mode, then the ultrawide flag (below), and
+deletes the file. Like the ultrawide switch, a mode change re-plugs the glasses' DisplayPort side
+for about 1.6 s, so both ask the plugin to keep the laptop panel off through it
 (`hyprctl tapestry-xreal-hold`).
 
-The ultrawide flag is NOT restored. On a One Pro (2026-12-06) sbs-on flipped ultrawide_enable
-1 -> 0 and sbs-off left it at 0, and the plugin's one-shot only sets it once per plug-in ("already
-handled for this attach"). The only setter for it is the one the plugin itself uses:
-libexec/xreal-ultrawide's SETTERS['ultrawide_enable'] = 0x2826, sent by `switch()` as
-`control.set('ultrawide_enable', FLAG_ON)`. 0x2826 is on this tool's never-send list, so after
-the input mode is back sbs-off only reads the flag (getter 0x2825) and, when it differs from the
-before-state, says so and exits 7 (`off-ultrawide-lost`). Ways back, for the owner to choose:
-unplug and re-plug the glasses (a new attach: the plugin's one-shot sets the flag again), or
-deliberately allow 0x2826 here, which this spike doesn't do.
+The ultrawide flag. On a One Pro (2026-12-06) sbs-on flipped ultrawide_enable 1 -> 0 and sbs-off
+left it at 0, and the plugin's one-shot only sets it once per plug-in ("already handled for this
+attach"). The owner approved (2026-12-06 22:08 America/New_York) sending 0x2826 for one purpose
+only: to turn ultrawide_enable back ON after a viewer run. So:
 
-Exit codes: 0 done (or already so), 3 no glasses, 4 something unexpected (unknown mode, a read
-failed: nothing was sent), 5 the glasses refused, 6 accepted but the signal didn't change,
-7 the input mode is back but the ultrawide flag isn't what it was (see above).
+- 0x2826 is RESTORE_ONLY_ID, a constant kept apart from the allowlist. check_ids() fails the import
+  if it (or 0x2711 or 0x275F) is ever on the allowlist, and SafeControl._exchange refuses it.
+- restore_ultrawide() is the only code that sends it, with the only body it may carry,
+  RESTORE_BODY = setter_body(FLAG_ON) = `1a 02 08 01`: exactly what libexec/xreal-ultrawide's
+  `switch()` sends with `control.set('ultrawide_enable', FLAG_ON)`. There is no value argument;
+  value 0 is never sent.
+- Only sbs-off calls it, after the input mode is back, and it sends only when the before-state
+  says ultrawide_enable 1 and fresh getter reads (0x2825, 0x2821, 0x275E) say the flag is 0, the
+  input mode is flat (the before-state's mode) and display_configuration is the before-state's.
+  Otherwise it sends nothing (a flag that is still 1, a before-state of 0, side by side ...).
+- Before the send it lets the glasses settle (as the plugin does) and arms the panel hold; after
+  it, it waits up to RESTORE_WAIT (10 s) for the connector to offer 3840x1080 again, then re-reads
+  0x2825 and 0x275E on a fresh connection. Restored when the flag reads 1 or the connector offers
+  3840x1080 again; otherwise (refused, an error, still 0 after the wait) sbs-off exits 7
+  (`off-ultrawide-lost`) and the launcher tells the wearer to re-plug the glasses.
+
+Exit codes: 0 done (or already so, including a restored ultrawide flag), 3 no glasses, 4 something
+unexpected (unknown mode, a read failed: nothing was sent), 5 the glasses refused, 6 accepted but
+the signal didn't change, 7 the input mode is back but the ultrawide flag isn't what it was and
+the restore didn't bring it back (see above).
 
 First run against real glasses (a One Pro) on 2026-12-06: sbs-on and sbs-off worked.
 """
@@ -71,20 +85,48 @@ FLAT = uw['FLAT']
 SIDE_BY_SIDE = uw['SIDE_BY_SIDE']
 GETTER_IDS = frozenset(message_id for message_id, _ in uw['GETTERS'].values())
 ALLOWED_IDS = GETTER_IDS | {INPUT_MODE_SET}
-NEVER = frozenset({0x2826, 0x2711, 0x275F})
-assert not ALLOWED_IDS & NEVER
-# The ultrawide flag's setter, as the plugin sends it. Checked against NEVER at import: restoring
-# the flag would take this id, which is why sbs-off only reports it (see the docstring).
+# Never sent by anything here.
+BLOCKED = frozenset({0x2711, 0x275F})
+# The ultrawide flag's setter, as the plugin sends it (libexec/xreal-ultrawide SETTERS). Not on the
+# allowlist: only restore_ultrawide() sends it, and only to turn the flag back on (see the docstring).
 ULTRAWIDE_SETTER = uw['SETTERS']['ultrawide_enable']
-assert ULTRAWIDE_SETTER in NEVER and ULTRAWIDE_SETTER not in ALLOWED_IDS
+RESTORE_ONLY_ID = 0x2826
+# What the general path (SafeControl._exchange) refuses even if it were allowlisted.
+NEVER = BLOCKED | {RESTORE_ONLY_ID}
+
+
+def check_ids(allowed, restore_only, setter):
+    """The load-time guard: nothing blocked or restore-only on the allowlist, and the restore-only
+    id is the plugin's ultrawide setter and nothing else. Raises, so `python -O` keeps it."""
+    if allowed & BLOCKED:
+        raise RuntimeError(f'blocked ids on the allowlist: {sorted(map(hex, allowed & BLOCKED))}')
+    if restore_only in allowed:
+        raise RuntimeError(f'{restore_only:#06x} is restore-only and must not be on the allowlist')
+    if restore_only != 0x2826 or setter != restore_only:
+        raise RuntimeError(f'the restore-only id is {restore_only:#06x}, the plugin\'s ultrawide setter {setter:#06x}')
+    if restore_only in BLOCKED:
+        raise RuntimeError('the restore-only id is blocked')
+
+
+check_ids(ALLOWED_IDS, RESTORE_ONLY_ID, ULTRAWIDE_SETTER)
 FLAG_OFF = uw['FLAG_OFF']
 FLAG_ON = uw['FLAG_ON']
 GETTER_BODY = uw['getter_body']()
 SETTER_BODIES = {uw['setter_body'](FLAT), uw['setter_body'](SIDE_BY_SIDE)}
-assert SETTER_BODIES == {bytes.fromhex('1a020800'), bytes.fromhex('1a020801')}
+if SETTER_BODIES != {bytes.fromhex('1a020800'), bytes.fromhex('1a020801')}:
+    raise RuntimeError('unexpected input-mode bodies')
+# The one body 0x2826 may carry: ultrawide_enable = 1, encoded as Control.set does it.
+RESTORE_BODY = uw['setter_body'](FLAG_ON)
+if FLAG_ON != 1 or RESTORE_BODY != bytes.fromhex('1a020801'):
+    raise RuntimeError(f'unexpected ultrawide restore body {RESTORE_BODY.hex()}')
 
 ULTRAWIDE_MODE = uw['ULTRAWIDE_MODE']  # 3840x1080, which side by side uses too
 SWITCH_WAIT = 8.0
+# After the restore: how long the glasses get to offer 3840x1080 again.
+RESTORE_WAIT = 10.0
+# Before it: the plugin's settle between a mode change and the flag (the One Pro went black when
+# the flag came about 1 s after a re-plug; 3 s or more later it worked).
+FLAG_SETTLE = uw['FLAG_SETTLE']
 
 EXIT = {'on': 0, 'off': 0, 'already': 0, 'absent': 3, 'unknown': 4, 'failed': 4, 'refused': 5, 'no-change': 6,
         'off-ultrawide-lost': 7}
@@ -236,32 +278,86 @@ def sbs_on(glasses):
         control.close()
 
 
-def ultrawide_check(glasses, device, saved):
-    """After the input mode is back: is the ultrawide flag what it was before sbs-on? Reads only
-    (getter 0x2825). Restoring it would take 0x2826, which is never sent (see the docstring).
-    Returns 'same', 'lost' or 'unknown'."""
+def read_flag_state(glasses, device):
+    """Fresh getter reads after the input mode is back: (input_mode, ultrawide_enable,
+    display_configuration). Getters only."""
+    control = glasses.control(device)
+    if control is None:
+        raise ConnectionError('no control connection')
+    try:
+        return (control.get('input_mode'), control.get('ultrawide_enable'),
+                control.get('display_configuration'))
+    finally:
+        control.close()
+
+
+def restore_ultrawide(glasses, device, saved, changed):
+    """After sbs-off put the input mode back: turn the ultrawide flag back on if sbs-on lost it.
+    The ONLY code that sends 0x2826, and only RESTORE_BODY (ultrawide_enable = 1), and only when
+    the before-state said 1 and fresh reads say 0, flat, and the same display configuration.
+    Returns 'same' (nothing to do), 'restored', 'lost' (not restored: sbs-off exits 7) or
+    'unknown' (no before-state flag, or the reads failed: nothing sent)."""
     if saved is None:
         return 'unknown'
     try:
-        control = glasses.control(device)
-    except OSError as error:
-        log(f'control port (ultrawide check): {error}')
-        return 'unknown'
-    if control is None:
-        return 'unknown'
-    try:
-        flag = control.get('ultrawide_enable')
+        mode, flag, configuration = read_flag_state(glasses, device)
     except (OSError, TimeoutError, ConnectionError, ValueError, RuntimeError) as error:
         log(f'ultrawide check: {error}')
         return 'unknown'
-    finally:
-        control.close()
+    log(f'after sbs-off: input_mode {mode}, ultrawide_enable {flag}, display_configuration {configuration}')
     if flag == saved:
         log(f'ultrawide_enable is {flag}, as before sbs-on')
         return 'same'
-    log(f'ultrawide_enable is {flag}, it was {saved} before sbs-on. NOT restoring it: its setter '
-        f"{ULTRAWIDE_SETTER:#06x} (libexec/xreal-ultrawide SETTERS['ultrawide_enable']) is on the never-send "
-        'list. Unplug and re-plug the glasses to get it back (the plugin sets it once per plug-in).')
+    expected = glasses.read_before_state().get('display_configuration')
+    if saved != FLAG_ON or flag != FLAG_OFF or mode != FLAT or configuration is None \
+            or configuration != expected:
+        log(f'ultrawide_enable is {flag}, it was {saved} before sbs-on; not restoring it (only 0 -> 1 in '
+            f'flat mode at the before-state\'s display configuration {expected}). Unplug and re-plug the '
+            'glasses to get it back.')
+        return 'lost'
+    if changed:
+        # As the plugin: the flag only once the glasses have settled after the mode change's re-plug.
+        time.sleep(FLAG_SETTLE)
+    try:
+        control = glasses.control(device)
+    except OSError as error:
+        log(f'control port (ultrawide restore): {error}')
+        return 'lost'
+    if control is None:
+        return 'lost'
+    try:
+        # Read again right before the send: still 0, still flat.
+        if control.get('ultrawide_enable') != FLAG_OFF or control.get('input_mode') != FLAT:
+            log('the glasses changed while settling; not restoring ultrawide_enable')
+            return 'lost'
+        log(f'panel hold: {glasses.arm_hold()}')
+        log(f'restoring ultrawide_enable {FLAG_OFF} -> {FLAG_ON} ({RESTORE_ONLY_ID:#06x} {RESTORE_BODY.hex()})')
+        # Past SafeControl's allowlist on purpose: the restore-only id with its one fixed body.
+        status, _, _ = uw['Control']._exchange(control, RESTORE_ONLY_ID, RESTORE_BODY)
+    except (OSError, TimeoutError, ConnectionError, ValueError, RuntimeError) as error:
+        log(f'ultrawide restore: {error}')
+        return 'lost'
+    finally:
+        control.close()
+    if status:
+        log(f'the glasses refused ultrawide_enable={FLAG_ON} with status {status}')
+        return 'lost'
+    shown = bool(uw['wait'](lambda: glasses.showing(True), RESTORE_WAIT))
+    found = glasses.machine.connector()
+    modes = found[2] if found else []
+    log(f'connector {found[0].name if found else None}: '
+        f'{"offers" if shown else f"after {RESTORE_WAIT:g} s still does not offer"} {ULTRAWIDE_MODE} '
+        f'(modes {" ".join(sorted(set(modes)))})')
+    flag = configuration = None
+    try:
+        _, flag, configuration = read_flag_state(glasses, device)
+    except (OSError, TimeoutError, ConnectionError, ValueError, RuntimeError) as error:
+        log(f'ultrawide re-read: {error}')
+    log(f'after the restore: ultrawide_enable {flag}, display_configuration {configuration}')
+    if flag == FLAG_ON or shown:
+        return 'restored'
+    log(f'timed out: ultrawide_enable is still {flag} and no {ULTRAWIDE_MODE} after {RESTORE_WAIT:g} s. '
+        'Unplug and re-plug the glasses to get it back.')
     return 'lost'
 
 
@@ -293,7 +389,8 @@ def sbs_off(glasses):
             # The input mode first, then the flag: it is only worth reading once the glasses have
             # settled in the mode they will stay in.
             control.close()
-            if ultrawide_check(glasses, device, saved_flag) == 'lost' and outcome != 'on':
+            flag = restore_ultrawide(glasses, device, saved_flag, outcome == 'off')
+            if flag == 'lost' and outcome != 'on':
                 outcome = 'off-ultrawide-lost'
             glasses.before.unlink(missing_ok=True)
         return outcome

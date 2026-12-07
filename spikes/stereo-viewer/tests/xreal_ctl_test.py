@@ -2,6 +2,9 @@
 
     python3 -B -I spikes/stereo-viewer/tests/xreal_ctl_test.py
 """
+import ast
+import contextlib
+import io
 import json
 from pathlib import Path
 import runpy
@@ -18,6 +21,10 @@ G = ctl['G']
 for name, seconds in (('LINK_WAIT', 1.0), ('REPLY_TIMEOUT', 2.0), ('READY_WAIT', 0.0), ('READY_SETTLE', 0.0)):
     G[name] = seconds
 ctl['change'].__globals__['SWITCH_WAIT'] = 2.0
+ctl['change'].__globals__['FLAG_SETTLE'] = 0.0
+ctl['change'].__globals__['RESTORE_WAIT'] = 1.0
+RESTORE = 0x2826
+RESTORE_BODY = '1a020801'
 
 # The One Pro's EDID base block in its regular mode, as in tests/xreal_ultrawide_test.py.
 ONE_PRO_REGULAR = bytes.fromhex(
@@ -31,8 +38,13 @@ class FakeGlasses:
     """The control port: answers the getters, and the input-mode setter by changing the modes the
     connector offers, as the real glasses are expected to."""
 
-    def __init__(self, connector, input_mode=0, refuse=0, ultrawide=0, sbs_clears_ultrawide=False):
+    def __init__(self, connector, input_mode=0, refuse=0, ultrawide=0, sbs_clears_ultrawide=False,
+                 restore='works'):
         self.values = {0x275E: 9, 0x2821: input_mode, 0x2825: ultrawide}
+        # How 0x2826 (the ultrawide flag) is answered: 'works' (the flag follows and the connector
+        # offers 3840x1080, as the plugin's one-shot sees it), 'refuse' (status 1), 'silent'
+        # (accepted, nothing changes), 'mode-only' (3840x1080 comes back, the flag still reads 0).
+        self.restore = restore
         # What a One Pro did on 2026-12-06: side by side on turned the ultrawide flag off, and
         # side by side off left it off.
         self.sbs_clears_ultrawide = sbs_clears_ultrawide
@@ -68,6 +80,13 @@ class FakeGlasses:
                         fields = b'\x10' + bytes([value]) if value else b''
                     elif message == 0x2822 and self.refuse:
                         fields = b'\x08' + bytes(uw['varint'](self.refuse))
+                    elif message == 0x2826 and self.restore != 'refuse':
+                        assert body[:3] == b'\x1a\x02\x08' and len(body) == 4, body.hex()
+                        if self.restore == 'works':
+                            self.values[0x2825] = body[-1]
+                        if self.restore in ('works', 'mode-only') and body[-1]:
+                            (self.connector / 'modes').write_text('3840x1080\n1920x1080\n')
+                        fields = b''
                     elif message == 0x2822:
                         self.values[0x2821] = body[-1]
                         if body[-1] and self.sbs_clears_ultrawide:
@@ -131,8 +150,13 @@ class XrealCtlTest(unittest.TestCase):
         self.addCleanup(g.close)
         return g
 
-    def assertOnlyAllowed(self, fake):
+    def assertOnlyAllowed(self, fake, restores=0):
+        """Only allowlisted requests, plus `restores` sends of 0x2826 with ultrawide_enable = 1."""
+        sent = [body.hex() for m, body in fake.requests if m == RESTORE]
+        self.assertEqual(sent, [RESTORE_BODY] * restores)
         for message, body in fake.requests:
+            if message == RESTORE:
+                continue
             self.assertIn(message, ctl['ALLOWED_IDS'])
             self.assertNotIn(message, (0x2826, 0x2711, 0x275F))
             if message == 0x2822:
@@ -230,46 +254,146 @@ class XrealCtlTest(unittest.TestCase):
         self.assertEqual(json.loads(f.before.read_text())['ultrawide_enable'], 1)
         self.assertEqual(ctl['status'](glasses)['before_ultrawide_enable'], 1)
 
-    def test_sbs_off_reports_a_lost_ultrawide_flag_and_never_sets_it(self):
+    def lost_then_off(self, **kwargs):
+        """sbs-on on glasses that lose the flag (as the One Pro did), then sbs-off."""
         f = self.fixture()
-        fake = self.fake(f, ultrawide=1, sbs_clears_ultrawide=True)
+        fake = self.fake(f, ultrawide=1, sbs_clears_ultrawide=True, **kwargs)
         glasses = f.glasses(fake)
         self.assertEqual(ctl['sbs_on'](glasses), 'on')
-        start = len(fake.requests)
+        self.assertEqual(fake.values[0x2825], 0)
+        start, holds = len(fake.requests), len(f.holds)
         outcome = ctl['sbs_off'](glasses)
+        return f, fake, outcome, [m for m, _ in fake.requests[start:]], f.holds[holds:]
+
+    def test_sbs_off_restores_a_lost_ultrawide_flag(self):
+        f, fake, outcome, after, holds = self.lost_then_off()
+        self.assertEqual(outcome, 'off')
+        self.assertEqual(ctl['EXIT'][outcome], 0)
+        self.assertEqual(fake.values[0x2821], 0)
+        self.assertEqual(fake.values[0x2825], 1)
+        self.assertIn('3840x1080', (f.connector / 'modes').read_text())
+        # The input mode back first, then the flag read, then the one restore, then the re-read.
+        self.assertEqual(after.count(RESTORE), 1)
+        restore = after.index(RESTORE)
+        self.assertLess(after.index(0x2822), after.index(0x2825))
+        self.assertLess(after.index(0x2825), restore)
+        self.assertIn(0x2825, after[restore + 1:])
+        self.assertIn(0x275E, after[restore + 1:])
+        # The panel hold before each re-plug: the input mode's, then the flag's.
+        self.assertEqual(len(holds), 2)
+        self.assertFalse(f.before.exists())
+        self.assertOnlyAllowed(fake, restores=1)
+
+    def test_the_restore_body_is_the_plugins_encoding_for_value_1(self):
+        # What libexec/xreal-ultrawide's own Control.set('ultrawide_enable', FLAG_ON) puts on the wire.
+        f = self.fixture()
+        plugin = self.fake(f)
+        control = uw['Control'](plugin.address)
+        self.assertEqual(control.set('ultrawide_enable', uw['FLAG_ON']), 0)
+        control.close()
+        self.assertEqual(plugin.requests, [(RESTORE, bytes.fromhex(RESTORE_BODY))])
+        _, fake, _, _, _ = self.lost_then_off()
+        self.assertEqual([r for r in fake.requests if r[0] == RESTORE], plugin.requests)
+        self.assertEqual(ctl['RESTORE_BODY'], uw['setter_body'](uw['FLAG_ON']))
+        self.assertEqual(ctl['RESTORE_ONLY_ID'], uw['SETTERS']['ultrawide_enable'])
+
+    def test_a_refused_restore_still_exits_7(self):
+        f, fake, outcome, after, _ = self.lost_then_off(restore='refuse')
         self.assertEqual(outcome, 'off-ultrawide-lost')
         self.assertEqual(ctl['EXIT'][outcome], 7)
         self.assertEqual(fake.values[0x2821], 0)  # the input mode is back
-        self.assertEqual(fake.values[0x2825], 0)  # the flag is not: nothing may set it
-        after = fake.requests[start:]
-        messages = [m for m, _ in after]
-        # The order: the input mode back first, then the flag read (only read).
-        self.assertIn(0x2822, messages)
-        self.assertGreater(len(messages) - 1 - messages[::-1].index(0x2825), messages.index(0x2822))
-        self.assertNotIn(0x2826, [m for m, _ in fake.requests])
+        self.assertEqual(fake.values[0x2825], 0)
+        self.assertEqual(after.count(RESTORE), 1)  # tried once, not retried
         self.assertFalse(f.before.exists())
-        self.assertOnlyAllowed(fake)
+        self.assertOnlyAllowed(fake, restores=1)
 
-    def test_sbs_off_with_the_flag_unchanged_is_plain_off(self):
+    def test_a_restore_that_changes_nothing_times_out_with_7(self):
+        f, fake, outcome, after, _ = self.lost_then_off(restore='silent')
+        self.assertEqual(outcome, 'off-ultrawide-lost')
+        self.assertEqual(after.count(RESTORE), 1)
+        self.assertIn(0x2825, after[after.index(RESTORE) + 1:])  # re-read after the wait
+        self.assertNotIn('3840x1080', (f.connector / 'modes').read_text())
+        self.assertOnlyAllowed(fake, restores=1)
+
+    def test_the_ultrawide_mode_back_counts_as_restored(self):
+        f, fake, outcome, _, _ = self.lost_then_off(restore='mode-only')
+        self.assertEqual(outcome, 'off')
+        self.assertIn('3840x1080', (f.connector / 'modes').read_text())
+        self.assertOnlyAllowed(fake, restores=1)
+
+    def test_no_restore_when_the_flag_was_0(self):
+        # Before 0, now 1: reported (exit 7, as before), never turned off with 0x2826.
         f = self.fixture()
-        fake = self.fake(f, ultrawide=1)
+        fake = self.fake(f, ultrawide=0)
+        glasses = f.glasses(fake)
+        self.assertEqual(ctl['sbs_on'](glasses), 'on')
+        fake.values[0x2825] = 1
+        self.assertEqual(ctl['sbs_off'](glasses), 'off-ultrawide-lost')
+        self.assertEqual(fake.values[0x2825], 1)
+        self.assertOnlyAllowed(fake)
+        # Before 0, now 0: plain off.
+        f = self.fixture()
+        fake = self.fake(f, ultrawide=0, sbs_clears_ultrawide=True)
         glasses = f.glasses(fake)
         self.assertEqual(ctl['sbs_on'](glasses), 'on')
         self.assertEqual(ctl['sbs_off'](glasses), 'off')
         self.assertOnlyAllowed(fake)
 
-    def test_the_ultrawide_setter_stays_refused(self):
-        # The plugin's setter for the flag is 0x2826, on the never-send list: not added, not sendable.
+    def test_no_restore_at_another_display_configuration(self):
+        f = self.fixture()
+        fake = self.fake(f, ultrawide=1, sbs_clears_ultrawide=True)
+        glasses = f.glasses(fake)
+        self.assertEqual(ctl['sbs_on'](glasses), 'on')
+        fake.values[0x275E] = 5
+        self.assertEqual(ctl['sbs_off'](glasses), 'off-ultrawide-lost')
+        self.assertOnlyAllowed(fake)
+
+    def test_no_restore_when_the_glasses_stay_side_by_side(self):
+        # They were side by side before the viewer: the input mode stays so, and no flag is sent.
+        f = self.fixture()
+        fake = self.fake(f, input_mode=1)
+        glasses = f.glasses(fake)
+        f.before.parent.mkdir(parents=True)
+        f.before.write_text(json.dumps({'input_mode': 1, 'ultrawide_enable': 1, 'display_configuration': 9}))
+        self.assertEqual(ctl['sbs_off'](glasses), 'off-ultrawide-lost')
+        self.assertOnlyAllowed(fake)
+
+    def test_no_restore_without_a_before_state(self):
+        f = self.fixture()
+        fake = self.fake(f, input_mode=1)
+        self.assertEqual(ctl['sbs_off'](f.glasses(fake)), 'off')
+        self.assertOnlyAllowed(fake)
+
+    def test_status_and_sbs_on_never_restore(self):
+        # A before-state that says 1 and glasses at 0: only sbs-off may send 0x2826.
+        f = self.fixture()
+        fake = self.fake(f, ultrawide=0)
+        glasses = f.glasses(fake)
+        f.before.parent.mkdir(parents=True)
+        f.before.write_text(json.dumps({'input_mode': 0, 'ultrawide_enable': 1, 'display_configuration': 9}))
+        self.assertEqual(ctl['status'](glasses)['before_ultrawide_enable'], 1)
+        self.assertEqual(ctl['sbs_on'](glasses), 'on')
+        self.assertEqual(ctl['sbs_on'](glasses), 'already')
+        self.assertOnlyAllowed(fake)
+        # The command line has no other way in: no raw requests, no ids, no values.
+        for argv in (['raw', '0x2826', '1'], ['sbs-off', '0x2826'], ['restore'], ['--id', '0x2826', 'status']):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                ctl['main'](argv)
+        self.assertOnlyAllowed(fake)
+
+    def test_the_general_path_refuses_0x2826(self):
         self.assertEqual(ctl['ULTRAWIDE_SETTER'], 0x2826)
+        self.assertEqual(ctl['RESTORE_ONLY_ID'], 0x2826)
         self.assertEqual(uw['SETTERS']['ultrawide_enable'], 0x2826)
-        self.assertIn(0x2826, ctl['NEVER'])
+        self.assertNotIn(0x2826, ctl['ALLOWED_IDS'])
         self.assertTrue(ctl['NEVER'] >= {0x2826, 0x2711, 0x275F})
         self.assertFalse(ctl['ALLOWED_IDS'] & ctl['NEVER'])
         f = self.fixture()
-        fake = self.fake(f, ultrawide=1)
+        fake = self.fake(f, ultrawide=0)
         control = ctl['SafeControl'](fake.address)
         self.addCleanup(control.close)
         for value in (0, 1):
+            # Even with the restore's own body, the allowlisted path refuses it.
             with self.assertRaises(PermissionError):
                 control._exchange(0x2826, uw['setter_body'](value))
             with self.assertRaises(PermissionError):
@@ -277,6 +401,49 @@ class XrealCtlTest(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 control._exchange(0x275F, uw['setter_body'](value))
         self.assertEqual(fake.requests, [])
+
+    def test_the_load_time_guard_splits_restore_only_from_the_allowlist(self):
+        check, allowed = ctl['check_ids'], ctl['ALLOWED_IDS']
+        check(allowed, 0x2826, 0x2826)
+        for bad in (allowed | {0x2826}, allowed | {0x2711}, allowed | {0x275F}):
+            with self.assertRaises(RuntimeError):
+                check(bad, 0x2826, 0x2826)
+        for restore_only, setter in ((0x2711, 0x2711), (0x275F, 0x275F), (0x2822, 0x2826), (0x2826, 0x275F)):
+            with self.assertRaises(RuntimeError):
+                check(allowed, restore_only, setter)
+        # And the module itself refuses to load with 0x2826 (or 0x2711, 0x275F) on the allowlist.
+        path = HERE / 'xreal_ctl.py'
+        source = path.read_text()
+        line = 'ALLOWED_IDS = GETTER_IDS | {INPUT_MODE_SET}'
+        self.assertEqual(source.count(line), 1)
+        for extra in ('0x2826', '0x2711', '0x275F'):
+            patched = source.replace(line, f'ALLOWED_IDS = GETTER_IDS | {{INPUT_MODE_SET, {extra}}}')
+            with self.assertRaises(RuntimeError):
+                exec(compile(patched, str(path), 'exec'), {'__file__': str(path), '__name__': 'patched'})
+
+    def test_only_restore_ultrawide_can_send_0x2826(self):
+        # In the source: the restore-only id, its body and the base Control's unchecked _exchange
+        # appear in one function only (besides their definitions and the load-time guard).
+        tree = ast.parse((HERE / 'xreal_ctl.py').read_text())
+        users = {}
+        for node in tree.body:
+            name = node.name if isinstance(node, (ast.FunctionDef, ast.ClassDef)) else '<module>'
+            for sub in ast.walk(node):
+                if isinstance(sub, ast.Name) and sub.id in ('RESTORE_ONLY_ID', 'RESTORE_BODY'):
+                    users.setdefault(sub.id, set()).add(name)
+                if isinstance(sub, ast.Constant) and sub.value == 0x2826:
+                    users.setdefault('0x2826', set()).add(name)
+                if isinstance(sub, ast.Attribute) and sub.attr == '_exchange' and \
+                        isinstance(sub.value, ast.Subscript) and ast.unparse(sub.value) == "uw['Control']":
+                    users.setdefault('Control._exchange', set()).add(name)
+        self.assertEqual(users['RESTORE_ONLY_ID'], {'<module>', 'restore_ultrawide'})
+        self.assertEqual(users['RESTORE_BODY'], {'<module>', 'restore_ultrawide'})
+        self.assertEqual(users['0x2826'], {'<module>', 'check_ids'})
+        self.assertEqual(users['Control._exchange'], {'restore_ultrawide'})
+        # And only sbs_off calls it.
+        callers = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)
+                   for sub in ast.walk(node) if isinstance(sub, ast.Call) and ast.unparse(sub.func) == 'restore_ultrawide'}
+        self.assertEqual(callers, {'sbs_off'})
 
     def test_the_allowlist_stops_anything_else_before_it_is_sent(self):
         f = self.fixture()
@@ -289,6 +456,8 @@ class XrealCtlTest(unittest.TestCase):
                 control._exchange(message, body)
         with self.assertRaises(PermissionError):
             control.set('ultrawide_enable', 1)
+        with self.assertRaises(PermissionError):
+            control.set_input_mode(5)
         self.assertEqual(control.get('input_mode'), 0)
         self.assertEqual([m for m, _ in fake.requests], [0x2821])
 

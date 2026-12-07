@@ -22,7 +22,7 @@ What the first run on a One Pro showed, and what v2 changed because of it:
 | With `--no-imu` the knot stayed put in the room and followed XREAL's own recenter: in SBS mode the glasses do their own 3DoF anchoring. With host rotation on, the knot moved about opposite to the head. | The host no longer turns the view. `--imu-mode neck` (the default) uses the head's turn only for a neck model: the eyes' translation, for motion parallax. `--imu-mode rotate` keeps v1's behavior for reference; `--imu-mode off` (alias `--no-imu`) uses no IMU. |
 | No depth, too far and too small (1.25 m, 0.5 m). | The model sits 0.7 m away, 0.25 m across, with real-scale disparity (about 150 px crossed per eye), over a 10 cm floor grid. |
 | The first frame was 4800x1350 on the 3840x1080 DP-2 output at Hyprland scale 1.25: the scale was applied twice. | The fullscreen window asks for the display's logical size (3072x864 there) as borderless desktop fullscreen, so the framebuffer is the output's true 3840x1080; everything is sized from the window's pixels (`src/layout.hpp`, unit-tested). The log says `first frame out at WxH px` and warns when that differs from the output. |
-| `sbs-on` flipped `ultrawide_enable` 1 -> 0 and `sbs-off` didn't restore it; the plugin only restores it once per plug-in. | `sbs-on` records `ultrawide_enable` and `display_configuration` in the before-state file. Restoring the flag is **refused**: see "The ultrawide flag" below. `sbs-off` reports a lost flag (exit 7) and the launcher notifies to re-plug. |
+| `sbs-on` flipped `ultrawide_enable` 1 -> 0 and `sbs-off` didn't restore it; the plugin only restores it once per plug-in. | `sbs-on` records `ultrawide_enable` and `display_configuration` in the before-state file. `sbs-off` turns a lost flag back on with 0x2826, restore only (see "The ultrawide flag" below); only when that fails does it exit 7 and the launcher notify to re-plug. |
 | | The launcher always runs `sbs-off`: normal exit, Ctrl-C, SIGTERM (`timeout`, the unplug), SIGHUP, the viewer killed, and the launcher itself SIGKILLed (a guard process). |
 | | Slow auto-spin (15 deg/s), mouse-drag orbit, wheel zoom. |
 
@@ -68,19 +68,26 @@ is about 150 px of crossed disparity per 1920 px eye. If it's hard to fuse, try
 `--screen-distance 1.5`; `--screen-distance 0.7` puts the model's center at zero parallax
 (easy to fuse, but it then reads as far away with stretched depth).
 
-### The ultrawide flag (refused restore)
+### The ultrawide flag (restore only)
 
-The only setter for `ultrawide_enable` is the one the plugin uses: `libexec/xreal-ultrawide` line
-80, `SETTERS = {..., 'ultrawide_enable': 0x2826}`, sent by `switch()` as
-`control.set('ultrawide_enable', FLAG_ON)` (lines 556 and 591) through `Control.set` (line 285).
-**0x2826 is on the do-not-send list**, so v2 does not add it to `xreal_ctl.py`'s allowlist (an
-import-time assert keeps it that way: `ULTRAWIDE_SETTER in NEVER`). `sbs-off` restores the input
-mode, then only *reads* the flag (getter 0x2825) and, when it differs from the before-state,
-logs it and exits 7 (`off-ultrawide-lost`); the launcher shows a notification. Ways back, for
-the owner to choose:
+The only setter for `ultrawide_enable` is the one the plugin uses: `libexec/xreal-ultrawide`
+`SETTERS = {..., 'ultrawide_enable': 0x2826}`, sent by `switch()` as
+`control.set('ultrawide_enable', FLAG_ON)` through `Control.set`, body `1a 02 08 01`. The owner
+approved (2026-12-06 22:08 America/New_York) sending it for one thing only: turning the flag back
+ON after a viewer run. In `xreal_ctl.py`:
 
-1. Unplug and re-plug the glasses: a new attach, so the plugin's one-shot sets the flag again.
-2. Decide to allow 0x2826 (value 0/1 only) in `xreal_ctl.py`. Not done here.
+- 0x2826 is `RESTORE_ONLY_ID`, kept off the allowlist. The load-time guard (`check_ids`) fails if
+  it, 0x2711 or 0x275F is ever on `ALLOWED_IDS`, and `SafeControl._exchange` refuses it like
+  anything else, so `status`, `sbs-on` and every allowlisted call can't send it.
+- `restore_ultrawide()` is the only sender, with the one fixed body `RESTORE_BODY` (value 1; no
+  value argument, so 0 is never sent). Only `sbs-off` calls it, after the input mode is back.
+- It sends only when the before-state says `ultrawide_enable` 1 and fresh getters say the flag is
+  0, the input mode flat and `display_configuration` the before-state's. It lets the glasses
+  settle first (the plugin's 5 s), arms the panel hold, sends once, waits up to 10 s for the
+  connector to offer 3840x1080, then re-reads 0x2825 and 0x275E.
+- Restored (the flag reads 1, or 3840x1080 is back): `sbs-off` exits 0 and the launcher says
+  nothing. Refused, an error, or still 0 after the wait: exit 7 (`off-ultrawide-lost`), and the
+  launcher notifies to unplug and re-plug the glasses (the plugin's one-shot then sets it again).
 
 ## What's here
 
@@ -243,6 +250,9 @@ Verified away from the glasses:
 - `xreal_ctl.py` against fake glasses:
   - It only ever sends the getters and `0x2822` with `1a020801` or `1a020800`.
   - The allowlist refuses `0x2826`, `0x2711`, `0x275F` and any other body before sending.
+  - `0x2826` goes out only from `sbs-off`'s restore, with `1a020801` (the plugin's own bytes),
+    only for a before-state 1 and a current 0; a refusal or a timeout exits 7. The load-time
+    guard fails with `0x2826`, `0x2711` or `0x275F` on the allowlist.
   - The hold is asked for before the setter.
   - The before-state survives a repeated `sbs-on`. `sbs-off` restores it and deletes the file.
   - A refusal, an unknown mode and missing glasses all leave the mode alone.
@@ -264,7 +274,8 @@ Verified for v2, away from the glasses (2026-12-06, offscreen on the Omarchy lap
   the offscreen 3840x1080 frame is 3840x1080.
 - `xreal_ctl.py`: the before-state holds input_mode, ultrawide_enable and display_configuration
   as read before the setter; sbs-off restores the mode first, then reads the flag; 0x2826 (0 and 1)
-  and 0x275F stay refused before a byte is sent; the allowlist is unchanged.
+  and 0x275F stay refused on the general path before a byte is sent; the allowlist is unchanged
+  (the restore-only send that follows came later, see "The ultrawide flag").
 - The launcher: every way out in the table above, against fakes.
 
 Not verified (v2 hasn't touched glasses or a live Hyprland; no session was available for
@@ -322,9 +333,10 @@ python3 spikes/stereo-viewer/xreal_ctl.py status     # input_mode 0, before_stat
 - [ ] **T6: always restored.** Quit with Esc, then again with Ctrl-C, then with
   `timeout 20 spikes/stereo-viewer/launch --again DP-2 spikes/stereo-viewer/models/knot.glb`:
   each time the glasses come back flat (`status`: input_mode 0, no before-state file).
-- [ ] **T7: the ultrawide flag.** After each exit, `status` shows `ultrawide_enable`. If it is 0
-  (the launcher notified "ultrawide mode did not come back"), unplug and re-plug the glasses to
-  get the ultrawide canvas back.
+- [ ] **T7: the ultrawide flag.** After each exit, `status` shows `ultrawide_enable` 1 again
+  and the glasses offer 3840x1080, with no re-plug: the launcher's log shows `restoring
+  ultrawide_enable 0 -> 1` and `sbs-off: exit 0`. If it is 0 (the launcher notified "ultrawide
+  mode did not come back"), unplug and re-plug the glasses to get the ultrawide canvas back.
 
 By hand, the pieces separately (the launcher does all of this for you):
 

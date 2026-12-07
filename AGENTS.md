@@ -24,6 +24,33 @@ code says "canvas" only in internal names (see "The rename" below).
   (`ci/check.sh` fails if either is tracked), and whatever should outlast the work goes into the
   commits that build it.
 
+## rstack skills are links, not copies
+
+The [alxrod/rstack](https://github.com/alxrod/rstack) skills (auto-plan, delete-requirements,
+measure-dev-cycle, question-requirements, scope-work, state-requirements, status-report,
+system-diagram) in `.agents/skills/`, `.claude/skills/` and `.cursor/skills/`, and its rules in
+`.cursor/rules/`, are symlinks into one local clone of rstack, not copies. The links are
+gitignored by name, and `git pull` in that clone updates this repository and every other one
+that links it.
+
+If a skill or rule is missing or a link is broken (a new device, a fresh clone or a new
+worktree), do not copy skills into this repository. Clone rstack on its own, outside this
+repository, then recreate the links from the checkout's root:
+
+```sh
+[ -d ~/git/rstack ] || git clone https://github.com/alxrod/rstack ~/git/rstack
+~/git/rstack/scripts/link.sh .
+```
+
+To update the skills, run `git -C ~/git/rstack pull`, then rerun `link.sh` so it links added
+skills and prunes removed ones. A new rstack skill also needs its name added to the rstack block
+in `.gitignore`, or `git status` shows its links.
+
+`omarchy-vm` is different: it is this repository's own skill, committed in
+`.agents/skills/omarchy-vm/` with a committed relative link at `.claude/skills/omarchy-vm`.
+Keep it committed; never replace it with an rstack link or ignore it. `link.sh` never
+overwrites a real directory, and it only links rstack's own skill names.
+
 ## passkey-push lives here now
 
 `passkey-push/` came from omarchy-setup's `components/passkey-push` at 9eee402 and is packaged

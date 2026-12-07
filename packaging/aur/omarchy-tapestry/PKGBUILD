@@ -1,0 +1,105 @@
+# Split: omarchy-tapestry (the plugin, built here) and passkey-push (shell scripts, arch any),
+# which omarchy-tapestry depends on. One pkgver for both, and installing passkey-push alone still
+# builds the plugin.
+pkgbase=omarchy-tapestry
+pkgname=(omarchy-tapestry passkey-push)
+pkgver=0.1.3
+pkgrel=1
+pkgdesc="Tapestry workspace layout for Omarchy: an infinite, scrolling Map over native dwindle tiling"
+arch=('x86_64' 'aarch64')
+url='https://github.com/alxrod/tapestry'
+license=('MIT')
+# A Hyprland plugin only loads into the exact Hyprland build it was compiled against; the plugin
+# checks that build ID itself when it loads. The package depends on hyprland without a version:
+# an exact `hyprland=<version>` makes pacman refuse every Hyprland upgrade, which stops
+# `omarchy update` before anything gets the chance to rebuild the plugin. Rebuild after each
+# Hyprland update instead: `tapestry enable` adds a post-update hook that does it (`tapestry
+# update`, which installs the release's package built for the new Hyprland).
+# python and systemd: the XREAL ultrawide one-shot, journalled with systemd-cat.
+# omarchy-tapestry's; makepkg checks these before building. passkey-push sets its own.
+depends=('bash' 'glibc' 'libgcc' 'libstdc++' 'cairo' 'pixman' 'hyprutils' 'jq' 'python' 'systemd')
+makedepends=('cmake' 'ninja' 'pkgconf' 'binutils' 'hyprland')
+# Kept unstripped, with line info: a crash address from coredumpctl plus the load address in
+# ~/.local/state/tapestry/loads.log names the line of plugin code (docs/reference.md). The debug
+# sections aren't loaded into memory.
+options=('!lto' '!debug' '!strip')
+# This checkout builds itself (source=() below). The AUR recipe in packaging/aur/omarchy-tapestry
+# is this file with the release tarball as its source: packaging/aur/release.sh writes it.
+source=("tapestry-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")
+sha256sums=('27113ee385ee37d12dce3d65c36402a6f047ae9c068df4555b4ed62304c21b3e')
+
+# The source tree: the unpacked release tarball (AUR), else this checkout (or OMARCHY_CANVAS_SRC_DIR).
+_root() {
+  if [[ -d $srcdir/tapestry-$pkgver ]]; then
+    echo "$srcdir/tapestry-$pkgver"
+  else
+    realpath -- "${OMARCHY_CANVAS_SRC_DIR:-$startdir/..}"
+  fi
+}
+
+build() {
+  local build_id
+  build_id=$(readelf -n /usr/bin/Hyprland | sed -n 's/.*Build ID: //p')
+  [[ $build_id =~ ^[0-9a-f]+$ ]] || return 1
+
+  cmake -S "$(_root)" -B "$srcdir/build" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_CXX_FLAGS_RELEASE="-O3 -DNDEBUG -g -ffile-prefix-map=$srcdir=. -ffile-prefix-map=$(_root)=." \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DBUILD_TESTING=ON \
+    -DOMARCHY_CANVAS_BUILD_PLUGIN=ON \
+    -DOMARCHY_CANVAS_HYPRLAND_BUILD_ID="$build_id"
+  cmake --build "$srcdir/build"
+}
+
+check() {
+  ctest --test-dir "$srcdir/build" --output-on-failure --no-tests=error
+}
+
+package_omarchy-tapestry() {
+  depends+=('hyprland' 'passkey-push')
+  # Only `tapestry agent click` and `type` need these; without uv they say which to install.
+  optdepends=('uv: tapestry agent click/type: per-user deskpilot install and its plugin build'
+              'git: tapestry agent click/type: per-user deskpilot install and its plugin build'
+              'gcc: tapestry agent click/type: per-user deskpilot install and its plugin build'
+              'make: tapestry agent click/type: per-user deskpilot install and its plugin build'
+              'pkgconf: tapestry agent click/type: per-user deskpilot install and its plugin build'
+              'hypruse: tapestry agent: agents look and launch with hypruse')
+  # The package's old name: both installed would load two plugins and bind SUPER+E twice.
+  # `tapestry enable` moves an omarchy-canvas user's settings and state over.
+  conflicts=('omarchy-canvas')
+  replaces=('omarchy-canvas')
+  install=omarchy-tapestry.install
+
+  DESTDIR="$pkgdir" cmake --install "$srcdir/build"
+  # The installer, for `tapestry update`: installs a newer release, or the plugin built for a
+  # Hyprland that changed, from the GitHub release (install.sh --update).
+  install -Dm755 "$(_root)/install.sh" "$pkgdir/usr/lib/omarchy-tapestry/install.sh"
+  install -Dm644 "$(_root)/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 "$(_root)/NOTICE" "$pkgdir/usr/share/licenses/$pkgname/NOTICE"
+}
+
+package_passkey-push() {
+  pkgdesc="Sign in with your phone's passkeys by tapping a notification instead of scanning a QR code"
+  arch=('any')
+  # cable-uhid-bridge: the virtual USB security key whose QR links it forwards (AUR, built from
+  # source). curl: ntfy and Bark. openssl: Bark encryption, with the key read from a pipe
+  # (enc -skeyuri, which only OpenSSL 4 has; on 3.x passkey-push uses ntfy only). procps-ng:
+  # pgrep finds the bridge's QR window and Chromium. systemd: systemctl and journalctl.
+  # coreutils, gawk, grep, sed: the rest of the script.
+  depends=('bash' 'cable-uhid-bridge' 'coreutils' 'curl' 'gawk' 'grep' 'openssl' 'procps-ng' 'sed' 'systemd')
+  optdepends=('chromium: the bundled extension sends website passkey requests to the bridge')
+  install=passkey-push.install
+
+  # Installing sets nothing up: `passkey-push pair`, run by each user, does (passkey-push/passkey-push).
+  local src
+  src="$(_root)/passkey-push"
+  install -Dm755 "$src/passkey-push" "$pkgdir/usr/bin/passkey-push"
+  install -Dm644 "$src/passkey-push.service" "$pkgdir/usr/lib/systemd/user/passkey-push.service"
+  install -Dm644 "$src/passkey-push-pair.desktop" "$pkgdir/usr/share/applications/passkey-push-pair.desktop"
+  install -Dm644 -t "$pkgdir/usr/share/passkey-push/chromium-extension" \
+    "$src/chromium-extension/manifest.json" "$src/chromium-extension/route-to-usb-key.js"
+  install -Dm644 -t "$pkgdir/usr/share/passkey-push/plugin" \
+    "$src/plugin/manifest.json" "$src/plugin/Panel.qml" "$src/plugin/Pairing.qml" "$src/plugin/Card.qml"
+  install -Dm644 "$(_root)/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

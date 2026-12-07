@@ -55,6 +55,10 @@
 #                            Run hypruse's desktop, ui, screenshot, zoom, marks or wait_for, or
 #                            launch or click_ui with --background, so one approval of
 #                            `tapestry agent` covers it; exits 6 where hypruse finds no result
+#   tapestry agent browser [--browser chrome|chromium|brave] [--app] URL | browser --reseed
+#                            Open URL (--app: as a web app) in the agent's own browser instance,
+#                            whose profile is seeded once from yours, so your sign-ins come along;
+#                            prints the window's address, claimed and home
 #
 # Nothing under /usr/share/omarchy is touched. enable writes one stub file that Omarchy already
 # loads (~/.local/state/omarchy/toggles/hypr/) and one row in the user's own menu extension file.
@@ -2472,6 +2476,15 @@ agent_hypruse() {
   case $verb in
     desktop | ui | screenshot | zoom | marks | wait_for | wait-for) ;;
     launch | click_ui | click-ui)
+      # The user's browser takes any new window into its own process, where the agent's input
+      # collides with the user's (agent_browser): the agent's browser windows come from its own.
+      local arg
+      for arg in "${@:2}"; do
+        case ${arg##*/} in
+          chromium | chrome | google-chrome* | omarchy-launch-webapp | omarchy-launch-browser | omarchy-launch-or-focus-webapp)
+            agent_fail 1 "tapestry agent hypruse doesn't launch ${arg##*/}: it opens the window in the user's own browser, where your input and theirs collide; use tapestry agent browser [--app] URL" ;;
+        esac
+      done
       agent_hypruse_flags "${@:2}"
       [[ $AGENT_HYPRUSE_FLAGS == *" --background "* ]] ||
         agent_fail 1 "tapestry agent hypruse runs $verb only with --background: without it, it takes the user's focus"
@@ -2493,6 +2506,212 @@ agent_hypruse() {
     exit 6
   fi
   exit "$rc"
+}
+
+# `agent browser`: browser windows for the agent from a browser instance of its own. The user's
+# Chromium-family browser runs all its windows from one process, its --app web apps
+# (omarchy-launch-webapp) included, and a new `chromium URL` hands its window to that process
+# through the profile's SingletonSocket (omarchy-cmd-browser-handoff does it directly): one Wayland
+# client for all of them. deskpilot refuses hidden input to a window while the user's pointer is
+# on another window of the same client, and holds hidden keys while their keyboard is in it, so an
+# agent working in a window of the user's browser collides with the user. The agent's instance
+# (its own --user-data-dir, which no handoff takes) is its own process and Wayland client, with its
+# own app id (--class) on its normal windows; its --app windows keep the browser's
+# chrome-<site>-<profile>.
+#
+# Its profile is seeded once from the user's, so the agent doesn't sign in again: the sign-ins
+# (Cookies, Login Data, Web Data), the sites' storage (Local Storage, IndexedDB, Session Storage),
+# Preferences and Local State. It runs the same browser command, whose wrapper reads the user's
+# flags file (--password-store included), so it reads the same keyring entry ("Chrome Safe
+# Storage" is one per browser, not one per data dir) and the copied cookies decrypt. It holds the
+# user's logins, so it is private to the user (0700). --reseed copies again.
+AGENT_BROWSER_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/tapestry/agent-browser"
+AGENT_BROWSER_CLASS=tapestry-agent-browser
+# How long a launch waits for its window.
+AGENT_BROWSER_WAIT=${OMARCHY_CANVAS_BROWSER_WAIT:-30}
+# The user's profile's files the seed copies: SQLite databases (copied with sqlite3's backup, which
+# reads a consistent state) and folders (LevelDB, copied without their LOCK files).
+AGENT_BROWSER_DBS=("Cookies" "Network/Cookies" "Login Data" "Login Data For Account" "Web Data")
+AGENT_BROWSER_DIRS=("Local Storage" "IndexedDB" "Session Storage")
+# The browsers: name, command (the one its desktop entry runs; its wrapper reads the user's flags
+# file), and data dir under ~/.config.
+AGENT_BROWSERS=(
+  "chrome|google-chrome-stable|google-chrome"
+  "chromium|chromium|chromium"
+  "brave|brave|BraveSoftware/Brave-Browser"
+)
+
+# agent_browser_pick [NAME]: the browser NAME names, else the one Omarchy's launchers use: the
+# default browser when it is one of these, else Chrome, then Chromium, as omarchy-launch-webapp
+# picks; a default that isn't installed falls back the same way. Sets AB_NAME, AB_CMD and AB_SRC
+# (the user's data dir).
+agent_browser_pick() {
+  local want=${1:-} default="" order row name dir
+  case $want in
+    "" | chrome | chromium | brave) ;;
+    firefox) agent_fail 1 "agent browser runs Chrome, Chromium or Brave; Firefox isn't supported yet (--browser chrome|chromium|brave)" ;;
+    *) agent_fail 1 "--browser is chrome, chromium or brave, not $want" ;;
+  esac
+  if [[ -n $want ]]; then
+    order=$want
+  else
+    default=$(omarchy-cmd-default-browser 2>/dev/null || xdg-settings get default-web-browser 2>/dev/null) || default=""
+    case $default in
+      chromium*) order="chromium chrome" ;;
+      brave*) order="brave chrome chromium" ;;
+      *) order="chrome chromium" ;;
+    esac
+  fi
+  for name in $order; do
+    for row in "${AGENT_BROWSERS[@]}"; do
+      [[ $row == "$name|"* ]] || continue
+      IFS='|' read -r _ AB_CMD dir <<<"$row"
+      if command -v "$AB_CMD" >/dev/null 2>&1; then
+        AB_NAME=$name
+        AB_SRC="${XDG_CONFIG_HOME:-$HOME/.config}/$dir"
+        return 0
+      fi
+      [[ -z $want ]] || agent_fail 1 "--browser $want: $AB_CMD isn't installed"
+    done
+  done
+  agent_fail 1 "agent browser needs Chrome, Chromium or Brave (omarchy install browser chromium)"
+}
+
+# The pid a Chrome data dir's running instance has (its SingletonLock: HOST-PID), if it runs here.
+agent_browser_pid() {
+  local lock pid
+  lock=$(readlink "$1/SingletonLock" 2>/dev/null) || return 1
+  pid=${lock##*-}
+  [[ $pid =~ ^[0-9]+$ && -e $AGENT_PROC/$pid && ${lock%-*} == "$(uname -n)" ]] || return 1
+  echo "$pid"
+}
+
+# Copies the SQLite database SRC to DST: sqlite3's backup, which reads a consistent state. Chrome
+# keeps some databases locked while it runs; then the file and its journal as they are, checked.
+agent_browser_db() {
+  local src=$1 dst=$2 ext
+  [[ -f $src ]] || return 0
+  mkdir -p "$(dirname "$dst")"
+  if sqlite3 -readonly "$src" ".timeout 3000" ".backup \"${dst//\"/\\\"}\"" >/dev/null 2>&1; then return 0; fi
+  rm -f "$dst"
+  for ext in "" -journal -wal; do
+    [[ ! -f $src$ext ]] || cp -p "$src$ext" "$dst$ext"
+  done
+  [[ $(sqlite3 "$dst" "PRAGMA quick_check" 2>/dev/null) == ok ]] ||
+    agent_fail 1 "couldn't copy $src while the browser writes it: quit $AB_NAME and run \`tapestry agent browser --reseed\`"
+}
+
+# Seeds DIR from the user's profile (AB_SRC), into a new folder moved into place when complete.
+agent_browser_seed() {
+  local dir=$1 tmp profile="Default" item
+  command -v sqlite3 >/dev/null 2>&1 || agent_fail 1 "agent browser copies your sign-ins with sqlite3, which isn't installed (sudo pacman -S sqlite)"
+  tmp="$dir.seeding.$$"
+  rm -rf "$tmp"
+  mkdir -p "$tmp"
+  if [[ -f "$AB_SRC/Local State" ]]; then
+    profile=$(jq -r '.profile.last_used // "Default" | select(type == "string" and . != "")' "$AB_SRC/Local State" 2>/dev/null) || profile=Default
+    [[ -n $profile && $profile != */* && -d $AB_SRC/$profile ]] || profile=Default
+    cp -p "$AB_SRC/Local State" "$tmp/Local State"
+  fi
+  if [[ -d $AB_SRC/$profile ]]; then
+    mkdir -p "$tmp/$profile"
+    for item in "${AGENT_BROWSER_DBS[@]}"; do agent_browser_db "$AB_SRC/$profile/$item" "$tmp/$profile/$item"; done
+    for item in "${AGENT_BROWSER_DIRS[@]}"; do
+      [[ -d $AB_SRC/$profile/$item ]] || continue
+      # A LevelDB file can go (a compaction) while it is copied; Chrome rebuilds what it can't read.
+      cp -Rp "$AB_SRC/$profile/$item" "$tmp/$profile/$item" 2>/dev/null || true
+    done
+    find "$tmp/$profile" -name LOCK -type f -delete
+    # As closed cleanly, so it offers no "restore pages" for a browser that was running.
+    if [[ -f $AB_SRC/$profile/Preferences ]]; then
+      jq '.profile.exit_type = "Normal" | .profile.exited_cleanly = true' "$AB_SRC/$profile/Preferences" >"$tmp/$profile/Preferences" 2>/dev/null ||
+        cp -p "$AB_SRC/$profile/Preferences" "$tmp/$profile/Preferences"
+    fi
+    echo "tapestry: seeded the agent browser from $AB_SRC/$profile: your sign-ins are in $dir (delete it to remove them)" >&2
+    if agent_browser_pid "$AB_SRC" >/dev/null; then
+      echo "tapestry: $AB_NAME was running; if a site isn't signed in, quit $AB_NAME and run \`tapestry agent browser --reseed\`" >&2
+    fi
+  else
+    echo "tapestry: no $AB_NAME profile at $AB_SRC to seed from: the agent browser starts signed out" >&2
+  fi
+  printf 'source=%s\nprofile=%s\nseeded=%s\n' "$AB_SRC" "$profile" "$(date -u +%FT%TZ)" >"$tmp/.tapestry-seeded"
+  rm -rf "$dir"
+  mv "$tmp" "$dir"
+}
+
+# The windows of PID, one address per line.
+agent_browser_windows() {
+  hyprctl clients -j 2>/dev/null | jq -r --argjson p "$1" '.[]? | select(.pid == $p and .mapped) | .address' 2>/dev/null
+}
+
+agent_browser() {
+  local app="" url="" reseed="" want=""
+  while (($#)); do
+    case $1 in
+      --app) app=1 ;;
+      --reseed) reseed=1 ;;
+      --browser)
+        (($# >= 2)) || usage 1
+        want=$2
+        shift ;;
+      -*) usage 1 ;;
+      *) [[ -z $url ]] || usage 1; url=$1 ;;
+    esac
+    shift
+  done
+  [[ -z $app || -n $url ]] || agent_fail 1 "--app opens a URL as an app window: tapestry agent browser --app URL"
+  agent_browser_pick "$want"
+  local dir="$AGENT_BROWSER_HOME/$AB_NAME" pid=""
+  umask 077
+  mkdir -p "$AGENT_BROWSER_HOME"
+  chmod 700 "$AGENT_BROWSER_HOME"
+  pid=$(agent_browser_pid "$dir") || pid=""
+  if [[ -n $reseed ]]; then
+    [[ -z $pid ]] || agent_fail 1 "the agent browser is running (pid $pid): close its windows, then --reseed"
+    agent_browser_seed "$dir"
+    [[ -n $url || -n $app ]] || return 0
+  elif [[ ! -f $dir/.tapestry-seeded ]]; then
+    [[ -z $pid ]] || agent_fail 1 "the agent browser is running (pid $pid) from a profile tapestry didn't seed: close it, then --reseed"
+    agent_browser_seed "$dir"
+  fi
+  local args=(--user-data-dir="$dir" --class="$AGENT_BROWSER_CLASS" --no-first-run --no-default-browser-check)
+  if [[ -n $app ]]; then args+=(--app="$url"); else args+=(--new-window ${url:+"$url"}); fi
+  # A service-started agent may have no WAYLAND_DISPLAY: the Hyprland instance's own.
+  if [[ -z ${WAYLAND_DISPLAY:-} ]]; then
+    WAYLAND_DISPLAY=$(hyprctl instances -j 2>/dev/null | jq -r --arg s "$HYPRLAND_INSTANCE_SIGNATURE" 'first(.[]? | select(.instance == $s) | .wl_socket) // empty' 2>/dev/null) || true
+    [[ -n $WAYLAND_DISPLAY ]] || agent_fail 1 "no WAYLAND_DISPLAY, and Hyprland didn't name its socket"
+    export WAYLAND_DISPLAY
+  fi
+  local before=""
+  if [[ -n $pid ]]; then
+    before=$(agent_browser_windows "$pid")
+    # The running instance opens the window: its next window is the agent's, at home.
+    agent_plugin claim-pid "$pid" "$AGENT_HOME" || exit 1
+    "$AB_CMD" "${args[@]}" </dev/null >/dev/null 2>&1 || agent_fail 1 "$AB_CMD didn't hand the window to the agent browser (pid $pid)"
+  else
+    # Stopped before it execs, so its pid is marked before it can open a window. Its own session:
+    # it outlives this command.
+    setsid bash -c 'kill -STOP $$; exec "$@"' agent-browser "$AB_CMD" "${args[@]}" </dev/null >/dev/null 2>&1 &
+    pid=$!
+    local tries=0
+    until [[ $(ps -o stat= -p "$pid" 2>/dev/null) == *T* ]]; do
+      ((++tries < 50)) || { kill -9 "$pid" 2>/dev/null; agent_fail 1 "couldn't start $AB_CMD"; }
+      sleep 0.05
+    done
+    agent_plugin claim-pid "$pid" "$AGENT_HOME" || { kill -9 "$pid" 2>/dev/null; exit 1; }
+    kill -CONT "$pid"
+  fi
+  local addr="" start=$SECONDS
+  while :; do
+    addr=$(agent_browser_windows "$pid" | grep -vxF -f <(printf '%s\n' "$before") | tail -n 1) || addr=""
+    [[ -z $addr ]] || break
+    ((SECONDS - start < AGENT_BROWSER_WAIT)) || agent_fail 6 "the agent browser (pid $pid) opened no window in $AGENT_BROWSER_WAIT s"
+    sleep 0.2
+  done
+  # The mark brought it home claimed; a window that missed it (a wrapper that forked) comes home now.
+  AGENT_CLIENTS=$(hyprctl clients -j 2>/dev/null) || true
+  agent_claim_home "$addr"
+  echo "$addr"
 }
 
 # Refuses, before anything else, on a Hyprland without agent computer use (Omarchy 4.5's 0.56):
@@ -2523,7 +2742,7 @@ cmd_agent() {
   # The Hyprland check comes first, then the home's, before the arguments: a sandboxed agent always
   # learns it is one.
   case $verb in
-    home | claim | release | click | type | hypruse) agent_require_hyprland; agent_home ;;
+    home | claim | release | click | type | hypruse | browser) agent_require_hyprland; agent_home ;;
     *) usage 1 ;;
   esac
   case $verb in
@@ -2553,6 +2772,7 @@ cmd_agent() {
     click) agent_click "$@" ;;
     type) agent_type "$@" ;;
     hypruse) agent_hypruse "$@" ;;
+    browser) agent_browser "$@" ;;
   esac
 }
 

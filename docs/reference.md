@@ -913,6 +913,8 @@ tapestry agent click ADDR X Y [--button left|right|middle]
 tapestry agent type ADDR TEXT                # each character on your own keymap
 tapestry agent type ADDR --key COMBO         # ctrl+shift+t, Return, alt+F4 (deskpilot's chords)
 tapestry agent hypruse VERB [ARGS...]        # hypruse's verbs that leave your pointer and focus alone
+tapestry agent browser [--browser chrome|chromium|brave] [--app] URL   # a page in the agent's own browser
+tapestry agent browser --reseed              # copy your sign-ins into it again
 ```
 
 `hypruse` runs `hypruse VERB ARGS...` (by name, from `PATH`) and passes its output and exit code
@@ -927,6 +929,58 @@ and `claim --home` brings it home), `click_ui` only with `--window` or `--mark`.
 it takes the user's pointer, keyboard or focus, and `click` and `type` do that work without taking
 them. hypruse's own exit 4 ("no result": a `launch` or `wait_for` that timed out) becomes 6, since 4
 here means not started from a tapestry; its other codes (2 usage, 3 refused) pass through.
+
+**The agent's own browser.** A Chromium-family browser runs every window from one process: your
+normal windows, the web apps `omarchy-launch-webapp` opens (`--app` windows, class
+`chrome-<site>-<profile>`), and any `chromium URL` an agent runs, which hands its window to the
+running browser through the profile's `SingletonSocket` (`omarchy-cmd-browser-handoff` does that
+directly). That is one Wayland client, and deskpilot's hidden input refuses a window while your
+pointer is on another window of the same client ("the user's pointer is on another window of this
+app"), and refuses hidden keys while your keyboard focus is in it: a client's `wl_pointer` and
+`wl_keyboard` are each on one surface at a time, so hidden input to a sibling window would take
+them from under you. `tapestry agent browser` opens pages in a browser instance of the agent's
+own instead, a separate process and Wayland client:
+
+- **Which browser.** `--browser chrome|chromium|brave`, else the one Omarchy's launchers use: the
+  default browser (`omarchy-cmd-default-browser`, else `xdg-settings`) when it is Chrome, Chromium
+  or Brave, else Chrome, then Chromium, as `omarchy-launch-webapp` falls back. It runs the browser's
+  own command (`google-chrome-stable`, `chromium`, `brave`), whose wrapper reads your
+  `chrome-flags.conf` (or `chromium-flags.conf`), Wayland flags and `--password-store` included,
+  with `--user-data-dir=~/.local/share/tapestry/agent-browser/<browser>` (no handoff to your
+  browser takes a command line with its own data dir) and `--class=tapestry-agent-browser`, the app
+  id of its normal windows; its `--app` windows keep the browser's `chrome-<site>-<profile>`.
+  Firefox isn't supported yet.
+- **Where its window goes.** The first launch starts the instance stopped, marks its pid with
+  `claim-pid` for the home, then lets it run, so its first window opens claimed, Map-only and
+  home; later launches mark the running instance's pid (its `SingletonLock`) before handing it the
+  window. The address is printed once the window maps (exit 6 after 30 s without one), and the
+  window is claimed and brought home again in case the mark missed. `--app URL` opens a web app
+  window, as `omarchy-launch-webapp` does; a plain URL opens a normal window.
+- **Your sign-ins come along.** The first launch seeds the agent's profile from yours (the profile
+  `Local State` last used, else `Default`): `Local State`, `Preferences` (marked as closed
+  cleanly, so it offers no "restore pages"), the SQLite databases `Cookies` (and
+  `Network/Cookies`), `Login Data`, `Login Data For Account` and `Web Data`, copied with sqlite3's
+  backup, which reads a consistent state while your browser runs (if the browser holds one locked,
+  the file and its journal are copied and checked with `PRAGMA quick_check`), and the folders
+  `Local Storage`, `IndexedDB` and `Session Storage` (LevelDB, without their `LOCK` files), whole:
+  every site's, not only the ones the agent uses. History, sessions, extensions and caches aren't
+  copied. The cookies stay encrypted as they were: Chrome's key is one keyring entry per browser
+  ("Chrome Safe Storage", attribute `application: chrome`), not one per data dir, so the same
+  browser with the same `--password-store` decrypts them. A copy made while your browser is
+  running can miss what it hadn't written yet (cookies are flushed every 30 s or so): sign in
+  there, wait, or quit it, then `tapestry agent browser --reseed`, which copies again when the
+  agent's browser isn't running. The seed is made once (`.tapestry-seeded` in the folder records
+  the source and time); later sign-ins in either browser stay in that browser.
+- **Privacy.** The folder holds a copy of your logins, cookies and site storage. It is yours alone
+  (`0700`, as is `~/.local/share/tapestry/agent-browser`), and anything that can read your home
+  can read it, as it can your own profile. `rm -rf ~/.local/share/tapestry/agent-browser` removes
+  it (close the agent's browser windows first); the next launch seeds again.
+- **Copying.** A "Copy link" button or ctrl+c in the agent's window never reaches a clipboard:
+  deskpilot cancels a selection an agent's input sets, so your clipboard stays yours. That holds
+  in any browser, the agent's or yours.
+- `tapestry agent hypruse launch` refuses `chromium`, `chrome`, `google-chrome*`,
+  `omarchy-launch-webapp`, `omarchy-launch-browser` and `omarchy-launch-or-focus-webapp`, by name
+  or path, and names `tapestry agent browser`.
 
 `claim --home` claims the window, then moves it to the home workspace with Hyprland's own silent
 move (`hl.dsp.window.move` with `follow = false`, the request hypruse sends), so the user's view

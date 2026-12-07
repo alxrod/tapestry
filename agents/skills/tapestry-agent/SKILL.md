@@ -61,7 +61,8 @@ what this list allows. hypruse's MCP tools, if you have them, are fine for
 the same operations (MCP servers run outside your sandbox).
 
 **Allowed hypruse** (`tapestry agent hypruse VERB ...`): `desktop`, `ui`,
-`screenshot`, `zoom`, `marks`, `wait_for` (observing); `launch --background`;
+`screenshot`, `zoom`, `marks`, `wait_for` (observing); `launch --background`
+(never a browser: step 4a);
 `click_ui ... --background` on an XWayland window you claimed. Nothing else.
 
 ## 2. Look with hypruse
@@ -89,6 +90,14 @@ another, don't move it, don't ask the user:
 tapestry agent claim ADDR           # your ring on it; it is yours to act on
 ```
 
+**Except the user's browser.** Every window of the user's Chrome, Chromium
+or Brave (class `google-chrome`, `chromium`, `brave-browser`, and the web
+apps `omarchy-launch-webapp` opened, class `chrome-<site>-<profile>`) is one
+process with the window the user is working in: your clicks and keys are
+refused there ("the user's pointer is on another window of this app"), or
+would take their focus. Never claim or act on those; open the page in your
+own browser (step 4a) instead.
+
 ## 4. Otherwise launch it into your home
 
 ```bash
@@ -106,6 +115,31 @@ hypruse: with `HYPRUSE_BACKGROUND=1` its `move_window` refuses the user's
 workspaces. `claim --pid` holds for 30 seconds, so run it just before the
 launch. If `launch` times out (exit 6), find the window with `desktop`, then
 `claim --home` it.
+
+## 4a. Web pages and web apps: your own browser
+
+```bash
+tapestry agent browser --app https://discord.com/channels/@me   # a web app window, as omarchy-launch-webapp opens
+tapestry agent browser https://www.reddit.com/                  # a normal browser window
+```
+
+It prints the window's address, already claimed, home and Map-only: act on
+it with `tapestry agent click|type` (step 5). The window comes from a browser
+instance of your own (its own profile and process, class
+`tapestry-agent-browser` for normal windows), never the user's, so your
+input and theirs don't collide. Its profile started as a copy of the user's
+sign-ins, so you are signed in where they are. Never use
+`omarchy-launch-webapp`, `omarchy-launch-browser`, `xdg-open` or `chromium` /
+`google-chrome` for a page: they open it in the user's browser
+(`tapestry agent hypruse launch` refuses them). If a site isn't signed in,
+tell the user: they can run `tapestry agent browser --reseed` once it is
+closed. `--browser chrome|chromium|brave` picks another than the user's
+default.
+
+**Copying doesn't work.** A "Copy link" button or ctrl+c in your window
+never reaches any clipboard: deskpilot drops an agent's copy so the user's
+clipboard stays theirs. Read the link or text from the page instead
+(`ui`, a screenshot, or open it in a normal window and read the address bar).
 
 ## 5. Act through tapestry agent
 

@@ -13,7 +13,9 @@ omarchy_bin=${1:-}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-export HOME="$tmp/home" XDG_STATE_HOME="" XDG_CONFIG_HOME=""
+export HOME="$tmp/home" XDG_STATE_HOME="" XDG_CONFIG_HOME="" XDG_DATA_HOME=""
+REAL_SQLITE3=$(command -v sqlite3 || true)
+export REAL_SQLITE3
 stubs="$tmp/bin"
 mkdir -p "$HOME" "$stubs"
 touch "$tmp/omarchy-tapestry.so" "$tmp/tapestry.lua"
@@ -1284,7 +1286,10 @@ if [[ -n ${HYPR_DOWN:-} ]]; then echo "Couldn't connect to the Hyprland socket";
 [[ ${1:-} != -- ]] || shift
 case "$1 ${2:-}" in
   "version -j") [[ -z ${HYPR_VERSION_JSON:-} ]] || echo "$HYPR_VERSION_JSON" ;;
-  "clients -j") cat "$AGENT_FIX/clients.json" ;;
+  "clients -j")
+    if [[ -f $AGENT_FIX/browser-client.json ]]; then jq -s '.[0] + [.[1]]' "$AGENT_FIX/clients.json" "$AGENT_FIX/browser-client.json"
+    else cat "$AGENT_FIX/clients.json"; fi ;;
+  "instances -j") printf '[{"instance":"%s","wl_socket":"wayland-7"}]\n' "$HYPRLAND_INSTANCE_SIGNATURE" ;;
   "workspaces -j") cat "$AGENT_FIX/workspaces.json" ;;
   "monitors -j") cat "$AGENT_FIX/monitors.json" ;;
   tapestry-status*) printf '{"any_map_open":%s,"workspaces":[]}\n' "${MAP_OPEN:-false}" ;;
@@ -1601,6 +1606,8 @@ mkenv() { # mkenv PID VAR=VALUE...: /proc/PID/environ
 cat >"$abin/sqlite3" <<'EOF2'
 #!/usr/bin/env bash
 echo "sqlite3 $*" >>"$CALLS"
+# Anything but Codex's state database is the real sqlite3's (agent browser copies databases).
+[[ $* == *state_*.sqlite* || -z ${REAL_SQLITE3:-} ]] || exec "$REAL_SQLITE3" "$@"
 [[ $1 == -readonly && $2 == */state_5.sqlite && $3 =~ id\ =\ \'([^\']*)\' ]] || exit 0
 cat "$AGENT_FIX/threads/${BASH_REMATCH[1]}" 2>/dev/null || true
 EOF2
@@ -2171,5 +2178,102 @@ TAPESTRY_AGENT_WORKSPACE=5 agent_rc home
 check "  no answer: let through" '[[ $rc == 0 && $out == 5 ]]'
 HYPR_DOWN=1 HYPR_VERSION_JSON=$old_hypr TAPESTRY_AGENT_WORKSPACE=5 agent_rc home
 check "  Hyprland unreachable (a sandbox): still exit 5, not told to update" '[[ $rc == 5 && $err == *"outside your sandbox"* && $err != *"Omarchy 4.6"* ]]'
+
+
+# --- tapestry agent browser ----------------------------------------------------------------------
+# chromium: logs its arguments and WAYLAND_DISPLAY. Started fresh (no BROWSER_PID), it is the
+# instance: it takes its data dir's SingletonLock and opens window 0xb7 from its own pid. Handing a
+# window to a running instance (BROWSER_PID), that pid opens window 0xb8. BROWSER_NO_WINDOW: none.
+cat >"$abin/chromium" <<'EOF2'
+#!/usr/bin/env bash
+echo "${0##*/}$(printf ' [%s]' "$@") wayland=${WAYLAND_DISPLAY-}" >>"$CALLS"
+[[ -z ${BROWSER_NO_WINDOW:-} ]] || exit 0
+pid=${BROWSER_PID:-$$} addr=0xb8
+if [[ -z ${BROWSER_PID:-} ]]; then
+  addr=0xb7
+  for a in "$@"; do [[ $a != --user-data-dir=* ]] || ln -sfn "$(uname -n)-$$" "${a#--user-data-dir=}/SingletonLock"; done
+fi
+printf '{"address":"%s","mapped":true,"hidden":false,"at":[0,0],"size":[800,600],"workspace":{"id":7,"name":"7"},"class":"tapestry-agent-browser","pid":%s,"xwayland":false,"focusHistoryID":-1}\n' "$addr" "$pid" >"$AGENT_FIX/browser-client.json"
+EOF2
+# Omarchy's default browser (omarchy-cmd-default-browser): DEFAULT_BROWSER, Chromium unless set.
+printf '#!/usr/bin/env bash\necho "${DEFAULT_BROWSER-chromium.desktop}"\n' >"$abin/omarchy-cmd-default-browser"
+printf '#!/usr/bin/env bash\nexec "$@"\n' >"$abin/setsid"
+chmod +x "$abin/chromium" "$abin/omarchy-cmd-default-browser" "$abin/setsid"
+# Chrome as well, whether or not this machine has it.
+ln -sfn chromium "$abin/google-chrome-stable"
+src="$HOME/.config/chromium"
+agent_dir="$HOME/.local/share/tapestry/agent-browser/chromium"
+mkdir -p "$src/Default/Local Storage/leveldb" "$src/Default/IndexedDB/https_discord.com_0.indexeddb.leveldb"
+echo '{"profile":{"last_used":"Default"}}' >"$src/Local State"
+echo '{"profile":{"exit_type":"Crashed","exited_cleanly":false},"homepage":"x"}' >"$src/Default/Preferences"
+sqlite3 "$src/Default/Cookies" "CREATE TABLE cookies(host_key TEXT, name TEXT, encrypted_value BLOB); INSERT INTO cookies VALUES('.reddit.com','token_v2',x'763131aa');"
+echo data >"$src/Default/Local Storage/leveldb/000003.log"
+: >"$src/Default/Local Storage/leveldb/LOCK"
+echo idb >"$src/Default/IndexedDB/https_discord.com_0.indexeddb.leveldb/000005.ldb"
+: >"$src/Default/IndexedDB/https_discord.com_0.indexeddb.leveldb/LOCK"
+echo history >"$src/Default/History"
+rm -f "$fix/browser-client.json"
+: >"$log"
+WAYLAND_DISPLAY='' TAPESTRY_AGENT_WORKSPACE=3 agent_rc browser --app https://discord.com/channels/@me
+check "agent browser: a fresh instance opens the window and prints its address" '[[ $rc == 0 && $out == 0xb7 ]]'
+bpid=$(sed -n 's/^hyprctl -- tapestry-agent claim-pid \([0-9]*\) 3$/\1/p' "$log")
+check "  its pid is marked for the home before it runs, then the window is claimed and brought home" \
+  '[[ -n $bpid ]] && before "claim-pid $bpid 3" "chromium [" && grep -qx "hyprctl -- tapestry-agent claim 0xb7" "$log" && grep -qF "workspace = \"3\", window = \"address:0xb7\", follow = false" "$log"'
+check "  in a data dir of its own, as an app window, with the agent class" \
+  'grep -qF "chromium [--user-data-dir=$agent_dir] [--class=tapestry-agent-browser] [--no-first-run] [--no-default-browser-check] [--app=https://discord.com/channels/@me]" "$log"'
+check "  never handed to the user's browser: no handoff, no default data dir" '! grep -q "omarchy-cmd-browser-handoff\|user-data-dir=$src" "$log"'
+check "  with Hyprland's Wayland socket when the agent has none" 'grep -q "chromium .* wayland=wayland-7$" "$log"'
+check "  the profile is seeded from the user's: cookies, storage, preferences, Local State" \
+  '[[ $(sqlite3 "$agent_dir/Default/Cookies" "select name from cookies") == token_v2 && -f "$agent_dir/Default/Local Storage/leveldb/000003.log" && -f "$agent_dir/Default/IndexedDB/https_discord.com_0.indexeddb.leveldb/000005.ldb" && -f "$agent_dir/Local State" ]]'
+check "  without LevelDB locks or the history, marked as closed cleanly" \
+  '[[ -z $(find "$agent_dir" -name LOCK) && ! -e $agent_dir/Default/History ]] && jq -e ".profile.exit_type == \"Normal\" and .profile.exited_cleanly == true and .homepage == \"x\"" "$agent_dir/Default/Preferences" >/dev/null'
+check "  private to the user, and marked seeded" \
+  '[[ $(stat -c %a "$agent_dir" 2>/dev/null || stat -f %Lp "$agent_dir") == 700 && $(stat -c %a "${agent_dir%/*}" 2>/dev/null || stat -f %Lp "${agent_dir%/*}") == 700 ]] && grep -q "^source=$src$" "$agent_dir/.tapestry-seeded"'
+check "  says where the sign-ins went" '[[ $err == *"seeded the agent browser"*"$agent_dir"* ]]'
+
+# Running: the window is handed to that instance, whose pid is marked; no second seed.
+mkproc 4321 50 chromium
+ln -sfn "$(uname -n)-4321" "$agent_dir/SingletonLock"
+sqlite3 "$src/Default/Cookies" "UPDATE cookies SET name='changed'"
+rm -f "$fix/browser-client.json"
+: >"$log"
+BROWSER_PID=4321 TAPESTRY_AGENT_WORKSPACE=3 agent_rc browser https://example.com
+check "agent browser, running: the running instance's pid is marked, and its new window printed" \
+  '[[ $rc == 0 && $out == 0xb8 ]] && before "claim-pid 4321 3" "chromium [" && grep -qF "[--new-window] [https://example.com]" "$log"'
+check "  the profile isn't seeded again" '[[ $(sqlite3 "$agent_dir/Default/Cookies" "select name from cookies") == token_v2 && $err != *seeded* ]]'
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc browser --reseed
+check "  --reseed refuses while it runs" '[[ $rc == 1 && $err == *"agent browser is running (pid 4321)"* ]]'
+rm -rf "$proc/4321"
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc browser --reseed
+check "  --reseed, once it has quit, copies the user's profile again" \
+  '[[ $rc == 0 && -z $out && $(sqlite3 "$agent_dir/Default/Cookies" "select name from cookies") == changed && ! -e $agent_dir/SingletonLock ]]'
+rm -f "$agent_dir/SingletonLock" "$fix/browser-client.json"
+: >"$log"
+DEFAULT_BROWSER=firefox.desktop TAPESTRY_AGENT_WORKSPACE=3 agent_rc browser https://example.com
+check "agent browser: a default browser it doesn't run falls back to Chrome, as omarchy-launch-webapp does" \
+  '[[ $rc == 0 && $out == 0xb7 ]] && grep -qF "google-chrome-stable [--user-data-dir=${agent_dir%/*}/chrome]" "$log"'
+rm -f "${agent_dir%/*}/chrome/SingletonLock" "$fix/browser-client.json"
+: >"$log"
+DEFAULT_BROWSER=google-chrome.desktop TAPESTRY_AGENT_WORKSPACE=3 agent_rc browser --browser chromium https://example.com
+check "  --browser picks over the default" '[[ $rc == 0 ]] && grep -qF "chromium [--user-data-dir=$agent_dir]" "$log"'
+rm -f "$agent_dir/SingletonLock" "$fix/browser-client.json"
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc browser --browser firefox https://example.com
+check "  --browser firefox is refused: not supported yet" '[[ $rc == 1 && $err == *"Firefox isn"?"t supported yet"* ]]'
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc browser --browser brave https://example.com
+check "  --browser brave when it isn't installed" '[[ $rc == 1 && $err == *"--browser brave: brave isn"?"t installed"* ]]'
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc browser --browser opera https://example.com
+check "  an unknown --browser" '[[ $rc == 1 && $err == *"--browser is chrome, chromium or brave, not opera"* ]]'
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc browser --app
+check "agent browser --app needs a URL" '[[ $rc == 1 && $err == *"--app opens a URL"* ]]'
+OMARCHY_CANVAS_BROWSER_WAIT=1 BROWSER_NO_WINDOW=1 TAPESTRY_AGENT_WORKSPACE=3 agent_rc browser https://example.com
+check "  no window in time: exit 6" '[[ $rc == 6 && $err == *"opened no window"* ]]'
+TAPESTRY_AGENT_WORKSPACE=7 agent_rc browser https://example.com
+check "  outside a tapestry: exit 4, like every verb" '[[ $rc == 4 ]]'
+: >"$log"
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc hypruse launch --background -- omarchy-launch-webapp https://discord.com
+check "agent hypruse refuses to launch into the user's browser, and names agent browser" \
+  '[[ $rc == 1 && $err == *"use tapestry agent browser"* ]] && ! grep -q "^hypruse" "$log"'
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc hypruse launch --background -- /usr/bin/chromium --new-window https://x.com
+check "  chromium by path too" '[[ $rc == 1 && $err == *"doesn"?"t launch chromium"* ]]'
 
 exit $fail

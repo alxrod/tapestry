@@ -3179,6 +3179,21 @@ void TestAgentWindowsArriveAtTheAgentsSize() {
   const auto glasses_window = *agentArrivalBox(glasses, glasses_area, on_glasses);
   CHECK(same(parkedBox(glasses_window, panel, area, Size{843, 1019}), {10, 38, 1262, 789}));
 
+  // The glasses coming or going reload Hyprland's config (theme, bar), which lays every hidden
+  // window out again from its tile's box: on a VM it lost the 2 px border each side and 32 px at the
+  // top (950x1154 at 10,36 became 946x1120 at 12,68). Parked at the agent's size, it goes back to it
+  // at the next park; without a kept size, a window there is left alone as before.
+  const Size kept{1900, 1154};
+  const Box vm{0, 0, 1920, 1200};
+  const Box vm_area{10, 36, 1900, 1154};
+  CHECK(same(parkedBox({12, 68, 1896, 1120}, vm, vm_area, Size{950, 1154}, kept), {10, 36, 1900, 1154}));
+  CHECK(!parkedBox({10, 36, 1900, 1154}, vm, vm_area, Size{950, 1154}, kept));
+  CHECK(!parkedBox({12, 68, 1896, 1120}, vm, vm_area, Size{950, 1154}));
+  CHECK(settled({10, 36, 1900.3, 1153.7}, vm, kept) && !settled({12, 68, 1896, 1120}, vm, kept));
+  // Kept through a move to another screen too, over the size it drifted to.
+  CHECK(same(parkedBox({12, 68, 1896, 1120}, glasses, glasses_area, Size{1220, 816}, kept),
+             {1717, 38, 1900, 1154}));
+
   // A user's window is untouched: one the user hides keeps its tile, one opened tiles at the row's
   // or dwindle's usual size (half the laptop, 40% columns on the glasses), as before.
   CHECK(!parkedBox({10, 38, 843, 1019}, panel, area, Size{843, 1019}));

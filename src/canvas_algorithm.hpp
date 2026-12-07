@@ -230,8 +230,7 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
   // Put a window back into the working set; dwindle tiles it next to the others.
   void show(const SP<Layout::ITarget>& target) {
     if (!target || !isHiddenByCanvas(target)) return;
-    std::erase_if(m_hidden, [&](const auto& ref) { return ref.lock() == target; });
-    unhideWindow(target->window());
+    unhide(target);
     if (m_row) {
       rowAdd(target, std::nullopt);
       return;
@@ -309,6 +308,22 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
   // `agent_arrival`: an agent's window arriving Map-only, which takes the agent's size for this
   // screen whatever it had (park::agentWindowSize).
   void park(const SP<Layout::ITarget>& target, bool agent_arrival = false);
+  // The size `target` was parked at, or had when it was hidden, while it stays hidden (park).
+  struct ParkSize {
+    WP<Layout::ITarget> target;
+    park::Size size;
+  };
+  std::optional<park::Size> keptParkSize(const SP<Layout::ITarget>& target) const {
+    for (const auto& k : m_parkSizes)
+      if (k.target.lock() == target) return k.size;
+    return std::nullopt;
+  }
+  // Back in the working set: shown, and its parked size forgotten.
+  void unhide(const SP<Layout::ITarget>& target) {
+    std::erase_if(m_hidden, [&](const auto& ref) { return ref.lock() == target; });
+    std::erase_if(m_parkSizes, [&](const ParkSize& k) { return k.target.lock() == target; });
+    unhideWindow(target->window());
+  }
 
   // Dwindle rebuilt from `tree`, every window in it already out of dwindle and hidden.
   void arrangeDwindle(const TargetArrangement& tree) {
@@ -359,6 +374,7 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
   void placeNext(const SP<Layout::ITarget>& t, std::optional<Vector2D> focal, const char* preselect) {
     if (!t || !isHiddenByCanvas(t)) return;
     std::erase_if(m_hidden, [&](const auto& ref) { return ref.lock() == t; });
+    std::erase_if(m_parkSizes, [&](const ParkSize& k) { return k.target.lock() == t; });
     if (preselect) (void)CDwindleAlgorithm::layoutMsg(preselect);
     if (focal)
       CDwindleAlgorithm::movedTarget(t, focal);
@@ -418,6 +434,7 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
     };
     std::erase_if(m_all, same_or_dead);
     std::erase_if(m_hidden, same_or_dead);
+    std::erase_if(m_parkSizes, [&](const ParkSize& k) { return same_or_dead(k.target); });
     std::erase_if(m_keptSizes, [&](const KeptSize& k) { return same_or_dead(k.target); });
   }
 
@@ -425,11 +442,13 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
     auto dead = [](const WP<Layout::ITarget>& ref) { return !ref.lock(); };
     std::erase_if(m_all, dead);
     std::erase_if(m_hidden, dead);
+    std::erase_if(m_parkSizes, [&](const ParkSize& k) { return dead(k.target); });
   }
 
   std::vector<WP<Layout::ITarget>> m_all;
   std::vector<WP<Layout::ITarget>> m_hidden;
   agent::ArriveHiddenMarks<WP<Layout::ITarget>> m_arriveHidden;
+  std::vector<ParkSize> m_parkSizes;
   bool m_frozen = false;
   bool m_recalcPending = false;
 

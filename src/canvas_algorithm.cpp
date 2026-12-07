@@ -86,16 +86,23 @@ void CCanvasAlgorithm::park(const SP<Layout::ITarget>& target, bool agent_arriva
     // (park::agentWindowSize); every later park keeps it.
     box = park::agentArrivalBox(screen, work, park::agentWindowSize(work, rowOnGlasses(space->workspace())));
   } else {
+    const auto kept = keptParkSize(target);
     // Most calls (every recalculate) end here, before asking the layout for a new tile's size.
-    if (park::realSize(now.w, now.h) && park::overlaps(now, screen)) return;
+    if (park::settled(now, screen, kept)) {
+      // Hidden where it was: that is the size it keeps from now on.
+      if (!kept) m_parkSizes.push_back({target, {now.w, now.h}});
+      return;
+    }
     std::optional<park::Size> new_tile;
     // Dwindle's prediction reads the focused monitor when the workspace has no window to split.
     if (!park::realSize(now.w, now.h) && Desktop::focusState() && Desktop::focusState()->monitor()) {
       if (const auto predicted = predictSizeForNewTarget()) new_tile = park::Size{predicted->x, predicted->y};
     }
-    box = park::parkedBox(now, screen, work, new_tile);
+    box = park::parkedBox(now, screen, work, new_tile, kept);
   }
   if (!box) return;
+  std::erase_if(m_parkSizes, [&](const ParkSize& k) { return k.target.lock() == target; });
+  m_parkSizes.push_back({target, {box->w, box->h}});
   // Hyprland lays a tile out inside the box it is given (CWindowTarget::updatePos): it takes the
   // gaps off every side away from the work area's edge, and the border off every side. A window
   // that only moves would shrink by those. So the box is tried without telling the app, grown by
@@ -277,8 +284,7 @@ void CCanvasAlgorithm::rowArrange(const TargetArrangement& tree, std::optional<d
     col.split = c.split;
     for (int id : c.windows) {
       const auto& t = order[static_cast<size_t>(id)];
-      std::erase_if(m_hidden, [&](const auto& ref) { return ref.lock() == t; });
-      unhideWindow(t->window());
+      unhide(t);
       col.windows.emplace_back(t);
     }
     // SUPER+F or a width set by hand stays with the window (keepSize).

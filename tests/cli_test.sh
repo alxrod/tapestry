@@ -847,6 +847,120 @@ check "  and removes the skill's links to the checkout" 'no_links'
 check "enable after disable writes the packaged stub" 'cmp -s "$stub" "$tmp/stub.enabled"'
 "$cli" disable >/dev/null
 
+# --- tapestry glasses-simulate ------------------------------------------------------------------
+# The plugin's hyprctl tapestry-xreal-simulate, as a file: "MONITOR DEADLINE" (epoch seconds, or
+# "-" for none), with the clock at $SIM_NOW. Like the plugin, it runs `tapestry bar glasses` when a
+# simulation starts and `tapestry bar laptop` when one ends (off or the deadline), so the theme's
+# round trip is the real one. $SIM_REAL: real glasses are plugged in. $SIM_OLD: a plugin from
+# before the command. The policy itself (deadline, refusals, what's left out) is in
+# plugin_core_tests.cc.
+simbin="$tmp/simbin"
+mkdir -p "$simbin"
+cat >"$simbin/hyprctl" <<'EOF'
+#!/usr/bin/env bash
+echo "hyprctl $*" >>"$CALLS"
+now=${SIM_NOW:-1000}
+reply() {
+  if [[ -s $SIM_STATE ]]; then
+    read -r mon until <"$SIM_STATE"
+    if [[ $until == - ]]; then echo "simulated $mon"; else echo "simulated $mon $((until - now))"; fi
+  elif [[ -n ${SIM_REAL:-} ]]; then echo connected
+  else echo none; fi
+}
+end() { rm -f "$SIM_STATE"; "$SIM_CLI" bar laptop >/dev/null; }
+if [[ -s $SIM_STATE ]]; then
+  read -r _ until <"$SIM_STATE"
+  [[ $until == - ]] || ((now < until)) || end
+fi
+case "$1" in
+  plugin) echo '[{"name":"tapestry"}]' ;;
+  monitors) echo '[{"name":"eDP-1","focused":false},{"name":"HDMI-A-1","focused":true}]' ;;
+  tapestry-xreal-simulate)
+    [[ -z ${SIM_OLD:-} ]] || { echo "unknown request"; exit 0; }
+    case "${2:-status}" in
+      status) reply ;;
+      off) [[ ! -s $SIM_STATE ]] || end; reply ;;
+      on)
+        if [[ ! -s $SIM_STATE && -n ${SIM_REAL:-} ]]; then echo "refused: XREAL glasses are plugged in"; exit 0; fi
+        [[ $3 == eDP-1 || $3 == HDMI-A-1 ]] || { echo "refused: no monitor $3 is showing"; exit 0; }
+        started=yes
+        [[ ! -s $SIM_STATE ]] || started=""
+        if [[ -n ${4:-} ]]; then echo "$3 $((now + $4))" >"$SIM_STATE"; else echo "$3 -" >"$SIM_STATE"; fi
+        [[ -z $started ]] || "$SIM_CLI" bar glasses >/dev/null
+        reply
+        ;;
+      *) echo "usage: tapestry-xreal-simulate on <monitor> [seconds] | off | status" ;;
+    esac
+    ;;
+  *) exit 0 ;;
+esac
+EOF
+chmod +x "$simbin/hyprctl"
+export SIM_STATE="$tmp/sim-state" SIM_CLI="$cli"
+sim() { PATH="$simbin:$PATH" "$cli" "$@"; }
+sim_rc() { rc=0; out=$(sim "$@" 2>"$tmp/sim-err") || rc=$?; err=$(<"$tmp/sim-err"); }
+echo tokyo-night >"$theme_name"
+rm -f "$SIM_STATE" "$HOME/.local/state/tapestry/theme-before"
+"$cli" bar laptop >/dev/null
+: >"$log"
+
+check "glasses-simulate says off at first" '[[ $(sim glasses-simulate) == off ]]'
+sim status >"$tmp/sim-status"
+check "  status shows no glasses" 'grep -qx "glasses:   none" "$tmp/sim-status"'
+sim_rc glasses-simulate on --for 30m
+check "on: the focused monitor, for 30m as seconds" '[[ $rc == 0 ]] && grep -qx "hyprctl tapestry-xreal-simulate on HDMI-A-1 1800" "$log" && [[ $out == *"on HDMI-A-1 for 30m 0s"* ]]'
+check "  the plugin gathers the bar: the glasses theme" '[[ $(<"$theme_name") == lupine && $(grep -c "omarchy theme set lupine" "$log") == 1 ]]'
+check "  glasses-simulate says where and how long" '[[ $(SIM_NOW=1001 sim glasses-simulate) == "SIMULATED on HDMI-A-1 (ends in 29m 59s; tapestry glasses-simulate off)" ]]'
+SIM_NOW=1001 sim status >"$tmp/sim-status"
+check "  tapestry status shows it" 'grep -qx "glasses:   SIMULATED on HDMI-A-1 (ends in 29m 59s; tapestry glasses-simulate off)" "$tmp/sim-status"'
+sim_rc glasses-simulate on --for 30m
+check "on again: still one simulation, the theme set once" '[[ $rc == 0 && $(<"$SIM_STATE") == "HDMI-A-1 2800" && $(grep -c "omarchy theme set lupine" "$log") == 1 ]]'
+sim_rc glasses-simulate on --monitor eDP-1 --for=2h
+check "on --monitor moves it, with a new deadline" '[[ $rc == 0 ]] && grep -qx "hyprctl tapestry-xreal-simulate on eDP-1 7200" "$log" && [[ $(sim glasses-simulate) == *"on eDP-1 (ends in 2h 0m;"* ]]'
+: >"$log"
+sim_rc glasses-simulate off
+check "off ends it as an unplug: the laptop theme back" '[[ $rc == 0 && ! -s $SIM_STATE && $(<"$theme_name") == tokyo-night ]] && grep -qx "hyprctl tapestry-xreal-simulate off" "$log"'
+check "  and says off" '[[ $(sim glasses-simulate) == off ]]'
+: >"$log"
+sim_rc glasses-simulate off
+check "off again: nothing to do, nothing sent" '[[ $rc == 0 && $out == "Glasses simulation is already off." ]] && ! grep -q "tapestry-xreal-simulate off" "$log"'
+
+sim_rc glasses-simulate on
+check "on with no --for: no deadline" '[[ $rc == 0 ]] && grep -qx "hyprctl tapestry-xreal-simulate on HDMI-A-1" "$log" && [[ $(sim glasses-simulate) == "SIMULATED on HDMI-A-1 (until tapestry glasses-simulate off or logout)" ]]'
+sim glasses-simulate off >/dev/null
+sim_rc glasses-simulate on --for 90
+check "--for 90: seconds" 'grep -qx "hyprctl tapestry-xreal-simulate on HDMI-A-1 90" "$log"'
+check "  the deadline passes: it ends on its own, theme back" '[[ $(SIM_NOW=1090 sim glasses-simulate) == off && $(<"$theme_name") == tokyo-night ]]'
+sim_rc glasses-simulate on --for 1h30m
+check "--for 1h30m" '[[ $rc == 0 ]] && grep -qx "hyprctl tapestry-xreal-simulate on HDMI-A-1 5400" "$log"'
+sim glasses-simulate off >/dev/null
+for bad in 0 0m abc 5d -5 169h 1m30 ""; do
+  : >"$log"
+  sim_rc glasses-simulate on --for "$bad"
+  check "--for '$bad' is refused before asking the plugin" '[[ $rc == 1 && $err == *"--for takes a duration"* ]] && ! grep -q "simulate on" "$log"'
+done
+sim_rc glasses-simulate on --monitor 'eDP-1;rm'
+check "a monitor name with odd characters is refused" '[[ $rc == 1 && $err == *"isn'"'"'t a monitor name"* ]]'
+sim_rc glasses-simulate on --monitor DP-9
+check "a monitor that isn't showing: the plugin's refusal" '[[ $rc == 1 && $err == "tapestry: no monitor DP-9 is showing" ]]'
+check "glasses-simulate rejects other verbs and flags" '! sim glasses-simulate maybe >/dev/null 2>&1 && ! sim glasses-simulate on --bogus >/dev/null 2>&1 && ! sim glasses-simulate off now >/dev/null 2>&1'
+
+SIM_REAL=1 sim_rc glasses-simulate on
+check "real glasses in: on is refused" '[[ $rc == 1 && $err == "tapestry: XREAL glasses are plugged in" && ! -s $SIM_STATE ]]'
+check "  glasses-simulate says why it is off" '[[ $(SIM_REAL=1 sim glasses-simulate) == "off (real XREAL glasses are plugged in)" ]]'
+SIM_REAL=1 sim status >"$tmp/sim-status"
+check "  status shows the real ones" 'grep -qx "glasses:   XREAL plugged in" "$tmp/sim-status"'
+
+SIM_OLD=1 sim_rc glasses-simulate on
+check "a plugin without the command: says to update" '[[ $rc == 1 && $err == *"can'"'"'t simulate glasses; update it"* ]]'
+SIM_OLD=1 sim status >"$tmp/sim-status"
+check "  and status has no glasses line" '! grep -q "^glasses:" "$tmp/sim-status"'
+rc=0; "$cli" glasses-simulate on >/dev/null 2>"$tmp/sim-err" || rc=$?
+check "no plugin loaded: refused, with the reason" '[[ $rc == 1 ]] && grep -q "plugin isn.t loaded" "$tmp/sim-err"'
+"$cli" status >"$tmp/sim-status"
+check "  status has no glasses line" '! grep -q "^glasses:" "$tmp/sim-status"'
+rm -f "$SIM_STATE"
+
 # --- tapestry agent -----------------------------------------------------------------------------
 # A fake /proc (OMARCHY_CANVAS_PROC), fake hyprctl, ss and uv, and deskpilot as uv "installs" it.
 # Process tree, by pid:

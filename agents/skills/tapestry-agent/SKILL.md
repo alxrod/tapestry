@@ -99,7 +99,9 @@ tapestry agent claim --home ADDR                             # the address launc
 ```
 
 `claim --home` claims the window and moves it to your home workspace without
-taking the user's view along; it arrives Map-only. Don't move it with
+taking the user's view along; it arrives Map-only, sized for you (the whole
+laptop screen, or a 16:10 window on glasses), and keeps that size when the
+user puts glasses on or takes them off, so don't resize it. Don't move it with
 hypruse: with `HYPRUSE_BACKGROUND=1` its `move_window` refuses the user's
 workspaces. `claim --pid` holds for 30 seconds, so run it just before the
 launch. If `launch` times out (exit 6), find the window with `desktop`, then

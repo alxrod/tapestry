@@ -17,9 +17,17 @@
 // already on its monitor at a real size stays as it is; any other moves to the work area's top
 // left, keeping its size if it has one, else taking the size a new tile would get.
 //
+// An agent's window arriving Map-only gets a size of its own instead (agentWindowSize), chosen
+// for the agent rather than for the working set: the whole work area when it arrives on the
+// laptop, 40% of the work area at 16:10 on the glasses. After that it is an ordinary parked window,
+// so parkedBox keeps that size when the glasses come or go and its workspace changes screen: the
+// agent never has to resize it or work out its coordinates again.
+//
 // Portable (no Hyprland): canvas_algorithm.hpp gathers the boxes, and the tests run this half.
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <optional>
 
 namespace omarchy::canvas::park {
@@ -56,6 +64,34 @@ constexpr std::optional<Box> parkedBox(const Box& window, const Box& monitor, co
   } else if (new_tile && realSize(new_tile->w, new_tile->h)) {
     size = *new_tile;
   }
+  return Box{work_area.x, work_area.y, size.w, size.h};
+}
+
+// An agent's window on the glasses takes this share of the work area's area, at this shape
+// (width over height): about the default width of a glasses row column (40% of the view), but
+// sized by area so 1920x1080 glasses that haven't switched to ultrawide still give it a usable
+// size. Landscape, so the agent has wide targets and a site lays out as on a laptop.
+inline constexpr double kAgentGlassesShare = 0.40;
+inline constexpr double kAgentAspect = 16.0 / 10.0;
+
+// The size an agent's window gets as it arrives Map-only on a work area `work_area`, on the
+// glasses or not: on the laptop the whole work area, as a window alone there tiles; on the glasses
+// kAgentGlassesShare of it at kAgentAspect, shrunk to fit inside it, in whole logical px.
+inline Size agentWindowSize(const Box& work_area, bool glasses) noexcept {
+  if (!glasses) return {work_area.w, work_area.h};
+  const double w = std::sqrt(kAgentGlassesShare * work_area.w * work_area.h * kAgentAspect);
+  const double h = w / kAgentAspect;
+  if (!realSize(w, h)) return {work_area.w, work_area.h};
+  const double fit = std::min({1.0, work_area.w / w, work_area.h / h});
+  return {std::floor(w * fit), std::floor(h * fit)};
+}
+
+// The box for an agent's window arriving Map-only: `size` (agentWindowSize) at the work area's top
+// left, whatever size or place it had before (a window brought from a workspace no monitor shows
+// was tiled there). None when parkedBox would have nowhere to put it either.
+constexpr std::optional<Box> agentArrivalBox(const Box& monitor, const Box& work_area, Size size) noexcept {
+  if (!realSize(work_area.w, work_area.h) || !overlaps(work_area, monitor)) return std::nullopt;
+  if (!realSize(size.w, size.h)) size = {work_area.w, work_area.h};
   return Box{work_area.x, work_area.y, size.w, size.h};
 }
 

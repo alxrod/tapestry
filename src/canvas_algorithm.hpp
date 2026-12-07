@@ -306,7 +306,9 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
  private:
   // A hidden window moved where a capture of that one window works, if it isn't there already
   // (park::parkedBox): on its monitor, at a real size. Never drawn there: it is hidden.
-  void park(const SP<Layout::ITarget>& target);
+  // `agent_arrival`: an agent's window arriving Map-only, which takes the agent's size for this
+  // screen whatever it had (park::agentWindowSize).
+  void park(const SP<Layout::ITarget>& target, bool agent_arrival = false);
 
   // Dwindle rebuilt from `tree`, every window in it already out of dwindle and hidden.
   void arrangeDwindle(const TargetArrangement& tree) {
@@ -390,12 +392,13 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
 
   // A target marked to arrive Map-only, just remembered: hidden, never handed to dwindle or the
   // row (before syncRowMode, which would otherwise place it with the working set).
-  // No layout places it, so park gives it its first real size: the size a new tile would get.
+  // No layout places it, so park gives it its size: the agent's, for the screen it arrives on
+  // (park::agentWindowSize), kept from then on, through the glasses coming or going.
   bool arriveHidden(const SP<Layout::ITarget>& target) {
     if (m_arriveHidden.empty() || !m_arriveHidden.take(target, agent::steadyNowMs())) return false;
     if (!isHiddenByCanvas(target)) m_hidden.emplace_back(target);
     if (auto w = target->window()) w->setHidden(true);
-    park(target);
+    park(target, /*agent_arrival=*/true);
     return true;
   }
 

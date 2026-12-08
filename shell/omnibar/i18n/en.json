@@ -3,6 +3,11 @@
   "open": "Open %1",
   "search": "Search Google for %1",
   "ask": "Ask agent: %1",
+  "askNoAgent": "No default agent: run omarchy default agent <name> (e.g. claude)",
+  "askNoAgentFix": "Then Ask sends your text to that agent. Enter copies your text, to paste once it's set.",
+  "askNoCommand": "This Omarchy can't prompt an agent: run omarchy update",
+  "askNoCommandFix": "omarchy agent prompt is missing. Once updated, set an agent, e.g. omarchy default agent claude. Enter copies your text.",
+  "askCopied": "Your text is on the clipboard.",
   "countdown": "%1 in %2",
   "countdownHint": "Enter runs now · Esc cancels"
 }

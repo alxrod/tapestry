@@ -3224,8 +3224,10 @@ agent_window() {
   jq -c --arg a "$AGENT_WINDOW" 'first(.[] | select(.address == $a)) | {address, class, workspace: .workspace.id, pid}' <<<"$AGENT_CLIENTS"
 }
 
-# How long `agent open` waits for the new window.
+# How long `agent open` waits for the new window: 15 s, or for a cold start (a browser that wasn't
+# running, or a started process still alive with no window yet) up to TAPESTRY_AGENT_OPEN_COLD_WAIT_SECONDS.
 AGENT_OPEN_WAIT_SECONDS=${OMARCHY_CANVAS_OPEN_WAIT:-15}
+AGENT_OPEN_COLD_WAIT_SECONDS=${TAPESTRY_AGENT_OPEN_COLD_WAIT_SECONDS:-45}
 
 # The user's default browser, as omarchy-launch-browser picks it: the Exec of the desktop file
 # Omarchy's omarchy-cmd-default-browser names (else xdg-settings'), from the data dirs in XDG order,
@@ -3330,7 +3332,12 @@ agent_from_open() {
 # ran). Then the new window from a marked pid: the plugin has already claimed it and opened it
 # Map-only on the home; one that landed elsewhere is claimed and moved home here (claim --home).
 # Prints its address, or with --json its description; exit 4 when none came in
-# AGENT_OPEN_WAIT_SECONDS. A mark that went unused lapses on its own after 30 seconds.
+# AGENT_OPEN_WAIT_SECONDS. A cold start waits longer, up to AGENT_OPEN_COLD_WAIT_SECONDS: a browser
+# none of whose main processes ran (Chrome's first launch on a fresh machine can take 16 s to map a
+# window), or past the warm limit a started process that is still alive. Any window of the marked
+# pids that is new since the start counts, whatever its title ("Untitled", about:blank) while the
+# page loads. The plugin's mark lapses 30 s after it is set, so a long wait renews the started
+# process's mark every 20 s. A mark that went unused lapses on its own after 30 seconds.
 agent_open() {
   local app="" json=""
   while (($#)); do
@@ -3344,7 +3351,7 @@ agent_open() {
     shift
   done
   (($#)) || usage 1
-  local cmd=() pids=() pid url=""
+  local cmd=() pids=() pid url="" cold=""
   if (($# == 1)) && [[ $1 =~ ^[A-Za-z][A-Za-z0-9+.-]*:// ]]; then url=$1; fi
   if [[ -n $url ]]; then
     agent_browser
@@ -3355,6 +3362,7 @@ agent_open() {
       cmd=("$BROWSER" --new-window "$url")
     fi
     read -r -a pids <<<"$(agent_browser_pids | tr '\n' ' ')"
+    ((${#pids[@]})) || cold=1
   else
     [[ -z $app ]] || agent_fail 1 "--app takes a URL, not a command"
     cmd=("$@")
@@ -3369,7 +3377,9 @@ agent_open() {
   kill -CONT "$OPEN_PID" 2>/dev/null || true
   [[ -n $ok ]] || exit 1
 
-  local start=$SECONDS addr="" row candidates
+  local start=$SECONDS addr="" row candidates wait=$AGENT_OPEN_WAIT_SECONDS marked=$SECONDS
+  local cold_wait=$((AGENT_OPEN_COLD_WAIT_SECONDS > wait ? AGENT_OPEN_COLD_WAIT_SECONDS : wait))
+  [[ -z $cold ]] || wait=$cold_wait
   while :; do
     AGENT_CLIENTS=$(hyprctl clients -j 2>/dev/null) || AGENT_CLIENTS="[]"
     candidates=$(jq -r --argjson before "$before" '.[] | select(.mapped and (.address as $a | $before | index($a) == null)) | "\(.address) \(.pid)"' <<<"$AGENT_CLIENTS" 2>/dev/null) || candidates=""
@@ -3378,8 +3388,21 @@ agent_open() {
       if [[ " ${pids[*]} " == *" $pid "* ]] || agent_from_open "$pid"; then addr=$row; break; fi
     done <<<"$candidates"
     [[ -z $addr ]] || break
-    ((SECONDS - start < AGENT_OPEN_WAIT_SECONDS)) ||
-      agent_fail 4 "no new window from ${cmd[0]} within $AGENT_OPEN_WAIT_SECONDS s"
+    if ((SECONDS - start >= wait)) && ((wait < cold_wait)) && kill -0 "$OPEN_PID" 2>/dev/null; then
+      wait=$cold_wait
+    fi
+    if ((SECONDS - start >= wait)); then
+      if [[ -n $cold ]]; then
+        agent_fail 4 "no new window from ${cmd[0]} within $wait s (a cold start: no ${cmd[0]} was running)"
+      elif ((wait > AGENT_OPEN_WAIT_SECONDS)); then
+        agent_fail 4 "no new window from ${cmd[0]} within $wait s (it was still starting after $AGENT_OPEN_WAIT_SECONDS s)"
+      fi
+      agent_fail 4 "no new window from ${cmd[0]} within $wait s${url:+ (it was already running)}"
+    fi
+    if ((SECONDS - marked >= 20)); then
+      agent_plugin claim-pid "$OPEN_PID" "$AGENT_HOME" force 2>/dev/null || true
+      marked=$SECONDS
+    fi
     sleep 0.1
   done
   local ws

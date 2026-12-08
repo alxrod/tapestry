@@ -2239,8 +2239,9 @@ check "  extra arguments: usage" '[[ $rc == 1 ]]'
 
 # agent open: a browser running as process 1000 (its renderer 1001 a child of it), the default by
 # xdg-settings. The fake chromium logs its arguments and opens a window (BROWSER_WINDOW_PID: whose,
-# "self" by default: the started one's; BROWSER_WINDOW_WS: where, 3; NO_WINDOW: none) as the
-# running browser would; systemd-run's scope runs it in place.
+# "self" by default: the started one's; BROWSER_WINDOW_WS: where, 3; NO_WINDOW: none;
+# BROWSER_DELAY: after that many seconds, alive meanwhile, as a cold browser) as the running browser
+# would; systemd-run's scope runs it in place.
 mkproc 1000 50 chromium
 mkproc 1001 1000 chromium
 mkdir -p "$HOME/.local/share/applications"
@@ -2266,6 +2267,7 @@ browser_stub() { # browser_stub NAME
 echo "$1 pid=\$\$\$(printf ' [%s]' "\$@")" >>"\$CALLS"
 EOF2
   cat <<'EOF2'
+sleep "${BROWSER_DELAY:-0}"
 [[ -z ${NO_WINDOW:-} ]] || exit 0
 pid=${BROWSER_WINDOW_PID:-self}
 [[ $pid != self ]] || pid=$$
@@ -2301,7 +2303,16 @@ mv "$proc/1000" "$tmp/proc-1000" && mv "$proc/1001" "$tmp/proc-1001"
 open_rc -- file:///tmp/itinerary.html
 check "  no browser running: the one it starts is marked, and its window is the one" \
   '[[ $rc == 0 && $out == 0xc0 ]] && [[ $(grep -c "claim-pid" "$log") == 1 ]] && grep -q "\[file:///tmp/itinerary.html\]" "$log"'
+BROWSER_DELAY=3 OPEN_WAIT=1 TAPESTRY_AGENT_OPEN_COLD_WAIT_SECONDS=8 open_rc -- https://example.com/cold
+check "  a cold browser that maps its window after the warm limit: waited for, up to the cold limit" \
+  '[[ $rc == 0 && $out == 0xc0 ]]'
+NO_WINDOW=1 OPEN_WAIT=1 TAPESTRY_AGENT_OPEN_COLD_WAIT_SECONDS=2 open_rc -- https://example.com/cold
+check "  a cold browser that never maps a window: exit 4, saying how long and that it was cold" \
+  '[[ $rc == 4 && -z $out && $err == *"within 2 s"* && $err == *"cold start"* ]]'
 mv "$tmp/proc-1000" "$proc/1000" && mv "$tmp/proc-1001" "$proc/1001"
+BROWSER_DELAY=3 OPEN_WAIT=1 TAPESTRY_AGENT_OPEN_COLD_WAIT_SECONDS=8 open_rc -- https://example.com/slow
+check "  a started process still alive past the warm limit: waited for, up to the cold limit" \
+  '[[ $rc == 0 && $out == 0xc0 ]]'
 BROWSER_WINDOW_PID=1000 open_rc --app -- https://example.com/bars
 check "  --app: a Chromium app window" '[[ $rc == 0 && $out == 0xc0 ]] && grep -q "^chromium pid=[0-9]* \[--app=https://example.com/bars\]$" "$log"'
 BROWSER_WINDOW_PID=1000 open_rc --json -- https://example.com/x
@@ -2312,7 +2323,7 @@ check "  a window that opened elsewhere is claimed and moved home, the user's vi
 BROWSER_WINDOW_PID=4242 OPEN_WAIT=2 open_rc -- https://example.com/x
 check "  a new window of another process isn't taken for it: no window, exit 4" '[[ $rc == 4 && -z $out && $err == *"no new window"* ]]'
 NO_WINDOW=1 OPEN_WAIT=1 open_rc -- https://example.com/x
-check "  no window at all: exit 4" '[[ $rc == 4 && -z $out ]]'
+check "  no window at all: exit 4, after the warm limit" '[[ $rc == 4 && -z $out && $err == *"within 1 s (it was already running)"* ]]'
 NO_USER_MANAGER=1 BROWSER_WINDOW_PID=1000 open_rc -- https://example.com/x
 check "  no user service manager: started without systemd-run" '[[ $rc == 0 ]] && ! grep -q "^systemd-run" "$log"'
 printf '[Desktop Entry]\nExec=firefox -P default %%u\n' >"$HOME/.local/share/applications/firefox.desktop"

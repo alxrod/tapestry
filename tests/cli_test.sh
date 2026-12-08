@@ -1541,6 +1541,8 @@ case "$1 ${2:-}" in
     elif [[ -n ${DP_TWO_TICKETS:-} && $3 == 7 ]]; then echo '{"ok":true,"pending":8}'
     else echo '{"ok":true}'; fi ;;
   deskpilot*) echo '{"ok":true}' ;;
+  "tapestry-focus-borrow check") [[ -z ${FB_VERDICT:-} ]] || printf '{"verdict":"%s"}\n' "$FB_VERDICT" ;;
+  "tapestry-focus-borrow method") [[ -z ${FB_METHOD:-} ]] || printf '{"method":"%s","chord":"%s"}\n' "$FB_METHOD" "${FB_CHORD:-ctrl+v}" ;;
 esac
 EOF2
 # ss: the fixture; SS_FAILS: fails, as a sandbox that blocks its netlink socket makes it.
@@ -1580,7 +1582,7 @@ agent() {
 }
 # agent_rc ARGS...: runs it with its output in $out, its errors in $err, its exit code in $rc.
 agent_rc() { out=$(agent "$@" 2>"$tmp/agent-err") && rc=0 || rc=$?; err=$(<"$tmp/agent-err"); }
-pin=f22ef8a3bb179da6069ddf03e212254974ea0a65
+pin=8014dee49f14cc1d4b2604bbada688c087149cfc
 before() { (($(grep -nF -- "$1" "$log" | head -1 | cut -d: -f1) < $(grep -nF -- "$2" "$log" | tail -1 | cut -d: -f1))); }
 home_cache="$fix/run/tapestry/agent-home"
 
@@ -2412,8 +2414,27 @@ check "agent type: a long text is staged ahead, then queued whole by one keys re
 check "  every character once, each request within 32 KiB" \
   '[[ $(grep "^hyprctl -- deskpilot \(stage\|keys\)" "$log" | tr " " "\n" | grep -cx t61) == 9000 ]] && ! grep "^hyprctl -- deskpilot" "$log" | awk "length(\$0) - 10 > 32768" | grep -q .'
 
+# Text while the user is in the window's app: the plugin's per-app method sends it in one piece.
+: >"$log"
+FB_VERDICT=borrow FB_METHOD=paste TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi there"
+pasted=$(sed -n 's/^hyprctl -- deskpilot paste 0xe1 hidden \([^ ]*\) 30 10 none +29 p76 r76 -29$/\1/p' "$log")
+check "agent type, user in the app, method paste: one paste request with ctrl+v" '[[ $rc == 0 && -n $pasted ]] && ! grep -q "deskpilot keys" "$log"'
+check "  the text file is gone after" '[[ ! -e $pasted ]]'
+: >"$log"
+FB_VERDICT=wait FB_METHOD=paste FB_CHORD=ctrl+shift+v TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
+check "  waiting for the user counts too; the app's chord (ctrl+shift+v)" '[[ $rc == 0 ]] && grep -q "^hyprctl -- deskpilot paste 0xe1 hidden .* none +29 +42 p76 r76 -42 -29$" "$log"'
+: >"$log"
+FB_VERDICT=borrow FB_METHOD=ime TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
+check "  method ime: one ime request carried by a shift tap" '[[ $rc == 0 ]] && grep -q "^hyprctl -- deskpilot ime 0xe1 hidden .* 30 10 none +42 -42$" "$log"'
+: >"$log"
+FB_VERDICT=go FB_METHOD=paste TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
+check "  the user not in the app: typed, whatever the method" '[[ $rc == 0 ]] && grep -q "^hyprctl -- deskpilot keys 0xe1 hidden 30 10 none t68 t69$" "$log" && ! grep -q "deskpilot paste" "$log"'
+: >"$log"
+FB_VERDICT=borrow FB_METHOD=paste TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 --key ctrl+t
+check "  a chord is always keys" '[[ $rc == 0 ]] && grep -q "^hyprctl -- deskpilot keys 0xe1 hidden 30 10 none +29 p74 r74 -29$" "$log"'
+
 # The receipt names another commit: reinstalled at the pin. uv failing says why.
-sed -i.bak 's/f22ef8a3[0-9a-f]*/0000000000000000000000000000000000000000/' "$fix/uv-tools/deskpilot/uv-receipt.toml"
+sed -i.bak "s/$pin/0000000000000000000000000000000000000000/" "$fix/uv-tools/deskpilot/uv-receipt.toml"
 : >"$log"
 TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 x
 check "agent: deskpilot at another commit is reinstalled at the pin" '[[ $rc == 0 ]] && grep -q "uv tool install --force deskpilot @ .*@$pin" "$log"'

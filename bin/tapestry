@@ -1794,12 +1794,14 @@ AGENT_SHELLS=" sh bash dash zsh fish ksh mksh oksh yash tcsh csh nu elvish xonsh
 AGENT_ATTACH_HINT="run \`tapestry agent attach\` first: it gives this session a tapestry workspace (the one on screen; --workspace N names one) that later tapestry agent commands find, or name one inline: TAPESTRY_AGENT_WORKSPACE=N tapestry agent ..."
 # deskpilot at one commit, the only one whose requests this file speaks. Installed per user by uv,
 # which builds its Hyprland plugin for the running Hyprland when it is first loaded. It comes from
-# tapestry's fork: upstream f2ce007 plus two fixes, until upstream releases them; then pin upstream
-# again. Typing works while a virtual keyboard with a partial keymap (wtype, dictation) is the seat's
-# keyboard (agent-labs-dev/deskpilot#182). A hidden window counts as out of view, so a menu the
-# agent opens in a Map-only window takes no grab: the user's keys stay theirs and their clicks
-# elsewhere leave it open.
-DESKPILOT_PIN=f22ef8a3bb179da6069ddf03e212254974ea0a65
+# tapestry's fork: upstream f2ce007 plus tapestry's fixes, until upstream releases them; then pin
+# upstream again. Typing works while a virtual keyboard with a partial keymap (wtype, dictation) is
+# the seat's keyboard (agent-labs-dev/deskpilot#182). A hidden window counts as out of view, so a
+# menu the agent opens in a Map-only window takes no grab: the user's keys stay theirs and their
+# clicks elsewhere leave it open. Hidden keys, pastes and clicks for a window of the app the user is
+# in borrow that app's focus through the plugin's `tapestry-focus-borrow` instead of being refused
+# (the fork's focus-borrow branch).
+DESKPILOT_PIN=8014dee49f14cc1d4b2604bbada688c087149cfc
 DESKPILOT_SPEC="deskpilot @ git+https://github.com/alxrod/deskpilot@$DESKPILOT_PIN"
 # deskpilot's REQUEST_BYTES: the longest request Hyprland reads in one piece. A longer key sequence
 # is staged ahead in parts that size (deskpilot's Plugin._keys).
@@ -3095,8 +3097,46 @@ agent_type() {
   agent_target "$addr"
   deskpilot_ready
   agent_mark "$AGENT_TARGET_ADDR" || exit 1
-  dp_keys "$AGENT_TARGET_ADDR" "${words[@]}"
+  local method=keys
+  [[ $kind != text ]] || method=$(agent_text_method "$AGENT_TARGET_ADDR")
+  case $method in
+    paste* | ime) agent_type_chunk "$AGENT_TARGET_ADDR" "$method" "$input" ;;
+    *) dp_keys "$AGENT_TARGET_ADDR" "${words[@]}" ;;
+  esac
   agent_mark_after "$AGENT_TARGET_ADDR"
+}
+
+# How text goes to ADDR: the plugin's per-app method (plugin:tapestry:focus_borrow's method: and
+# chord:), when the user is in ADDR's app so that sending it borrows their focus. Otherwise keys,
+# which borrow nothing and work everywhere. Prints keys, ime, or paste CHORD.
+agent_text_method() {
+  local verdict method
+  verdict=$(hyprctl -- tapestry-focus-borrow check "$1" 0 2>/dev/null | jq -r '.verdict // empty' 2>/dev/null) || true
+  [[ $verdict == borrow || $verdict == wait ]] || { echo keys; return; }
+  method=$(hyprctl -- tapestry-focus-borrow method "$1" 2>/dev/null |
+    jq -r 'if .method == "paste" then "paste \(.chord)" elif .method == "ime" then "ime" else "keys" end' 2>/dev/null) || true
+  echo "${method:-keys}"
+}
+
+# TEXT to ADDR in one piece while the app's focus is borrowed: a paste (the text offered to that app
+# alone, then CHORD; the user's clipboard stays theirs) or one input-method commit. A newline is
+# text here, not a Return key.
+agent_type_chunk() {
+  local addr=$1 method=$2 text=$3 file events line
+  file=$(mktemp "$AGENT_RUNTIME/tapestry-agent-text.XXXXXX") || agent_fail 1 "couldn't write the text to paste"
+  # shellcheck disable=SC2064 # the path now: the trap runs after this function returns or fails
+  trap "rm -f -- '$file'" EXIT
+  printf '%s' "$text" >"$file"
+  if [[ $method == ime ]]; then
+    events=(+42 -42)
+    dp_call ime "$addr" hidden "$file" "$AGENT_KEY_HOLD_MS" "$AGENT_KEY_GAP_MS" none "${events[@]}"
+  else
+    line=$(agent_key_words chord "${method#paste }") || agent_fail 1 "couldn't read the paste chord ${method#paste }"
+    [[ $line != '!'* ]] || agent_fail 1 "${line#!}"
+    read -r -a events <<<"$line"
+    dp_call paste "$addr" hidden "$file" "$AGENT_KEY_HOLD_MS" "$AGENT_KEY_GAP_MS" none "${events[@]}"
+  fi
+  rm -f "$file"
 }
 
 # claim --home ADDR [NAME]: claim the window, then move it to the home workspace without following

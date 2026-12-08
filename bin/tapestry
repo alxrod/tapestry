@@ -2808,19 +2808,29 @@ agent_window() {
 AGENT_OPEN_WAIT_SECONDS=${OMARCHY_CANVAS_OPEN_WAIT:-15}
 
 # The user's default browser, as omarchy-launch-browser picks it: the Exec of the desktop file
-# xdg-settings names, else the first of chromium, google-chrome-stable and firefox on PATH. Sets
+# Omarchy's omarchy-cmd-default-browser names (else xdg-settings'), from the data dirs in XDG order,
+# else the first of chromium, google-chrome-stable and firefox on PATH. Omarchy's own
+# omarchy-browser.desktop runs omarchy-launch-browser, which hands the page to the browser and then
+# focuses it: never that, only the browser behind it. Sets
 # BROWSER (the command), BROWSER_KIND (chromium, firefox or other) and BROWSER_COMMS (" name ...
 # ": the process names its main process runs as; /proc's comm, at most 15 bytes).
 agent_browser() {
-  local desktop dir exec="" b base
-  if command -v xdg-settings >/dev/null 2>&1 && desktop=$(xdg-settings get default-web-browser 2>/dev/null) && [[ -n $desktop ]]; then
-    for dir in "${XDG_DATA_HOME:-$HOME/.local/share}" "$HOME/.nix-profile/share" /usr/share; do
+  local desktop="" dir dirs exec="" b base
+  if command -v omarchy-cmd-default-browser >/dev/null 2>&1; then
+    desktop=$(omarchy-cmd-default-browser 2>/dev/null) || desktop=""
+  fi
+  if [[ -z $desktop || $desktop == omarchy-browser.desktop ]] && command -v xdg-settings >/dev/null 2>&1; then
+    desktop=$(xdg-settings get default-web-browser 2>/dev/null) || desktop=""
+  fi
+  if [[ -n $desktop && $desktop != omarchy-browser.desktop ]]; then
+    IFS=: read -r -a dirs <<<"${XDG_DATA_HOME:-$HOME/.local/share}:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+    for dir in "${dirs[@]}"; do
       [[ -f $dir/applications/$desktop ]] || continue
       exec=$(sed -n 's/^Exec=\([^ ]*\).*/\1/p' "$dir/applications/$desktop" | head -n 1)
-      [[ -z $exec ]] || break
+      break
     done
   fi
-  if [[ -z $exec ]] || ! command -v "$exec" >/dev/null 2>&1; then
+  if [[ -z $exec || ${exec##*/} == omarchy-launch-browser ]] || ! command -v "$exec" >/dev/null 2>&1; then
     exec=""
     for b in chromium google-chrome-stable firefox; do
       if command -v "$b" >/dev/null 2>&1; then exec=$b; break; fi

@@ -950,8 +950,10 @@ the one on the home, the most recently focused there. Exit 4 when the home came 
 `open` opens a new window as the agent's without touching the user's focus, and prints its
 address (`--json`: `{"address","class","title","pid","workspace"}`). A single argument that is a
 URL (`scheme://`, `file://` too) opens in a new window of the default browser: the `Exec` of the
-desktop file `xdg-settings get default-web-browser` names (as `omarchy-launch-browser` picks it),
-else the first of `chromium`, `google-chrome-stable` and `firefox` on `PATH`, run with
+desktop file Omarchy's `omarchy-cmd-default-browser` names (else `xdg-settings get
+default-web-browser`), the browser `omarchy-launch-browser` would hand the page to, never
+`omarchy-launch-browser` itself (Omarchy's `omarchy-browser.desktop`), which focuses the browser
+after; else the first of `chromium`, `google-chrome-stable` and `firefox` on `PATH`, run with
 `--new-window URL`, or with `--app` as a Chromium app window (`--app=URL`; refused for a browser
 that isn't Chromium). Anything else runs as a command. The process is started stopped, under
 `systemd-run --user --scope` when the user's service manager answers (so it outlives the agent's

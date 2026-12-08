@@ -2082,6 +2082,17 @@ DEFAULT_BROWSER=firefox.desktop open_rc -- https://example.com/x
 check "  the default browser is the desktop file's Exec" '[[ $rc == 0 ]] && grep -q "^firefox pid=[0-9]* \[--new-window\] \[https://example.com/x\]$" "$log"'
 DEFAULT_BROWSER=nothing.desktop BROWSER_WINDOW_PID=1000 open_rc -- https://example.com/x
 check "  a default that can't be read: chromium, google-chrome-stable or firefox on PATH" '[[ $rc == 0 ]] && grep -q "^chromium pid" "$log"'
+printf '[Desktop Entry]\nExec=omarchy-launch-browser %%U\n' >"$HOME/.local/share/applications/omarchy-browser.desktop"
+printf '#!/usr/bin/env bash\necho "omarchy-launch-browser $*" >>"$CALLS"\n' >"$abin/omarchy-launch-browser"
+printf '#!/usr/bin/env bash\necho "${OMARCHY_DEFAULT-firefox.desktop}"\n' >"$abin/omarchy-cmd-default-browser"
+chmod +x "$abin/omarchy-launch-browser" "$abin/omarchy-cmd-default-browser"
+DEFAULT_BROWSER=omarchy-browser.desktop open_rc -- https://example.com/x
+check "  on Omarchy: the browser omarchy-cmd-default-browser names, not omarchy-launch-browser (it focuses)" \
+  '[[ $rc == 0 ]] && grep -q "^firefox pid" "$log" && ! grep -q "^omarchy-launch-browser" "$log"'
+OMARCHY_DEFAULT=omarchy-browser.desktop DEFAULT_BROWSER=omarchy-browser.desktop BROWSER_WINDOW_PID=1000 open_rc -- https://example.com/x
+check "  only omarchy-browser.desktop named anywhere: chromium, google-chrome-stable or firefox on PATH" \
+  '[[ $rc == 0 ]] && grep -q "^chromium pid" "$log" && ! grep -q "^omarchy-launch-browser" "$log"'
+rm -f "$abin/omarchy-launch-browser" "$abin/omarchy-cmd-default-browser"
 open_rc -- myapp --flag
 check "agent open CMD: runs it, marked with force for the home, and prints its window" \
   '[[ $rc == 0 && $out == 0xc0 ]] && grep -q "^myapp pid=[0-9]* \[--flag\]$" "$log" && [[ $(grep -c "claim-pid [0-9]* 3 force" "$log") == 1 ]]'

@@ -2038,11 +2038,12 @@ browser_stub chromium >"$abin/chromium"
 browser_stub firefox >"$abin/firefox"
 browser_stub myapp >"$abin/myapp"
 chmod +x "$abin"/*
-# open_rc ARGS...: agent_rc open from the kitty on workspace 3, with fresh clients and log.
+# open_rc ARGS...: agent_rc open from the kitty on workspace 3, with fresh clients and log. It waits
+# up to OPEN_WAIT (15) s for the window: a loaded CI machine can take seconds to start the fakes.
 open_rc() {
   clients >"$fix/clients.json"
   : >"$log"
-  OMARCHY_CANVAS_AGENT_PID=603 OMARCHY_CANVAS_OPEN_WAIT=${OPEN_WAIT:-3} agent_rc open "$@"
+  OMARCHY_CANVAS_AGENT_PID=603 OMARCHY_CANVAS_OPEN_WAIT=${OPEN_WAIT:-15} agent_rc open "$@"
 }
 BROWSER_WINDOW_PID=1000 open_rc -- https://example.com/flights
 check "agent open URL: a new window of the running browser, as the agent's; prints its address" \
@@ -2068,7 +2069,7 @@ check "  --json: the window described" '[[ $rc == 0 ]] && jq -e ".address == \"0
 BROWSER_WINDOW_PID=1000 BROWSER_WINDOW_WS=7 open_rc -- https://example.com/x
 check "  a window that opened elsewhere is claimed and moved home, the user's view left" \
   '[[ $rc == 0 && $out == 0xc0 ]] && grep -qF "window = \"address:0xc0\", follow = false" "$log"'
-BROWSER_WINDOW_PID=4242 open_rc -- https://example.com/x
+BROWSER_WINDOW_PID=4242 OPEN_WAIT=2 open_rc -- https://example.com/x
 check "  a new window of another process isn't taken for it: no window, exit 4" '[[ $rc == 4 && -z $out && $err == *"no new window"* ]]'
 NO_WINDOW=1 OPEN_WAIT=1 open_rc -- https://example.com/x
 check "  no window at all: exit 4" '[[ $rc == 4 && -z $out ]]'

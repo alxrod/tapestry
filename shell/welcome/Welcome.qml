@@ -35,6 +35,18 @@ Item {
   property int tourWorkspace: 0
   readonly property bool touring: root.tour !== null
 
+  // The tapestry plugin's safe area per screen ({ left, top, right, bottom }, logical px; all 0
+  // off the glasses), which the window keeps inside.
+  property var safeAreas: ({})
+  FileView {
+    path: (Quickshell.env("XDG_RUNTIME_DIR") || "/nonexistent") + "/tapestry/safe-area.json"
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: { try { root.safeAreas = JSON.parse(text()) || {} } catch (e) { root.safeAreas = {} } }
+    onLoadFailed: root.safeAreas = {}
+  }
+
   function pluginId() { return (root.manifest && root.manifest.id) || "tapestry.welcome" }
 
   function open(payloadJson) {
@@ -184,8 +196,23 @@ Item {
     visible: root.opened
     title: "Welcome to Tapestry"
     color: Commons.Color.background
-    implicitWidth: 560
-    implicitHeight: 640
+    // At most half the screen each way (inside the glasses' safe area there), so on a tapestry,
+    // whose row would give a window alone the whole view, it stays a compact window centered in
+    // its place (the plugin's row keeps a window to its maximum size). Never so small that the
+    // checklist stops being readable; it scrolls when it doesn't fit.
+    readonly property var safe: {
+      var a = root.safeAreas[window.screen ? String(window.screen.name) : ""]
+      return a || ({ left: 0, top: 0, right: 0, bottom: 0 })
+    }
+    readonly property int maxW: window.screen
+      ? Math.max(420, Math.round((window.screen.width - (Number(window.safe.left) || 0) - (Number(window.safe.right) || 0)) / 2))
+      : 560
+    readonly property int maxH: window.screen
+      ? Math.max(360, Math.round((window.screen.height - (Number(window.safe.top) || 0) - (Number(window.safe.bottom) || 0)) / 2))
+      : 640
+    maximumSize: Qt.size(window.maxW, window.maxH)
+    implicitWidth: Math.min(560, window.maxW)
+    implicitHeight: Math.min(640, window.maxH)
 
     onVisibleChanged: if (!visible) root.windowGone()
     onClosed: root.windowGone()
@@ -193,7 +220,7 @@ Item {
     Flickable {
       id: flick
       anchors.fill: parent
-      anchors.margins: Style.spacing.xxl * 2
+      anchors.margins: Style.spacing.xxl
       contentWidth: width
       contentHeight: page.implicitHeight
       clip: true

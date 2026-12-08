@@ -394,6 +394,12 @@ void CCanvasAlgorithm::rowRemove(const SP<Layout::ITarget>& target) {
   if (col.windows.empty()) m_columns.erase(m_columns.begin() + static_cast<long>(at->column));
 }
 
+CBox CCanvasAlgorithm::withinMaxSize(CBox box, const std::optional<Vector2D>& max) {
+  if (!max) return box;
+  const auto p = row::withinMaxSize({box.x, box.y, box.w, box.h}, max->x, max->y);
+  return CBox{p.x, p.y, p.w, p.h};
+}
+
 void CCanvasAlgorithm::rowRecalculate() {
   rowPrune();
   const auto area = rowArea();
@@ -425,7 +431,7 @@ void CCanvasAlgorithm::rowRecalculate() {
     for (size_t i = 0; i < col.windows.size(); ++i) {
       const auto t = col.windows[i].lock();
       if (!t) continue;
-      t->setPositionGlobal(CBox{lefts[c], y, widths[c], heights[i]});
+      t->setPositionGlobal(withinMaxSize(CBox{lefts[c], y, widths[c], heights[i]}, t->maxSize()));
       if (m_warp) t->warpPositionSize();
       y += heights[i];
     }

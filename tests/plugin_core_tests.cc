@@ -28,6 +28,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <set>
@@ -3655,7 +3656,23 @@ void TestTourEvents() {
         R"({"address":"b2","x":0,"y":0,"w":1,"h":1,"selected":false}]})");
 }
 
+void TestRowMaxSize() {
+  using omarchy::canvas::row::withinMaxSize;
+  // Half the screen at most: centered in a whole-view column.
+  auto p = withinMaxSize({0, 40, 1600, 960}, 800, 480);
+  CHECK(near(p.x, 400) && near(p.y, 280) && near(p.w, 800) && near(p.h, 480));
+  // No limit (0, or infinite), or one larger than the place: unchanged.
+  p = withinMaxSize({10, 20, 300, 200}, 0, 0);
+  CHECK(near(p.x, 10) && near(p.y, 20) && near(p.w, 300) && near(p.h, 200));
+  p = withinMaxSize({10, 20, 300, 200}, std::numeric_limits<double>::infinity(), 900);
+  CHECK(near(p.w, 300) && near(p.h, 200));
+  // One side only.
+  p = withinMaxSize({0, 0, 1000, 800}, 0, 400);
+  CHECK(near(p.x, 0) && near(p.w, 1000) && near(p.y, 200) && near(p.h, 400));
+}
+
 int main() {
+  TestRowMaxSize();
   TestAgentCommandParsing();
   TestAgentClaims();
   TestAgentWindowsOpen();

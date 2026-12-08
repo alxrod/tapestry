@@ -54,6 +54,22 @@ struct Settings {
   bool laptop = true;
 };
 
+// A window's place in the row, no larger than its maximum size and centered in it: as Hyprland's
+// pseudotiling does, so a window that says how large it can be (the welcome window keeps to half
+// the screen) isn't stretched over its whole column. A maximum of 0 (or none, or not finite) on a
+// side is no limit there.
+struct Place {
+  double x = 0, y = 0, w = 0, h = 0;
+};
+inline Place withinMaxSize(Place p, double max_w, double max_h) {
+  const auto limit = [](double have, double most) {
+    return std::isfinite(most) && most >= 1.0 && most < have ? most : have;
+  };
+  const double w = limit(p.w, max_w);
+  const double h = limit(p.h, max_h);
+  return {p.x + (p.w - w) / 2.0, p.y + (p.h - h) / 2.0, w, h};
+}
+
 // A width set by hand can go narrower than the defaults, but not away.
 inline constexpr double kMinWidth = 0.05;
 inline constexpr double kMaxWidth = 1.0;

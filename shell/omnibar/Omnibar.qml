@@ -118,7 +118,8 @@ Stock.Menu {
   // matches (an app or menu entry the text names); Jev's best row when the text is an action;
   // rows Jev picks with >= strongPick; then Search and Ask, unless the text is an action;
   // then the other stock matches and picks; Search and Ask last for actions. Ask always
-  // ranks above Search.
+  // ranks above Search. With no answer from Jev (no server set up, or it hasn't answered), a
+  // text of askWords words or more that no stock row strongly matches puts Ask and Search first.
   // Enter runs the top row; with no answer for this text yet it waits up to enterWaitMs.
   // Risky rows (install, remove, update, power, DNS) run from the typed bar count down
   // first (see countdown below). A picker opened by the row that ran gets the option
@@ -131,6 +132,7 @@ Stock.Menu {
   property int enterWaitMs: 300
   property real pickMin: 0.15          // a row's Jev probability needed to be suggested (noise stays under ~0.08)
   property real strongPick: 0.5        // a Jev pick this sure ranks above Search and Ask
+  property int askWords: 4             // without Jev, this many words and no strong match put Ask first
   property var jevAnswer: ({ text: "", dest: "", picks: [] })   // picks: [{ id, p }], best first
   property var jevCall: null           // { text, xhr } in flight
   property int callSerial: 0
@@ -158,31 +160,84 @@ Stock.Menu {
     if (!agentOn(ctx)) return rows
     var text = ctx.filter, url = urlFor(text)
     if (url) return [extraRow("omnibar.url", "󰖟", strings.t("open").arg(url), "omarchy-launch-browser " + Util.shellQuote(url))].concat(rows)
-    var search = extraRow("omnibar.search", "󰍉", strings.t("search").arg(text),
+    // Labels show the text on one line; the rows run it exactly as typed or pasted, newlines and all.
+    var search = extraRow("omnibar.search", "󰍉", strings.t("search").arg(oneLine(text)),
       "omarchy-launch-browser " + Util.shellQuote("https://www.google.com/search?q=" + encodeURIComponent(text)))
-    var ask = extraRow("omnibar.ask", "󰚩", strings.t("ask").arg(text), "omarchy-agent-prompt " + Util.shellQuote(text))
     var a = bar.jevAnswer.text === text ? bar.jevAnswer : null
     var picks = !a ? [] : a.picks.filter(function(k) { var e = bar.item(k.id); return e && bar.isVisible(e) && !bar.isDisabled(e) })
-    var web = [ask, search]   // policy: Ask above Search, whatever Jev says
-    var act = !a || !a.dest || a.dest === "act"   // no answer (or an error): keep Search and Ask last
-    var out = [], used = {}
-    function put(r) { if (!used[r.itemId]) { used[r.itemId] = true; out.push(r) } }
-    function putPick(k) { put(rows.find(function(r) { return r.itemId === k.id }) || bar.displayRow(bar.item(k.id), bar.pathFor(k.id), 0, "")) }
     // Stock tiers (MenuModel.searchScore): exact label, app-name word, or label prefix, all
     // below tier 20. 4.6 scores tier * 10000000 + ...; 4.5 (stable) scores tier * 1000 +
     // depth * 25 + order. This tells them apart by displayRows, which arrived in 4.6 together
     // with the 10000000 scale.
     var tierScale = bar.hasDisplayRows ? 10000000 : 1000   // 1000: 4.5 (stable)
-    function strongRow(r) { return r.score < 20 * tierScale }
-    rows.filter(strongRow).forEach(put)
+    return rankRows(rows, text, bar.askRow(text), search, a, picks, {
+      strongScore: 20 * tierScale, strongPick: bar.strongPick, askWords: bar.askWords,
+      pickRow: function(k) { return rows.find(function(r) { return r.itemId === k.id }) || bar.displayRow(bar.item(k.id), bar.pathFor(k.id), 0, "") } })
+  }
+
+  // ---- the agent Ask hands the text to ----------------------------------
+  // Ask runs `omarchy agent prompt` (omarchy-agent-prompt), which opens the default agent with
+  // the text. Omarchy ships with no default agent, and then the command only prints an error
+  // nobody sees, so each time the omnibar opens it asks whether the command exists and an agent
+  // is set: agentState is "ready", "unset" (no default agent) or "missing" (no such command, an
+  // older Omarchy). Until the first answer, and when the check fails, Ask runs as before.
+  // Either problem puts a notice in Ask's place naming the fix; Enter on it copies the typed text
+  // to the clipboard, to paste once the agent is set, and says so in a notification.
+  property string agentState: ""
+  Process {
+    id: agentCheck
+    // Any default counts, whatever agent it names. Without omarchy-default-agent there is no
+    // telling, so Ask is left alone.
+    command: ["bash", "-lc", "command -v omarchy-agent-prompt >/dev/null || { echo missing; exit 0; }\n"
+      + "command -v omarchy-default-agent >/dev/null || { echo ready; exit 0; }\n"
+      + "agent=$(omarchy-default-agent </dev/null 2>/dev/null) || true\n"
+      + "[[ -n ${agent//[[:space:]]/} ]] && echo ready || echo unset"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var s = text.trim()
+        bar.agentState = s === "ready" || s === "unset" || s === "missing" ? s : ""
+      }
+    }
+  }
+  function askRow(text) {
+    var notice = bar.agentState === "unset" ? "askNoAgent" : bar.agentState === "missing" ? "askNoCommand" : ""
+    if (!notice) return extraRow("omnibar.ask", "󰚩", strings.t("ask").arg(oneLine(text)), "omarchy-agent-prompt " + Util.shellQuote(text))
+    var row = extraRow("omnibar.ask", "󰀦", strings.t(notice), "printf %s " + Util.shellQuote(text) + " | wl-copy; notify-send "
+      + Util.shellQuote(strings.t(notice)) + " " + Util.shellQuote(strings.t("askCopied")))
+    row.detail = strings.t(notice + "Fix")
+    return row
+  }
+
+  // ---- ranking: plain functions of their arguments ---------------------
+  // tests/omnibar_test.js runs the code between the rank:begin and rank:end lines with
+  // node, outside Quickshell, so it may use nothing from the bar.
+  // rank:begin
+  // rows: stock's matches; ask, search: our rows; a: Jev's answer for this text or null;
+  // picks: Jev's rows still shown, best first; o: { strongScore, strongPick, askWords, pickRow(k) }.
+  function rankRows(rows, text, ask, search, a, picks, o) {
+    var web = [ask, search]   // policy: Ask above Search, whatever Jev says
+    var act = !a || !a.dest || a.dest === "act"   // no answer (or an error): keep Search and Ask last
+    var out = [], used = {}
+    function put(r) { if (!used[r.itemId]) { used[r.itemId] = true; out.push(r) } }
+    function putPick(k) { put(o.pickRow(k)) }
+    var strong = rows.filter(function(r) { return r.score < o.strongScore })
+    // No answer from Jev for this text (no server, none yet, or an error): a sentence that names
+    // no app or menu entry is a request for the agent, so Ask leads. A short query (an app name
+    // being typed) keeps the stock matches first.
+    if (!(a && a.dest) && !strong.length && wordCount(text) >= o.askWords) web.forEach(put)
+    strong.forEach(put)
     if (a && a.dest === "act" && picks.length) putPick(picks[0])
-    picks.filter(function(k) { return k.p >= bar.strongPick }).forEach(putPick)
+    picks.filter(function(k) { return k.p >= o.strongPick }).forEach(putPick)
     if (!act) web.forEach(put)
     rows.forEach(put)
     picks.forEach(putPick)
     web.forEach(put)
     return out
   }
+  function oneLine(text) { return String(text).replace(/\s+/g, " ") }
+  function wordCount(text) { return String(text).split(/\s+/).filter(function(w) { return w.length > 0 }).length }
+  // rank:end
 
   function jevCatalog() {              // visible, enabled rows as "Menu › Item" labels
     var out = [], seen = {}
@@ -478,7 +533,7 @@ Stock.Menu {
     }
     function onOpenedChanged() {
       if (bar.opened) {
-        if (bar.mode === "menu") { bar.followUp = null; bar.prewarm() }
+        if (bar.mode === "menu") { bar.followUp = null; bar.prewarm(); agentCheck.running = true }
         return
       }
       bar.defaultsShown = false

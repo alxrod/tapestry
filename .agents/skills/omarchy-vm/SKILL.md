@@ -1,6 +1,6 @@
 ---
 name: omarchy-vm
-description: Prove a Tapestry change works in real Omarchy before it merges. Boots a throwaway cloud VM running Omarchy with this checkout's build, drives it with a real keyboard and mouse, and saves a screen recording plus a receipt that ties the video to the exact build. Use for any change a user can see or touch (layout, Map, keys, shell plugins, notifications, menus, passkey-push UI), and whenever the owner asks for a recording or a live check.
+description: Prove a Tapestry change works in real Omarchy before it merges. Boots a throwaway cloud VM running Omarchy with this checkout's build, drives it with a real keyboard and mouse, and saves a screen recording plus a receipt that ties the video to the exact build. Use for any change a user can see or touch (layout, Map, keys, shell plugins, notifications, menus, passkey-push UI), and whenever the owner asks for a recording or a live check. Also runs the merge gate (`omarchy-vm gate`) natively on a warm x86 machine, the preferred way to run the checks before merging.
 ---
 
 # Recording a change in a cloud Omarchy VM
@@ -97,3 +97,28 @@ machine.
 - The scroll wheel doesn't pan the Map through the virtual mouse yet; show panning another way.
 - Spot machines can be interrupted. If `up` or a command fails because the machine is gone,
   `down` and `up` again (`--on-demand` avoids it).
+
+## The merge gate
+
+`$vm gate` runs the merge checks (the Linux half of `ci/check.sh`) natively on the warm gate
+machine `tap-gate`, instead of under amd64 emulation in Docker on a Mac. **Use it as your merge
+gate; `ci/check.sh` on Docker is the fallback.**
+
+```sh
+$vm gate                      # this checkout as it is on disk (uncommitted and untracked files too)
+$vm gate --ref <ref>          # a commit instead
+$vm gate --channel rc         # stable is the default; rc and edge also work
+```
+
+It pushes the commit over `coder ssh` (no credentials or remotes on the machine), runs detached,
+and prints a PASS/FAIL summary with each step's time; the transcript, `/out` and the summary are in
+`build-gate/<machine>/<commit>/`. The exit code is nonzero on a failure. Put the summary (commit,
+channel, steps, wall-clock) in the PR description, and never commit `build-gate/`.
+
+- If it says the machine is missing or stopped, tell the owner: it never creates, starts, stops or
+  deletes a machine itself, and `--up` (which does) is the owner's call. Don't `down` the gate
+  machine, ever.
+- A warm gate compiles only what changed. `--clean` empties the compile cache and `--fresh-image`
+  rebuilds the image; use them only when a result looks stale.
+- Your own test machine (from `up`) can't run it: no Docker there. Always `gate` on `tap-gate`.
+- A gate holds the machine's one slot: a second gate at the same time waits for the first.

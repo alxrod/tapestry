@@ -1193,7 +1193,8 @@ after 60 seconds. A deskpilot plugin of another build already loaded may answer 
 ## Checks
 
 ```sh
-ci/check.sh           # host CTest + CLI tests, then per channel (stable, rc) in a container: compile, CTest, symbol check, Lua, makepkg
+tools/omarchy-vm/omarchy-vm gate   # the preferred merge gate: the container checks natively on a warm x86 cloud machine (docs/omarchy-vm.md)
+ci/check.sh           # the fallback: host CTest + CLI tests, then per channel (stable, rc) in a linux/amd64 container (emulated on Apple Silicon): compile, CTest, symbol check, Lua, makepkg
 ci/check.sh --host    # host only
 bash tests/passkey_push/run.sh   # passkey-push, sealed (Linux; the container runs it too)
 bash tests/install_test.sh       # install.sh and tapestry update, sealed: fake pacman, sudo and makepkg, release on loopback (Linux)

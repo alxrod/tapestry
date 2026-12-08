@@ -110,10 +110,31 @@ Always `omarchy-vm down` your workspace, even after a failure. The server is the
 run `omarchy-vm server up`, `stop`, `down` or `rotate-key` unless asked, and never pass it an AWS
 `--profile`: tests run on the stack's narrow operator key. Setup and costs: docs/omarchy-vm.md.
 
+## The merge gate: `omarchy-vm gate`
+
+There is no GitHub PR CI; the gate is the merge check. Run it on the warm gate machine, natively
+on x86, not under amd64 emulation in Docker on an Apple Silicon Mac (20 to 40 minutes, and the
+compile gets OOM-killed):
+
+```sh
+tools/omarchy-vm/omarchy-vm gate               # this checkout as it is on disk, on tap-gate
+tools/omarchy-vm/omarchy-vm gate --ref <ref>   # a commit instead of the working tree
+```
+
+It ships the commit with `git push` over `coder ssh` (no tarball, no credentials or git remotes on
+the machine), runs the checks detached with its image and compile cache kept between runs, then
+copies the transcript, `/out` and a PASS/FAIL summary with per-step times to
+`build-gate/<machine>/<commit>/` (gitignored) and exits nonzero on a failure. A gate machine that
+isn't up is an error that names the command to fix it (`omarchy-vm gate --up`); the gate never
+creates, stops or deletes a machine on its own, so don't pass `--up` unless asked. What it covers
+and what it doesn't: docs/omarchy-vm.md. `ci/check.sh` on Docker is the fallback when no gate
+machine is available (and the only way to check the host CLI test on macOS).
+
 ## Builds and installs
 
 - Big builds (makepkg, `ci/check.sh`'s container run, Rust builds) run on the owner's separate
-  build machine, not on the Omarchy laptop used for development.
+  build machine, not on the Omarchy laptop used for development. The merge gate runs on the gate
+  machine (`omarchy-vm gate`, above), not under emulation on a Mac.
 - Install on the development laptop only to test live, one branch at a time: each install
   replaces the plugin the desktop is running.
 - To test anything except the compiled plugin live (tapestry.lua, `bin/`, passkey-push), use

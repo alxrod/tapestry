@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Runs inside the ci/build.Dockerfile image with the repo at /src (read-only) and results at /out.
 set -euo pipefail
+# CI_OUT_OWNER (uid:gid) hands /out back to the caller, who couldn't delete root's files otherwise.
+[[ -z ${CI_OUT_OWNER:-} ]] || trap 'chown -R "$CI_OUT_OWNER" /out' EXIT
 # Parallel compiles, capped by memory: under emulation each -O3 -g compile of the plugin takes
 # over 1 GB, and an 8 GB Docker VM ran out with ninja's default (cores + 2). CI_JOBS overrides.
 jobs=${CI_JOBS:-$(( $(awk '/MemTotal/ {print int($2 / 1572864)}' /proc/meminfo) ))}
@@ -15,6 +17,17 @@ jobs=${CI_JOBS:-$(( $(awk '/MemTotal/ {print int($2 / 1572864)}' /proc/meminfo) 
   echo "hyprland_build_id: $(readelf -nW /usr/bin/Hyprland | sed -n 's/.*Build ID: //p')"
 } | tee /out/build-env.txt
 
+# CCACHE_DIR (a directory kept between runs) makes unchanged files hit the cache, here and in the
+# makepkg build below. The cache is keyed by the preprocessed source, the flags and the compiler,
+# so a change can't be missed; linking, CTest and every check after the compile run each time.
+if [[ -n ${CCACHE_DIR:-} ]] && command -v ccache >/dev/null; then
+  export CCACHE_UMASK=000 CCACHE_MAXSIZE=${CCACHE_MAXSIZE:-3G}
+  export CMAKE_C_COMPILER_LAUNCHER=ccache CMAKE_CXX_COMPILER_LAUNCHER=ccache
+  mkdir -p "$CCACHE_DIR" && chmod 777 "$CCACHE_DIR"
+  ccache -z >/dev/null
+  echo "compile cache: ccache $(ccache --version | head -n1 | awk '{print $3}') in $CCACHE_DIR" | tee -a /out/build-env.txt
+fi
+
 step() { echo; echo "== $*"; }
 
 step "compile plugin + CTest (GCC, Hyprland headers)"
@@ -25,6 +38,7 @@ cmake --build /tmp/build --parallel "$jobs" -- -k 0 >>/out/compile.log 2>&1 || {
   exit 1
 }
 ctest --test-dir /tmp/build --output-on-failure --no-tests=error | tail -n 3
+if [[ -n ${CCACHE_DIR:-} ]] && command -v ccache >/dev/null; then { ccache -s | grep -E 'Hits|Misses|Cache size' | sed 's/^ */compile cache: /'; } || true; fi
 cp /tmp/build/omarchy-tapestry.so /out/
 sha256sum /out/omarchy-tapestry.so | tee -a /out/build-env.txt
 
@@ -141,5 +155,9 @@ bsdtar -xOf "$passkey_pkg" .PKGINFO | grep -Ex 'depend = cable-uhid-bridge'
 namcap "$canvas_pkg" | grep -v 'LicenseRef' || true
 namcap "$passkey_pkg" | grep -v 'LicenseRef' || true
 
+if [[ -n ${CCACHE_DIR:-} ]] && command -v ccache >/dev/null; then
+  echo "compile cache, whole run (the plugin builds twice: here and in makepkg):"
+  { ccache -s | grep -E 'Hits|Misses|Cache size' | sed 's/^ */  /'; } || true
+fi
 echo
 echo "linux checks passed"

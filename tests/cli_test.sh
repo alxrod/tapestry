@@ -1511,8 +1511,8 @@ EOF2
 # hyprctl: the fixtures above; HYPR_DOWN: can't connect. Logged as called, `--` included.
 # version -j prints $HYPR_VERSION_JSON (nothing when unset: a version that can't be read).
 # tapestry-agent answers $AGENT_REPLY (ok); its cards $CARDS_REPLY ([]), its place $PLACE_REPLY (the
-# point asked for, as JSON); tapestry-status lists $AGENT_CLAIMS ([]) as agent_claims. deskpilot is
-# loaded once dp-loaded exists (DP_STATUS:
+# point asked for, as JSON); present and stow $PRESENT_REPLY ({}); tapestry-status lists $AGENT_CLAIMS
+# ([]) as agent_claims. deskpilot is loaded once dp-loaded exists (DP_STATUS:
 # its status answer); a path first answers with ticket 7 (DP_TWO_TICKETS: wait 7 answers ticket 8;
 # DP_PENDING_FOREVER: every wait answers ticket 7 again). GONE_AFTER_ACTION: the window closes on
 # the path (a click on Cancel), so tapestry-agent answers "no such window" from then on.
@@ -1529,6 +1529,7 @@ case "$1 ${2:-}" in
   "monitors -j") cat "$AGENT_FIX/monitors.json" ;;
   tapestry-status*) printf '{"any_map_open":%s,"workspaces":[],"agent_claims":%s}\n' "${MAP_OPEN:-false}" "${AGENT_CLAIMS:-[]}" ;;
   "tapestry-agent cards") echo "${CARDS_REPLY:-[]}" ;;
+  "tapestry-agent present" | "tapestry-agent stow") if [[ -n ${PRESENT_REPLY:-} ]]; then echo "$PRESENT_REPLY"; else echo '{}'; fi ;;
   "tapestry-agent place")
     if [[ -n ${PLACE_REPLY:-} ]]; then echo "$PLACE_REPLY"; else printf '{"x":%s,"y":%s}\n' "$4" "$5"; fi ;;
   tapestry-agent*)
@@ -1636,7 +1637,7 @@ check "agent home: Hyprland unreachable is a sandbox: exit 5" '[[ $rc == 5 && $e
 mkdir -p "$tmp/private-proc/1"
 PROC_ROOT=$tmp/private-proc TAPESTRY_AGENT_WORKSPACE=3 agent_rc home
 check "agent home: no window's process in /proc (a private pid namespace) is a sandbox: exit 5" '[[ $rc == 5 && $err == *"outside your sandbox"* ]]'
-for verb in "home extra" "window" "open" "cards" "place" "claim" "release" "click" "type 0xe1" "click 0xe1 x y" "hypruse" "hypruse pointer click"; do
+for verb in "home extra" "window" "open" "cards" "place" "present" "stow" "claim" "release" "click" "type 0xe1" "click 0xe1 x y" "hypruse" "hypruse pointer click"; do
   # shellcheck disable=SC2086
   HYPR_DOWN=1 agent_rc $verb
   check "  sandboxed, 'agent $verb' exits 5 before reading its arguments" '[[ $rc == 5 ]]'
@@ -2398,6 +2399,49 @@ check "  X and Y must be plain numbers" '[[ $rc == 1 && $err == *"world units"* 
 TAPESTRY_AGENT_WORKSPACE=3 agent_rc place 0xe1 1
 check "  missing Y: usage" '[[ $rc == 1 ]]'
 
+# agent present and stow: Map-only windows 0xc1 and 0xc2 on the home, 3, beside kitty's 0xe1.
+present_clients() { # present_clients [TERMINAL_HIDDEN]
+  clients | jq --argjson th "${1:-false}" '
+    map(if .address == "0xe1" then .hidden = $th else . end)
+    + [(.[0] | .address = "0xc1" | .pid = 1000 | .workspace = {"id":3,"name":"3"} | .hidden = true),
+       (.[0] | .address = "0xc2" | .pid = 1000 | .workspace = {"id":3,"name":"3"} | .hidden = true)]' >"$fix/clients.json"
+}
+present_clients
+: >"$log"
+OMARCHY_CANVAS_AGENT_PID=603 agent_rc present 0xC1 0xc2
+check "agent present: each right of the one before, the first right of the agent's terminal; prints them" \
+  '[[ $rc == 0 && $out == $'"'"'0xc1\n0xc2'"'"' ]] && grep -qx "hyprctl -- tapestry-agent present 0xc1 beside 0xe1" "$log" && grep -qx "hyprctl -- tapestry-agent present 0xc2 beside 0xc1" "$log" && before "present 0xc1" "present 0xc2"'
+check "  focus left alone" '! grep -q "present.*focus" "$log"'
+: >"$log"
+OMARCHY_CANVAS_AGENT_PID=603 agent_rc present 0xc1 --focus --beside 0xc2
+check "  --beside and --focus" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent present 0xc1 beside 0xc2 focus" "$log"'
+: >"$log"
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc present 0xc1
+check "  no terminal window (homed by TAPESTRY_AGENT_WORKSPACE): no anchor" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent present 0xc1" "$log"'
+present_clients true
+: >"$log"
+OMARCHY_CANVAS_AGENT_PID=603 agent_rc present 0xc1
+check "  the terminal put away in the Map: no anchor" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent present 0xc1" "$log"'
+present_clients
+: >"$log"
+OMARCHY_CANVAS_AGENT_PID=603 agent_rc present 0xc1 0xa2
+check "  a window on another workspace: refused before anything is asked" '[[ $rc == 1 && $err == *"0xa2 is on workspace 5"* ]] && ! grep -q "tapestry-agent present" "$log"'
+PRESENT_REPLY="not a window on a tapestry" OMARCHY_CANVAS_AGENT_PID=603 agent_rc present 0xc1
+check "  the plugin's refusal: exit 1, with it" '[[ $rc == 1 && $err == *"not a window on a tapestry"* ]]'
+OMARCHY_CANVAS_AGENT_PID=603 agent_rc present
+check "  nothing to present: usage" '[[ $rc == 1 ]]'
+OMARCHY_CANVAS_AGENT_PID=603 agent_rc present 0xc1 --beside
+check "  --beside without a window: usage" '[[ $rc == 1 ]]'
+: >"$log"
+OMARCHY_CANVAS_AGENT_PID=603 agent_rc stow 0xc1 0xC2
+check "agent stow: each back to the Map; prints them" \
+  '[[ $rc == 0 && $out == $'"'"'0xc1\n0xc2'"'"' ]] && grep -qx "hyprctl -- tapestry-agent stow 0xc1" "$log" && grep -qx "hyprctl -- tapestry-agent stow 0xc2" "$log"'
+OMARCHY_CANVAS_AGENT_PID=603 agent_rc stow 0xa2
+check "  a window on another workspace: refused" '[[ $rc == 1 && $err == *"not your home 3"* ]]'
+OMARCHY_CANVAS_AGENT_PID=603 agent_rc stow
+check "  nothing to stow: usage" '[[ $rc == 1 ]]'
+clients >"$fix/clients.json"
+
 # deskpilot isn't installed yet, and its plugin isn't loaded.
 : >"$log"
 TAPESTRY_AGENT_WORKSPACE=3 agent_rc click 0xe1 10 20 --button right
@@ -2582,7 +2626,7 @@ refused_old() {
   [[ $rc == 1 && -z $out && $err == "tapestry: agent computer use needs Omarchy 4.6 or newer (Hyprland 0.57), and this is Hyprland 0.56.2: run \`omarchy update\`" ]] &&
     ! grep -q "hyprctl clients\|hyprctl workspaces\|tapestry-agent\|deskpilot\|^hypruse\|^uv " "$log"
 }
-for args in "home" "window" "open https://example.com" "cards" "place 0xe1 1 2" "claim 0xe1" "claim --home 0xe1" "claim --pid 4242" "release 0xe1" "click 0xe1 1 1" "type 0xe1 hello" "type 0xe1 --key Return" "hypruse desktop" "hypruse pointer click" "claim"; do
+for args in "home" "window" "open https://example.com" "cards" "place 0xe1 1 2" "present 0xe1" "stow 0xe1" "claim 0xe1" "claim --home 0xe1" "claim --pid 4242" "release 0xe1" "click 0xe1 1 1" "type 0xe1 hello" "type 0xe1 --key Return" "hypruse desktop" "hypruse pointer click" "claim"; do
   : >"$log"
   # shellcheck disable=SC2086
   HYPR_VERSION_JSON=$old_hypr TAPESTRY_AGENT_WORKSPACE=3 agent_rc $args

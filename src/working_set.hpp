@@ -626,6 +626,44 @@ class WorkspaceCanvasState {
     return moved;
   }
 
+  // Working-set window `id` goes back to the Map (an agent stowing a page it presented): Map-only,
+  // its card where an agent placed it if it was placed (placeCard), else where a window arriving
+  // Map-only goes, beside the working set (mapOnlyCardBounds). False for a window that isn't in the
+  // working set here.
+  bool stowWindow(WindowId id, double now) {
+    if (!active_.contains(id)) return false;
+    active_.erase(id);
+    hidden_.insert(id);
+    if (const auto placed = placedBounds(id)) {
+      (void)placeCard(id, placed->x, placed->y, now);
+      return true;
+    }
+    auto draft = engine_.layout();
+    const auto* own = holodesk::canvas::WindowCard(draft, id);
+    const auto view = engine_.viewport();
+    const double zoom = holodesk::canvas::MapScale(view);
+    if (!own || active_.empty() || !(zoom > 0)) return true;
+    const auto own_id = own->id;
+    const double w = own->bounds.width, h = own->bounds.height;
+    auto others = draft;
+    std::erase_if(others.cards, [&](const holodesk::canvas::Card& c) { return c.id == own_id; });
+    std::vector<holodesk::canvas::Bounds> working;
+    std::set<holodesk::canvas::Id> seen;
+    for (WindowId wid : active_) {
+      const auto* card = holodesk::canvas::WindowCard(others, wid);
+      if (card && seen.insert(card->id).second) working.push_back(card->bounds);
+    }
+    if (working.empty()) return true;
+    const auto bounds = mapOnlyCardBounds(others, working, view.width / zoom, w, h, engine_.policy().map_gap);
+    for (auto& c : draft.cards)
+      if (c.id == own_id) c.bounds = bounds;
+    if (!(draft == engine_.layout())) {
+      engine_.ObserveLayout(std::move(draft), now, holodesk::canvas::MotionReason::kTile);
+      if (!map_open_) engine_.Deactivate(now);
+    }
+    return true;
+  }
+
   // The user dragged card `card` in the Map: its windows are no longer where an agent placed them.
   void userMovedCard(holodesk::canvas::Id card) {
     const auto* c = holodesk::canvas::FindCard(engine_.layout(), card);

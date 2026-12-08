@@ -166,6 +166,19 @@ you put them, also when the Map opens, closes, or the glasses come or go,
 until the user drags them. Group related windows by placing them near each
 other, groups well apart; the user sees the groups, not labels.
 
+### Showing the user a result
+
+```bash
+tapestry agent present ADDR                # into the user's working set, right of your terminal
+tapestry agent present A B --beside ADDR   # several, in order, right of another window
+tapestry agent stow ADDR                   # back to the Map (to where you placed it, if you did)
+```
+
+`present` adds a column beside your terminal and leaves the rest of the user's
+working set alone; their focus stays where it is (`--focus` only when the
+user asked to be taken there). Present only what you are handing over, such
+as a finished itinerary or report, never pages you are still working in.
+
 ## 4. The app already has a window: use it where it is
 
 If the app has a window on **any** workspace, use that one. Don't launch

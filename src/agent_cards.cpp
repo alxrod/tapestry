@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
-// An agent's Map cards (`hyprctl tapestry-agent cards WORKSPACE | place ADDR X Y`): what is on a
-// tapestry's Map, and where an agent puts the windows it opened for the user, so the options it
-// gathers sit in clusters the user can take in at a glance.
+// An agent's Map cards (`hyprctl tapestry-agent cards WORKSPACE | place ADDR X Y | present ADDR
+// [beside ADDR] [focus] | stow ADDR`): what is on a tapestry's Map, where an agent puts the windows
+// it opened for the user, so the options it gathers sit in clusters the user can take in at a
+// glance, and the one it brings into the working set beside its terminal to show the user.
 //
 // Positions are canvas-core world units, the Map's own coordinates whether or not the Map is open:
 // x runs along the band without limit, y from 0 to kBandHeight (2905) down it. A card's x, y is
@@ -12,6 +13,8 @@
 #include "json_escape.hpp"
 #include "session.hpp"
 #include "session_internal.hpp"
+
+#include <hyprland/src/desktop/state/FocusState.hpp>
 
 #include <format>
 
@@ -66,6 +69,62 @@ std::string MapSession::agentPlaceCard(const PHLWINDOW& w, double x, double y) {
   if (st->mapOpen()) {
     if (const auto ws = findNumberedWorkspace(*ws_id); ws && ws->m_monitor.lock())
       damageMapViewport(ws->m_monitor.lock());
+  }
+  return cardJson(w, *ws_id, *st, wid);
+}
+
+// The window comes into the working set as the user would see a window picked back from the Map,
+// except where it goes (CCanvasAlgorithm::showBeside: right of `beside`) and that nothing else
+// changes: no other window is hidden, and focus stays unless asked for. With the Map open it stays
+// open, the window's card now one of the working set's, drawn selected; its tile takes its place
+// when the user leaves the Map. Its claim (the ring) is kept, and guards the user's focus for a
+// moment, as when it opened.
+std::string MapSession::agentPresent(const PHLWINDOW& w, const PHLWINDOW& beside, bool focus) {
+  const auto ws_id = workspaceNumberOf(w);
+  auto* st = ws_id ? manager_.findState(*ws_id) : nullptr;
+  const WindowId wid = stableWindowId(w);
+  if (!st || !st->ownsWindow(wid)) return "not a window on a tapestry";
+  if (beside && (workspaceNumberOf(beside) != ws_id || !st->ownsWindow(stableWindowId(beside)) ||
+                 st->isHiddenWindow(stableWindowId(beside))))
+    return "the window to go beside isn't in that workspace's working set";
+  const auto ws = findNumberedWorkspace(*ws_id);
+  const auto mon = ws ? ws->m_monitor.lock() : nullptr;
+  if (st->isHiddenWindow(wid)) {
+    auto* algo = canvasAlgorithmFor(ws);
+    if (!algo || !w->layoutTarget()) return "not a window on a tapestry";
+    if (agentClaimOn(w)) guardAgentWindowFocus(w);
+    st->markShown(wid);
+    algo->showBeside(w->layoutTarget(), beside ? beside->layoutTarget() : nullptr);
+    if (mon) {
+      refreshMonitor(mon);
+      if (st->mapOpen()) damageMapViewport(mon);
+    }
+    syncAgentDialogs();
+    keepClaimedWindowsAwake();
+  }
+  if (focus && Desktop::focusState() && !st->mapOpen())
+    Desktop::focusState()->fullWindowFocus(w, Desktop::FOCUS_REASON_CLICK);
+  return cardJson(w, *ws_id, *st, wid);
+}
+
+// Back to Map-only: hidden, its card where an agent placed it or beside the working set
+// (WorkspaceCanvasState::stowWindow). Focus moves only if it was on this window, to the working
+// set's window most in view (moveFocusOffHidden). A Map open there stays open.
+std::string MapSession::agentStow(const PHLWINDOW& w) {
+  const auto ws_id = workspaceNumberOf(w);
+  auto* st = ws_id ? manager_.findState(*ws_id) : nullptr;
+  const WindowId wid = stableWindowId(w);
+  if (!st || !st->ownsWindow(wid)) return "not a window on a tapestry";
+  if (!st->isHiddenWindow(wid)) {
+    st->stowWindow(wid, nowMs());
+    hideWindow(w);
+    if (const auto ws = findNumberedWorkspace(*ws_id); ws && ws->m_monitor.lock()) {
+      const auto mon = ws->m_monitor.lock();
+      refreshMonitor(mon);
+      if (st->mapOpen()) damageMapViewport(mon);
+    }
+    syncAgentDialogs();
+    if (Desktop::focusState() && Desktop::focusState()->window() == w) moveFocusOffHidden(*ws_id);
   }
   return cardJson(w, *ws_id, *st, wid);
 }

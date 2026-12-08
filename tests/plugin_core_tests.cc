@@ -522,6 +522,48 @@ void TestAgentPlacesMapOnlyCards() {
   CHECK(!ws.isPlaced(3001));
 }
 
+// An agent presents a page (the window joins the working set) and stows it again: back to the
+// Map, at its placed spot when it had one, else beside the working set.
+void TestAgentStowsAPresentedWindow() {
+  using holodesk::canvas::Bounds;
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  CHECK(ws.admitWindow(2001, /*tiled=*/true, 10));
+  CHECK(ws.admitWindow(3001, /*tiled=*/false, 20, std::pair{900.0, 600.0}));
+  CHECK(ws.admitWindow(3002, /*tiled=*/false, 30, std::pair{900.0, 600.0}));
+  const auto card_of = [&](WindowId w) {
+    const auto* card = holodesk::canvas::WindowCard(ws.engine().layout(), w);
+    return card ? card->bounds : Bounds{};
+  };
+  const double gap = ws.engine().policy().map_gap;
+  const auto placed = ws.placeCard(3001, -30000, 500, 40);
+  CHECK(placed);
+
+  // Presented: in the working set. Stowing it puts it back where it was placed.
+  CHECK(!ws.stowWindow(3001, 50));  // Map-only: nothing to stow
+  CHECK(ws.markShown(3001) && ws.activeWindows().contains(3001));
+  auto moved = ws.engine().layout();  // the working set's arrangement moved its card meanwhile
+  for (auto& c : moved.cards)
+    if (holodesk::canvas::Top(c) == 3001) c.bounds.x = card_of(2001).right() + 100;
+  CHECK(ws.engine().ObserveLayout(moved, 60, holodesk::canvas::MotionReason::kTile));
+  CHECK(ws.stowWindow(3001, 70));
+  CHECK(ws.isHiddenWindow(3001) && !ws.activeWindows().contains(3001));
+  CHECK(card_of(3001) == *placed && ws.isPlaced(3001));
+
+  // One never placed goes beside the working set, clear of every card.
+  CHECK(ws.markShown(3002));
+  auto far = ws.engine().layout();
+  for (auto& c : far.cards)
+    if (holodesk::canvas::Top(c) == 3002) c.bounds.x = 90000;
+  CHECK(ws.engine().ObserveLayout(far, 80, holodesk::canvas::MotionReason::kTile));
+  CHECK(ws.stowWindow(3002, 90));
+  const Bounds back = card_of(3002), working = card_of(2001);
+  CHECK(ws.isHiddenWindow(3002) && !ws.isPlaced(3002));
+  CHECK(back.x < 90000 && back.x >= working.right());
+  CHECK(!holodesk::canvas::Intersects(back, working, gap - 1e-6));
+  CHECK(!holodesk::canvas::Intersects(back, card_of(3001), gap - 1e-6));
+}
+
 // canvas-core's compaction with pinned cards: the pinned runs stay, the ground beside them stays
 // open, and the runs between close up toward the anchor or the pinned run on its side.
 void TestCompactMapGapsKeepsPinnedCards() {
@@ -2853,6 +2895,21 @@ void TestAgentCommandParsing() {
   CHECK(!parseCommand("place 0xabc 1 y"));
   CHECK(!parseCommand("place nowindow 1 2"));
   CHECK(!parseCommand("place 0xabc 1 2 3"));
+  // present and stow.
+  c = parseCommand("present 0xabc");
+  CHECK(c && c->verb == Verb::kPresent && c->address == 0xabc && !c->beside && !c->focus);
+  c = parseCommand("present 0xabc beside 0xdef focus");
+  CHECK(c && c->verb == Verb::kPresent && c->beside == 0xdef && c->focus);
+  c = parseCommand("present 0xabc focus beside 0xdef");
+  CHECK(c && c->beside == 0xdef && c->focus);
+  CHECK(!parseCommand("present 0xabc beside"));
+  CHECK(!parseCommand("present 0xabc beside nowhere"));
+  CHECK(!parseCommand("present 0xabc focus focus"));
+  CHECK(!parseCommand("present 0xabc beside 0x1 beside 0x2"));
+  CHECK(!parseCommand("present 0xabc left"));
+  c = parseCommand("stow 0xabc");
+  CHECK(c && c->verb == Verb::kStow && c->address == 0xabc);
+  CHECK(!parseCommand("stow 0xabc 0xdef"));
   // force: the window is the agent's even while the user is in that process (agent open).
   c = parseCommand("claim-pid 4242 3 force");
   CHECK(c && c->verb == Verb::kClaimPid && c->pid == 4242 && c->workspace == 3 && c->force);
@@ -3645,6 +3702,7 @@ int main() {
   TestChromeLayoutAndControlHits();
   TestAgentPlacesMapOnlyCards();
   TestCompactMapGapsKeepsPinnedCards();
+  TestAgentStowsAPresentedWindow();
   TestMapOnlyCardBounds();
   TestMapOnlyCardsLandBesideTheWorkingSet();
   TestWorkingSetLifecycle();

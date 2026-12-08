@@ -4,8 +4,9 @@
 // are the agent's; and which layout targets arrive Map-only.
 //
 // `hyprctl tapestry-agent claim ADDR [agent] | hold ADDR | claim-pid PID [WORKSPACE] [force] |
-// release ADDR | mark ADDR [x y]` drives it (agent_claims.cpp); `cards WORKSPACE` and
-// `place ADDR X Y` read and arrange the agent's Map cards (session.cpp). A claim lasts until it is
+// release ADDR | mark ADDR [x y]` drives it (agent_claims.cpp); `cards WORKSPACE`, `place ADDR X Y`,
+// `present ADDR [beside ADDR] [focus]` and `stow ADDR` read and arrange the agent's windows in the
+// Map and the working set (agent_cards.cpp). A claim lasts until it is
 // released or goes two minutes without an action, and a held one (`hold`: a window the agent
 // opened to show the user, `tapestry agent open`) until it is released or closes; a claim and a mark are both actions, and a mark claims the window
 // first when it isn't claimed, so an expired claim heals on the agent's next action. Each claim
@@ -49,7 +50,7 @@ inline constexpr std::size_t kMaxAgentName = 64;
 
 inline constexpr std::string_view kUsage =
     "usage: tapestry-agent claim ADDR [agent] | hold ADDR | claim-pid PID [WORKSPACE] [force] | release ADDR | "
-    "mark ADDR [x y] | cards WORKSPACE | place ADDR X Y";
+    "mark ADDR [x y] | cards WORKSPACE | place ADDR X Y | present ADDR [beside ADDR] [focus] | stow ADDR";
 
 struct Point {
   double x = 0;  // window-local logical px
@@ -244,7 +245,7 @@ inline std::optional<Address> parseAddress(std::string_view s) {
   return v;
 }
 
-enum class Verb { kClaim, kHold, kClaimPid, kRelease, kMark, kCards, kPlace };
+enum class Verb { kClaim, kHold, kClaimPid, kRelease, kMark, kCards, kPlace, kPresent, kStow };
 
 struct Command {
   Verb verb = Verb::kClaim;
@@ -253,6 +254,8 @@ struct Command {
   std::optional<Point> point;  // mark; place: the card's top-left, world units
   int pid = 0;                 // claim-pid
   std::optional<int> workspace;  // claim-pid, cards
+  std::optional<Address> beside;  // present: the window it goes right of
+  bool focus = false;             // present: and focus it
   bool force = false;            // claim-pid
 };
 
@@ -338,9 +341,23 @@ inline std::optional<Command> parseCommand(std::string_view args) {
     truncateUtf8(c.agent, kMaxAgentName);
     return c;
   }
-  if (w[0] == "release" || w[0] == "hold") {
+  if (w[0] == "release" || w[0] == "hold" || w[0] == "stow") {
     if (w.size() != 2) return std::nullopt;
-    c.verb = w[0] == "hold" ? Verb::kHold : Verb::kRelease;
+    c.verb = w[0] == "hold" ? Verb::kHold : w[0] == "stow" ? Verb::kStow : Verb::kRelease;
+    return c;
+  }
+  if (w[0] == "present") {
+    c.verb = Verb::kPresent;
+    for (std::size_t i = 2; i < w.size(); ++i) {
+      if (w[i] == "focus" && !c.focus) {
+        c.focus = true;
+      } else if (w[i] == "beside" && !c.beside && i + 1 < w.size()) {
+        c.beside = parseAddress(w[++i]);
+        if (!c.beside) return std::nullopt;
+      } else {
+        return std::nullopt;
+      }
+    }
     return c;
   }
   if (w[0] == "place") {

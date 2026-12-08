@@ -643,6 +643,8 @@ hyprctl tapestry-agent claim-pid 12345 3 force       # ...its window the agent's
 hyprctl tapestry-agent hold 0x55d0c3a1b2c0           # a claim with no idle limit (a page opened for the user)
 hyprctl tapestry-agent cards 3                       # workspace 3's Map cards, as JSON
 hyprctl tapestry-agent place 0x55d0c3a1b2c0 -4000 0  # a Map-only card's top-left, in Map world units
+hyprctl tapestry-agent present 0x55d0c3a1b2c0 beside 0x55d0c3a1c000  # into the working set, right of it
+hyprctl tapestry-agent stow 0x55d0c3a1b2c0           # back to the Map
 ```
 
 Each replies `ok`, `no such window`, or its usage (`cards` and `place` reply JSON, below). A claim
@@ -694,6 +696,21 @@ under `agent_claims`, with each one's age and time since its last action.
   (below), but leaves placed cards and the ground either side of them where they are, so an
   agent's clusters stay apart; the cards between them still close up. Dragging the card in the Map
   makes it the user's again (`placed` false).
+- **`present ADDR [beside ADDR] [focus]`** brings a Map-only window into the working set beside
+  another, the way an agent shows the user what it made: on the glasses row as a new column just
+  right of the `beside` window's column, on the laptop's tiling by splitting the `beside` window's
+  tile with the new window on the right (a preselect, as the Map's own picks build the tiling).
+  Without `beside` it goes where a window picked back from the Map goes. Nothing else in the working set moves or hides, and focus
+  stays where it is: for 1.5 s only the user's own choice may focus the window, as when an agent's
+  window opens, so a pointer resting where it lands doesn't take the keyboard. With `focus` it is
+  focused (unless a Map is open). With the Map open there, the Map stays open and the card shows as
+  part of the working set; the tile takes its place when the user leaves the Map. A window already
+  in the working set is left as it is. The claim and ring stay. It replies the card as `cards`
+  prints it; `beside` a window that isn't in that workspace's working set is refused.
+- **`stow ADDR`** sends a working-set window back to the Map: hidden, its card back where an agent
+  placed it (`place`) if it was placed, else beside the working set as a window arriving Map-only.
+  Focus moves only if it was on that window (to the working set's window most in view). A Map open
+  there stays open. A Map-only window is left as it is. It replies the card.
 - **After a release** the window can keep drawing at Hyprland's unfocused frame rate until some
   other window in that list closes (Hyprland prunes the list only then). It is harmless.
 
@@ -997,6 +1014,9 @@ tapestry agent open [--app] [--json] [--] URL | CMD [ARGS...]
                                              # a new browser window (or app) as the agent's, Map-only
 tapestry agent cards [--json]                # the home's Map cards: ADDR STATE X Y W H TITLE
 tapestry agent place ADDR X Y [--json]       # a Map-only card's top-left in Map world units
+tapestry agent present ADDR... [--beside ADDR] [--focus]
+                                             # into the working set, right of the agent's terminal
+tapestry agent stow ADDR...                  # back to the Map
 tapestry agent claim ADDR [NAME]             # ring a window as the agent's
 tapestry agent claim --home ADDR [NAME]      # ...and move it to the agent's home, silently
 tapestry agent claim --pid PID               # ...or the next window that process opens, there
@@ -1058,6 +1078,14 @@ Map-only card of the home (`hyprctl tapestry-agent place`), and prints where it 
 card with `--json`; a window on another workspace is refused before the plugin is asked, and one
 in the working set by the plugin, both with exit 1. X and Y are plain numbers (a sign and a
 decimal point allowed).
+
+`present ADDR...` brings Map-only windows of the home into the working set (`hyprctl
+tapestry-agent present`, above), in the order given: the first right of the anchor, each next one
+right of the one before. The anchor is `--beside`'s window, else the agent's own terminal (`agent
+window`) while it is shown on the home, else none (where a window picked back from the Map goes).
+`--focus` focuses the first; without it focus stays where it is. `stow ADDR...` sends working-set
+windows back to the Map (`hyprctl tapestry-agent stow`). Both print each address, and refuse a
+window that isn't on the home (exit 1) before asking the plugin.
 
 `claim --home` claims the window, then moves it to the home workspace with Hyprland's own silent
 move (`hl.dsp.window.move` with `follow = false`, the request hypruse sends), so the user's view

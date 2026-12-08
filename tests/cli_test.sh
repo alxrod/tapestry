@@ -1272,7 +1272,7 @@ EOF2
 
 # hyprctl: the fixtures above; HYPR_DOWN: can't connect. Logged as called, `--` included.
 # version -j prints $HYPR_VERSION_JSON (nothing when unset: a version that can't be read).
-# tapestry-agent answers $AGENT_REPLY (ok). deskpilot is loaded once dp-loaded exists (DP_STATUS:
+# tapestry-agent answers $AGENT_REPLY (ok); tapestry-status lists $AGENT_CLAIMS ([]) as agent_claims. deskpilot is loaded once dp-loaded exists (DP_STATUS:
 # its status answer); a path first answers with ticket 7 (DP_TWO_TICKETS: wait 7 answers ticket 8;
 # DP_PENDING_FOREVER: every wait answers ticket 7 again). GONE_AFTER_ACTION: the window closes on
 # the path (a click on Cancel), so tapestry-agent answers "no such window" from then on.
@@ -1287,7 +1287,7 @@ case "$1 ${2:-}" in
   "clients -j") cat "$AGENT_FIX/clients.json" ;;
   "workspaces -j") cat "$AGENT_FIX/workspaces.json" ;;
   "monitors -j") cat "$AGENT_FIX/monitors.json" ;;
-  tapestry-status*) printf '{"any_map_open":%s,"workspaces":[]}\n' "${MAP_OPEN:-false}" ;;
+  tapestry-status*) printf '{"any_map_open":%s,"workspaces":[],"agent_claims":%s}\n' "${MAP_OPEN:-false}" "${AGENT_CLAIMS:-[]}" ;;
   tapestry-agent*)
     if [[ -f $AGENT_FIX/dp-acted ]]; then echo "no such window"; else echo "${AGENT_REPLY:-ok}"; fi ;;
   dispatch*) echo "${DISPATCH_REPLY:-ok}" ;;
@@ -2171,5 +2171,160 @@ TAPESTRY_AGENT_WORKSPACE=5 agent_rc home
 check "  no answer: let through" '[[ $rc == 0 && $out == 5 ]]'
 HYPR_DOWN=1 HYPR_VERSION_JSON=$old_hypr TAPESTRY_AGENT_WORKSPACE=5 agent_rc home
 check "  Hyprland unreachable (a sandbox): still exit 5, not told to update" '[[ $rc == 5 && $err == *"outside your sandbox"* && $err != *"Omarchy 4.6"* ]]'
+
+
+# --- tapestry agent attach / detach ------------------------------------------------------------
+# Agents no tapestry window started. T3's server 801 runs 806 claude, which runs each command in a
+# fresh shell: 807 zsh <- 808, later 809 zsh <- 810. 811 claude <- 812 bash <- 813: another session
+# of that server. 700 tmux server <- 721 zsh (a pane) <- 722, and <- 723 zsh <- 724. 830: started
+# by the service manager itself. 802 Codex's app server <- 803 runs the commands of Codex threads.
+attach_dir="$fix/run/tapestry/agent-attach"
+mkproc 806 801 claude
+mkproc 807 806 zsh
+mkproc 808 807 tapestry
+mkproc 809 806 zsh
+mkproc 810 809 tapestry
+mkproc 811 801 claude
+mkproc 812 811 bash
+mkproc 813 812 tapestry
+mkproc 721 700 zsh
+mkproc 722 721 tapestry
+mkproc 723 700 zsh
+mkproc 724 723 tapestry
+mkproc 830 50 tapestry
+cp "$fix/monitors.json" "$tmp/monitors.saved"
+rm -rf "$attach_dir"
+
+OMARCHY_CANVAS_AGENT_PID=808 agent_rc home
+check "agent home, not started from a tapestry: exit 4 says to run tapestry agent attach" \
+  '[[ $rc == 4 && -z $out && $err == *"not started from a tapestry"* && $err == *"run \`tapestry agent attach\` first"* ]]'
+: >"$log"
+OMARCHY_CANVAS_AGENT_PID=808 agent_rc attach
+check "agent attach: the tapestry on screen, as an export to eval" \
+  '[[ $rc == 0 && $out == "export TAPESTRY_AGENT_WORKSPACE=3" && $err == *"attached workspace 3 (the workspace on screen)"* && $err == *"tapestry agent detach"* ]]'
+check "  recorded for the session's anchor, the agent (claude, pid and start time), with a name" \
+  '[[ $(<"$attach_dir/806-1806") == $'"'"'workspace 3\nname claude-806\nanchor 806 claude'"'"' ]]'
+check "  nothing asked of the plugin" '! grep -q "tapestry-agent" "$log"'
+check "  the export evals" '( eval "$out"; [[ $TAPESTRY_AGENT_WORKSPACE == 3 ]] )'
+OMARCHY_CANVAS_AGENT_PID=810 agent_rc home
+check "  a later command in a fresh shell finds it without the variable" '[[ $rc == 0 && $out == 3 && -z $err ]]'
+OMARCHY_CANVAS_AGENT_PID=813 agent_rc home
+check "  another session of the same server doesn't" '[[ $rc == 4 && $err == *"tapestry agent attach"* ]]'
+echo '[{"id":0,"focused":false,"activeWorkspace":{"id":3}},{"id":1,"focused":true,"activeWorkspace":{"id":5}}]' >"$fix/monitors.json"
+OMARCHY_CANVAS_AGENT_PID=810 agent_rc attach
+check "agent attach again: idempotent, the workspace kept though the screen moved on" \
+  '[[ $rc == 0 && $out == "export TAPESTRY_AGENT_WORKSPACE=3" && $err == *"attached to workspace 3 already, as claude-806"* && $(ls "$attach_dir" | wc -l) == 1 ]]'
+OMARCHY_CANVAS_AGENT_PID=813 agent_rc attach
+check "agent attach: of two monitors, the focused one's tapestry" '[[ $rc == 0 && $out == *"=5" && $(<"$attach_dir/811-1811") == *"name claude-811"* ]]'
+cp "$tmp/monitors.saved" "$fix/monitors.json"
+
+: >"$log"
+OMARCHY_CANVAS_AGENT_PID=810 agent_rc claim 0xe1
+check "agent claim, attached: under the session's name" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim 0xe1 claude-806" "$log"'
+: >"$log"
+OMARCHY_CANVAS_AGENT_PID=810 agent_rc claim 0xe1 mine
+check "  a name given wins" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim 0xe1 mine" "$log"'
+: >"$log"
+OMARCHY_CANVAS_AGENT_PID=810 agent_rc claim --home 0xa2
+check "  claim --home: named, and moved to the attached workspace" \
+  '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim 0xa2 claude-806" "$log" && grep -qF "workspace = \"3\", window = \"address:0xa2\"" "$log"'
+: >"$log"
+TAPESTRY_AGENT_WORKSPACE=3 OMARCHY_CANVAS_AGENT_PID=810 agent_rc claim 0xe1
+check "  with the exported variable (a shell that runs on) too" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim 0xe1 claude-806" "$log"'
+: >"$log"
+TAPESTRY_AGENT_WORKSPACE=3 OMARCHY_CANVAS_AGENT_PID=808 agent_rc claim --pid 4242
+check "  claim --pid: the attached workspace" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim-pid 4242 3" "$log"'
+
+OMARCHY_CANVAS_AGENT_PID=813 agent_rc attach --workspace 7
+check "agent attach --workspace: one that isn't a tapestry: exit 4, nothing changed" \
+  '[[ $rc == 4 && $err == *"workspace 7 isn'"'"'t a tapestry"* && $(<"$attach_dir/811-1811") == "workspace 5"* ]]'
+OMARCHY_CANVAS_AGENT_PID=813 agent_rc attach --workspace 3 --name helper.1
+check "  a tapestry: the session moves there, under the name given" \
+  '[[ $rc == 0 && $out == *"=3" && $(<"$attach_dir/811-1811") == $'"'"'workspace 3\nname helper.1\nanchor 811 claude'"'"' ]]'
+OMARCHY_CANVAS_AGENT_PID=813 agent_rc attach --workspace x
+check "  not a workspace id: refused" '[[ $rc == 1 && $err == *"x isn'"'"'t a workspace id"* ]]'
+OMARCHY_CANVAS_AGENT_PID=813 agent_rc attach --name -x
+check "  a name that isn't letters, digits, dots, dashes and underscores: refused" '[[ $rc == 1 && $err == *"--name takes"* ]]'
+OMARCHY_CANVAS_AGENT_PID=813 agent_rc attach --bogus
+check "  an unknown flag: usage" '[[ $rc == 1 && $out == *"tapestry agent attach"* ]]'
+TAPESTRY_AGENT_WORKSPACE=5 OMARCHY_CANVAS_AGENT_PID=813 agent_rc attach
+check "  TAPESTRY_AGENT_WORKSPACE set: that one, as if named" '[[ $rc == 0 && $out == *"=5" ]]'
+
+OMARCHY_CANVAS_AGENT_PID=103 agent_rc home
+window_home=$out
+OMARCHY_CANVAS_AGENT_PID=103 agent_rc attach
+check "agent attach from a tapestry window's agent: the home its window gives it, not the screen's" \
+  '[[ $rc == 0 && $window_home == 5 && $out == *"=5" && $err == *"window that started this agent"* && -f $attach_dir/102-1102 ]]'
+
+OMARCHY_CANVAS_AGENT_PID=722 agent_rc attach --workspace 5
+check "agent attach in a tmux pane: the pane's shell is the session, not the tmux server" \
+  '[[ $rc == 0 && -f $attach_dir/721-1721 && ! -e $attach_dir/700-1700 ]]'
+OMARCHY_CANVAS_AGENT_PID=722 agent_rc home
+check "  its attachment wins over the window it would find" '[[ $rc == 0 && $out == 5 ]]'
+OMARCHY_CANVAS_AGENT_PID=724 agent_rc home
+check "  another pane of that server finds its own home, not the attachment" '[[ $rc == 0 && $out == 3 ]]'
+
+CODEX_THREAD_ID=thread-1 OMARCHY_CANVAS_AGENT_PID=803 agent_rc attach --workspace 5
+check "agent attach under Codex's app server: per thread" '[[ $rc == 0 && -f $attach_dir/802-1802@thread-1 ]]'
+CODEX_THREAD_ID=thread-1 OMARCHY_CANVAS_AGENT_PID=803 agent_rc home
+check "  that thread finds it" '[[ $rc == 0 && $out == 5 ]]'
+CODEX_THREAD_ID=thread-2 OMARCHY_CANVAS_AGENT_PID=803 agent_rc home
+check "  another thread of the same server doesn't" '[[ $rc == 4 ]]'
+
+OMARCHY_CANVAS_AGENT_PID=830 agent_rc attach
+check "agent attach run straight from the service manager: no session to key it on, exit 1" \
+  '[[ $rc == 1 && $err == *"can'"'"'t tell which session"* && $err == *"TAPESTRY_AGENT_WORKSPACE=N"* ]]'
+
+# PID reuse: 811 is now another process; a record for a pid that is gone.
+mkproc 811 801 claude 7777
+echo 'workspace 3' >"$attach_dir/4321-99"
+OMARCHY_CANVAS_AGENT_PID=813 agent_rc home
+check "agent home: a record of an earlier process with the anchor's pid isn't this session's" '[[ $rc == 4 ]]'
+OMARCHY_CANVAS_AGENT_PID=810 agent_rc attach
+check "agent attach drops the records of sessions that ended (pid gone or reused)" \
+  '[[ $rc == 0 && ! -e $attach_dir/811-1811 && ! -e $attach_dir/4321-99 && -f $attach_dir/806-1806 ]]'
+mkproc 811 801 claude
+
+echo '[{"id":0,"activeWorkspace":{"id":7},"specialWorkspace":{"id":0}}]' >"$fix/monitors.json"
+OMARCHY_CANVAS_AGENT_PID=813 agent_rc attach
+check "agent attach, no tapestry on screen: the most recently focused window's tapestry" \
+  '[[ $rc == 0 && $out == *"=5" && $err == *"most recently focused window"* ]]'
+echo '[{"id":3,"tiledLayout":"dwindle"},{"id":5,"tiledLayout":"scrolling"},{"id":7,"tiledLayout":"dwindle"}]' >"$fix/workspaces.json"
+rm -f "$attach_dir/811-1811"
+OMARCHY_CANVAS_AGENT_PID=813 agent_rc attach
+check "agent attach, no tapestry at all: exit 4, saying how to make one" \
+  '[[ $rc == 4 && -z $out && $err == *"no tapestry to attach"* && $err == *"--workspace N"* && ! -e $attach_dir/811-1811 ]]'
+OMARCHY_CANVAS_AGENT_PID=810 agent_rc home
+check "agent home: an attached workspace that isn't a tapestry any more: exit 4, attach again" \
+  '[[ $rc == 4 && $err == *"workspace 3, attached to this session, is gone"* && $err == *"tapestry agent attach"* ]]'
+echo "$tapestries" >"$fix/workspaces.json"
+cp "$tmp/monitors.saved" "$fix/monitors.json"
+
+: >"$log"
+AGENT_CLAIMS='[{"address":"0xe1","agent":"claude-806","age_s":1.0,"idle_s":1.0},{"address":"0xa2","agent":"other","age_s":1.0,"idle_s":1.0},{"address":"0xc1","agent":"claude-806","age_s":1.0,"idle_s":1.0}]' \
+  OMARCHY_CANVAS_AGENT_PID=810 agent_rc detach
+check "agent detach: releases the session's claims, forgets it, prints an unset to eval" \
+  '[[ $rc == 0 && $out == "unset TAPESTRY_AGENT_WORKSPACE" && $err == *"released 2"* && ! -e $attach_dir/806-1806 ]] &&
+   grep -qx "hyprctl -- tapestry-agent release 0xe1" "$log" && grep -qx "hyprctl -- tapestry-agent release 0xc1" "$log" && ! grep -q "release 0xa2" "$log"'
+OMARCHY_CANVAS_AGENT_PID=808 agent_rc home
+check "  the session has no home after it" '[[ $rc == 4 && $err == *"tapestry agent attach"* ]]'
+OMARCHY_CANVAS_AGENT_PID=808 agent_rc detach
+check "  detach again: nothing to do, exit 0" '[[ $rc == 0 && $out == "unset TAPESTRY_AGENT_WORKSPACE" && $err == *"nothing to detach"* ]]'
+OMARCHY_CANVAS_AGENT_PID=808 agent_rc attach
+AGENT_REPLY="refused" AGENT_CLAIMS='[{"address":"0xe1","agent":"claude-806","age_s":1.0,"idle_s":1.0}]' \
+  OMARCHY_CANVAS_AGENT_PID=808 agent_rc detach
+check "  a release that fails: exit 1, the session forgotten all the same" '[[ $rc == 1 && $err == *"refused"* && ! -e $attach_dir/806-1806 ]]'
+OMARCHY_CANVAS_AGENT_PID=808 agent_rc detach extra
+check "  detach takes no arguments" '[[ $rc == 1 ]]'
+HYPR_DOWN=1 OMARCHY_CANVAS_AGENT_PID=808 agent_rc attach
+check "agent attach sandboxed: exit 5" '[[ $rc == 5 && $err == *"outside your sandbox"* ]]'
+HYPR_DOWN=1 OMARCHY_CANVAS_AGENT_PID=808 agent_rc detach
+check "agent detach sandboxed: exit 5" '[[ $rc == 5 ]]'
+for args in attach detach; do
+  : >"$log"
+  HYPR_VERSION_JSON=$old_hypr OMARCHY_CANVAS_AGENT_PID=808 agent_rc $args
+  check "agent $args on Hyprland 0.56: refused (exit 1) at once" 'refused_old'
+done
+rm -rf "$attach_dir"
 
 exit $fail

@@ -1,15 +1,17 @@
 ---
 name: tapestry-agent
 description: >
-  Computer use inside the Tapestry workspace you were started from, on
-  Hyprland (Omarchy with omarchy-tapestry). Load it before any computer use
-  on Hyprland — opening an app, clicking, typing, reading or screenshotting
-  an app window with hypruse — whenever you might have been started from a
-  Tapestry workspace. Your first command, `tapestry agent home`, says whether
-  it applies. When it does, the windows you work in stay out of the user's
-  working set (they show as cards in the Map), and your clicks and typing go
-  through `tapestry agent click|type` into the target window without taking
-  the user's pointer or keyboard. When it doesn't, use hypruse as usual.
+  Computer use inside a Tapestry workspace on Hyprland (Omarchy with
+  omarchy-tapestry). Load it before any computer use on Hyprland — opening an
+  app, clicking, typing, reading or screenshotting an app window with
+  hypruse — whether a Tapestry window started you or not (a T3 Code thread,
+  ssh, cron). Your first command, `tapestry agent home`, says whether you
+  have a home; without one, `tapestry agent attach` gives your session one.
+  Then the windows you work in stay out of the user's working set (they show
+  as cards in the Map), and your clicks and typing go through
+  `tapestry agent click|type` into the target window without taking the
+  user's pointer or keyboard. Finish with `tapestry agent detach` if you
+  attached.
 license: MIT
 compatibility: Omarchy 4.6 or newer (Hyprland 0.57) with omarchy-tapestry installed (the tapestry command on PATH), and hypruse for looking and launching.
 allowed-tools: Bash(tapestry agent:*)
@@ -17,13 +19,14 @@ allowed-tools: Bash(tapestry agent:*)
 
 # tapestry-agent: computer use in your own tapestry
 
-The user works in the same tapestry you were started from. Everything here
-keeps your work out of their way: windows you use are **Map-only** (hidden
-from their working set, shown as cards in the Map with your ring on them),
-and your input goes straight into the target window. Their pointer, focus
-and keyboard never move.
+The user works in the same tapestry as you: your home, the one you were
+started from or the one you attached. Everything here keeps your work out of
+their way: windows you use are **Map-only** (hidden from their working set,
+shown as cards in the Map with your ring on them), and your input goes
+straight into the target window. Their pointer, focus and keyboard never
+move.
 
-## 1. Does this apply?
+## 1. Find your home
 
 ```bash
 tapestry agent home      # prints the home workspace id, e.g. 3
@@ -31,8 +34,8 @@ tapestry agent home      # prints the home workspace id, e.g. 3
 
 | exit | meaning | do |
 |---|---|---|
-| 0 | you are in a tapestry; the output is your home workspace | follow this skill |
-| 4 | not started from a tapestry | ignore this skill; use hypruse as usual |
+| 0 | you have a home; the output is its workspace | follow this skill |
+| 4 | no home: no Tapestry window started you, and your session has none attached | `tapestry agent attach` (below), then follow this skill |
 | 5 | you ran it inside your sandbox | rerun it outside (below); never fall back to stock hypruse |
 | 6 | `tapestry agent hypruse` found no result, e.g. `launch` or `wait_for` timed out | look again with `desktop`; after a launch, step 4 |
 | 1 | refused or failed; stderr (or the usage text) says why | fix the call, or tell the user what it asks for |
@@ -53,6 +56,33 @@ Hyprland and reads the process list), and so does hypruse, which you run as
   hypruse.
 - **Claude Code** with its sandbox on: run it with
   `dangerouslyDisableSandbox: true`.
+
+### Started outside a tapestry: attach
+
+A T3 Code thread whose window isn't on this machine, an ssh session, a cron
+job: nothing tells Tapestry which workspace is yours, so `home` exits 4.
+Attach once per session, before any other computer use:
+
+```bash
+tapestry agent attach        # prints: export TAPESTRY_AGENT_WORKSPACE=3
+```
+
+- It gives your session a tapestry the user has (the one on screen, unless
+  your own window gives you one) and prints which on stderr. Every later
+  `tapestry agent` command of your session finds it, each in a fresh shell;
+  you don't need to export the variable. In a shell that keeps running (an
+  ssh login), `eval "$(tapestry agent attach)"` also exports it for programs
+  you start from there.
+- `--workspace N` attaches workspace N, when the user names one;
+  `--name NAME` names your claims (default: your process, e.g. `claude-4242`).
+- It is idempotent: run it again whenever a verb exits 4 saying your
+  attached workspace is gone, and it attaches one afresh.
+- If `attach` itself exits 4, there is no tapestry on this machine (none on
+  screen, none with a window): ignore this skill and use hypruse as usual.
+  If it exits 1 saying it can't tell which session runs the command, ask the
+  user for the workspace and run every command as
+  `TAPESTRY_AGENT_WORKSPACE=N tapestry agent ...`.
+- When your task is finished: `tapestry agent detach` (step 7).
 
 Every `tapestry agent` verb answers 4 and 5 the same way. When `home` exits
 0, this skill overrides the hypruse skill's advice on acting: don't run the
@@ -162,3 +192,9 @@ tapestry agent release ADDR
 
 A claim also lapses after 2 minutes without an action; any click or type
 claims the window again.
+
+If you attached (step 1), finish your session with:
+
+```bash
+tapestry agent detach    # releases the windows you claimed (they stay open) and forgets your home
+```

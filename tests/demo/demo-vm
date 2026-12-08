@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# demo-vm: run the demo harness in an omarchy-vm workspace from this checkout (the driver side).
+#
+#   tests/demo/demo-vm sync NAME            copy tests/demo/ into the guest's ~/tapestry/tests/demo
+#                                           (no rebuild: the harness is scripts only)
+#   tests/demo/demo-vm run NAME SCRIPT [ARGS...]
+#                                           sync, then run tests/demo/SCRIPT in the guest with the
+#                                           desktop session's environment
+#   tests/demo/demo-vm fetch NAME GUEST_DIR LOCAL_DIR
+#                                           copy a guest directory (e.g. ~/demo-out/preflight) here
+#   tests/demo/demo-vm preflight NAME [LOCAL_DIR]
+#                                           run preflight.sh in the guest and copy its screenshots
+#                                           and table back (default: ./demo-out/preflight)
+#
+# The guest is reached through `omarchy-vm host`, which hops to it over the workspace machine's
+# loopback SSH, the same way omvm-host does. Nothing here touches AWS or the server.
+set -euo pipefail
+
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+root=$(cd -- "$here/../.." && pwd)
+vm=${OMARCHY_VM:-$root/tools/omarchy-vm/omarchy-vm}
+
+die() { echo "demo-vm: $*" >&2; exit 1; }
+usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+
+# The guest SSH command line, as run on the workspace machine (stdin passed through).
+# shellcheck disable=SC2016 # expanded on the workspace machine
+GUEST_SSH='st=$(cat "$HOME/vm/state"); ssh -i "$st/id_ed25519" -p 2222 -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR omarchy@127.0.0.1'
+
+guest_in() { # guest_in NAME COMMAND (stdin goes to COMMAND in the guest)
+  local name=$1 cmd=$2
+  "$vm" host "$name" "$GUEST_SSH $(printf '%q' "$cmd")"
+}
+
+sync_demo() {
+  local name=$1
+  # No macOS extended attributes: GNU tar in the guest warns about each.
+  COPYFILE_DISABLE=1 tar -C "$here" --no-xattrs -czf - --exclude=demo-out . |
+    guest_in "$name" 'mkdir -p ~/tapestry/tests/demo && tar -xzf - -C ~/tapestry/tests/demo && chmod +x ~/tapestry/tests/demo/*.sh ~/tapestry/tests/demo/t3-agent 2>/dev/null; true'
+}
+
+fetch() {
+  local name=$1 gdir=$2 ldir=$3
+  mkdir -p "$ldir"
+  guest_in "$name" "tar -C $gdir -czf - ." </dev/null | tar -xzf - -C "$ldir"
+}
+
+cmd=${1:-}
+shift || true
+case $cmd in
+  sync) (($# == 1)) || usage; sync_demo "$1" ;;
+  run)
+    (($# >= 2)) || usage
+    name=$1 script=$2
+    shift 2
+    sync_demo "$name"
+    args=""
+    (($#)) && args=$(printf '%q ' "$@")
+    "$vm" sh "$name" "bash ~/tapestry/tests/demo/$script $args" ;;
+  fetch) (($# == 3)) || usage; fetch "$@" ;;
+  preflight)
+    (($# >= 1)) || usage
+    name=$1 out=${2:-$PWD/demo-out/preflight}
+    sync_demo "$name"
+    rc=0
+    "$vm" sh "$name" 'bash ~/tapestry/tests/demo/preflight.sh' || rc=$?
+    fetch "$name" demo-out/preflight "$out"
+    echo "demo-vm: screenshots and table in $out"
+    exit "$rc" ;;
+  *) usage ;;
+esac

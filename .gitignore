@@ -31,3 +31,6 @@ out/
 /.claude/skills/system-diagram
 /.cursor/skills/
 /.cursor/rules/
+
+# The demo harness writes its results here (tests/demo/README.md).
+/demo-out/

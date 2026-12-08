@@ -28,6 +28,9 @@
 #   omarchy-vm down <name>                           delete the workspace (terminates the machine)
 #   omarchy-vm list
 #   omarchy-vm host <name> [command...]              a shell on the workspace machine itself
+#   omarchy-vm socks <name> [PORT]                   until Ctrl-C: a SOCKS5 proxy on the guest's
+#                            127.0.0.1:PORT (default 1080) that leaves from THIS machine's network.
+#                            Nothing uses it unless told to (e.g. tests/demo/browser.sh --proxy).
 #
 # Cloud agents without AWS credentials can use a running server: set OMARCHY_VM_CODER_URL and
 # OMARCHY_VM_CODER_TOKEN (`omarchy-vm server status --show-token` prints them).
@@ -569,6 +572,19 @@ case $cmd in
       { tail -n 5 "$home/logs/$name-delete.log" >&2; die "deleting $name failed (log: $home/logs/$name-delete.log)"; }
     say "deleted $name (its machine is terminated)" ;;
   list) session; coderc list -o json | jq -r '.[] | "\(.name)\t\(.latest_build.status)\t\(.created_at[0:16])"' ;;
+  socks)
+    name=${1:-}; [[ -n $name ]] || usage; valid_name "$name"; port=${2:-1080}
+    [[ $port =~ ^[0-9]+$ ]] || die "socks: PORT is a number"
+    need ssh; session
+    # OpenSSH here serves SOCKS for a remote dynamic forward (-R with one port, OpenSSH 7.6+); coder
+    # carries it to the workspace machine, which forwards the guest's loopback port to its own.
+    say "SOCKS5 on the guest's 127.0.0.1:$port, leaving from here; Ctrl-C ends it"
+    CODER_CONFIG_DIR=$home/coder CODER_URL=$URL CODER_SESSION_TOKEN=$TOKEN \
+      ssh -o "ProxyCommand=coder ssh --stdio $name" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+      -o LogLevel=ERROR -o ServerAliveInterval=15 -o ExitOnForwardFailure=yes -R "127.0.0.1:$port" "omarchy-vm.$name" \
+      "st=\$(cat \"\$HOME/vm/state\"); exec ssh -i \"\$st/id_ed25519\" -p 2222 -N -o BatchMode=yes -o IdentitiesOnly=yes \
+       -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ServerAliveInterval=15 \
+       -o ExitOnForwardFailure=yes -R 127.0.0.1:$port:127.0.0.1:$port omarchy@127.0.0.1" ;;
   host)
     name=${1:-}; [[ -n $name ]] || usage; valid_name "$name"; shift; session
     if (($#)); then coderc ssh "$name" -- "$*"; else coderc ssh "$name"; fi ;;

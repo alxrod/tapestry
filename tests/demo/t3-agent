@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# t3-agent: the demo's agent terminal. Omarchy's default agent runs it (agent-setup.sh), so the
+# omnibar's Ask row (omarchy-agent-prompt TEXT) opens a terminal that runs TEXT as a T3 Code
+# thread on this machine: the agent's commands, `tapestry agent ...` among them, run here.
+#
+#   t3-agent [--provider codex|claude] [--model SLUG] [PROMPT...]
+#                                      (DEMO_T3_MODEL: default gpt-6-luna on codex,
+#                                      claude-opus-5-5 on claude)
+#   t3-agent --shim [SHIM OPTIONS]     run shim-agent.sh here instead (no model, no sign-in)
+#
+# The T3 server is started from this terminal, so the provider's processes descend from this
+# window and `tapestry agent home` finds the workspace through it; TAPESTRY_AGENT_WORKSPACE is set
+# to this window's workspace as well. The thread's messages are printed here as they arrive; a
+# line typed at the prompt below them is sent to the thread.
+set -uo pipefail
+
+here=$(cd -- "$(dirname -- "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
+demo=${DEMO_DIR:-$HOME/tapestry/tests/demo}
+[[ -f $here/shim-agent.sh ]] && demo=$here
+provider=$(cat "$HOME/.config/omarchy/defaults/demo-t3-provider" 2>/dev/null || echo codex)
+model=${DEMO_T3_MODEL:-} shim=0
+trip=${DEMO_TRIP:-$HOME/Work/nyc-trip}
+while (($#)); do
+  case $1 in
+    --provider) provider=$2; shift 2 ;;
+    --model) model=$2; shift 2 ;;
+    --shim) shim=1; shift; break ;;
+    --) shift; break ;;
+    *) break ;;
+  esac
+done
+mkdir -p "$trip"
+cd "$trip" || exit 1
+
+# This window's workspace: the nearest ancestor process Hyprland knows as a window.
+own_workspace() {
+  local clients pid=$$ ws=""
+  clients=$(hyprctl clients -j 2>/dev/null) || return 1
+  while ((pid > 1)) && [[ -z $ws ]]; do
+    ws=$(jq -r --argjson p "$pid" 'first(.[] | select(.pid == $p) | .workspace.id) // empty' <<<"$clients")
+    pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
+    [[ -n $pid ]] || break
+  done
+  [[ -n $ws ]] || ws=$(hyprctl activewindow -j 2>/dev/null | jq -r '.workspace.id // empty')
+  [[ -n $ws ]] && echo "$ws"
+}
+ws=$(own_workspace) && export TAPESTRY_AGENT_WORKSPACE=$ws
+printf '\033]2;%s\007' "Agent: New Year's in New York"
+
+if ((shim)); then
+  bash "$demo/shim-agent.sh" "$@"
+  rc=$?
+  echo
+  echo "t3-agent: shim finished (exit $rc). This shell stays open."
+  exec bash -i
+fi
+
+prompt="$*"
+if [[ -z $prompt ]]; then
+  read -r -p "Ask: " prompt
+fi
+echo "t3-agent: $provider thread in $trip (workspace ${ws:-?}): tapestry agent home -> $(tapestry agent home 2>&1)"
+
+# The server, as a child of this terminal (stopped with it). `t3 thread list` answers only while a
+# server runs ("No running T3 Code server ..." otherwise).
+server_up() {
+  local out
+  out=$(t3 thread list --json 2>&1)
+  [[ $out != *"No running T3 Code server"* ]]
+}
+server=""
+if ! server_up; then
+  t3 serve --no-browser "$trip" >"${XDG_RUNTIME_DIR:-/tmp}/t3-agent-server.log" 2>&1 &
+  server=$!
+  trap 'kill $server 2>/dev/null' EXIT
+  for _ in $(seq 1 120); do server_up && break; sleep 0.5; done
+  server_up || { echo "t3-agent: the T3 server didn't start:"; tail -n 20 "${XDG_RUNTIME_DIR:-/tmp}/t3-agent-server.log"; exec bash -i; }
+fi
+# The trip folder as a T3 project (once).
+t3 thread list --project "$trip" --json >/dev/null 2>&1 || t3 project add "$trip" --title "NYC trip" >/dev/null 2>&1 || true
+
+args=(thread start --title "New Year's in New York")
+# `thread start` takes --provider only with --model: each provider's current default here.
+case $provider in
+  codex) args+=(--provider codex --model "${model:-gpt-6-luna}") ;;
+  claude) args+=(--provider claudeAgent --model "${model:-claude-opus-5-5}") ;;
+  *) args+=(--provider "$provider" ${model:+--model "$model"}) ;;
+esac
+id=$(printf '%s' "$prompt" | t3 "${args[@]}" "$trip" - 2>&1 | tail -n 1)
+# A model the provider doesn't offer to this account: the first one it does.
+if [[ $id == *"Advertised models: "* ]]; then
+  offered=${id##*Advertised models: }
+  offered=${offered%%[,.]*}
+  args[${#args[@]} - 1]=$offered
+  echo "t3-agent: using $offered (${id%%.*})"
+  id=$(printf '%s' "$prompt" | t3 "${args[@]}" "$trip" - 2>&1 | tail -n 1)
+fi
+if [[ ! $id =~ ^[A-Za-z0-9:_-]{6,}$ ]]; then
+  echo "t3-agent: couldn't start the thread: $id"
+  exec bash -i
+fi
+echo "t3-agent: thread $id"
+echo
+
+# Print the thread as it grows (messages not shown yet, oldest first, with the thread's status);
+# a line typed here goes to the thread.
+seen=$(mktemp)
+trap 'rm -f "$seen"; [[ -n ${server:-} ]] && kill "$server" 2>/dev/null' EXIT
+follow() {
+  t3 thread show "$id" --messages 40 --json 2>/dev/null | python3 -c '
+import hashlib, json, sys
+seen_file = sys.argv[1]
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+seen = set(open(seen_file).read().split())
+msgs = d.get("messages") or []
+# Newest first in the JSON when the first message belongs to a later run; print oldest first.
+def ordinal(m):
+    r = m.get("runId") or ""
+    return int(r.rsplit(":", 1)[-1]) if r.rsplit(":", 1)[-1].isdigit() else 0
+if len(msgs) > 1 and ordinal(msgs[0]) >= ordinal(msgs[-1]):
+    msgs = list(reversed(msgs))
+new = []
+for m in msgs:
+    k = hashlib.sha1((m.get("role", "") + "\0" + (m.get("text") or "")).encode()).hexdigest()
+    if k in seen:
+        continue
+    seen.add(k)
+    new.append(k)
+    who = "you" if m.get("role") == "user" else "agent"
+    text = m.get("text") or ""
+    print(f"\033[1m{who}\033[0m  {text}\n", flush=True)
+open(seen_file, "a").write("".join(k + "\n" for k in new))
+' "$seen"
+}
+while :; do
+  follow
+  if read -r -t 2 line; then
+    [[ -n $line ]] && t3 thread send "$id" "$line" >/dev/null
+  fi
+done

@@ -101,6 +101,13 @@ $vm down tap-mytopic
 `omarchy-vm` with no arguments lists every command. `.agents/skills/omarchy-vm/SKILL.md` is the
 agents' guide and covers the `play` script format, coordinates and the keys.
 
+A site that refuses the cloud machine's address (a captcha, "unusual traffic") can be reached
+through your own network instead: `omarchy-vm socks tap-mytopic 1080` holds a SOCKS5 proxy open
+on the guest's `127.0.0.1:1080` that leaves from the machine you run it on, until Ctrl-C. Nothing
+in the guest uses it unless told to; `tests/demo/browser.sh --proxy socks5://127.0.0.1:1080`
+starts a browser that does, DNS included. `tests/demo/README.md` has the demo harness built on
+this (live-site preflight, consent warm-up, the agent's setup and the omnibar trigger).
+
 ## Agents in the cloud
 
 An agent without AWS credentials can use a running server:

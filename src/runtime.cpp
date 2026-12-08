@@ -14,6 +14,7 @@
 #include "agent_claims.hpp"
 #include "build_identity.hpp"
 #include "dispatch.hpp"
+#include "focus_borrow.hpp"
 #include "input.hpp"
 #include "canvas_algorithm.hpp"
 #include "canvas_rounding.hpp"
@@ -101,6 +102,7 @@ void hookRenderWindow(Render::IHyprRenderer* self, Render::CRenderContext& ctx, 
                       const Time::steady_tp& now, bool decorate, Render::eRenderPassMode mode,
                       bool ignore, bool standalone) noexcept {
   if (shouldSuppressForMap(w, mon, standalone)) return;
+  if (!standalone && focusBorrowRenderWindow(ctx, w, mon, mode, now)) return;
   applyCanvasRounding(w);
   reinterpret_cast<RenderWindowFn>(g_renderWindowHook->m_original)(
       self, ctx, w, mon, presentation, now, decorate, mode, ignore, standalone);
@@ -337,6 +339,7 @@ void PluginRuntime::install(HANDLE h) {
   installAspectLock(handle);
   installGlassesTime();
   installAgentClaims();
+  installFocusBorrow(handle);
 
   // Once, after everything else loaded: which features are off, and why.
   if (!hookStatus.allInstalled()) {
@@ -347,6 +350,7 @@ void PluginRuntime::install(HANDLE h) {
 
 void PluginRuntime::uninstall() {
   // First, while the Map and the rest are still up: no window keeps the agent ring.
+  removeFocusBorrow(handle);
   removeAgentClaims();
   removeGlassesTime();
   removeAspectLock(handle);

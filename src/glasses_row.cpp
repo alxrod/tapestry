@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// When a canvas workspace's Working mode tiles as a row, its settings, and the three-finger
+// When a canvas workspace's focus mode tiles as a row, its settings, and the three-finger
 // swipe that scrolls it.
 //
 // The swipe: Hyprland's trackpad gestures do nothing on a swipe's begin and pick a gesture once
@@ -264,7 +264,7 @@ void installGlassesRow(HANDLE handle) {
                                    Config::Values::SFloatValueOptions{.min = row::kMinWidth, .max = row::kMaxWidth});
   };
   g_cfg.enabled = makeShared<CBoolValue>("plugin:tapestry:glasses_enabled",
-                                         "Lay Working mode out as a scrolling row on XREAL glasses", true);
+                                         "Lay focus mode out as a scrolling row on XREAL glasses", true);
   g_cfg.width = width("plugin:tapestry:glasses_width",
                       "Default width of a window on the glasses, as a fraction of their view", 0.40);
   g_cfg.fullWidth = width("plugin:tapestry:glasses_full_width",
@@ -298,7 +298,7 @@ void installGlassesRow(HANDLE handle) {
   g_cfg.followFocus = makeShared<CBoolValue>("plugin:tapestry:glasses_follow_focus",
                                              "Scroll the row to show a window focused off screen", true);
   g_cfg.laptop = makeShared<CBoolValue>("plugin:tapestry:glasses_laptop",
-                                        "Lay Working mode out as the row on the laptop too, not just on XREAL glasses", true);
+                                        "Lay focus mode out as the row on the laptop too, not just on XREAL glasses", true);
   for (const auto& value : std::initializer_list<SP<Config::Values::IValue>>{
            g_cfg.enabled, g_cfg.width, g_cfg.fullWidth, g_cfg.laptopWidth, g_cfg.laptopFullWidth, g_cfg.minWidth,
            g_cfg.laptopMinWidth, g_cfg.maxStack,

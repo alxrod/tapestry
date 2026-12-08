@@ -312,7 +312,7 @@ void TestMapOpensOnWorkingSet() {
 }
 
 // The omnibar launching an app that is open in the Map: its window of that app focused last,
-// its card centred, then Working mode with only it.
+// its card centred, then focus mode with only it.
 void TestRelaunchBringsTheAppsWindow() {
   using omarchy::canvas::appIdNamed;
   using omarchy::canvas::appIdWords;
@@ -627,7 +627,7 @@ void TestWorkingSetLifecycle() {
   }
   CHECK(card_1002 != nullptr);
   if (!card_1002) return;
-  // Where the card sits across the Map, as a share of its width, for Working mode on the glasses.
+  // Where the card sits across the Map, as a share of its width, for focus mode on the glasses.
   const double card_center_x = (card_1002->bounds.x + card_1002->bounds.width / 2) / 1920;
   const Point p{card_1002->hits.title.x + 20, card_1002->hits.title.y + 15};
   CHECK(ws1->engine().PointerDown(p, 1, 1, 110));
@@ -825,7 +825,7 @@ void TestShiftPickTilesApartCards() {
     }
   }
 
-  // One window picked: it goes to Working mode on its own.
+  // One window picked: it goes to focus mode on its own.
   ws->setMapOpen(true);
   CHECK(ws->togglePick(middle));
   CHECK(ws->commitPick(200));
@@ -1093,7 +1093,7 @@ void TestMapCardsFollowWindows() {
   CHECK(engine.RefitNativeCards());
   CHECK(same(card(1).width, 901 * 1.3));
 
-  // Changed again, then Working mode tiles T3 wider: the Map takes the new size.
+  // Changed again, then focus mode tiles T3 wider: the Map takes the new size.
   draft = engine.layout();
   for (auto& c : draft.cards)
     if (Top(c) == 1) c.bounds.width = 1500;

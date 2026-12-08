@@ -26,18 +26,18 @@ checks. Contributors and agents working on the code: see [AGENTS.md](../AGENTS.m
   to take one back out; a Shift marquee adds what it touches): the picked cards get the border,
   the rest dim, and letting go of Shift leaves the Map with just those, laid out the way their
   cards sit. Esc with Shift still held drops the pick.
-  An app launched from the omnibar while the Map is open comes up on its own in Working mode. If
+  An app launched from the omnibar while the Map is open comes up on its own in focus mode. If
   the app already has a window on this workspace, the omnibar doesn't launch it again: the Map
   glides to the card of the app's window you used last, then leaves the Map with just that
   window. This applies to apps that open a new window for each launch, such as a terminal or a
   browser, as well (`hyprctl tapestry-map app ID...`, with the window classes the app can have).
-- **Working mode**: the windows you select in Map are laid out as a row of columns that scrolls
+- **Focus mode**: the windows you select in Map are laid out as a row of columns that scrolls
   sideways with three fingers (below); the rest stay on the workspace, hidden, until you pick them
   in Map again. Three fingers up opens the Map; three fingers down do nothing on a
   tapestry (elsewhere they keep Omarchy's meaning: the Omarchy menu, switching workspace). With
-  `laptop = false` in `tapestry-glasses.lua`, the laptop tiles Working mode with dwindle instead.
+  `laptop = false` in `tapestry-glasses.lua`, the laptop tiles focus mode with dwindle instead.
 - **Rounded corners**: every window on a tapestry has rounded corners (12 px), in
-  Working mode and as a card in the Map, while the rest of Omarchy stays square. Set
+  focus mode and as a card in the Map, while the rest of Omarchy stays square. Set
   `hl.config({ plugin = { tapestry = { rounding = 16 } } })` for another radius, 0 for square;
   a window rule's own rounding wins.
 - **No floating windows**: on a tapestry every app window is a card in the canvas. One that a
@@ -98,7 +98,7 @@ its ten hooks, and only what needs them is off:
 | Agent dialogs parented late | `setNewParent` | A dialog whose app names its parent only just after it opens (folio's file chooser, Omarchy's default) doesn't become the agent's by that parent: it stays where it opened, over the user's windows, with their keyboard. A chooser parented before it opens (gtk's) is still the agent's. |
 | No floating windows on a tapestry | `changeFloatingMode`, `setNewParent`, `commitWindow` | Windows float on a tapestry as on any other workspace: a window rule's float and the float toggle work as Omarchy sets them. |
 
-Everything else works: the `tapestry` layout, `SUPER+L`, Working mode as a row, XREAL glasses,
+Everything else works: the `tapestry` layout, `SUPER+L`, focus mode as a row, XREAL glasses,
 the dock and the notifications. At load the plugin shows one notification naming what's off, and
 `tapestry status` prints it too:
 
@@ -517,9 +517,9 @@ hl.config({ plugin = { tapestry = {
 `tapestry xreal` reads the glasses' current mode without changing anything. The switch logs
 to `journalctl --user -t tapestry-xreal`.
 
-### Working mode as a row
+### Focus mode as a row
 
-A tapestry's Working mode lays out the windows you picked in the Map as a row of columns,
+A tapestry's focus mode lays out the windows you picked in the Map as a row of columns,
 on the glasses and on the laptop alike (`laptop = false` gives the laptop dwindle back). Normal
 workspaces (dwindle, scrolling, floating) and the Map are unchanged.
 
@@ -626,7 +626,7 @@ For an app that doesn't tag itself, a window rule that adds the tag works the sa
   the work area, maximized), centered. It is never stretched wider or taller than its shape, and
   it is still a fullscreen window: keys, focus and the bar behave as usual. The rest of the
   monitor (or work area) shows the Map's dotted ground, not the wallpaper, on any workspace.
-- **Working mode on the glasses**: the window's column is as wide as its shape needs at the row's
+- **Focus mode on the glasses**: the window's column is as wide as its shape needs at the row's
   full height.
 - **The Map**: cards are drawn at their window's size, so the card keeps the shape too.
 
@@ -700,7 +700,7 @@ under `agent_claims`, with each one's age and time since its last action.
   closer to one than the Map's gap (which shows as at least 24 px on screen), and inside the band.
   It replies the card as `cards` prints it, or `not a Map-only window on a tapestry` for a window
   in the working set or elsewhere. A Map open there shows the card move. A placed card keeps its
-  place: opening the Map from Working mode closes up bare ground wider than a new window
+  place: opening the Map from focus mode closes up bare ground wider than a new window
   (below), but leaves placed cards and the ground either side of them where they are, so an
   agent's clusters stay apart; the cards between them still close up. Dragging the card in the Map
   makes it the user's again (`placed` false).
@@ -927,7 +927,7 @@ yes for it:
 - the glasses theme you chose (Lupine, or Vantablack), with your own theme kept as the laptop's;
 - the black dotted ground, and the Map's dots on it;
 - the edge fade (`xreal_edge_fade`);
-- Working mode as a row, at the glasses' window widths.
+- Focus mode as a row, at the glasses' window widths.
 
 `off` ends it as an unplug does: the bar and your theme come back through `tapestry bar laptop`.
 
@@ -940,7 +940,7 @@ simulation they refuse and say so; with real glasses in, their sensor decides. W
 - the monitor goes black and stays black, cursor included, but stays on: real glasses turn their
   output off here and the panel takes over, and there is no second screen to take over;
 - it stands in for the laptop's panel: the laptop's bar and your own theme (`tapestry bar laptop
-  parked`, as when real glasses park), and no island, edge fade or Working mode row;
+  parked`, as when real glasses park), and no island, edge fade or focus mode row;
 - the workspace it showed is carried across and shown again, as on a park.
 
 `worn` puts them back: glasses again, shown, on the same workspace, with the island bar and the
@@ -1460,7 +1460,7 @@ A newline is text in a paste or commit, not a Return key.
 | `shell/dock/` | The dock shell plugin: Omarchy's own, never shown on a tapestry |
 | `shell/omnibar/` | The menu shell plugin: the omnibar on tapestries, Omarchy's own menu elsewhere; also its Jev server (`server/`, not packaged) and plan |
 | `shell/welcome/` | The welcome window shell plugin: setup checklist, practice windows and the guided tour (`tour.js`) |
-| `config/tapestry-glasses.lua` | Defaults for Working mode on XREAL glasses, copied to `~/.config/hypr/` |
+| `config/tapestry-glasses.lua` | Defaults for focus mode on XREAL glasses, copied to `~/.config/hypr/` |
 | `bin/` | `tapestry` and the four-way `tapestry-layout-toggle` |
 | `libexec/` | `xreal-ultrawide`, the one-shot that switches XREAL glasses to ultrawide; `tapestry-arrange`, where an agent's Map group windows go in the Map |
 | `agents/skills/` | The `tapestry-agent` and `tapestry-present` skills for coding agents, installed to `/usr/share/omarchy-tapestry/skills/` and linked by `tapestry enable` (see [Agents](#agents)) |

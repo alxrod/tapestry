@@ -141,7 +141,7 @@ local up = gesture(second, "up")
 check("swipe up is rebound", up ~= nil)
 if up then
   second.set_state("working"); up()
-  check("swipe up in working mode opens the Map", second.maps[#second.maps] == "open")
+  check("swipe up in focus mode opens the Map", second.maps[#second.maps] == "open")
   local maps_before = #second.maps
   second.set_state(nil); up()
   check("swipe up off canvas toggles the AI console", second.dispatched[#second.dispatched] == "toggle_special:qconsole")

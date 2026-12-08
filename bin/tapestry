@@ -119,7 +119,7 @@ set -euo pipefail
 
 PLUGIN=${OMARCHY_CANVAS_PLUGIN:-/usr/lib/omarchy-tapestry/omarchy-tapestry.so}
 CANVAS_LUA=${OMARCHY_CANVAS_LUA:-/usr/share/omarchy-tapestry/tapestry.lua}
-# Settings for Working mode on XREAL glasses: shipped defaults, and the user's copy, which
+# Settings for focus mode on XREAL glasses: shipped defaults, and the user's copy, which
 # tapestry.lua loads with require("hypr.tapestry-glasses").
 GLASSES_DEFAULTS=${OMARCHY_CANVAS_GLASSES:-/usr/share/omarchy-tapestry/tapestry-glasses.lua}
 GLASSES_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/tapestry-glasses.lua"
@@ -1357,7 +1357,7 @@ cmd_xreal() {
 # `glasses-simulate on` asks the plugin to take a showing monitor for plugged-in XREAL glasses
 # (hyprctl tapestry-xreal-simulate, xreal::Simulation in the plugin). It goes through the plug's
 # own path, so the plugin runs `bar glasses` (the island and the glasses' theme), and draws the
-# black dotted ground, the edge fade and Working mode's row there. What needs real glasses stays
+# black dotted ground, the edge fade and focus mode's row there. What needs real glasses stays
 # off: the panel stays on, no 32:9 switch, no veil, no wear watcher, no lid-switch block, and no
 # time counted in glasses-time.tsv. The plugin alone holds it, in memory: off, a deadline, the
 # monitor going, real glasses plugged in, a plugin reload or the end of the session ends it, and

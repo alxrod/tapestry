@@ -867,7 +867,7 @@ and Tapestry must be enabled. Five things are redirected, each a user-level over
   files change. A checkout without one of them, or one deleted, leaves the packaged copy.
   `tapestry dev off` copies the packaged ones back.
 - **The agent skills.** Their links in `~/.claude/skills`, `~/.codex/skills` and `~/.agents/skills`
-  (see "The skill" under Agents) point at the checkout's `agents/skills/<name>` instead
+  (see "The skills" under Agents) point at the checkout's `agents/skills/<name>` instead
   of `/usr/share/omarchy-tapestry/skills/<name>`: by `dev` itself, `enable` and `refresh`.
   A checkout without it keeps the packaged one; `tapestry dev off` points them back.
 
@@ -1095,14 +1095,22 @@ stays put; a window already home is only claimed. It is how an agent brings home
 launched in the background: hypruse's own `move_window` refuses a workspace on screen under
 `HYPRUSE_BACKGROUND=1`.
 
-**The skill.** On Omarchy 4.6 or newer, `tapestry enable` links the `tapestry-agent` skill
-(`/usr/share/omarchy-tapestry/skills/tapestry-agent`, from `agents/skills/tapestry-agent` in the
-repo) into `~/.claude/skills` always (making it when Claude Code isn't installed yet), and into
+**The skills.** On Omarchy 4.6 or newer, `tapestry enable` links two skills
+(`/usr/share/omarchy-tapestry/skills/NAME`, from `agents/skills/NAME` in the repo) into
+`~/.claude/skills` always (making it when Claude Code isn't installed yet), and into
 `~/.codex/skills` and `~/.agents/skills` when the agent's own folder (`~/.codex`, `~/.agents`) is
-there, so Claude Code, Codex and other agents load it for computer use. Every skill Tapestry ships
-is linked the same way; a new one is one more name in `SKILLS` (`bin/tapestry`),
-`TAPESTRY_SKILLS` (`CMakeLists.txt`) and the package contents in `ci/linux-check-container.sh`.
-It teaches the steps: check `tapestry agent home` first (on exit 4,
+there, so Claude Code, Codex and other agents load them:
+
+- `tapestry-agent`, computer use;
+- `tapestry-present`, presenting options: when the user asks for options to look at themselves
+  (compare, find me, plan a trip), it opens each candidate's own page as a window in the Map,
+  grouped in unlabelled clusters by category, writes the result as an HTML page and presents it
+  beside the agent's terminal, and books in the background only up to the final confirm step.
+  It defers to `tapestry-agent` for the basics.
+
+Every skill Tapestry ships is linked the same way, each on its own; a new one is one more name in
+`SKILLS` (`bin/tapestry`), `TAPESTRY_SKILLS` (`CMakeLists.txt`) and the package contents in
+`ci/linux-check-container.sh`. `tapestry-agent` teaches the steps: check `tapestry agent home` first (on exit 4,
 `tapestry agent attach`, and `detach` when done; hypruse as usual only when attach finds no
 tapestry either), look with `tapestry agent hypruse`, claim a window the app already has or
 launch one in the background and `claim --home` it, then click and type only through
@@ -1321,7 +1329,7 @@ A newline is text in a paste or commit, not a Return key.
 | `config/tapestry-glasses.lua` | Defaults for Working mode on XREAL glasses, copied to `~/.config/hypr/` |
 | `bin/` | `tapestry` and the four-way `tapestry-layout-toggle` |
 | `libexec/` | `xreal-ultrawide`, the one-shot that switches XREAL glasses to ultrawide |
-| `agents/skills/` | The `tapestry-agent` skill for coding agents, installed to `/usr/share/omarchy-tapestry/skills/` and linked by `tapestry enable` (see [Agents](#agents)) |
+| `agents/skills/` | The `tapestry-agent` and `tapestry-present` skills for coding agents, installed to `/usr/share/omarchy-tapestry/skills/` and linked by `tapestry enable` (see [Agents](#agents)) |
 | `passkey-push/` | The `passkey-push` package: the script, its user service, launcher entry, Chromium extension and pairing panel |
 | `packaging/` | The split PKGBUILD (`omarchy-tapestry`, `passkey-push`) and their install scripts |
 | `install.sh` | The installer and updater: prebuilt packages from the latest release, or a source build |

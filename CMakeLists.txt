@@ -156,7 +156,7 @@ if(OMARCHY_CANVAS_BUILD_PLUGIN)
   # The coding agents' skills (tapestry-agent: `tapestry agent`); `tapestry enable` links each into
   # their skills folders. A new skill goes here, in bin/tapestry's SKILLS and in
   # ci/linux-check-container.sh's package contents.
-  set(TAPESTRY_SKILLS tapestry-agent)
+  set(TAPESTRY_SKILLS tapestry-agent tapestry-present)
   foreach(skill IN LISTS TAPESTRY_SKILLS)
     install(FILES agents/skills/${skill}/SKILL.md
             DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-tapestry/skills/${skill}")

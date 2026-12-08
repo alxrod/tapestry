@@ -136,7 +136,7 @@ GLASSES_TIME_DIR="$HOME/.config/omarchy/plugins/tapestry.glasses-time"
 # package contents. In dev mode the links point at the checkout's. Not under a
 # default/agents/skills path: Omarchy's skill linker removes links into those.
 SKILLS_SRC=${OMARCHY_CANVAS_SKILLS:-/usr/share/omarchy-tapestry/skills}
-read -ra SKILLS <<<"${OMARCHY_CANVAS_SKILL_NAMES:-tapestry-agent}"
+read -ra SKILLS <<<"${OMARCHY_CANVAS_SKILL_NAMES:-tapestry-agent tapestry-present}"
 SKILLS_CHECKOUT_DIR=agents/skills
 # Claude Code (~/.claude), Omarchy's default agent, always gets them: its skills folder is made
 # when it is missing, as Omarchy's own skill linker does, so a Claude Code installed after enable

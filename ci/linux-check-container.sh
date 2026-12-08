@@ -132,6 +132,7 @@ usr/share/omarchy-tapestry/omnibar/glow-bridge.py
 usr/share/omarchy-tapestry/omnibar/i18n/en.json
 usr/share/omarchy-tapestry/omnibar/manifest.json
 usr/share/omarchy-tapestry/skills/tapestry-agent/SKILL.md
+usr/share/omarchy-tapestry/skills/tapestry-present/SKILL.md
 usr/share/omarchy-tapestry/tapestry-glasses.lua
 usr/share/omarchy-tapestry/tapestry.lua'
 check_contents "$passkey_pkg" 'usr/bin/passkey-push

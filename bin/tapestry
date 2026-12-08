@@ -3435,7 +3435,9 @@ agent_open() {
       if [[ " ${pids[*]} " == *" $pid "* ]] || agent_from_open "$pid"; then addr=$row; break; fi
     done <<<"$candidates"
     [[ -z $addr ]] || break
-    if ((SECONDS - start >= wait)) && ((wait < cold_wait)) && kill -0 "$OPEN_PID" 2>/dev/null; then
+    # Alive, and not a zombie: the started process isn't this shell's child, so nothing here reaps it.
+    if ((SECONDS - start >= wait)) && ((wait < cold_wait)) &&
+      [[ $(ps -o stat= -p "$OPEN_PID" 2>/dev/null | tr -d ' ') == [!Z]* ]]; then
       wait=$cold_wait
     fi
     if ((SECONDS - start >= wait)); then

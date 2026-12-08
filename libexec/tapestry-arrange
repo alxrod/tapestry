@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""tapestry-arrange: where `tapestry agent option` and `tapestry agent arrange` put an agent's
+option windows in the Map. Pure: it reads one JSON request on stdin and prints one JSON answer on
+stdout, and touches neither Hyprland nor files (bin/tapestry does both).
+
+Request:
+  {"mode": "add" | "all",
+   "cards": [...],                 # `tapestry agent cards --json`: address, state, claimed, x, y, w, h
+   "groups": {"bars": ["0x1", ...], ...},   # this session's clusters, in membership order
+   "others": ["0x9", ...],         # windows in any agent's cluster (not the anchor)
+   "maxes": {"bars": 4, ...},      # the most options each group holds
+   "layout": {...} | null,         # the answer's "layout" from the last run, for this session
+   "new": "0x5"}                   # add: the window just opened (already in its group)
+Answer:
+  {"layout": {...}, "places": [["0x5", X, Y, "bars"], ...]}   # top-left corners, world units
+
+Geometry (world units, the Map's own coordinates; canvas-core's layout_types.h):
+  - The Map is a horizontal band 2905 tall (kBandHeight); x is unbounded. A new window's card is
+    1268.5 x 968.3 (kNewWindowWidth x kNewWindowHeight), so the band takes two rows of cards and
+    not three. The clusters therefore sit side by side along x, never above or below each other:
+    transport to the left of the anchor (flights nearest, then trains), places to its right
+    (restaurants nearest, then bars). Other groups go further out, alternately right and left, in
+    the order they first appear.
+  - The anchor is the bounding box of the working set's cards and the agent's other claimed Map
+    cards that are in no cluster (the result page it opened); with neither, of every card in no
+    cluster; with no cards at all, the band's middle at x 0 (the inner clusters then half a
+    cluster gap from it on each side). Clusters are centred on its middle,
+    vertically, kept inside the band.
+  - A cluster is a grid two cards wide (two rows at most, as the band allows), with 48 between
+    cards; its size is fixed by its group's maximum, not by how many cards it has, so a card added
+    later never moves the ones already there. On the left the first column is the one nearest the
+    anchor. Clusters are a card width + 96 apart, and 192 from the anchor, so a marquee drawn
+    around one cluster reaches no other.
+  - add keeps the layout it is given and puts the new card in the first slot of its cluster that
+    no card covers; a group the layout doesn't have yet is added beyond the outermost cluster on
+    its side; a maximum above the one the layout was made for lays everything out again, as all
+    does: the clusters around the anchor as it is now, each group's cards in membership order.
+"""
+
+import json
+import math
+import sys
+
+BAND = 2905.0
+CELL_W = 1268.5
+CELL_H = 968.3
+GAP = 48.0
+CLUSTER_GAP_EXTRA = 96.0
+ANCHOR_GAP = 192.0
+CARD_MIN_GAP = 24.0
+# Group -> (side, rank): rank 0 is nearest the anchor.
+STANDARD = {"flights": ("left", 0), "trains": ("left", 1), "restaurants": ("right", 0), "bars": ("right", 1)}
+DEFAULT_MAX = {"flights": 3, "trains": 3, "restaurants": 4, "bars": 4}
+OTHER_MAX = 4
+
+
+def default_max(group):
+    return DEFAULT_MAX.get(group, OTHER_MAX)
+
+
+def shape(m, h):
+    """Columns and rows of a cluster that holds m cards of height h."""
+    rows_fit = max(1, int((BAND + GAP) // (h + GAP)))
+    cols = max(min(m, 2), math.ceil(m / rows_fit))
+    return cols, math.ceil(m / cols)
+
+
+def bbox(cards):
+    if not cards:
+        return None
+    return (min(c["x"] for c in cards), min(c["y"] for c in cards),
+            max(c["x"] + c["w"] for c in cards), max(c["y"] + c["h"] for c in cards))
+
+
+def anchor_box(cards, members):
+    free = [c for c in cards if c["address"] not in members]
+    near = [c for c in free if c.get("state") == "working" or c.get("claimed")]
+    box = bbox(near) or bbox(free)
+    return box or (0.0, BAND / 2, 0.0, BAND / 2)
+
+
+def cell(group, cards_by_addr, groups):
+    ws = [cards_by_addr[a]["w"] for a in groups.get(group, []) if a in cards_by_addr]
+    hs = [cards_by_addr[a]["h"] for a in groups.get(group, []) if a in cards_by_addr]
+    return max([CELL_W] + ws), min(BAND, max([CELL_H] + hs))
+
+
+def cluster(group, m, w, h, side, x_edge, cy):
+    """A cluster on SIDE whose inner edge is X_EDGE, centred on CY: its layout entry."""
+    cols, rows = shape(m, h)
+    cw = cols * w + (cols - 1) * GAP
+    ch = rows * h + (rows - 1) * GAP
+    x = x_edge if side == "right" else x_edge - cw
+    y = min(max(cy - ch / 2, 0.0), BAND - ch)
+    return {"side": side, "max": m, "w": w, "h": h, "cols": cols, "rows": rows,
+            "x": round(x, 1), "y": round(y, 1), "cw": cw, "ch": ch}
+
+
+def outer_edge(layout, side):
+    """The x past the outermost cluster on SIDE, and that cluster's card width."""
+    on_side = [c for c in layout["clusters"].values() if c["side"] == side]
+    a = layout["anchor"]
+    if not on_side:
+        # Around a bare point (no cards), half a cluster gap each side: the two inner clusters are
+        # then as far apart as any two.
+        gap = ANCHOR_GAP if a[2] > a[0] else (CELL_W + CLUSTER_GAP_EXTRA) / 2
+        return (a[2] + gap if side == "right" else a[0] - gap), None
+    if side == "right":
+        last = max(on_side, key=lambda c: c["x"] + c["cw"])
+        return last["x"] + last["cw"], last["w"]
+    last = min(on_side, key=lambda c: c["x"])
+    return last["x"], last["w"]
+
+
+def add_cluster(layout, group, m, w, h):
+    if group in STANDARD:
+        side = STANDARD[group][0]
+    else:
+        others = [g for g in layout["order"] if g not in STANDARD]
+        side = "right" if len(others) % 2 == 0 else "left"
+    edge, prev_w = outer_edge(layout, side)
+    if prev_w is not None:
+        sep = max(prev_w, w) + CLUSTER_GAP_EXTRA
+        edge = edge + sep if side == "right" else edge - sep
+    a = layout["anchor"]
+    layout["clusters"][group] = cluster(group, m, w, h, side, edge, (a[1] + a[3]) / 2)
+    layout["order"].append(group)
+
+
+def fresh_layout(cards, groups, others, maxes, old):
+    members = set(others) | {a for addrs in groups.values() for a in addrs}
+    a = anchor_box(cards, members)
+    layout = {"anchor": [round(v, 1) for v in a], "clusters": {}, "order": []}
+    by_addr = {c["address"]: c for c in cards}
+    old_order = (old or {}).get("order", [])
+    wanted = list(STANDARD) + [g for g in old_order if g not in STANDARD]
+    wanted += sorted(g for g in groups if g not in wanted)
+    # Standard groups by rank, so the nearer one is laid first on each side.
+    wanted.sort(key=lambda g: (STANDARD[g][1] if g in STANDARD else 2))
+    for g in wanted:
+        w, h = cell(g, by_addr, groups)
+        add_cluster(layout, g, maxes.get(g, default_max(g)), w, h)
+    return layout
+
+
+def slot(c, i):
+    col, row = i % c["cols"], i // c["cols"]
+    if c["side"] == "left":
+        col = c["cols"] - 1 - col
+    return c["x"] + col * (c["w"] + GAP), c["y"] + row * (c["h"] + GAP)
+
+
+def overlaps(x, y, w, h, card):
+    g = CARD_MIN_GAP
+    return not (x + w + g <= card["x"] or card["x"] + card["w"] + g <= x or
+                y + h + g <= card["y"] or card["y"] + card["h"] + g <= y)
+
+
+def arrange(req):
+    cards = req.get("cards") or []
+    groups = {g: list(a) for g, a in (req.get("groups") or {}).items()}
+    others = req.get("others") or []
+    old = req.get("layout")
+    maxes = dict(req.get("maxes") or {})
+    if old:
+        for g, c in old["clusters"].items():
+            maxes[g] = max(maxes.get(g, 0), c["max"])
+    for g in groups:
+        maxes.setdefault(g, default_max(g))
+    new = req.get("new")
+    mode = req.get("mode", "all")
+    if mode == "add" and old and all(
+            maxes[g] <= old["clusters"][g]["max"] for g in groups if g in old["clusters"]):
+        layout = old
+        by_addr = {c["address"]: c for c in cards}
+        for g in groups:
+            if g not in layout["clusters"]:
+                w, h = cell(g, by_addr, groups)
+                add_cluster(layout, g, maxes[g], w, h)
+        group = next((g for g, a in groups.items() if new in a), None)
+        if group is None:
+            return {"layout": layout, "places": []}
+        c = layout["clusters"][group]
+        nw, nh = (by_addr[new]["w"], by_addr[new]["h"]) if new in by_addr else (c["w"], c["h"])
+        rest = [k for k in cards if k["address"] != new]
+        free = [i for i in range(c["max"]) if not any(overlaps(*slot(c, i), nw, nh, k) for k in rest)]
+        i = free[0] if free else min(groups[group].index(new), c["max"] - 1)
+        x, y = slot(c, i)
+        return {"layout": layout, "places": [[new, round(x, 1), round(y, 1), group]]}
+    layout = fresh_layout(cards, groups, others, maxes, old)
+    places = []
+    for g in layout["order"]:
+        c = layout["clusters"][g]
+        for i, a in enumerate(groups.get(g, [])[:c["max"]]):
+            x, y = slot(c, i)
+            places.append([a, round(x, 1), round(y, 1), g])
+    return {"layout": layout, "places": places}
+
+
+def main():
+    try:
+        req = json.load(sys.stdin)
+    except ValueError as e:
+        print(f"tapestry-arrange: the request isn't JSON: {e}", file=sys.stderr)
+        return 1
+    json.dump(arrange(req), sys.stdout)
+    print()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

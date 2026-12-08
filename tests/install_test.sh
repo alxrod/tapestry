@@ -186,6 +186,19 @@ check "nothing is built" '! grep -qE "^(makepkg|git)" "$CALLS"'
 check "then tapestry enable, as the user" 'grep -qx "tapestry enable" "$CALLS" && ! grep -q "^sudo tapestry" "$CALLS"'
 check "and records that it was prebuilt" '[[ $(marker) == prebuilt ]]'
 check "the plugin installed is for this Hyprland" 'grep -q "$id_a" "$plugin_so"'
+check "Hyprland 0.57: what agent computer use needs, from Arch's repositories, before enable" \
+  'grep -qx "sudo pacman -S --needed --noconfirm uv git gcc make pkgconf" "$CALLS" &&
+    (( $(grep -n "^sudo pacman -S --needed --noconfirm uv" "$CALLS" | cut -d: -f1) < $(grep -n "^tapestry enable" "$CALLS" | cut -d: -f1) ))'
+check "  explicitly installed (not --asdeps), and nothing from an AUR helper" '! grep -q "^sudo pacman -S .*--asdeps.* uv" "$CALLS" && ! grep -q "^yay" "$CALLS"'
+reset
+echo 0.9.0-1 >"$work/pkgdb/uv"
+echo 2.50-1 >"$work/pkgdb/git"
+run
+check "  only those not installed" '[[ $rc == 0 ]] && grep -qx "sudo pacman -S --needed --noconfirm gcc make pkgconf" "$CALLS"'
+reset
+for p in uv git gcc make pkgconf; do echo 1-1 >"$work/pkgdb/$p"; done
+run
+check "  all installed: no pacman -S" '[[ $rc == 0 ]] && ! grep -q "^sudo pacman -S" "$CALLS"'
 
 # ---- install: the downloaded script, on aarch64
 reset
@@ -221,7 +234,7 @@ echo "$id_c" >"$FAKE_BUILD_ID"
 run
 check "no match: succeeds, saying why it builds" '[[ $rc == 0 ]] && grep -q "no package built for this Hyprland" "$work/out"'
 check "no match: clones the release tag into the cache" 'grep -q "^git clone --quiet --depth 1 --branch v0.3.0 https://github.com/alxrod/tapestry.git $HOME/.cache/tapestry/src/tapestry-v0.3.0" "$CALLS"'
-check "no match: one pacman -S for what the build needs" '[[ $(grep -c "^sudo pacman -S" "$CALLS") == 1 ]] && grep -qx "sudo pacman -S --needed --noconfirm --asdeps cairo cmake hyprland openssl" "$CALLS"'
+check "no match: one pacman -S for what the build needs" '[[ $(grep -c "^sudo pacman -S --needed --noconfirm --asdeps" "$CALLS") == 1 ]] && grep -qx "sudo pacman -S --needed --noconfirm --asdeps cairo cmake hyprland openssl" "$CALLS"'
 check "no match: builds packaging/" 'grep -qx "makepkg -f --noconfirm" "$CALLS"'
 check "no match: the bridge comes prebuilt, not built" '[[ $(grep -c "^makepkg -f" "$CALLS") == 1 ]] && installs | grep -q "tapestry-install\.[^ ]*/cable-uhid-bridge-0.1.1-1-x86_64.pkg.tar.zst"'
 check "no match: one pacman -U with what was built" '[[ $(sudo_installs) == 1 ]] && installs | grep -q "tapestry-v0.3.0/packaging/omarchy-tapestry-0.3.0-1-x86_64.pkg.tar.zst" && installs | grep -q "packaging/passkey-push-0.3.0-1-any.pkg.tar.zst"'
@@ -257,6 +270,7 @@ reset
 echo 0.56.2-4 >"$work/pkgdb/hyprland"
 run
 check "Hyprland 0.56.2 (Omarchy stable): new enough, installs" '[[ $rc == 0 && $(sudo_installs) == 1 ]]'
+check "  no agent computer use there, so nothing installed for it" '! grep -q "^sudo pacman -S" "$CALLS"'
 reset
 TAPESTRY_ARCH=armv7l run
 check "another CPU: refused" '[[ $rc != 0 ]] && grep -q "no Tapestry packages for armv7l" "$work/out"'

@@ -4,11 +4,14 @@
 #
 #   tapestry enable          Load the tapestry plugin, bind SUPER+E / SUPER+L, add the menu row
 #                            and the shell plugins (dock, notifications, menu, island); link the
-#                            agent skill into Claude Code's, Codex's and ~/.agents' skills
+#                            agent skills into Claude Code's, Codex's and ~/.agents' skills;
+#                            ready agent computer use (hypruse, deskpilot's plugin built) and
+#                            make Claude Code Omarchy's default agent when none is chosen
 #   tapestry disable         Undo enable: tapestries tile, Omarchy's plugins come back, the plugin
 #                            is unloaded
 #   tapestry status          Show what is installed, enabled, and loaded, with versions; flags a
-#                            session still running an older plugin than the installed one
+#                            session still running an older plugin than the installed one; the
+#                            default agent, the skills' links, hypruse's doctor and deskpilot
 #   tapestry default MODE    Default layout for workspaces without their own (adds "tapestry")
 #   tapestry xreal           Read plugged-in XREAL glasses' mode; changes nothing
 #   tapestry bar glasses     As with XREAL glasses showing: widgets by the clock, the glasses theme
@@ -19,7 +22,8 @@
 #                            Lupine (the default) or its dark Vantablack; prints the setting when
 #                            given none
 #   tapestry refresh         Bring the copied shell plugins up to date with the package (in dev
-#                            mode, with the checkout's shell/), and the agent skill's links
+#                            mode, with the checkout's shell/), the agent skills' links, and
+#                            agent computer use's tools (hypruse, deskpilot and its plugin)
 #   tapestry update          Install the latest release, or the plugin for a changed Hyprland
 #                            (--if-needed: quietly, only then; the post-update hook runs it).
 #                            Exits 3 while the session still runs an older plugin: log out
@@ -114,13 +118,20 @@ GLASSES_TIME_SRC=${OMARCHY_CANVAS_GLASSES_TIME:-/usr/share/omarchy-tapestry/glas
 # passkey-push's pairing panel, copied in by `passkey-push pair`; refresh keeps that copy current.
 PASSKEY_PLUGIN_SRC=${OMARCHY_CANVAS_PASSKEY_PLUGIN:-/usr/share/passkey-push/plugin}
 GLASSES_TIME_DIR="$HOME/.config/omarchy/plugins/tapestry.glasses-time"
-# The skill that teaches coding agents `tapestry agent`, linked (not copied: a package upgrade
-# updates it in place) into the skills folder of each agent whose own folder is there, by enable
-# and refresh. In dev mode the links point at the checkout's. Not under a default/agents/skills
-# path: Omarchy's skill linker removes links into those.
-SKILL_SRC=${OMARCHY_CANVAS_SKILL:-/usr/share/omarchy-tapestry/skills/tapestry-agent}
-SKILL_CHECKOUT_DIR=agents/skills/tapestry-agent
-SKILL_AGENT_DIRS=("$HOME/.claude" "$HOME/.codex" "$HOME/.agents")
+# The skills that teach coding agents Tapestry (tapestry-agent: `tapestry agent`), each a folder
+# of SKILLS_SRC (agents/skills/NAME in a checkout), linked (not copied: a package upgrade updates
+# them in place) into the skills folder of each agent, by enable and refresh. A new skill is one
+# more name in SKILLS, in CMakeLists.txt's TAPESTRY_SKILLS and in ci/linux-check-container.sh's
+# package contents. In dev mode the links point at the checkout's. Not under a
+# default/agents/skills path: Omarchy's skill linker removes links into those.
+SKILLS_SRC=${OMARCHY_CANVAS_SKILLS:-/usr/share/omarchy-tapestry/skills}
+read -ra SKILLS <<<"${OMARCHY_CANVAS_SKILL_NAMES:-tapestry-agent}"
+SKILLS_CHECKOUT_DIR=agents/skills
+# Claude Code (~/.claude), Omarchy's default agent, always gets them: its skills folder is made
+# when it is missing, as Omarchy's own skill linker does, so a Claude Code installed after enable
+# finds them. Codex and ~/.agents only when their own folder is there.
+SKILL_CLAUDE_DIR="$HOME/.claude"
+SKILL_AGENT_DIRS=("$SKILL_CLAUDE_DIR" "$HOME/.codex" "$HOME/.agents")
 # Agent computer use (every `tapestry agent` verb, and the skill that teaches it) needs Hyprland
 # 0.57, which Omarchy 4.6 ships: deskpilot's Hyprland plugin, which carries an agent's clicks and
 # keys, doesn't build against 0.56 (Omarchy 4.5). There the verbs refuse, the skill isn't linked,
@@ -550,57 +561,124 @@ refresh_copies() {
   done
 }
 
-# The agent skill: the packaged folder, or while dev mode is on, the checkout's when it has one.
-skill_src() {
+# A skill's folder: the packaged one, or while dev mode is on, the checkout's when it has one.
+skill_src() { # skill_src NAME
   local checkout
   checkout=$(dev_checkout)
-  if [[ -n $checkout && -f $checkout/$SKILL_CHECKOUT_DIR/SKILL.md ]]; then
-    echo "$checkout/$SKILL_CHECKOUT_DIR"
+  if [[ -n $checkout && -f $checkout/$SKILLS_CHECKOUT_DIR/$1/SKILL.md ]]; then
+    echo "$checkout/$SKILLS_CHECKOUT_DIR/$1"
   else
-    echo "$SKILL_SRC"
+    echo "$SKILLS_SRC/$1"
   fi
 }
 
 # A link tapestry made: to the packaged skill, or to a checkout's (dev mode, now or before). Any
-# path ending in agents/skills/tapestry-agent counts, so a link left by dev mode with a checkout
-# since moved or deleted is still replaced (and removed by disable); a link of the user's own to a
-# folder by that exact name would be taken for one of ours.
-skill_link_ours() {
+# path ending in agents/skills/NAME counts, so a link left by dev mode with a checkout since moved
+# or deleted is still replaced (and removed by disable); a link of the user's own to a folder by
+# that exact name would be taken for one of ours.
+skill_link_ours() { # skill_link_ours LINK NAME
   [[ -L $1 ]] || return 1
   local target
   target=$(readlink "$1")
-  [[ $target == "$SKILL_SRC" || $target == */"$SKILL_CHECKOUT_DIR" ]]
+  [[ $target == "$SKILLS_SRC/$2" || $target == */"$SKILLS_CHECKOUT_DIR/$2" ]]
 }
 
-# Links the skill into the skills folder of each agent whose own folder (~/.claude, ~/.codex,
-# ~/.agents) is there, replacing a link of ours that points elsewhere; an agent installed later gets
-# it at the next refresh. Anything else already there is the user's and stays (said so with --say,
-# from enable). Never fatal: a link that can't be made is a note on stderr.
-skill_link() {
-  local src dir link
-  src=$(skill_src)
-  [[ -f $src/SKILL.md ]] || return 0
+# The agent folders that get the skills: Claude Code's always, the others when they are there.
+skill_agent_dirs() {
+  local dir
   for dir in "${SKILL_AGENT_DIRS[@]}"; do
-    [[ -d $dir ]] || continue
-    link=$dir/skills/tapestry-agent
-    if [[ -e $link || -L $link ]] && ! skill_link_ours "$link"; then
-      [[ ${1:-} != --say ]] || echo "tapestry: $link isn't a link tapestry made, so it was left in place" >&2
-      continue
-    fi
-    [[ $(readlink "$link" 2>/dev/null) != "$src" ]] || continue
-    if ! { mkdir -p "$dir/skills" && ln -sfn "$src" "$link"; } 2>/dev/null; then
-      echo "tapestry: couldn't link the agent skill at $link" >&2
-    fi
+    [[ $dir == "$SKILL_CLAUDE_DIR" || -d $dir ]] && echo "$dir"
+  done
+}
+
+# Links each skill into the skills folder of each agent (skill_agent_dirs), replacing a link of
+# ours that points elsewhere; an agent installed later gets them at the next refresh. Anything else
+# already there is the user's and stays (said so with --say, from enable). Never fatal: a link that
+# can't be made is a note on stderr.
+skill_link() {
+  local name src dir link
+  for name in "${SKILLS[@]}"; do
+    src=$(skill_src "$name")
+    [[ -f $src/SKILL.md ]] || continue
+    while IFS= read -r dir; do
+      link=$dir/skills/$name
+      if [[ -e $link || -L $link ]] && ! skill_link_ours "$link" "$name"; then
+        [[ ${1:-} != --say ]] || echo "tapestry: $link isn't a link tapestry made, so it was left in place" >&2
+        continue
+      fi
+      [[ $(readlink "$link" 2>/dev/null) != "$src" ]] || continue
+      if ! { mkdir -p "$dir/skills" && ln -sfn "$src" "$link"; } 2>/dev/null; then
+        echo "tapestry: couldn't link the $name skill at $link" >&2
+      fi
+    done < <(skill_agent_dirs)
   done
 }
 
 skill_unlink() {
-  local dir link
-  for dir in "${SKILL_AGENT_DIRS[@]}"; do
-    link=$dir/skills/tapestry-agent
-    if skill_link_ours "$link" && ! rm -f "$link" 2>/dev/null; then
-      echo "tapestry: couldn't remove the agent skill's link at $link" >&2
+  local name dir link
+  for name in "${SKILLS[@]}"; do
+    for dir in "${SKILL_AGENT_DIRS[@]}"; do
+      link=$dir/skills/$name
+      if skill_link_ours "$link" "$name" && ! rm -f "$link" 2>/dev/null; then
+        echo "tapestry: couldn't remove the $name skill's link at $link" >&2
+      fi
+    done
+  done
+}
+
+# Whether every skill is linked where skill_link would link it (an entry of the user's own counts:
+# it is left on purpose). Status, and the first-run check of `tapestry agent`.
+skills_linked() {
+  local name src dir link
+  for name in "${SKILLS[@]}"; do
+    src=$(skill_src "$name")
+    [[ -f $src/SKILL.md ]] || continue
+    while IFS= read -r dir; do
+      link=$dir/skills/$name
+      if skill_link_ours "$link" "$name" || [[ ! -e $link && ! -L $link ]]; then
+        [[ $(readlink "$link" 2>/dev/null) == "$src" ]] || return 1
+      fi
+    done < <(skill_agent_dirs)
+  done
+}
+
+# A path under HOME as ~/PATH, for status.
+home_short() {
+  # The tilde is the text shown, not a path to expand.
+  # shellcheck disable=SC2088
+  [[ $1 == "$HOME"/* ]] && echo "~/${1#"$HOME"/}" || echo "$1"
+}
+
+# One status line per skill: where it is linked, where it is missing and how to fix it.
+skill_status() {
+  local name src dir link linked missing mine
+  for name in "${SKILLS[@]}"; do
+    src=$(skill_src "$name")
+    linked=() missing=() mine=()
+    if [[ ! -f $src/SKILL.md ]]; then
+      echo "skill $name: not installed ($src)"
+      continue
     fi
+    while IFS= read -r dir; do
+      link=$dir/skills/$name
+      if [[ $(readlink "$link" 2>/dev/null) == "$src" ]]; then
+        linked+=("$(home_short "$link")")
+      elif [[ -e $link || -L $link ]] && ! skill_link_ours "$link" "$name"; then
+        mine+=("$(home_short "$link")")
+      else
+        missing+=("$(home_short "$link")")
+      fi
+    done < <(skill_agent_dirs)
+    local line="skill $name: linked ${linked[*]:-nowhere}"
+    ((${#mine[@]} == 0)) || line+="; your own entry kept at ${mine[*]}"
+    if ((${#missing[@]})); then
+      if [[ -f $STUB ]]; then
+        line+="; MISSING at ${missing[*]} (run 'tapestry refresh')"
+      else
+        line+="; not linked while tapestry is disabled"
+      fi
+    fi
+    echo "$line"
   done
 }
 
@@ -668,14 +746,38 @@ skill_sync() {
     skill_link "$@"
   else
     skill_unlink
-    [[ ${1:-} != --say ]] || echo "tapestry: the agent skill isn't linked: $AGENT_UNSUPPORTED" >&2
+    [[ ${1:-} != --say ]] || echo "tapestry: the agent skills aren't linked: $AGENT_UNSUPPORTED" >&2
   fi
 }
 
-# Refresh: the copies, and the skill's links while tapestry is enabled.
+# Refresh: the copies, and while tapestry is enabled the skills' links and agent computer use's
+# tools (agent_tools_prepare). Run twice, the second changes nothing and says nothing.
 cmd_refresh() {
   refresh_copies
-  if [[ -f $STUB ]]; then skill_sync; fi
+  if [[ -f $STUB ]]; then
+    skill_sync
+    agent_tools_prepare
+  fi
+}
+
+# Omarchy's default coding agent (`omarchy default agent`, what Omarchy's agent launcher and the
+# omnibar open): Claude Code when none is chosen and Claude Code is installed, by Omarchy's own
+# command, so Omarchy adds its launcher as when picked in the menu. One already chosen is never
+# changed. Without Claude Code, the one command that installs it and makes it the default. Nothing
+# on an Omarchy without the command. --installed and --select (set it without opening the agent)
+# are Omarchy's own flags.
+default_agent_setup() {
+  command -v omarchy-default-agent >/dev/null 2>&1 || return 0
+  [[ -z $(omarchy-default-agent 2>/dev/null) ]] || return 0
+  if omarchy-default-agent --installed claude >/dev/null 2>&1; then
+    if omarchy-default-agent --select claude >/dev/null 2>&1; then
+      echo "tapestry: Claude Code is now Omarchy's default agent (none was chosen; 'omarchy default agent' changes it)"
+    else
+      echo "tapestry: couldn't make Claude Code Omarchy's default agent: run 'omarchy default agent claude'" >&2
+    fi
+  else
+    echo "tapestry: Omarchy has no default agent: 'omarchy default agent claude' installs Claude Code and makes it the default" >&2
+  fi
 }
 
 # prebuilt or source (install.sh), aur (yay lists it as foreign) or manual (built by hand).
@@ -865,6 +967,8 @@ cmd_enable() {
   reload
   load_plugin
   refresh_shell
+  default_agent_setup
+  agent_tools_prepare
   # A session that already ran an older plugin keeps it: Hyprland doesn't load a path twice.
   plugin_state
   if [[ $PLUGIN_STATE == stale ]]; then
@@ -906,6 +1010,7 @@ cmd_disable() {
   clone_remove "$DOCK_ID"
   clone_remove "$OMNIBAR_ID"
   skill_unlink
+  chrome_a11y_undo
   menu_remove
   theme_remove
   rm -f "$THEME_BEFORE" "$SCREEN"
@@ -985,6 +1090,55 @@ cmd_status() {
   local old
   old=$(agent_unsupported_here)
   if [[ -n $old ]]; then echo "disabled (Hyprland $old; needs Omarchy 4.6 or newer, Hyprland 0.57): agent computer use"; fi
+  agent_status
+}
+
+# Status: what a coding agent started from a tapestry needs. The default agent, the skills' links,
+# and where agent computer use is on, what it runs (hypruse, deskpilot and its plugin) with the
+# command that fixes each missing part.
+agent_status() {
+  if command -v omarchy-default-agent >/dev/null 2>&1; then
+    local agent
+    agent=$(omarchy-default-agent 2>/dev/null || true)
+    [[ -n $agent ]] || agent="none ('omarchy default agent claude' picks Claude Code)"
+    echo "default agent: $agent"
+  fi
+  skill_wanted || return 0
+  skill_status
+  local missing hypruse doctor fails
+  missing=$(agent_needs_missing)
+  [[ -z $missing ]] || echo "agent tools: $missing missing (sudo pacman -S --needed $missing, then 'tapestry refresh')"
+  hypruse=$(hypruse_cmd)
+  if [[ -z $hypruse ]]; then
+    echo "hypruse:   not installed ('tapestry refresh' installs it with uv)"
+  else
+    doctor=$("$hypruse" doctor 2>&1) || true
+    fails=$(grep -c '\[FAIL\]' <<<"$doctor" || true)
+    if ((fails == 0)); then
+      echo "hypruse:   $hypruse; doctor: no failures"
+    else
+      echo "hypruse:   $hypruse; doctor: $fails failing ($(grep '\[FAIL\]' <<<"$doctor" | sed 's/^[[:space:]]*\[FAIL\][[:space:]]*//' | paste -sd ';' -))"
+    fi
+    chrome_a11y_status "$hypruse"
+  fi
+  local tools plugin
+  if ! command -v uv >/dev/null 2>&1; then
+    echo "deskpilot: can't install or check it without uv (agent tools, above)"
+    return 0
+  fi
+  tools=$(uv tool dir 2>/dev/null || true)
+  if [[ -z $tools ]] || ! grep -qsF "$DESKPILOT_PIN" "$tools/deskpilot/uv-receipt.toml"; then
+    echo "deskpilot: not installed at ${DESKPILOT_PIN:0:7} ('tapestry refresh' installs it with uv and builds its plugin)"
+    return 0
+  fi
+  if jq -e '.ok == true' >/dev/null 2>&1 <<<"$(hyprctl -- deskpilot status 2>/dev/null)"; then
+    plugin="plugin loaded"
+  elif deskpilot_built; then
+    plugin="plugin built for this Hyprland (the first click loads it)"
+  else
+    plugin="plugin not built for this Hyprland ('tapestry refresh' builds it; else the first click does, which takes a minute or two)"
+  fi
+  echo "deskpilot: ${DESKPILOT_PIN:0:7}; $plugin"
 }
 
 # One line naming the features the loaded plugin switched off; nothing when all are on.
@@ -2540,28 +2694,209 @@ agent_plugin() {
   return 1
 }
 
-# deskpilot installed at the pin, its plugin loaded. Sets DP, the deskpilot command: called by its
-# path, since a service's PATH (T3's server) may lack ~/.local/bin.
+# What installing deskpilot and building its plugin take, as COMMAND:PACKAGE pairs: uv installs it
+# (from git, so git too), and its plugin is compiled with c++, make and pkg-config against
+# Hyprland's headers. OMARCHY_CANVAS_AGENT_NEEDS replaces the list (tests).
+AGENT_NEEDS=${OMARCHY_CANVAS_AGENT_NEEDS:-uv:uv git:git c++:gcc make:make pkg-config:pkgconf}
+# hypruse, which agents look and launch with (`tapestry agent hypruse`), installed per user from
+# PyPI with uv when no hypruse is on PATH: it is in no official Arch repository (only the AUR), and
+# uv's copy needs no root. This version, the one the skill is written against; one installed some
+# other way (a package, hypruse's own `uv tool install`) is left as it is.
+HYPRUSE_VERSION=0.16.1
+HYPRUSE_SPEC="hypruse==$HYPRUSE_VERSION"
+
+# The Arch packages AGENT_NEEDS names whose command is missing, space-separated.
+agent_needs_missing() {
+  local pair missing=()
+  for pair in $AGENT_NEEDS; do
+    command -v "${pair%%:*}" >/dev/null 2>&1 || missing+=("${pair#*:}")
+  done
+  echo "${missing[*]}"
+}
+
+# uv's folder for tool commands (~/.local/bin), or nothing without uv.
+uv_bin_dir() {
+  command -v uv >/dev/null 2>&1 || return 0
+  uv tool dir --bin 2>/dev/null || true
+}
+
+# The hypruse to run: the one on PATH, else uv's (a service's PATH may lack ~/.local/bin).
+hypruse_cmd() {
+  local bin
+  if command -v hypruse 2>/dev/null; then return 0; fi
+  bin=$(uv_bin_dir)
+  [[ -z $bin || ! -x $bin/hypruse ]] || echo "$bin/hypruse"
+}
+
+# Installs hypruse with uv unless one is there (hypruse_cmd), or uv's is another version. Returns 1
+# with the reason in AGENT_ERROR.
+hypruse_install() {
+  local have out bin
+  have=$(hypruse_cmd)
+  bin=$(uv_bin_dir)
+  # Ours is uv's; any other hypruse is the user's choice and stays.
+  if [[ -n $have && $have != "$bin/hypruse" ]]; then return 0; fi
+  if [[ -n $have ]] && grep -qsF "$HYPRUSE_SPEC" "$(uv tool dir 2>/dev/null)/hypruse/uv-receipt.toml"; then return 0; fi
+  echo "tapestry: installing hypruse $HYPRUSE_VERSION with uv" >&2
+  out=$(uv tool install --force "$HYPRUSE_SPEC" 2>&1) || {
+    AGENT_ERROR="couldn't install hypruse with uv: $(tail -n 5 <<<"$out")"
+    return 1
+  }
+}
+
+# deskpilot installed at the pin with uv. Sets DP, the deskpilot command, called by its path,
+# since a service's PATH (T3's server) may lack ~/.local/bin. Returns 1 with the reason in
+# AGENT_ERROR.
+AGENT_ERROR=""
+deskpilot_install() {
+  local tools bin out missing
+  if ! command -v uv >/dev/null 2>&1; then
+    missing=$(agent_needs_missing)
+    AGENT_ERROR="uv isn't installed: click and type install deskpilot with it and build its plugin, which takes uv, git, gcc, make and pkgconf (sudo pacman -S --needed ${missing:-uv})"
+    return 1
+  fi
+  # Their output only: uv warns on stderr (an old cache, say), which is no part of a path.
+  tools=$(uv tool dir 2>/dev/null) || { AGENT_ERROR="uv tool dir: $(uv tool dir 2>&1 >/dev/null)"; return 1; }
+  if ! grep -qsF "$DESKPILOT_PIN" "$tools/deskpilot/uv-receipt.toml"; then
+    echo "tapestry: installing deskpilot ${DESKPILOT_PIN:0:7} with uv" >&2
+    out=$(uv tool install --force "$DESKPILOT_SPEC" 2>&1) || {
+      AGENT_ERROR="couldn't install deskpilot with uv: $(tail -n 5 <<<"$out")"
+      return 1
+    }
+  fi
+  bin=$(uv tool dir --bin 2>/dev/null) || { AGENT_ERROR="uv tool dir --bin: $(uv tool dir --bin 2>&1 >/dev/null)"; return 1; }
+  DP="$bin/deskpilot"
+  [[ -x $DP ]] || { AGENT_ERROR="uv installed deskpilot, but there is no $DP"; return 1; }
+}
+
+# Chrome's accessibility tree, which `tapestry agent hypruse ui` and `click_ui` read a page's
+# controls from. Chrome builds it only with --force-renderer-accessibility in its flags file AND the
+# session's accessibility switch on (hypruse a11y on); either alone gives no tree, and hypruse falls
+# back to screenshots. The switch is off again at every login, and Chrome, which Omarchy pre-warms
+# as the session starts, reads it once at startup: while CHROME_A11Y is there, tapestry.lua turns
+# it on as Hyprland starts. CHROME_A11Y lists the flags files tapestry added the line to, so
+# disable takes out only its own.
+CHROME_FLAG=--force-renderer-accessibility
+CHROME_A11Y="$STATE_HOME/tapestry/chrome-a11y"
+CHROME_FLAGS_FILES=("${XDG_CONFIG_HOME:-$HOME/.config}/chrome-flags.conf" "${XDG_CONFIG_HOME:-$HOME/.config}/chromium-flags.conf")
+
+# The session switch as hypruse reads it: on, off, or nothing when it can't be read.
+a11y_switch() { # a11y_switch HYPRUSE
+  "$1" a11y 2>/dev/null | sed -n 's/^session accessibility switch: \([a-z]*\).*/\1/p' | head -n 1
+}
+
+# The flag in each Chrome and Chromium flags file Omarchy made, the switch on, and CHROME_A11Y so
+# it comes on at each login. Idempotent: once set, nothing is written. A running Chrome reads both
+# only when it starts again, so that is said when either changed.
+chrome_a11y_sync() { # chrome_a11y_sync HYPRUSE
+  local file changed=0
+  mkdir -p "${CHROME_A11Y%/*}"
+  [[ -f $CHROME_A11Y ]] || : >"$CHROME_A11Y"
+  for file in "${CHROME_FLAGS_FILES[@]}"; do
+    [[ -f $file ]] || continue
+    grep -qxF -- "$CHROME_FLAG" "$file" && continue
+    # A last line without its newline would run into the flag.
+    [[ -z $(tail -c 1 "$file") ]] || echo >>"$file"
+    printf '%s\n' "$CHROME_FLAG" >>"$file"
+    grep -qxF -- "$file" "$CHROME_A11Y" || printf '%s\n' "$file" >>"$CHROME_A11Y"
+    changed=1
+  done
+  if [[ $(a11y_switch "$1") == off ]]; then
+    "$1" a11y on >/dev/null 2>&1 && changed=1
+  fi
+  if ((changed)) && pgrep -x 'chrome|chromium' >/dev/null 2>&1; then
+    echo "tapestry: restart Chrome so agents can read its pages (its accessibility tree is on from its next start)" >&2
+  fi
+  return 0
+}
+
+# Disable: the flag out of the files tapestry added it to, and no switch at the next login. The
+# switch itself stays on until logout (turning it off could take it from a screen reader).
+chrome_a11y_undo() {
+  [[ -f $CHROME_A11Y ]] || return 0
+  local file tmp
+  while IFS= read -r file; do
+    if [[ ! -f $file ]] || ! grep -qxF -- "$CHROME_FLAG" "$file"; then continue; fi
+    tmp=$(mktemp)
+    grep -vxF -- "$CHROME_FLAG" "$file" >"$tmp" || true
+    cat "$tmp" >"$file"
+    rm -f "$tmp"
+  done <"$CHROME_A11Y"
+  rm -f "$CHROME_A11Y"
+}
+
+# Status: the flag, the switch, and whether it comes on at login.
+chrome_a11y_status() { # chrome_a11y_status HYPRUSE
+  local file files=() switch login
+  for file in "${CHROME_FLAGS_FILES[@]}"; do
+    [[ -f $file ]] && grep -qxF -- "$CHROME_FLAG" "$file" && files+=("${file##*/}")
+  done
+  switch=$(a11y_switch "$1")
+  if [[ -f $CHROME_A11Y ]]; then login="on at each login"; else login="not set up ('tapestry refresh' sets it up)"; fi
+  echo "chrome a11y: flag ${files[*]:-in no flags file}; session switch ${switch:-unknown}; $login"
+}
+
+# The running Hyprland's commit, or nothing.
+hyprland_running_commit() {
+  hyprctl version -j 2>/dev/null | jq -r '.commit // empty' 2>/dev/null || true
+}
+
+# Whether deskpilot has its plugin built for the running Hyprland: deskpilot names each build
+# deskpilot-<commit, 12>-<source hash>.so in its data folder, and a load prunes the others.
+deskpilot_built() {
+  local commit file
+  commit=$(hyprland_running_commit)
+  [[ -n $commit ]] || return 1
+  for file in "${XDG_DATA_HOME:-$HOME/.local/share}/deskpilot/deskpilot-${commit:0:12}-"*.so; do
+    [[ -f $file ]] && return 0
+  done
+  return 1
+}
+
+# Readies agent computer use ahead of the first click, for enable and refresh, where the installed
+# Hyprland has it: hypruse and deskpilot installed with uv, and deskpilot's plugin built for this
+# Hyprland (a minute or two, once per Hyprland, that the first click would otherwise wait for; the
+# click then only loads it). Without uv and the build tools it says the one pacman command that
+# installs them: tapestry never runs sudo. Never fatal: what fails is a note on stderr, and the
+# first click tries again.
+agent_tools_prepare() {
+  skill_wanted || return 0
+  local missing out
+  missing=$(agent_needs_missing)
+  if [[ -n $missing ]]; then
+    echo "tapestry: agent computer use needs $missing: sudo pacman -S --needed $missing" >&2
+    return 0
+  fi
+  hypruse_install || echo "tapestry: $AGENT_ERROR" >&2
+  local hypruse
+  hypruse=$(hypruse_cmd)
+  [[ -z $hypruse ]] || chrome_a11y_sync "$hypruse"
+  if ! deskpilot_install; then
+    echo "tapestry: $AGENT_ERROR" >&2
+    return 0
+  fi
+  # No running Hyprland to build for (a text console): the first click builds it.
+  [[ -n $(hyprland_running_commit) ]] || return 0
+  deskpilot_built && return 0
+  echo "tapestry: building deskpilot's Hyprland plugin for agent clicks (once per Hyprland; a minute or two)" >&2
+  if ! out=$("$DP" plugin build 2>&1); then
+    if [[ $out == *"needs a restart"* ]]; then
+      echo "tapestry: deskpilot's plugin builds once Hyprland restarts into the updated one (log out and back in)" >&2
+    else
+      echo "tapestry: couldn't build deskpilot's plugin; the first agent click tries again: $(tail -n 3 <<<"$out")" >&2
+    fi
+  fi
+}
+
+# deskpilot installed at the pin, its plugin loaded: what click and type run first.
 DP=""
 deskpilot_ready() {
-  command -v uv >/dev/null 2>&1 ||
-    agent_fail 1 "uv isn't installed: click and type install deskpilot with it and build its plugin, which takes uv, git, gcc, make and pkgconf (sudo pacman -S --needed uv git gcc make pkgconf)"
-  local tools bin out
-  # Their output only: uv warns on stderr (an old cache, say), which is no part of a path.
-  tools=$(uv tool dir 2>/dev/null) || agent_fail 1 "uv tool dir: $(uv tool dir 2>&1 >/dev/null)"
-  if ! grep -qsF "$DESKPILOT_PIN" "$tools/deskpilot/uv-receipt.toml"; then
-    echo "tapestry: installing deskpilot $DESKPILOT_PIN with uv" >&2
-    out=$(uv tool install --force "$DESKPILOT_SPEC" 2>&1) ||
-      agent_fail 1 "couldn't install deskpilot with uv: $(tail -n 5 <<<"$out")"
-  fi
-  bin=$(uv tool dir --bin 2>/dev/null) || agent_fail 1 "uv tool dir --bin: $(uv tool dir --bin 2>&1 >/dev/null)"
-  DP="$bin/deskpilot"
-  [[ -x $DP ]] || agent_fail 1 "uv installed deskpilot, but there is no $DP"
-  local status
+  deskpilot_install || agent_fail 1 "$AGENT_ERROR"
+  local status out
   status=$(hyprctl -- deskpilot status 2>&1) || true
   if [[ $status == "unknown request" ]]; then
-    # Takes deskpilot's own lock, builds the plugin for this Hyprland if needed, and loads it. It
-    # stays loaded until Hyprland stops.
+    # Takes deskpilot's own lock, builds the plugin for this Hyprland if needed (enable and refresh
+    # built it already), and loads it. It stays loaded until Hyprland stops.
     out=$("$DP" plugin load 2>&1) || agent_fail 1 "couldn't load deskpilot's plugin: $(tail -n 5 <<<"$out")"
   elif ! jq -e '.ok == true' >/dev/null 2>&1 <<<"$status"; then
     agent_fail 1 "deskpilot's plugin answered: ${status:0:200}"
@@ -2819,9 +3154,11 @@ agent_hypruse() {
       ;;
     *) agent_fail 1 "tapestry agent hypruse runs only desktop, ui, screenshot, zoom, marks, wait_for, launch --background and click_ui --background${verb:+ (not $verb)}: the rest take the user's pointer, keyboard or focus; click and type with tapestry agent click|type" ;;
   esac
-  command -v hypruse >/dev/null 2>&1 ||
-    agent_fail 1 "hypruse isn't on PATH (normally /usr/bin/hypruse; a service's PATH may lack it): install it, or put it on this agent's PATH"
-  hypruse "$@" || rc=$?
+  local hypruse
+  hypruse=$(hypruse_cmd)
+  [[ -n $hypruse ]] ||
+    agent_fail 1 "hypruse isn't installed: 'tapestry refresh' installs it with uv (or put a hypruse of your own on this agent's PATH)"
+  "$hypruse" "$@" || rc=$?
   if ((rc == 4)); then
     echo "tapestry: hypruse $verb found no result (its exit 4, which is 6 here: 4 means not started from a tapestry)" >&2
     exit 6
@@ -3054,7 +3391,15 @@ cmd_agent() {
   # The Hyprland check comes first, then the home's, before the arguments: a sandboxed agent always
   # learns it is one.
   case $verb in
-    home | window | open | claim | release | click | type | hypruse) agent_require_hyprland; agent_home ;;
+    home | window | open | claim | release | click | type | hypruse)
+      agent_require_hyprland
+      # First-run check: skills missing from an agent's folder emptied since enable (Claude Code
+      # removed and installed again, say) are linked again, quietly, as refresh would. Before the
+      # home's check, which exits for an agent not started from a tapestry; inside a sandbox the
+      # links can't be made, and the next run outside it makes them.
+      if [[ -f $STUB ]] && ! skills_linked; then skill_sync 2>/dev/null || true; fi
+      agent_home
+      ;;
     attach | detach) agent_require_hyprland; agent_hypr_read ;;
     *) usage 1 ;;
   esac

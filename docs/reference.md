@@ -129,6 +129,30 @@ It takes about 30 seconds. `install.sh` reads your CPU and Hyprland's build ID
 `sudo pacman -U` (replacing `omarchy-canvas` if it is there), and runs `tapestry enable`, which
 reloads Hyprland with the plugin loaded: no logging out.
 
+On Hyprland 0.57 or newer it also readies coding agents (see [Agents](#agents)), so one install
+is the whole setup:
+
+- with the same `sudo`, `pacman -S --needed` installs what agent computer use needs from Arch's
+  own repositories and isn't there: `uv`, `git`, `gcc`, `make` and `pkgconf` (installed
+  explicitly, so `pacman -Qdtq` doesn't offer to remove them). Nothing comes from the AUR or an
+  AUR helper. A failure here is a warning: Tapestry works without it;
+- `tapestry enable` installs hypruse (from PyPI, pinned) and deskpilot (pinned) per user with
+  `uv tool install`, and builds deskpilot's Hyprland plugin for the running Hyprland, which takes
+  a minute or two once per Hyprland, so an agent's first click doesn't wait for it. A hypruse
+  already on `PATH` (a package, your own `uv tool install`) is used as it is;
+- it links the agent skills into `~/.claude/skills`, making the folder when Claude Code isn't
+  installed yet (Omarchy's own skill linker does the same);
+- when no default agent is chosen (`omarchy default agent` prints nothing) and Claude Code is
+  installed, it makes Claude Code the default with Omarchy's `omarchy-default-agent --select
+  claude`. A default already chosen is never changed. Without Claude Code it prints the one
+  command that installs it and makes it the default: `omarchy default agent claude`.
+
+`tapestry status` shows each of these: the default agent, where each skill is linked (and
+`tapestry refresh` when a link is missing), hypruse with a summary of `hypruse doctor`, and whether
+deskpilot is installed and its plugin built or loaded. `tapestry enable` run by hand, without
+`install.sh`, prints the exact `sudo pacman -S --needed ...` for whatever is missing, since
+`tapestry` itself never runs sudo.
+
 When the release has no package for your Hyprland (an unusual channel, or the hours right after a
 Hyprland update, before the release catches up), it builds the release from source instead: it
 clones the tag into `~/.cache/tapestry/src`, installs what the build needs with one `pacman -S`,
@@ -797,9 +821,9 @@ and Tapestry must be enabled. Five things are redirected, each a user-level over
   every load). Only plugins already installed are copied, and the shell reloads a plugin whose
   files change. A checkout without one of them, or one deleted, leaves the packaged copy.
   `tapestry dev off` copies the packaged ones back.
-- **The agent skill.** Its links in `~/.claude/skills`, `~/.codex/skills` and `~/.agents/skills`
-  (see "The skill" under Agents) point at the checkout's `agents/skills/tapestry-agent` instead
-  of `/usr/share/omarchy-tapestry/skills/tapestry-agent`: by `dev` itself, `enable` and `refresh`.
+- **The agent skills.** Their links in `~/.claude/skills`, `~/.codex/skills` and `~/.agents/skills`
+  (see "The skill" under Agents) point at the checkout's `agents/skills/<name>` instead
+  of `/usr/share/omarchy-tapestry/skills/<name>`: by `dev` itself, `enable` and `refresh`.
   A checkout without it keeps the packaged one; `tapestry dev off` points them back.
 
 The checkout is recorded in `~/.local/state/tapestry/dev`; `tapestry status` shows a
@@ -953,7 +977,7 @@ tapestry agent type ADDR --key COMBO         # ctrl+shift+t, Return, alt+F4 (des
 tapestry agent hypruse VERB [ARGS...]        # hypruse's verbs that leave your pointer and focus alone
 ```
 
-`hypruse` runs `hypruse VERB ARGS...` (by name, from `PATH`) and passes its output and exit code
+`hypruse` runs `hypruse VERB ARGS...` (from `PATH`, else uv's) and passes its output and exit code
 on. An agent has to run hypruse outside its sandbox too, and approves commands by prefix (Codex's
 prefix rule, the skill's `allowed-tools: Bash(tapestry agent:*)` in Claude Code): through
 `tapestry agent`, the one approval covers all of its computer use, where each hypruse verb would
@@ -998,9 +1022,12 @@ launched in the background: hypruse's own `move_window` refuses a workspace on s
 
 **The skill.** On Omarchy 4.6 or newer, `tapestry enable` links the `tapestry-agent` skill
 (`/usr/share/omarchy-tapestry/skills/tapestry-agent`, from `agents/skills/tapestry-agent` in the
-repo) into `~/.claude/skills`, `~/.codex/skills` and `~/.agents/skills`, each only when the agent's
-own folder (`~/.claude`, `~/.codex`, `~/.agents`) is there, so Claude Code, Codex and other agents
-load it for computer use. It teaches the steps: check `tapestry agent home` first (on exit 4,
+repo) into `~/.claude/skills` always (making it when Claude Code isn't installed yet), and into
+`~/.codex/skills` and `~/.agents/skills` when the agent's own folder (`~/.codex`, `~/.agents`) is
+there, so Claude Code, Codex and other agents load it for computer use. Every skill Tapestry ships
+is linked the same way; a new one is one more name in `SKILLS` (`bin/tapestry`),
+`TAPESTRY_SKILLS` (`CMakeLists.txt`) and the package contents in `ci/linux-check-container.sh`.
+It teaches the steps: check `tapestry agent home` first (on exit 4,
 `tapestry agent attach`, and `detach` when done; hypruse as usual only when attach finds no
 tapestry either), look with `tapestry agent hypruse`, claim a window the app already has or
 launch one in the background and `claim --home` it, then click and type only through
@@ -1008,7 +1035,8 @@ launch one in the background and `claim --home` it, then click and type only thr
 sandbox, and, when Codex's approval policy rejects that request outright, ask the user to choose
 **Ask for approval** in `/permissions` (or start Codex with `-a on-request`).
 `tapestry refresh` (the post-update hook) links it for an agent installed since, puts back a
-missing link and follows dev mode to the checkout's copy; an entry there that isn't tapestry's
+missing link and follows dev mode to the checkout's copy; so does the first `tapestry agent`
+command that finds a link missing (a `~/.claude` removed and made again since enable), quietly; an entry there that isn't tapestry's
 link is left alone. A link that can't be made is a note on stderr, never a failure.
 `tapestry disable` removes only tapestry's links.
 
@@ -1128,10 +1156,16 @@ in `bin/tapestry`) of tapestry's fork, `alxrod/deskpilot`: upstream plus two fix
 releases them. One makes typing work while a virtual keyboard such as `wtype`'s is the seat's
 keyboard. The other makes a menu the agent opens in a Map-only window take no grab, so the user's
 typing never goes into it and their clicks elsewhere don't close it (deskpilot took a hidden window
-on the workspace in view as on screen). It is
-installed the first time a verb needs it, and again whenever the installed one is at
-another commit. uv, git, gcc, make and pkgconf are the package's optional dependencies for this.
-Its plugin is built for the running Hyprland and loaded on first use, and stays loaded. `click`
+on the workspace in view as on screen). `tapestry enable` and `tapestry refresh` install it and
+build its plugin for the running Hyprland ahead of the first click (see [Install](#install)); a
+verb that needs it installs it too when it isn't there, or is at another commit. uv, git, gcc,
+make and pkgconf are the package's optional dependencies for this (`install.sh` installs them).
+The plugin is loaded on first use, and stays loaded.
+
+**hypruse** comes from PyPI, installed per user with `uv tool install hypruse==<HYPRUSE_VERSION>`
+(`bin/tapestry`) by `enable` and `refresh` when no `hypruse` is on `PATH`: it is in no official
+Arch repository. `tapestry agent hypruse` runs the one on `PATH`, else uv's
+(`$(uv tool dir --bin)/hypruse`), since a service's `PATH` may lack `~/.local/bin`. `click`
 and `type` refuse with uv's error if the install fails, and give up on an action still pending
 after 60 seconds. A deskpilot plugin of another build already loaded may answer `usage:`:
 `tapestry agent` says so, and `$(uv tool dir --bin)/deskpilot plugin load` replaces it.

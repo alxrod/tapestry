@@ -8,6 +8,10 @@
 # It reads this machine's CPU and Hyprland's ELF build ID, downloads the latest release's
 # manifest.json, and installs the packages built for exactly that Hyprland, checking each one's
 # sha256 against the manifest, with one `sudo pacman -U`. Then it runs `tapestry enable`.
+# Where Hyprland is 0.57 or newer (agent computer use), it also installs, from Arch's own
+# repositories, what that needs and isn't there: uv, git, gcc, make and pkgconf. `tapestry enable`
+# then installs hypruse and deskpilot per user with uv and builds deskpilot's Hyprland plugin, so an
+# agent's first click doesn't wait for it. Nothing comes from the AUR.
 # When no package was built for this Hyprland (an unusual channel, or the hours right after a
 # Hyprland update), it builds the release from source with makepkg instead.
 #
@@ -320,6 +324,26 @@ install_from_source() {
   write_install_source source
 }
 
+# What agent computer use needs from Arch's repositories (`tapestry enable` installs hypruse and
+# deskpilot with uv, from git, and builds deskpilot's plugin with gcc, make and pkgconf): those not
+# installed, with one `sudo pacman -S --needed`. Explicitly installed, not --asdeps: nothing
+# depends on them, and `pacman -Qdtq` would list them for removal. Only where Hyprland has agent
+# computer use (0.57); never fatal, since Tapestry works without it: `tapestry status` says what
+# is missing.
+AGENT_PACKAGES=(uv git gcc make pkgconf)
+install_agent_packages() {
+  local have=${HYPRLAND_VERSION#*:} pkg missing=()
+  have=${have%-*}
+  [[ $(version_cmp "$have" 0.57.0) != -1 ]] || return 0
+  for pkg in "${AGENT_PACKAGES[@]}"; do
+    pacman -Q "$pkg" >/dev/null 2>&1 || missing+=("$pkg")
+  done
+  ((${#missing[@]})) || return 0
+  say "installing what agents' computer use needs: ${missing[*]}"
+  sudo pacman -S --needed --noconfirm "${missing[@]}" </dev/null ||
+    warn "pacman couldn't install ${missing[*]}; agents can't click or type until it does (sudo pacman -S --needed ${missing[*]}, then tapestry refresh)"
+}
+
 notify() { # MESSAGE
   if command -v omarchy-notification-send >/dev/null 2>&1; then
     omarchy-notification-send -g 󰹑 "$1" >/dev/null 2>&1 && return 0
@@ -332,6 +356,7 @@ cmd_install() {
   load_manifest || die "can't install without the release's manifest.json"
   check_hyprland_version
   install_release
+  install_agent_packages
   ((ENABLE)) || {
     say "installed. Run 'tapestry enable' to turn it on."
     return 0

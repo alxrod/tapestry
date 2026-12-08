@@ -2312,7 +2312,7 @@ check "  its main process marked with force for the home, before the browser is 
 check "  the renderer (a child of the browser) isn't marked" '! grep -q "claim-pid 1001" "$log"'
 started=$(sed -n 's/^chromium pid=\([0-9]*\) .*/\1/p' "$log")
 check "  the started process marked too: a transient user service's MainPID, not a scope in the caller's group" \
-  'grep -qx "hyprctl -- tapestry-agent claim-pid $started 3 force" "$log" && grep -q "^systemd-run --user --quiet --collect --unit=tapestry-open-[0-9]* --property=ExitType=cgroup .*--setenv=PATH .*-- [^ ]*sh -c .* sh chromium --new-window https://example.com/flights$" "$log" && ! grep -q -- "--scope" "$log" && ! grep -q "^setsid" "$log"'
+  'grep -qx "hyprctl -- tapestry-agent claim-pid $started 3 force" "$log" && grep -q "^systemd-run --user --quiet --collect --unit=tapestry-open-[0-9]*-[0-9]* --property=ExitType=cgroup .*--setenv=PATH .*-- [^ ]*sh -c .* sh chromium --new-window https://example.com/flights$" "$log" && ! grep -q -- "--scope" "$log" && ! grep -q "^setsid" "$log"'
 check "  held (no idle limit), never moved: it opened at home" 'grep -qx "hyprctl -- tapestry-agent hold 0xc0" "$log" && ! grep -q dispatch "$log"'
 BROWSER_WINDOW_PID=1000 open_rc https://example.com/trains
 check "  without --: the same" '[[ $rc == 0 && $out == 0xc0 ]] && grep -q "\[--new-window\] \[https://example.com/trains\]" "$log"'

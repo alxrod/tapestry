@@ -2731,6 +2731,15 @@ void TestAgentCommandParsing() {
   CHECK(!parseCommand("claim-pid 4242 -1"));
   CHECK(!parseCommand("claim-pid 4242 three"));
   CHECK(!parseCommand("claim-pid 4242 3 4"));
+  // force: the window is the agent's even while the user is in that process (agent open).
+  c = parseCommand("claim-pid 4242 3 force");
+  CHECK(c && c->verb == Verb::kClaimPid && c->pid == 4242 && c->workspace == 3 && c->force);
+  c = parseCommand("claim-pid 4242 force");
+  CHECK(c && c->pid == 4242 && !c->workspace && c->force);
+  CHECK(!parseCommand("claim-pid 4242 3")->force);
+  CHECK(!parseCommand("claim-pid force"));
+  CHECK(!parseCommand("claim-pid 4242 3 force force"));
+  CHECK(!parseCommand("claim-pid 4242 3 4 force"));
   CHECK(!parseCommand("claim-pid 0"));
   CHECK(!parseCommand("claim-pid -5"));
   CHECK(!parseCommand("claim-pid 12x"));
@@ -2897,6 +2906,26 @@ void TestAgentWindowsOpen() {
   s.claimPid(702, 3000, 4);
   d = decideOpen(s, 702, 0, claimed, 0, 702, 3500);
   CHECK(!d.belongs_to_agent && s.pidMarks().empty());
+  // Forced, it wins over the user's focus in that process (a browser that runs every window from
+  // one process, the user reading a page in it): on the mark's workspace, once.
+  s.claimPid(704, 3000, 4, true);
+  d = decideOpen(s, 704, 0, claimed, 0xf, 704, 3500);
+  CHECK(d.belongs_to_agent && !d.follow && d.workspace == 4 && d.acted_ms == 3000 && s.pidMarks().empty());
+  d = decideOpen(s, 704, 0, claimed, 0xf, 704, 3600);
+  CHECK(!d.belongs_to_agent);
+  // Unforced, the same open stays the user's (as above), and a forced one lapses like any.
+  s.claimPid(704, 3000, 4);
+  d = decideOpen(s, 704, 0, claimed, 0xf, 704, 3500);
+  CHECK(!d.belongs_to_agent);
+  s.claimPid(704, 3000, 4, true);
+  d = decideOpen(s, 704, 0, claimed, 0xf, 704, 3000 + kPidMarkMs);
+  CHECK(!d.belongs_to_agent);
+  // A forced mark goes to its workspace even when the process has a window the agent just acted
+  // on: agent open asked for a new window at home.
+  s.mark(kClaimed, std::nullopt, 3400);
+  s.claimPid(100, 3400, 4, true);
+  d = decideOpen(s, 100, 0, claimed, 0, 100, 3500);
+  CHECK(d.belongs_to_agent && !d.follow && d.workspace == 4);
   // A lapsed mark doesn't count.
   s.claimPid(703, 3000, 4);
   d = decideOpen(s, 703, 0, claimed, 0, std::nullopt, 3000 + kPidMarkMs);

@@ -615,6 +615,7 @@ hyprctl tapestry-agent claim 0x55d0c3a1b2c0 claude   # address as `hyprctl clien
 hyprctl tapestry-agent mark 0x55d0c3a1b2c0 640 360   # an action, at a window-local point (optional)
 hyprctl tapestry-agent release 0x55d0c3a1b2c0
 hyprctl tapestry-agent claim-pid 12345 3             # a process the agent just started, and its workspace
+hyprctl tapestry-agent claim-pid 12345 3 force       # ...its window the agent's even while the user is in that process
 ```
 
 Each replies `ok`, `no such window`, or its usage. A claim ends on `release`, when the window
@@ -631,7 +632,12 @@ under `agent_claims`, with each one's age and time since its last action.
 - **`claim-pid PID [WORKSPACE]`** marks a process the agent just started, for 30 s: the next
   window it opens is the agent's, and claimed (below). With a workspace (the agent's home
   tapestry), that window opens there; without one it opens where it would anyway, and on a
-  tapestry goes Map-only there.
+  tapestry goes Map-only there. With `force` the window is the agent's even while the user's
+  focused window belongs to that same process: a browser runs every window from one main process,
+  so the agent opening a page while the user reads another page in that browser would otherwise
+  lose it to the user (and the page would open in their working set, with their focus).
+  `tapestry agent open` marks with `force`; without it, a window from the process the user is in
+  stays the user's.
 - **Window rules and `set_prop` win.** A claim sets the lowest-priority override, so a window rule
   or `set_prop` value for the border colour, focus on activate or render-unfocused on the same
   window takes precedence: on such a window the ring and the Map's cursor take that border colour
@@ -934,6 +940,9 @@ Without it an agent would get half the feature, claims and the ring but no click
 tapestry agent home                          # the tapestry workspace the agent was started from
 tapestry agent attach [--workspace N] [--name NAME]  # give a session started elsewhere a home
 tapestry agent detach                        # release its claimed windows and forget its home
+tapestry agent window [--json]               # the agent's own terminal window, the home's
+tapestry agent open [--app] [--json] [--] URL | CMD [ARGS...]
+                                             # a new browser window (or app) as the agent's, Map-only
 tapestry agent claim ADDR [NAME]             # ring a window as the agent's
 tapestry agent claim --home ADDR [NAME]      # ...and move it to the agent's home, silently
 tapestry agent claim --pid PID               # ...or the next window that process opens, there
@@ -956,6 +965,30 @@ and `claim --home` brings it home), `click_ui` only with `--window` or `--mark`.
 it takes the user's pointer, keyboard or focus, and `click` and `type` do that work without taking
 them. hypruse's own exit 4 ("no result": a `launch` or `wait_for` that timed out) becomes 6, since 4
 here means not started from a tapestry; its other codes (2 usage, 3 refused) pass through.
+
+`window` prints the window the home was found through (step 2 or 3 below): the agent's own
+terminal (or host app) window, `0xADDR`, or with `--json`
+`{"address","class","workspace","pid"}`. Of a terminal process's several windows (Ghostty) it is
+the one on the home, the most recently focused there. Exit 4 when the home came from
+`TAPESTRY_AGENT_WORKSPACE` or the session's attachment (`attach`), which name no window.
+
+`open` opens a new window as the agent's without touching the user's focus, and prints its
+address (`--json`: `{"address","class","title","pid","workspace"}`). A single argument that is a
+URL (`scheme://`, `file://` too) opens in a new window of the default browser: the `Exec` of the
+desktop file Omarchy's `omarchy-cmd-default-browser` names (else `xdg-settings get
+default-web-browser`), the browser `omarchy-launch-browser` would hand the page to, never
+`omarchy-launch-browser` itself (Omarchy's `omarchy-browser.desktop`), which focuses the browser
+after; else the first of `chromium`, `google-chrome-stable` and `firefox` on `PATH`, run with
+`--new-window URL`, or with `--app` as a Chromium app window (`--app=URL`; refused for a browser
+that isn't Chromium). Anything else runs as a command. The process is started stopped, under
+`systemd-run --user --scope` when the user's service manager answers (so it outlives the agent's
+terminal; else `setsid`), and before it runs each process that will own the window is marked with
+`claim-pid PID HOME force`: the started one, and for a browser its running main processes (those of
+its name whose parent isn't one too), since a running browser hands the new window to its main
+process. The plugin then opens the window Map-only on the home, claimed and ringed, whatever the
+user is focused on. The first new window of a marked process, or of one the started process
+started, is the one: it is claimed again, and moved home silently (as `claim --home`) if it
+landed elsewhere. No window within 15 seconds: exit 4. A mark nothing used lapses after 30 s.
 
 `claim --home` claims the window, then moves it to the home workspace with Hyprland's own silent
 move (`hl.dsp.window.move` with `follow = false`, the request hypruse sends), so the user's view

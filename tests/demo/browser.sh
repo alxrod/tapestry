@@ -8,10 +8,11 @@
 #                                    traffic, its DNS lookups included, through that proxy; nothing else on
 #                                    the machine uses it. PROXY in the environment does the same.
 #   browser.sh open URL              open URL in a new window of the running browser (starts it)
-#   browser.sh prewarm               start it, open one window and close it again once it shows, so
-#                                    the profile is warm and the next window comes at once (a cold
-#                                    first window took longer than `tapestry agent open` waits).
-#                                    DEMO_PREWARM=0 skips it, to test a cold start
+#   browser.sh prewarm               start it and keep one window, parked on the hidden special
+#                                    workspace demo-browser, so the browser stays up (it quits with
+#                                    its last window) and the profile is warm: `tapestry agent open`
+#                                    then only asks it for windows. DEMO_PREWARM=0 skips it, to
+#                                    test a cold start
 #   browser.sh stop                  close it
 #   browser.sh status                say whether it runs, and through which proxy
 #
@@ -101,7 +102,12 @@ prewarm() {
   done
   [[ -n $addr ]] || { echo "browser.sh: no window within 90 s" >&2; return 1; }
   echo "browser.sh: first window after $((SECONDS - t0)) s" >&2
-  hyprctl dispatch "hl.dsp.window.close({ window = \"address:$addr\" })" >/dev/null
+  # Out of sight but open: Chrome quits when its last window closes.
+  if command -v hypruse >/dev/null; then
+    hypruse hypr move_window "$addr" special:demo-browser >/dev/null
+  else
+    hyprctl dispatch movetoworkspacesilent "special:demo-browser,address:$addr" >/dev/null
+  fi
 }
 
 case ${1:-} in

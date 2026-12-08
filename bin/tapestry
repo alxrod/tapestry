@@ -54,6 +54,14 @@
 #   tapestry agent claim ADDR [NAME] | claim --home ADDR [NAME] | claim --pid PID | release ADDR
 #                            Show a window as the agent's (--home: and move it to the home
 #                            workspace, silently; --pid: the next window PID opens, there), or stop
+#   tapestry agent window [--json]
+#                            The agent's own terminal window, the one its home was found
+#                            through (exit 4: none, as when TAPESTRY_AGENT_WORKSPACE names it)
+#   tapestry agent open [--app] [--json] [--] URL | CMD [ARGS...]
+#                            Open a page in a new window of the default browser (--app: a
+#                            Chromium app window), or run CMD, as the agent's: Map-only on the
+#                            home, ringed, the user's focus left alone. Prints the window's
+#                            address; exit 4 when no window came within 15 seconds
 #   tapestry agent click ADDR X Y [--button left|right|middle]
 #   tapestry agent type ADDR TEXT | type ADDR --key COMBO
 #                            Click, type or press keys in a window through deskpilot, leaving your
@@ -1607,7 +1615,8 @@ AGENT_KEY_GAP_MS=10
 # deskpilot's own click hovers this long before pressing (desk.py HOLD_MS), so the app sees the
 # pointer enter first.
 AGENT_CLICK_HOVER_MS=52
-# Set by agent_home: `hyprctl clients -j` and `workspaces -j`, and the home workspace.
+# Set by agent_home: `hyprctl clients -j` and `workspaces -j`, the home workspace, and the window
+# the home was found through ("": none, as with TAPESTRY_AGENT_WORKSPACE).
 AGENT_CLIENTS=""
 AGENT_WORKSPACES=""
 AGENT_HOME=""
@@ -1618,6 +1627,7 @@ AGENT_NAME=""
 AGENT_ATTACH_FILE=""
 ATTACH_WS=""
 ATTACH_NAME=""
+AGENT_WINDOW=""
 # The walk's state (agent_walk).
 AGENT_HYPRLAND_PID=""
 AGENT_OWNERS=" "
@@ -2152,6 +2162,20 @@ agent_home_save() {
   { printf '%s\n' "$home" >"$file.$$" && mv -f "$file.$$" "$file"; } 2>/dev/null || rm -f "$file.$$"
 }
 
+# AGENT_WINDOW: of the windows FILTER selects, the one on the home (AGENT_HOME, or the workspace of
+# FOUND, agent_pick's pick), most recently focused first; FOUND's when none is. A terminal that runs
+# every window from one process (Ghostty) has windows on other workspaces too.
+agent_home_window() { # agent_home_window FILTER FOUND
+  local ws=${AGENT_HOME:-} on
+  if [[ -z $ws ]]; then
+    ws=${2% *}
+    ws=${ws##* }
+  fi
+  on=$(agent_pick "($1) and .workspace.id == $ws")
+  [[ -n $on ]] || on=$2
+  AGENT_WINDOW=${on%% *}
+}
+
 # Sets AGENT_CLIENTS and AGENT_WORKSPACES, or exits 5.
 agent_hypr_read() {
   agent_hypr_env
@@ -2168,7 +2192,8 @@ agent_hypr_read() {
   AGENT_WORKSPACES=$(hyprctl workspaces -j 2>/dev/null) || agent_fail 5 "$sandboxed (Hyprland can't be reached)"
 }
 
-# Sets AGENT_CLIENTS, AGENT_WORKSPACES and AGENT_HOME, or exits 4 or 5.
+# Sets AGENT_CLIENTS, AGENT_WORKSPACES, AGENT_HOME and AGENT_WINDOW (agent_home_window), or exits 4
+# or 5.
 agent_home() {
   agent_hypr_read
   agent_home_find
@@ -2213,11 +2238,13 @@ agent_home_find() {
       (($(printf '%s\n' "${AGENT_HIT_CLIENTS[@]}" | sort -u | wc -l) == 1)) || cache=""
       if [[ -n $cache ]] && cached=$(agent_cached_home "$cache" "${found##* }"); then
         AGENT_HOME=$cached
+        agent_home_window "$filter" "$found"
         return 0
       fi
     fi
     if [[ -z $found ]] && class=$(agent_host_class); then
-      found=$(agent_pick ".class == $(jq -Rn --arg c "$class" '$c')")
+      filter=".class == $(jq -Rn --arg c "$class" '$c')"
+      found=$(agent_pick "$filter")
       how="the $class window"
     fi
     if [[ -z $found && $AGENT_CODEX_BLIND == missing ]]; then
@@ -2227,6 +2254,7 @@ agent_home_find() {
       agent_fail 5 "$sandboxed (it can't see which processes are connected to Codex's app server)"
     fi
     [[ -n $found ]] || agent_fail 4 "not started from a tapestry (no tapestry window started this agent, and its session has no workspace attached); $AGENT_ATTACH_HINT"
+    agent_home_window "$filter" "$found"
     found=${found% *}
     AGENT_HOME=${found##* }
   fi
@@ -2758,6 +2786,193 @@ agent_hypruse() {
   exit "$rc"
 }
 
+# `agent window [--json]`: the window agent_home found the home through, as `0xADDR`, or with --json
+# {"address","class","workspace","pid"}; exit 4 when the home came from TAPESTRY_AGENT_WORKSPACE or
+# the session's attachment, which name no window.
+agent_window() {
+  local json=""
+  if (($# == 1)) && [[ $1 == --json ]]; then
+    json=1
+  elif (($# != 0)); then
+    usage 1
+  fi
+  [[ -n $AGENT_WINDOW ]] || agent_fail 4 "no window of this agent's: its home, workspace $AGENT_HOME, comes from TAPESTRY_AGENT_WORKSPACE or attach"
+  if [[ -z $json ]]; then
+    echo "$AGENT_WINDOW"
+    return
+  fi
+  jq -c --arg a "$AGENT_WINDOW" 'first(.[] | select(.address == $a)) | {address, class, workspace: .workspace.id, pid}' <<<"$AGENT_CLIENTS"
+}
+
+# How long `agent open` waits for the new window.
+AGENT_OPEN_WAIT_SECONDS=${OMARCHY_CANVAS_OPEN_WAIT:-15}
+
+# The user's default browser, as omarchy-launch-browser picks it: the Exec of the desktop file
+# xdg-settings names, else the first of chromium, google-chrome-stable and firefox on PATH. Sets
+# BROWSER (the command), BROWSER_KIND (chromium, firefox or other) and BROWSER_COMMS (" name ...
+# ": the process names its main process runs as; /proc's comm, at most 15 bytes).
+agent_browser() {
+  local desktop dir exec="" b base
+  if command -v xdg-settings >/dev/null 2>&1 && desktop=$(xdg-settings get default-web-browser 2>/dev/null) && [[ -n $desktop ]]; then
+    for dir in "${XDG_DATA_HOME:-$HOME/.local/share}" "$HOME/.nix-profile/share" /usr/share; do
+      [[ -f $dir/applications/$desktop ]] || continue
+      exec=$(sed -n 's/^Exec=\([^ ]*\).*/\1/p' "$dir/applications/$desktop" | head -n 1)
+      [[ -z $exec ]] || break
+    done
+  fi
+  if [[ -z $exec ]] || ! command -v "$exec" >/dev/null 2>&1; then
+    exec=""
+    for b in chromium google-chrome-stable firefox; do
+      if command -v "$b" >/dev/null 2>&1; then exec=$b; break; fi
+    done
+  fi
+  [[ -n $exec ]] || agent_fail 1 "no browser to open the page in: xdg-settings names no default browser on PATH, and neither chromium, google-chrome-stable nor firefox is installed"
+  BROWSER=$exec
+  base=${exec##*/}
+  BROWSER_COMMS=" ${base:0:15} "
+  case $base in
+    google-chrome* | chrome*) BROWSER_KIND=chromium BROWSER_COMMS+="chrome " ;;
+    chromium* | brave* | vivaldi* | microsoft-edge* | opera* | helium*) BROWSER_KIND=chromium ;;
+    firefox* | zen* | librewolf* | mullvad* | waterfox*) BROWSER_KIND=firefox BROWSER_COMMS+="${base%%-*} " ;;
+    *) BROWSER_KIND=other ;;
+  esac
+}
+
+# The browser's main processes (BROWSER_COMMS): those of its name whose parent isn't one too (a
+# Chromium renderer's or zygote's is). A running browser hands a new window it is asked for to its
+# main process, which owns every one of its windows.
+agent_browser_pids() {
+  { cat "$AGENT_PROC"/[0-9]*/stat 2>/dev/null || true; } | awk -v names="$BROWSER_COMMS" '
+    {
+      pid = $1; rest = $0
+      sub(/.*\) /, "", rest)
+      split(rest, f, " ")
+      comm = $0
+      sub(/^[0-9]+ \(/, "", comm)
+      sub(/\) [^)]*$/, "", comm)
+      name[pid] = comm; parent[pid] = f[2]
+    }
+    END {
+      for (p in name)
+        if (index(names, " " name[p] " ") && !index(names, " " name[parent[p]] " ")) print p
+    }'
+}
+
+# Starts CMD... detached from this process, with its pid in OPEN_PID, stopped until resumed
+# (agent_open marks the pid first, so its window can't open before the mark). Under systemd-run's
+# scope (when the user's service manager answers), which execs in place, it lives on when the
+# terminal that ran this closes.
+agent_spawn() {
+  local runner=() i
+  if command -v systemd-run >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+    runner=(systemd-run --user --scope --quiet --collect --)
+  elif command -v setsid >/dev/null 2>&1; then
+    runner=(setsid)
+  fi
+  # shellcheck disable=SC2016 # $$ is the child's own pid
+  sh -c 'kill -STOP $$; exec "$@"' sh ${runner[@]+"${runner[@]}"} "$@" </dev/null >/dev/null 2>&1 &
+  OPEN_PID=$!
+  # Stopped (T) before it is marked; one that never shows it is marked anyway.
+  for ((i = 0; i < 40; i++)); do
+    [[ $(ps -o stat= -p "$OPEN_PID" 2>/dev/null) != T* ]] || return 0
+    sleep 0.05
+  done
+}
+
+# Whether PID is OPEN_PID or one of its descendants (a launcher that forks the app).
+agent_from_open() {
+  local pid=$1 i
+  for ((i = 0; i < 16; i++)); do
+    [[ $pid != "$OPEN_PID" ]] || return 0
+    pid=$(proc_ppid "$pid") || return 1
+    ((pid > 1)) || return 1
+  done
+  return 1
+}
+
+# `agent open [--app] [--json] [--] URL | CMD...`: a new window as the agent's, on its home, never
+# taking the user's focus. A URL (scheme://, file:// too) opens in a new window of the default
+# browser (agent_browser; --app: Chromium's app window, no tabs or toolbar), anything else runs as
+# a command. The pid that will own the window is marked with force (claim-pid PID HOME force), so
+# the window is the agent's even while the user is in a window of that very process: a browser runs
+# every window from one main process, and a new window asked of it while it runs opens there. Its
+# main process is marked when it runs, and the started one either way (it is the browser when none
+# ran). Then the new window from a marked pid: the plugin has already claimed it and opened it
+# Map-only on the home; one that landed elsewhere is claimed and moved home here (claim --home).
+# Prints its address, or with --json its description; exit 4 when none came in
+# AGENT_OPEN_WAIT_SECONDS. A mark that went unused lapses on its own after 30 seconds.
+agent_open() {
+  local app="" json=""
+  while (($#)); do
+    case $1 in
+      --app) app=1 ;;
+      --json) json=1 ;;
+      --) shift; break ;;
+      -*) usage 1 ;;
+      *) break ;;
+    esac
+    shift
+  done
+  (($#)) || usage 1
+  local cmd=() pids=() pid url=""
+  if (($# == 1)) && [[ $1 =~ ^[A-Za-z][A-Za-z0-9+.-]*:// ]]; then url=$1; fi
+  if [[ -n $url ]]; then
+    agent_browser
+    if [[ -n $app ]]; then
+      [[ $BROWSER_KIND == chromium ]] || agent_fail 1 "--app opens a Chromium app window, and the default browser, $BROWSER, isn't Chromium"
+      cmd=("$BROWSER" "--app=$url")
+    else
+      cmd=("$BROWSER" --new-window "$url")
+    fi
+    read -r -a pids <<<"$(agent_browser_pids | tr '\n' ' ')"
+  else
+    [[ -z $app ]] || agent_fail 1 "--app takes a URL, not a command"
+    cmd=("$@")
+    command -v "$1" >/dev/null 2>&1 || agent_fail 1 "no command $1"
+  fi
+  local before
+  before=$(jq -c '[.[].address]' <<<"$AGENT_CLIENTS")
+  agent_spawn "${cmd[@]}"
+  pids+=("$OPEN_PID")
+  local ok=1
+  for pid in "${pids[@]}"; do agent_plugin claim-pid "$pid" "$AGENT_HOME" force || ok=""; done
+  kill -CONT "$OPEN_PID" 2>/dev/null || true
+  [[ -n $ok ]] || exit 1
+
+  local start=$SECONDS addr="" row candidates
+  while :; do
+    AGENT_CLIENTS=$(hyprctl clients -j 2>/dev/null) || AGENT_CLIENTS="[]"
+    candidates=$(jq -r --argjson before "$before" '.[] | select(.mapped and (.address as $a | $before | index($a) == null)) | "\(.address) \(.pid)"' <<<"$AGENT_CLIENTS" 2>/dev/null) || candidates=""
+    while read -r row pid; do
+      [[ -n $row ]] || continue
+      if [[ " ${pids[*]} " == *" $pid "* ]] || agent_from_open "$pid"; then addr=$row; break; fi
+    done <<<"$candidates"
+    [[ -z $addr ]] || break
+    ((SECONDS - start < AGENT_OPEN_WAIT_SECONDS)) ||
+      agent_fail 4 "no new window from ${cmd[0]} within $AGENT_OPEN_WAIT_SECONDS s"
+    sleep 0.1
+  done
+  local ws
+  ws=$(jq -r --arg a "$addr" 'first(.[] | select(.address == $a) | .workspace.id)' <<<"$AGENT_CLIENTS")
+  if [[ $ws == "$AGENT_HOME" ]]; then
+    agent_plugin claim "$addr" || exit 1
+  else
+    agent_claim_home "$addr"
+  fi
+  if [[ -z $json ]]; then
+    echo "$addr"
+    return
+  fi
+  agent_card_json "$addr"
+}
+
+# The window at ADDR as `agent open --json` prints it.
+agent_card_json() {
+  local clients
+  clients=$(hyprctl clients -j 2>/dev/null) || clients=$AGENT_CLIENTS
+  jq -c --arg a "$1" 'first(.[] | select(.address == $a)) | {address, class, title, pid, workspace: .workspace.id}' <<<"$clients"
+}
+
 # Refuses, before anything else, on a Hyprland without agent computer use (Omarchy 4.5's 0.56):
 # claims and the ring would work there, but every click and type would fail building deskpilot's
 # plugin. Exit 1, "anything else refused", with the reason and the fix on stderr: the skill's row
@@ -2786,7 +3001,7 @@ cmd_agent() {
   # The Hyprland check comes first, then the home's, before the arguments: a sandboxed agent always
   # learns it is one.
   case $verb in
-    home | claim | release | click | type | hypruse) agent_require_hyprland; agent_home ;;
+    home | window | open | claim | release | click | type | hypruse) agent_require_hyprland; agent_home ;;
     attach | detach) agent_require_hyprland; agent_hypr_read ;;
     *) usage 1 ;;
   esac
@@ -2819,6 +3034,8 @@ cmd_agent() {
       ;;
     attach) agent_attach "$@" ;;
     detach) agent_detach "$@" ;;
+    window) agent_window "$@" ;;
+    open) agent_open "$@" ;;
     click) agent_click "$@" ;;
     type) agent_type "$@" ;;
     hypruse) agent_hypruse "$@" ;;

@@ -3,14 +3,16 @@
 // where it last acted on each, and which processes it just started; which new windows
 // are the agent's; and which layout targets arrive Map-only.
 //
-// `hyprctl tapestry-agent claim ADDR [agent] | claim-pid PID [WORKSPACE] | release ADDR |
+// `hyprctl tapestry-agent claim ADDR [agent] | claim-pid PID [WORKSPACE] [force] | release ADDR |
 // mark ADDR [x y]` drives it (agent_claims.cpp). A claim lasts until it is released or goes two
 // minutes without an action; a claim and a mark are both actions, and a mark claims the window
 // first when it isn't claimed, so an expired claim heals on the agent's next action. Each claim
 // keeps the time of its last action (the Map fades its cursor 8 s after the last mark). A pid mark
 // says the next window that process opens is the agent's, and where it goes (the agent's home
 // workspace, when given): the first such window takes it, and it lapses 30 s after it was set
-// either way.
+// either way. A forced pid mark wins even while the user is in a window of that process: a browser
+// runs every window from one process, so the agent opening a page there would otherwise lose to the
+// user reading another page in it (`tapestry agent open`).
 //
 // Header-only and Hyprland-free so tests/plugin_core_tests.cc can drive it.
 #pragma once
@@ -44,7 +46,7 @@ inline constexpr uint32_t kRingRgba = 0x7CF0B0FFu;
 inline constexpr std::size_t kMaxAgentName = 64;
 
 inline constexpr std::string_view kUsage =
-    "usage: tapestry-agent claim ADDR [agent] | claim-pid PID [WORKSPACE] | release ADDR | mark ADDR [x y]";
+    "usage: tapestry-agent claim ADDR [agent] | claim-pid PID [WORKSPACE] [force] | release ADDR | mark ADDR [x y]";
 
 struct Point {
   double x = 0;  // window-local logical px
@@ -61,6 +63,7 @@ struct Mark {
 struct PidMark {
   double at_ms = 0;
   std::optional<int> workspace;  // a numbered workspace id; none: the window stays where it opens
+  bool force = false;            // the window is the agent's even while the user is in that process
 };
 
 struct Claim {
@@ -107,8 +110,8 @@ class ClaimStore {
 
   // Marks `pid` (again: from `now_ms`, with this workspace) until a window it opens takes the
   // mark or kPidMarkMs pass.
-  void claimPid(int pid, double now_ms, std::optional<int> workspace = std::nullopt) {
-    pid_marks_[pid] = PidMark{now_ms, workspace};
+  void claimPid(int pid, double now_ms, std::optional<int> workspace = std::nullopt, bool force = false) {
+    pid_marks_[pid] = PidMark{now_ms, workspace, force};
   }
 
   // A window `pid` opened takes its mark: the mark once, and only within kPidMarkMs of it.
@@ -235,6 +238,7 @@ struct Command {
   std::optional<Point> point;  // mark
   int pid = 0;                 // claim-pid
   std::optional<int> workspace;  // claim-pid
+  bool force = false;            // claim-pid
 };
 
 namespace detail {
@@ -284,12 +288,17 @@ inline std::optional<Command> parseCommand(std::string_view args) {
   if (w.size() < 2) return std::nullopt;
   Command c;
   if (w[0] == "claim-pid") {
-    if (w.size() > 3) return std::nullopt;
+    auto rest = w.size();
+    if (rest > 2 && w[rest - 1] == "force") {
+      c.force = true;
+      --rest;
+    }
+    if (rest > 3) return std::nullopt;
     const auto pid = detail::positiveInt(w[1]);
     if (!pid) return std::nullopt;
     c.verb = Verb::kClaimPid;
     c.pid = *pid;
-    if (w.size() == 3) {
+    if (rest == 3) {
       c.workspace = detail::positiveInt(w[2]);
       if (!c.workspace) return std::nullopt;
     }
@@ -352,13 +361,20 @@ struct OpenDecision {
 // last), or when its process has a pid mark (taken here, whatever the outcome) - and the user isn't
 // in that process's window, nor in the followed window or its process (a file chooser the user
 // opens from a claimed window is theirs). It is then claimed like `claim`, for the agent holding
-// the window it follows (none for a mark), dated by the action it came from.
+// the window it follows (none for a mark), dated by the action it came from. A forced pid mark
+// decides it alone: the agent's, on the mark's workspace, wherever the user is.
 inline OpenDecision decideOpen(ClaimStore& store, int pid, Address parent,
                                std::span<const ClaimedWindow> claimed, Address focused,
                                std::optional<int> focused_pid, double now_ms) {
   const auto mark = pid > 0 ? store.takePidMark(pid, now_ms) : std::nullopt;
-  if (pid > 0 && focused_pid == pid) return {};
   OpenDecision d;
+  if (mark && mark->force) {
+    d.belongs_to_agent = true;
+    d.workspace = mark->workspace;
+    d.acted_ms = mark->at_ms;
+    return d;
+  }
+  if (pid > 0 && focused_pid == pid) return {};
   if (parent && store.actedWithin(parent, kOpenFollowsActionMs, now_ms)) {
     d.follow = parent;
   } else if (pid > 0) {

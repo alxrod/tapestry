@@ -1391,7 +1391,7 @@ check "agent home: Hyprland unreachable is a sandbox: exit 5" '[[ $rc == 5 && $e
 mkdir -p "$tmp/private-proc/1"
 PROC_ROOT=$tmp/private-proc TAPESTRY_AGENT_WORKSPACE=3 agent_rc home
 check "agent home: no window's process in /proc (a private pid namespace) is a sandbox: exit 5" '[[ $rc == 5 && $err == *"outside your sandbox"* ]]'
-for verb in "home extra" "claim" "release" "click" "type 0xe1" "click 0xe1 x y" "hypruse" "hypruse pointer click"; do
+for verb in "home extra" "window" "open" "claim" "release" "click" "type 0xe1" "click 0xe1 x y" "hypruse" "hypruse pointer click"; do
   # shellcheck disable=SC2086
   HYPR_DOWN=1 agent_rc $verb
   check "  sandboxed, 'agent $verb' exits 5 before reading its arguments" '[[ $rc == 5 ]]'
@@ -1977,6 +1977,125 @@ check "  away from a tapestry it refuses first (exit 4)" '[[ $rc == 4 ]] && ! gr
 HYPR_DOWN=1 agent_rc release 0xe1
 check "  and sandboxed (exit 5)" '[[ $rc == 5 ]]'
 
+# agent window: the window the home was found through.
+OMARCHY_CANVAS_AGENT_PID=603 agent_rc window
+check "agent window: the terminal window the agent was started from" '[[ $rc == 0 && $out == 0xe1 ]]'
+OMARCHY_CANVAS_AGENT_PID=603 agent_rc window --json
+check "  --json: address, class, workspace and pid" '[[ $rc == 0 && $out == "{\"address\":\"0xe1\",\"class\":\"kitty\",\"workspace\":3,\"pid\":600}" ]]'
+rm -rf "$home_cache"
+OMARCHY_CANVAS_AGENT_PID=103 agent_rc window
+check "  of a terminal's several windows, the most recently focused" '[[ $rc == 0 && $out == 0xa2 ]]'
+clients 0 >"$fix/clients.json"
+OMARCHY_CANVAS_AGENT_PID=103 agent_rc window
+check "  with the home kept for its terminal session: its window on that home, not the one focused since" '[[ $rc == 0 && $out == 0xa2 ]]'
+clients >"$fix/clients.json"
+rm -rf "$home_cache"
+T3CODE_HOME=$tmp/t3 OMARCHY_CANVAS_AGENT_PID=805 agent_rc window
+check "  found by the host table: that app's window" '[[ $rc == 0 && $out == 0xb1 ]]'
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc window
+check "  homed by TAPESTRY_AGENT_WORKSPACE: no window, exit 4" '[[ $rc == 4 && -z $out && $err == *"TAPESTRY_AGENT_WORKSPACE"* ]]'
+OMARCHY_CANVAS_AGENT_PID=603 agent_rc window extra
+check "  extra arguments: usage" '[[ $rc == 1 ]]'
+
+# agent open: a browser running as process 1000 (its renderer 1001 a child of it), the default by
+# xdg-settings. The fake chromium logs its arguments and opens a window (BROWSER_WINDOW_PID: whose,
+# "self" by default: the started one's; BROWSER_WINDOW_WS: where, 3; NO_WINDOW: none) as the
+# running browser would; systemd-run's scope runs it in place.
+mkproc 1000 50 chromium
+mkproc 1001 1000 chromium
+mkdir -p "$HOME/.local/share/applications"
+printf '[Desktop Entry]\nName=Chromium\nExec=chromium %%U\n' >"$HOME/.local/share/applications/chromium.desktop"
+cat >"$abin/xdg-settings" <<'EOF2'
+#!/usr/bin/env bash
+[[ $* == "get default-web-browser" ]] && echo "${DEFAULT_BROWSER-chromium.desktop}"
+EOF2
+cat >"$abin/systemctl" <<'EOF2'
+#!/usr/bin/env bash
+[[ -z ${NO_USER_MANAGER:-} ]]
+EOF2
+cat >"$abin/systemd-run" <<'EOF2'
+#!/usr/bin/env bash
+echo "systemd-run $*" >>"$CALLS"
+while [[ $1 != -- ]]; do shift; done
+shift
+exec "$@"
+EOF2
+browser_stub() { # browser_stub NAME
+  cat <<EOF2
+#!/usr/bin/env bash
+echo "$1 pid=\$\$\$(printf ' [%s]' "\$@")" >>"\$CALLS"
+EOF2
+  cat <<'EOF2'
+[[ -z ${NO_WINDOW:-} ]] || exit 0
+pid=${BROWSER_WINDOW_PID:-self}
+[[ $pid != self ]] || pid=$$
+jq --argjson pid "$pid" --argjson ws "${BROWSER_WINDOW_WS:-3}" \
+  '. + [{"address":"0xc0","mapped":true,"hidden":true,"at":[0,0],"size":[800,600],"workspace":{"id":$ws,"name":"\($ws)"},"class":"chromium","title":"Example","pid":$pid,"xwayland":false,"focusHistoryID":-1}]' \
+  "$AGENT_FIX/clients.json" >"$AGENT_FIX/clients.new" && mv "$AGENT_FIX/clients.new" "$AGENT_FIX/clients.json"
+EOF2
+}
+browser_stub chromium >"$abin/chromium"
+browser_stub firefox >"$abin/firefox"
+browser_stub myapp >"$abin/myapp"
+chmod +x "$abin"/*
+# open_rc ARGS...: agent_rc open from the kitty on workspace 3, with fresh clients and log.
+open_rc() {
+  clients >"$fix/clients.json"
+  : >"$log"
+  OMARCHY_CANVAS_AGENT_PID=603 OMARCHY_CANVAS_OPEN_WAIT=${OPEN_WAIT:-3} agent_rc open "$@"
+}
+BROWSER_WINDOW_PID=1000 open_rc -- https://example.com/flights
+check "agent open URL: a new window of the running browser, as the agent's; prints its address" \
+  '[[ $rc == 0 && $out == 0xc0 ]] && grep -q "^chromium pid=[0-9]* \[--new-window\] \[https://example.com/flights\]$" "$log"'
+check "  its main process marked with force for the home, before the browser is asked" \
+  'grep -qx "hyprctl -- tapestry-agent claim-pid 1000 3 force" "$log" && before "claim-pid 1000 3 force" "chromium pid="'
+check "  the renderer (a child of the browser) isn't marked" '! grep -q "claim-pid 1001" "$log"'
+started=$(sed -n 's/^chromium pid=\([0-9]*\) .*/\1/p' "$log")
+check "  the started process marked too, under systemd-run's scope" \
+  'grep -qx "hyprctl -- tapestry-agent claim-pid $started 3 force" "$log" && grep -q "^systemd-run --user --scope --quiet --collect -- chromium --new-window" "$log"'
+check "  claimed, never moved: it opened at home" 'grep -qx "hyprctl -- tapestry-agent claim 0xc0" "$log" && ! grep -q dispatch "$log"'
+BROWSER_WINDOW_PID=1000 open_rc https://example.com/trains
+check "  without --: the same" '[[ $rc == 0 && $out == 0xc0 ]] && grep -q "\[--new-window\] \[https://example.com/trains\]" "$log"'
+mv "$proc/1000" "$tmp/proc-1000" && mv "$proc/1001" "$tmp/proc-1001"
+open_rc -- file:///tmp/itinerary.html
+check "  no browser running: the one it starts is marked, and its window is the one" \
+  '[[ $rc == 0 && $out == 0xc0 ]] && [[ $(grep -c "claim-pid" "$log") == 1 ]] && grep -q "\[file:///tmp/itinerary.html\]" "$log"'
+mv "$tmp/proc-1000" "$proc/1000" && mv "$tmp/proc-1001" "$proc/1001"
+BROWSER_WINDOW_PID=1000 open_rc --app -- https://example.com/bars
+check "  --app: a Chromium app window" '[[ $rc == 0 && $out == 0xc0 ]] && grep -q "^chromium pid=[0-9]* \[--app=https://example.com/bars\]$" "$log"'
+BROWSER_WINDOW_PID=1000 open_rc --json -- https://example.com/x
+check "  --json: the window described" '[[ $rc == 0 ]] && jq -e ".address == \"0xc0\" and .class == \"chromium\" and .title == \"Example\" and .pid == 1000 and .workspace == 3" <<<"$out" >/dev/null'
+BROWSER_WINDOW_PID=1000 BROWSER_WINDOW_WS=7 open_rc -- https://example.com/x
+check "  a window that opened elsewhere is claimed and moved home, the user's view left" \
+  '[[ $rc == 0 && $out == 0xc0 ]] && grep -qF "window = \"address:0xc0\", follow = false" "$log"'
+BROWSER_WINDOW_PID=4242 open_rc -- https://example.com/x
+check "  a new window of another process isn't taken for it: no window, exit 4" '[[ $rc == 4 && -z $out && $err == *"no new window"* ]]'
+NO_WINDOW=1 OPEN_WAIT=1 open_rc -- https://example.com/x
+check "  no window at all: exit 4" '[[ $rc == 4 && -z $out ]]'
+NO_USER_MANAGER=1 BROWSER_WINDOW_PID=1000 open_rc -- https://example.com/x
+check "  no user service manager: started without systemd-run" '[[ $rc == 0 ]] && ! grep -q "^systemd-run" "$log"'
+printf '[Desktop Entry]\nExec=firefox -P default %%u\n' >"$HOME/.local/share/applications/firefox.desktop"
+DEFAULT_BROWSER=firefox.desktop open_rc --app -- https://example.com/x
+check "  --app with a default browser that isn't Chromium: refused" '[[ $rc == 1 && $err == *"t Chromium"* ]] && ! grep -q "claim-pid\|^firefox" "$log"'
+DEFAULT_BROWSER=firefox.desktop open_rc -- https://example.com/x
+check "  the default browser is the desktop file's Exec" '[[ $rc == 0 ]] && grep -q "^firefox pid=[0-9]* \[--new-window\] \[https://example.com/x\]$" "$log"'
+DEFAULT_BROWSER=nothing.desktop BROWSER_WINDOW_PID=1000 open_rc -- https://example.com/x
+check "  a default that can't be read: chromium, google-chrome-stable or firefox on PATH" '[[ $rc == 0 ]] && grep -q "^chromium pid" "$log"'
+open_rc -- myapp --flag
+check "agent open CMD: runs it, marked with force for the home, and prints its window" \
+  '[[ $rc == 0 && $out == 0xc0 ]] && grep -q "^myapp pid=[0-9]* \[--flag\]$" "$log" && [[ $(grep -c "claim-pid [0-9]* 3 force" "$log") == 1 ]]'
+open_rc --app -- myapp
+check "  --app with a command: refused" '[[ $rc == 1 ]] && ! grep -q "claim-pid" "$log"'
+open_rc -- no-such-app
+check "  a command that isn't there: refused" '[[ $rc == 1 && $err == *"no command no-such-app"* ]]'
+open_rc
+check "  nothing to open: usage" '[[ $rc == 1 ]]'
+open_rc --bogus https://example.com
+check "  an unknown flag: usage" '[[ $rc == 1 ]]'
+AGENT_REPLY=no BROWSER_WINDOW_PID=1000 open_rc -- https://example.com/x
+check "  a refused mark fails" '[[ $rc == 1 && $err == *"tapestry-agent claim-pid"* ]]'
+clients >"$fix/clients.json"
+
 # deskpilot isn't installed yet, and its plugin isn't loaded.
 : >"$log"
 TAPESTRY_AGENT_WORKSPACE=3 agent_rc click 0xe1 10 20 --button right
@@ -2135,7 +2254,7 @@ refused_old() {
   [[ $rc == 1 && -z $out && $err == "tapestry: agent computer use needs Omarchy 4.6 or newer (Hyprland 0.57), and this is Hyprland 0.56.2: run \`omarchy update\`" ]] &&
     ! grep -q "hyprctl clients\|hyprctl workspaces\|tapestry-agent\|deskpilot\|^hypruse\|^uv " "$log"
 }
-for args in "home" "claim 0xe1" "claim --home 0xe1" "claim --pid 4242" "release 0xe1" "click 0xe1 1 1" "type 0xe1 hello" "type 0xe1 --key Return" "hypruse desktop" "hypruse pointer click" "claim"; do
+for args in "home" "window" "open https://example.com" "claim 0xe1" "claim --home 0xe1" "claim --pid 4242" "release 0xe1" "click 0xe1 1 1" "type 0xe1 hello" "type 0xe1 --key Return" "hypruse desktop" "hypruse pointer click" "claim"; do
   : >"$log"
   # shellcheck disable=SC2086
   HYPR_VERSION_JSON=$old_hypr TAPESTRY_AGENT_WORKSPACE=3 agent_rc $args

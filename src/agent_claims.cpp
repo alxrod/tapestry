@@ -258,7 +258,7 @@ std::string agentCommand(std::string_view args) {
   std::string reply = "ok";
   switch (cmd->verb) {
     case agent::Verb::kClaimPid:
-      g_agent.store.claimPid(cmd->pid, now, cmd->workspace);
+      g_agent.store.claimPid(cmd->pid, now, cmd->workspace, cmd->force);
       break;
     case agent::Verb::kClaim:
       if (const auto w = findWindow(cmd->address)) {

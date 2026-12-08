@@ -37,7 +37,7 @@ tapestry agent home      # prints the home workspace id, e.g. 3
 | 0 | you have a home; the output is its workspace | follow this skill |
 | 4 | no home: no Tapestry window started you, and your session has none attached | `tapestry agent attach` (below), then follow this skill |
 | 5 | you ran it inside your sandbox | rerun it outside (below); never fall back to stock hypruse |
-| 6 | `tapestry agent hypruse` found no result, e.g. `launch` or `wait_for` timed out | look again with `desktop`; after a launch, step 4 |
+| 6 | `tapestry agent hypruse` found no result, e.g. `launch` or `wait_for` timed out | look again with `desktop`; after a launch, step 5 |
 | 1 | refused or failed; stderr (or the usage text) says why | fix the call, or tell the user what it asks for |
 | 2, 3 | from `tapestry agent hypruse`: hypruse's own usage error or refusal | read its message and fix the call |
 
@@ -82,7 +82,7 @@ tapestry agent attach        # prints: export TAPESTRY_AGENT_WORKSPACE=3
   If it exits 1 saying it can't tell which session runs the command, ask the
   user for the workspace and run every command as
   `TAPESTRY_AGENT_WORKSPACE=N tapestry agent ...`.
-- When your task is finished: `tapestry agent detach` (step 7).
+- When your task is finished: `tapestry agent detach` (step 8).
 
 Every `tapestry agent` verb answers 4 and 5 the same way. When `home` exits
 0, this skill overrides the hypruse skill's advice on acting: don't run the
@@ -107,10 +107,35 @@ A window marked `hidden` is Map-only: it is fine to read, screenshot with
 in a group": it isn't grouped, that is just how hypruse reads `hidden`. When
 hypruse says it is "not on screen" and suggests focusing it, bringing it
 forward or pressing controls with `click_ui`, ignore that: act through
-`tapestry agent` (step 5), and never focus it (step 6). A hidden app may draw
+`tapestry agent` (step 6), and never focus it (step 7). A hidden app may draw
 late: after an action, capture again rather than trusting an old frame.
 
-## 3. The app already has a window: use it where it is
+## 3. Web pages: `tapestry agent open`
+
+To show or use a web page (or a local HTML file), open it with
+`tapestry agent open`, never with hypruse, `xdg-open`, `omarchy-launch-browser`
+or the browser's own command. It is **the** way to open browser windows and
+pages: the user's browser runs every window from one process, and only
+`open` makes the new window yours while the user is reading in that browser.
+
+```bash
+tapestry agent open -- https://example.com/page     # prints the new window: 0xADDR
+tapestry agent open --app -- file:///tmp/plan.html  # a Chromium app window (no tabs or toolbar)
+tapestry agent open --json -- https://example.com   # {"address","class","title","pid","workspace"}
+tapestry agent open -- APP [ARGS...]                # an app's new window, the same way
+```
+
+Each call opens a new window, Map-only in your home with your ring, and the
+user's focus stays where it is. Exit 4 means no window came within 15
+seconds: look with `desktop` before trying again. To open several pages, run
+it once per page. Don't open a page in a window you already have unless the
+task needs that window.
+
+`tapestry agent window` prints your own terminal window's address (`--json`:
+`{"address","class","workspace","pid"}`); exit 4 when you have none (your
+home came from `TAPESTRY_AGENT_WORKSPACE` or `attach`).
+
+## 4. The app already has a window: use it where it is
 
 If the app has a window on **any** workspace, use that one. Don't launch
 another, don't move it, don't ask the user:
@@ -119,7 +144,7 @@ another, don't move it, don't ask the user:
 tapestry agent claim ADDR           # your ring on it; it is yours to act on
 ```
 
-## 4. Otherwise launch it into your home
+## 5. Otherwise launch it into your home
 
 ```bash
 pgrep -x NAME                                                # is the app's process already running?
@@ -137,7 +162,7 @@ workspaces. `claim --pid` holds for 30 seconds, so run it just before the
 launch. If `launch` times out (exit 6), find the window with `desktop`, then
 `claim --home` it.
 
-## 5. Act through tapestry agent
+## 6. Act through tapestry agent
 
 ```bash
 tapestry agent click ADDR X Y [--button left|right|middle]
@@ -176,7 +201,7 @@ their cursor. Verify each action with `ui` or a fresh screenshot.
   dropdown in Chrome): there, prefer the keyboard (`--key Down`, `--key Return`,
   or type the option's text).
 
-## 6. Never
+## 7. Never
 
 - Never `hypruse hypr focus_window`, or anything else that focuses or
   activates a Map-only window: it pulls the window into the user's working
@@ -184,7 +209,7 @@ their cursor. Verify each action with `ui` or a fresh screenshot.
 - Never `deskpilot launch` or any other `deskpilot` command: tapestry drives
   deskpilot for you, and apps deskpilot launches close when you stop.
 
-## 7. Done with a window
+## 8. Done with a window
 
 ```bash
 tapestry agent release ADDR

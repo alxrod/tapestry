@@ -35,6 +35,7 @@ add_library(omarchy_canvas_core STATIC
   src/layout_projection.cc
   src/workspace_layout.cc
   src/scene_layout.cc
+  src/focus_borrow.cc
 )
 set_target_properties(omarchy_canvas_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(omarchy_canvas_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
@@ -59,6 +60,7 @@ if(BUILD_TESTING)
     canvas_map_resize_tests:tests/map_resize_tests.cc:canvas_map_resize_contract
     canvas_command_delivery_tests:tests/command_delivery_tests.cc:canvas_command_delivery_contract
     canvas_map_working_set_tests:tests/map_working_set_tests.cc:canvas_map_working_set_contract
+    canvas_focus_borrow_tests:tests/focus_borrow_tests.cc:canvas_focus_borrow_contract
   )
   foreach(_entry ${_core_tests})
     string(REPLACE ":" ";" _parts "${_entry}")

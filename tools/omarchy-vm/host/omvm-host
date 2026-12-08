@@ -16,6 +16,8 @@
 #   omvm-host record start|stop     Omarchy's own screen recorder; stop prints the video's path
 #   omvm-host receipt <video>       JSON that ties a video to the exact image, build and packages
 #   omvm-host play                  run key/type/mouse/sleep/sh steps from stdin
+#   omvm-host probe <args>          read the capacity probe's folder as a tarball on stdin, run
+#                                   its `probe <args>` in the guest with the session's environment
 #
 # Input goes through QMP to a virtio tablet and keyboard, so Hyprland sees a real keyboard and
 # mouse. Coordinates are screen pixels on the 1920x1200 display.
@@ -338,6 +340,18 @@ cmd_play() {
   done
 }
 
+# The capacity probe (tools/omarchy-vm/capacity), copied fresh on every call so the guest runs
+# this checkout's copy.
+cmd_probe() {
+  local tmp
+  tmp=$(mktemp)
+  cat >"$tmp"
+  [[ -s $tmp ]] || die "probe reads the capacity folder as a tarball on stdin"
+  guest_in 'rm -rf ~/capacity && mkdir ~/capacity && tar -xzf - -C ~/capacity' <"$tmp"
+  rm -f "$tmp"
+  gsh '"$HOME/capacity/probe" '"$(printf '%q ' "$@")"
+}
+
 cmd=${1:-}
 shift || true
 case $cmd in
@@ -353,5 +367,6 @@ case $cmd in
   record) cmd_record "$@" ;;
   receipt) cmd_receipt "$@" ;;
   play) cmd_play ;;
+  probe) cmd_probe "$@" ;;
   *) awk 'NR > 1 && /^#/ && !/^# (shellcheck|Single-quoted)/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0" >&2; exit 2 ;;
 esac

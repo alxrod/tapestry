@@ -241,6 +241,106 @@ it.
 - The Omarchy VM can reach the test machine's instance metadata through QEMU's user network.
   With no IAM role, that exposes only the instance identity document.
 
+## Capacity: the demo's load
+
+The demo keeps a lot open at once: an agent (Claude Code, a node process) in a terminal, 12 to 16
+browser windows the agent opened in the background (flights, trains, restaurants, bars, and the
+itinerary page on screen), most of them Map-only windows it has claimed, which keep drawing while
+hidden. `omarchy-vm capacity` measures that load on a VM and was used to size it:
+
+```sh
+vm=tools/omarchy-vm/omarchy-vm
+$vm sh tap-x tapestry default tapestry        # the agent's home must be a tapestry
+$vm capacity tap-x itinerary                  # a heavy page on screen (keeps the screen awake)
+$vm capacity tap-x agent                      # a terminal with a ~400 MB node process
+$vm capacity tap-x open 16 --real             # 16 Map-only windows, as an agent opens them
+$vm capacity tap-x measure                    # memory, load, OOM kills, vmstat, latencies, fps
+$vm capacity tap-x hidden-fps 5               # the demo setting below
+$vm capacity tap-x close
+```
+
+`open` opens each window the way the `tapestry-agent` skill does, in the background, then
+`tapestry agent claim --home` brings it home Map-only. Half are real sites (Google Flights,
+Amtrak, Yelp, Tripadvisor, Kayak, OpenTable, Google Maps, Wanderu) and half `capacity/heavy.html`,
+a local stand-in for a results page: a 120 MB heap about as compressible as a real one, 3000 rows
+of DOM updated twice a second, 60 decoded images and a canvas animated every frame, reporting its
+own frame rate. `measure` claims every window again first (a claim the agent stops using expires,
+and its hidden window stops drawing), so it samples the worst case: everything drawing.
+
+### Measured (December 2026)
+
+c7i-flex.xlarge spot (4 vCPU, 8 GiB), the default machine; the Omarchy VM has 4 vCPUs and 6 GiB,
+and Omarchy's own zram swap (zstd, as large as RAM). Omarchy edge 2026.12.08, Hyprland 0.57.2,
+Google Chrome 158, node 26. Each row adds windows to the last, half of them real sites, with the
+node agent and the itinerary page on screen throughout; each sample was taken a minute after its
+windows opened, with the screen unlocked and lit (a screenshot at every sample shows it). Latencies
+are median (worst) of 20 runs, 5 for `tapestry status`. OOM kills are the kernel's + systemd-oomd's.
+"Browser RSS" adds every Chrome process's RSS, so shared memory counts more than once. "Hidden
+pages" is the lowest frame rate a hidden heavy page reported; the real sites don't report theirs.
+
+Hyprland's defaults, hidden windows drawing at 15 fps:
+
+| windows | available | swap (zram) | load 1m | CPU idle | run queue | browser RSS | OOM kills | hyprctl dispatch | tapestry status | on-screen page | hidden pages |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | 3528 MB | 68 MB | 2.68 | 63% | 1.6 | 1636 MB | 0+0 | 11 (14) ms | 78 (92) ms | 75.0 fps | - |
+| 4 | 2033 MB | 68 MB | 3.93 | 56% | 3.7 | 4178 MB | 0+0 | 12 (21) ms | 92 (95) ms | 74.8 fps | 2 at >= 14.9 fps |
+| 8 | 959 MB | 94 MB | 4.26 | 51% | 2.2 | 6048 MB | 0+0 | 13 (20) ms | 99 (112) ms | 74.6 fps | 4 at >= 15.0 fps |
+| 12 | 672 MB | 1060 MB | 5.06 | 37% | 7.9 | 6459 MB | 0+0 | 11 (23) ms | 133 (146) ms | 67.4 fps | 6 at >= 14.8 fps |
+| 16 | 395 MB | 2010 MB | 7.73 | 28% | 5.0 | 7657 MB | 0+0 | 13 (21) ms | 139 (212) ms | 61.2 fps | 8 at >= 14.7 fps |
+
+With hidden windows drawing at 5 fps (`capacity hidden-fps 5`):
+
+| windows | available | swap (zram) | load 1m | CPU idle | run queue | browser RSS | OOM kills | hyprctl dispatch | tapestry status | on-screen page | hidden pages |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | 3530 MB | 68 MB | 5.07 | 64% | 0.1 | 1630 MB | 0+0 | 11 (13) ms | 80 (91) ms | 74.8 fps | - |
+| 4 | 2080 MB | 68 MB | 3.52 | 59% | 2.5 | 4220 MB | 0+0 | 9 (12) ms | 82 (99) ms | 72.8 fps | 2 at >= 5.0 fps |
+| 8 | 1034 MB | 68 MB | 3.46 | 52% | 3.8 | 5995 MB | 0+0 | 17 (26) ms | 113 (117) ms | 70.6 fps | 4 at >= 5.0 fps |
+| 12 | 593 MB | 699 MB | 4.61 | 49% | 4.2 | 7065 MB | 0+0 | 11 (23) ms | 127 (155) ms | 68.8 fps | 6 at >= 4.9 fps |
+| 16 | 527 MB | 1943 MB | 5.19 | 44% | 4.3 | 7543 MB | 0+0 | 10 (28) ms | 109 (142) ms | 66.6 fps | 8 at >= 5.0 fps |
+
+What this says:
+
+- **Memory holds.** No OOM kill, by the kernel or systemd-oomd, in the whole 110-minute boot,
+  most of it at 12 to 16 windows. Omarchy's zram takes the overflow: about 1.9 GB swapped at 16
+  windows, compressed 4.6 times into about 400 MB, with swap-in averaging 100 to 200 KB/s, so
+  nothing waits on it. Available memory stays near 400 MB. The idle node agent is what gets
+  swapped first (34 MB resident of its 400 MB); it comes back from zram, which is memory, not
+  disk, when it works again. A bigger guest isn't needed, and the 8 GiB machine has no room for one: QEMU
+  holds 6.4 GB of it and the host keeps under 1 GB free.
+- **CPU is the limit.** The VM has no GPU, so Hyprland and Chrome composite on the CPU, and
+  Hyprland alone takes most of one vCPU at 16 windows. With hidden windows at Hyprland's
+  15 fps, 16 windows leave 28% of the CPU idle, the page on screen drops from 75 to 61 fps and
+  `tapestry status` takes 139 ms against 78 ms with nothing open. Hyprland stays quick
+  throughout: a `hyprctl` dispatch answers in 10 to 17 ms.
+- **Hidden windows at 5 fps** give back about a sixth of the CPU at 16 windows: 44% idle
+  instead of 28%, load 5.2 instead of 7.7, the page on screen at 67 fps instead of 61 and
+  `tapestry status` at 109 ms instead of 139. A Map card or an agent's screenshot is then up to 200 ms old instead of 67 ms, which nobody sees in the demo;
+  windows on screen are unaffected.
+- **Not adopted:** `--disable-gpu` for Chrome (software compositing instead of Chrome's
+  emulated GL) showed no clear gain, though only in early runs that a locked screen flawed (see
+  "Keep the screen awake" below); it wasn't measured again.
+
+### Settings for the demo
+
+- **The machine: keep the default** c7i-flex.xlarge spot, about $0.07/hour; the demo adds no cost.
+- **Hidden windows at 5 fps:** `omarchy-vm capacity <name> hidden-fps 5` after `up` (it lasts
+  until Hyprland reloads). It changes what Tapestry does with hidden windows, so it is a demo
+  setting, not the VM's default: a test VM should behave like a real machine.
+- **At most 16 browser windows** with the terminal, as the demo's own caps give: 3 flights,
+  3 trains, 4 restaurants, 4 bars and the itinerary. That is what was measured; beyond it the
+  page on screen keeps slowing.
+- **Keep the screen awake.** Omarchy locks the screen five minutes after the last input and then
+  turns the display off, and a VM gets no input between scripted steps. A locked or dark screen
+  composites only the lock, so frame rates measured behind it look better than they are.
+  `capacity itinerary` turns on Omarchy's stay-awake (`omarchy toggle idle stay-awake`; the
+  coffee cup in the bar), and `measure` turns a dark display back on and says so.
+- **More CPU, if it is ever needed:** c7i-flex.2xlarge (8 vCPU, 16 GiB) would double the CPU for
+  about twice the price (on-demand $0.34/hour against $0.17; spot about $0.14 against $0.07). It
+  needs the instance type added to both `template/main.tf` and the server's IAM role in
+  `server/stack.json` (the sealed test checks they match), then `server up --profile <admin>` to
+  update the role, `template push`, and `omvm-host boot` sizing the guest from the machine (it
+  is fixed at 4 vCPU and 6 GiB). Not done: the default machine carries the demo.
+
 ## Limits
 
 - Edge stands in for Tapestry's rc channel; there is no published rc image.

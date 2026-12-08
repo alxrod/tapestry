@@ -1,0 +1,56 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>heavy</title>
+<style>body{font:14px sans-serif;margin:0}.row{display:flex;gap:8px;padding:4px;border-bottom:1px solid #ddd}
+img{width:160px;height:100px}canvas{display:block}</style></head>
+<body>
+<canvas id="c" width="1200" height="300"></canvas>
+<div id="imgs"></div><div id="list"></div>
+<script>
+// Stands in for a travel results page (flights, trains, restaurant listings): a big JS heap, a
+// large DOM, many decoded images, a canvas that animates every frame and DOM updates twice a
+// second. Every 5 s it posts its own frame rate, worst frame gap and visibility to /fps.
+// ?id=N names the page, ?heap=MB sizes its heap (default 120).
+const q = new URLSearchParams(location.search), id = q.get('id') || '0', heapMB = +(q.get('heap') || 120);
+const heap = [];
+for (let i = 0; i < heapMB; i++) {
+  const a = new Float64Array(131072);
+  // Small integers in every slot: about as compressible as a real page's heap (zram gets ~3x),
+  // where sparse or zero-filled arrays would compress tenfold and flatter the swap.
+  for (let j = 0; j < a.length; j++) a[j] = (Math.random() * 4096) | 0;
+  heap.push(a);
+}
+const imgs = document.getElementById('imgs');
+for (let i = 0; i < 60; i++) {
+  const c = document.createElement('canvas'); c.width = 800; c.height = 500;
+  const x = c.getContext('2d');
+  for (let k = 0; k < 40; k++) { x.fillStyle = `hsl(${Math.random() * 360},70%,50%)`; x.fillRect(Math.random() * 800, Math.random() * 500, 200, 120); }
+  const im = new Image(); im.src = c.toDataURL('image/jpeg', 0.9); imgs.appendChild(im);
+}
+const list = document.getElementById('list'), rows = [];
+for (let i = 0; i < 3000; i++) {
+  const r = document.createElement('div'); r.className = 'row';
+  r.innerHTML = `<b>Option ${i}</b><span>$${(Math.random() * 900 | 0) + 100}</span><span>${Math.random() * 12 | 0}h ${Math.random() * 60 | 0}m</span><span>stop ${i % 3}</span>`;
+  list.appendChild(r); rows.push(r);
+}
+setInterval(() => {
+  for (let i = 0; i < 50; i++) rows[(Math.random() * rows.length) | 0].children[1].textContent = '$' + ((Math.random() * 900 | 0) + 100);
+}, 500);
+const cv = document.getElementById('c'), cx = cv.getContext('2d');
+let frames = 0, t0 = performance.now(), worst = 0, last = t0;
+function draw(t) {
+  worst = Math.max(worst, t - last); last = t; frames++;
+  cx.fillStyle = '#123'; cx.fillRect(0, 0, 1200, 300);
+  for (let i = 0; i < 300; i++) {
+    cx.fillStyle = `hsl(${(i * 7 + t / 10) % 360},80%,60%)`;
+    cx.beginPath(); cx.arc((i * 37 + t / 5) % 1200, 150 + Math.sin(t / 300 + i) * 120, 6, 0, 7); cx.fill();
+  }
+  if (t - t0 >= 5000) {
+    const fps = frames * 1000 / (t - t0);
+    document.title = `heavy ${id} ${fps.toFixed(1)}fps`;
+    navigator.sendBeacon('/fps', `${id} ${fps.toFixed(1)} ${worst.toFixed(0)} ${document.visibilityState}`);
+    frames = 0; t0 = t; worst = 0;
+  }
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+</script></body></html>

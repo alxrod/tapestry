@@ -14,11 +14,11 @@ scratch=$(mktemp -d)
 trap '[[ -n ${OMARCHY_VM_TEST_KEEP:-} ]] && echo "kept $scratch" || rm -rf "$scratch"' EXIT
 
 # --- lint and static checks --------------------------------------------------------------------
-for f in "$tool/omarchy-vm" "$tool/host/omvm-host" "$tool/host/omvm-gate" "$tool/server/bootstrap.sh" "$tool/template/setup.sh"; do
+for f in "$tool/omarchy-vm" "$tool/host/omvm-host" "$tool/host/omvm-gate" "$tool/server/bootstrap.sh" "$tool/template/setup.sh" "$tool/capacity/probe"; do
   check "bash -n ${f#"$root/"}" 'bash -n "$f"'
 done
 if command -v shellcheck >/dev/null; then
-  check "shellcheck" 'shellcheck "$tool/omarchy-vm" "$tool/host/omvm-host" "$tool/host/omvm-gate" "$tool/server/bootstrap.sh" "$tool/template/setup.sh"'
+  check "shellcheck" 'shellcheck "$tool/omarchy-vm" "$tool/host/omvm-host" "$tool/host/omvm-gate" "$tool/server/bootstrap.sh" "$tool/template/setup.sh" "$tool/capacity/probe"'
 else
   echo "(skipped shellcheck: not installed)"
 fi
@@ -74,6 +74,7 @@ case $1 in
       *'cat "$HOME/vm/source.json"'*) cat "$FAKE_DIR/source.json" ;;
       *'cat > "$HOME/bin/omvm-host"'*) cat >"$FAKE_DIR/omvm-host" ;;
       *omvm-host*install*) cat >"$FAKE_DIR/src.tar.gz" ;;
+      *omvm-host*probe*) cat >"$FAKE_DIR/capacity.tar.gz" ;;
       *omvm-host*record\ stop*) echo /home/coder/vm/videos/x.mp4 ;;
       *omvm-host*receipt*) printf '{"video":{"sha256":"%s"}}' "$(shasum -a 256 "$FAKE_DIR/video" | cut -d' ' -f1)" ;;
       *'cat /home/coder/vm/videos/x.mp4'*) cat "$FAKE_DIR/video" ;;
@@ -121,6 +122,17 @@ check "record stop saves the video and a receipt" '[[ -s ${out%%$'"'"'\n'"'"'*} 
 receipt=$(ls "$scratch"/evidence/*.json 2>/dev/null | head -n 1)
 check "the receipt carries the workspace and the source" \
   '[[ -n $receipt ]] && jq -e ".workspace == \"tap-test\" and .source.uncommitted_changes == true" "$receipt" >/dev/null'
+
+vm capacity tap-test open 16 --real 2>/dev/null
+check "capacity runs the probe with its arguments" 'grep -q "omvm-host\" probe open 16 --real" "$log"'
+check "capacity sends the probe and its heavy page" \
+  '[[ $(tar -tzf "$scratch/capacity.tar.gz" | sed "s|^\./||" | grep -xE "probe|heavy.html" | sort | tr "\n" " ") == "heavy.html probe " ]]'
+check "the probe stays executable" '[[ -x $tool/capacity/probe ]]'
+out=$(XDG_RUNTIME_DIR=$scratch "$tool/capacity/probe" 2>&1)
+check "the probe's usage lists its verbs" '[[ $out == *"probe measure"* ]]'
+check "the probe refuses a hidden frame rate that isn't a whole number" \
+  '! XDG_RUNTIME_DIR=$scratch "$tool/capacity/probe" hidden-fps 0.5 2>/dev/null'
+
 
 : >"$log"
 vm down tap-test 2>/dev/null

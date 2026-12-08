@@ -31,6 +31,9 @@
 #   tapestry welcome         Open the welcome window (setup checklist and guided tour)
 #   tapestry welcome --auto  Open it the first time on a tapestry, or on an empty one unless
 #                            "Don't show again" is set (SUPER+L and the welcome plugin run this)
+#   tapestry welcome --login  Open it once per Hyprland session on a tapestry, windows or not,
+#                            unless "Don't show again" is set (the welcome plugin runs this as
+#                            the shell starts)
 #   tapestry welcome on|off  "Don't show again": off sets it, on clears it
 #   tapestry onboarding --json   The setup checklist the welcome window shows
 #   tapestry update          Install the latest release, or the plugin for a changed Hyprland
@@ -4172,10 +4175,32 @@ cmd_welcome() {
       fi
       welcome_open || true
       ;;
+    --login)
+      # The welcome plugin's watcher as the shell starts: once per Hyprland session, on a
+      # tapestry whatever its windows, unless "Don't show again" is set. A shell restart or a
+      # plugin reload later in the same session starts the watcher again and opens nothing.
+      # Fails while the shell can't open it yet, so the watcher tries again.
+      [[ -f $STUB ]] || return 0
+      [[ ! -f $WELCOME_OFF || ! -f $WELCOME_SEEN ]] || return 0
+      local mark
+      mark=$(welcome_login_mark)
+      [[ ! -e $mark ]] || return 0
+      active_tapestry || return 0
+      welcome_open || exit 1
+      mkdir -p "$(dirname "$mark")"
+      : >"$mark"
+      ;;
     on) rm -f "$WELCOME_OFF" ;;
     off) mkdir -p "$(dirname "$WELCOME_OFF")" && : >"$WELCOME_OFF" ;;
     *) usage 1 ;;
   esac
+}
+
+# Left once the welcome window opened at this Hyprland session's start: one per Hyprland
+# instance, in the runtime directory, so the next login opens it again.
+welcome_login_mark() {
+  agent_hypr_env
+  echo "$AGENT_RUNTIME/omarchy-canvas/welcome-login-${HYPRLAND_INSTANCE_SIGNATURE:-unknown}"
 }
 
 # The build ID compiled into an ELF file (Hyprland's), or nothing.

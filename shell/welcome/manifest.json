@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "author": "tapestry",
   "license": "MIT",
-  "description": "Tapestry's setup checklist and guided tour. Opens the first time on a tapestry and on an empty one; Omarchy menu > Tapestry > Help, or: tapestry welcome",
+  "description": "Tapestry's setup checklist and guided tour. Opens the first time on a tapestry, at login onto one, and on an empty one; Omarchy menu > Tapestry > Help, or: tapestry welcome",
   "kinds": ["service", "panel"],
   "entryPoints": { "service": "Watcher.qml", "panel": "Welcome.qml" }
 }

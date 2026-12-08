@@ -60,15 +60,15 @@ checks. Contributors and agents working on the code: see [AGENTS.md](../AGENTS.m
   unchanged. `enable` installs `tapestry.omnibar`, which replaces the built-in menu and
   holds both; `disable` gives Omarchy's back. See `shell/omnibar/CLAUDE.md`.
 - **Welcome window**: a setup checklist (each missing step with its own fix button, the wear
-  detection switch, connecting a phone for passkeys) and a guided tour of the Map and Working
-  mode on three practice windows. It opens the first time you're on a tapestry, then on an empty
-  one until you tick "Don't show again", and always from Omarchy menu > Tapestry > Help or
-  `tapestry welcome`. See [Welcome window](#welcome-window).
+  detection switch, connecting a phone for passkeys) and a guided tour of the Map and focus mode
+  on three practice windows. It opens the first time you're on a tapestry, at each login onto a
+  tapestry, and on an empty one, until you tick "Don't show again", and always from Omarchy menu >
+  Tapestry > Help or `tapestry welcome`. See [Welcome window](#welcome-window).
 
 - **XREAL glasses**: plugging in XREAL glasses makes them the only display. The laptop panel turns
   off, and One, One Pro and 1S glasses switch to their 32:9 ultrawide mode (3840x1080 at 125%).
   Unplug them and the panel comes back.
-- **Working mode on the glasses**: the same row, at the same window widths, so plugging the
+- **Focus mode on the glasses**: the same row, at the same window widths, so plugging the
   glasses in or out leaves every window as wide as it was.
 
 ## Requirements

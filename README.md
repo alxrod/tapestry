@@ -28,8 +28,9 @@ Needs Omarchy, on any channel (Hyprland 0.56 or newer). Site: https://tapestry.a
 - **Omnibar**: `SUPER+SPACE` on a tapestry opens one search line instead of Omarchy's menu.
 - **Welcome window**: the first time a workspace becomes a tapestry, a window shows what is set
   up (with a button that fixes each thing that isn't), XREAL wear detection's switch, and a
-  guided tour of the Map and Working mode on practice windows. It comes back on an empty
-  tapestry until you tick "Don't show again"; Omarchy menu > Tapestry > Help opens it any time.
+  guided tour of the Map and focus mode on practice windows. It comes back at each login onto a
+  tapestry and on an empty tapestry until you tick "Don't show again"; Omarchy menu > Tapestry >
+  Help opens it any time.
 - **passkey-push**: sign in with your phone's passkeys by tapping a notification. On the glasses
   the QR window stays hidden and a notification (with Cancel sign-in) takes its place.
 - **Post-update hook**: `omarchy update` also installs a newer Tapestry release, or the plugin

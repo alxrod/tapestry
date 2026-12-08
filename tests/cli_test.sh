@@ -1500,6 +1500,28 @@ check "welcome opens it anyway" '[[ $(summons) == 3 ]]'
 "$cli" welcome on
 check "welcome on clears Don't show again" '[[ ! -e $welcome_off ]]'
 check "welcome fails without the shell" '! SHELL_DOWN=1 "$cli" welcome 2>/dev/null'
+# --login: as the shell starts, once per Hyprland session, on a tapestry with windows or none.
+login() { XDG_RUNTIME_DIR="$tmp/run" HYPRLAND_INSTANCE_SIGNATURE="${SIG:-one}" "$cli" welcome --login; }
+mkdir -p "$tmp/run"
+: >"$log"
+HYPR_ACTIVE=$empty login
+check "login: opens on an empty tapestry" '[[ $(summons) == 1 && -f $tmp/run/omarchy-canvas/welcome-login-one ]]'
+HYPR_ACTIVE=$empty login
+check "login: once per Hyprland session (a shell restart opens nothing)" '[[ $(summons) == 1 ]]'
+HYPR_ACTIVE=$busy SIG=two login
+check "login: the next session opens it again, windows or not" '[[ $(summons) == 2 ]]'
+HYPR_ACTIVE=$tiled SIG=three login
+check "login: not on a workspace that isn't a tapestry" '[[ $(summons) == 2 && ! -e $tmp/run/omarchy-canvas/welcome-login-three ]]'
+HYPR_ACTIVE=$empty SIG=four SHELL_DOWN=1 login && login_rc=0 || login_rc=$?
+check "login: fails while the shell can't open it, and isn't counted" '[[ $login_rc == 1 && ! -e $tmp/run/omarchy-canvas/welcome-login-four ]]'
+: >"$log"
+HYPR_ACTIVE=$empty SIG=four login
+check "  so the watcher's next try opens it" '[[ $(summons) == 1 && -f $tmp/run/omarchy-canvas/welcome-login-four ]]'
+"$cli" welcome off
+: >"$log"
+HYPR_ACTIVE=$empty SIG=five login
+check "login: not once Don't show again is set" '[[ $(summons) == 0 ]]'
+"$cli" welcome on
 rm -f "$welcome_seen"
 : >"$log"
 HYPR_ACTIVE=$busy SHELL_DOWN=1 "$cli" welcome --auto && auto_rc=0 || auto_rc=$?

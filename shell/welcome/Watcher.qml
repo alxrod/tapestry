@@ -7,6 +7,9 @@ import Quickshell.Hyprland
 // decides the rest: whether it's a tapestry (from the saved layout; Hyprland's tiledLayout lags a
 // change and keeps the tiled layout under floating), first time, "Don't show again". The welcome
 // window and the tour's practice windows closing never count, so the window can't reopen itself.
+// As the shell starts it also runs `tapestry welcome --login`, which opens the window once per
+// Hyprland session (a login), windows or not; the first sighting of a workspace below counts for
+// nothing, so without it a login onto an empty tapestry would never open it.
 Item {
   id: watcher
   property var shell: null
@@ -88,4 +91,22 @@ Item {
   }
 
   Process { id: opener; command: ["tapestry", "welcome", "--auto"] }
+
+  // At login the shell may start before it can open its own panels: try for a while. Once it
+  // opened (or a shell restart in the same session found it had), `--login` exits 0.
+  property int loginTries: 0
+  Component.onCompleted: loginTimer.start()
+  Timer {
+    id: loginTimer
+    interval: 2000
+    onTriggered: { if (!login.running) login.running = true }
+  }
+  Process {
+    id: login
+    command: ["tapestry", "welcome", "--login"]
+    onExited: function(code) {
+      watcher.loginTries += 1
+      if (code !== 0 && watcher.loginTries < 10) loginTimer.restart()
+    }
+  }
 }

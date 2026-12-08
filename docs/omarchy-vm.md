@@ -82,7 +82,9 @@ The Coder token kept next to it (`session`, mode 0600) is a separate login from 
 
 `omarchy-vm doctor` checks the tools, your vCPU quotas (each test machine needs 4 vCPUs; new or
 quiet accounts sometimes allow fewer than 16 for spot or on-demand), the server and any machines
-still running.
+still running. The template lets 8 test machines run at once (`max_running` in
+`template/main.tf`); all 8 plus the server need 34 vCPUs, and a lower quota stops new machines
+before the template's own limit does.
 
 ## A test run
 

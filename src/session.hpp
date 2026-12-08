@@ -82,6 +82,12 @@ class MapSession {
   // Map open on `mon` or no such window there.
   bool bringAppWindow(std::span<const std::string> app_ids, PHLMONITOR mon = nullptr);
   std::string statusJson() const;
+  // `tapestry-agent cards WORKSPACE`: every card on that tapestry's Map, open or closed, as a JSON
+  // array (agent_cards.cpp); `[]` for a workspace with no Map.
+  std::string agentCardsJson(WorkspaceId ws_id) const;
+  // `tapestry-agent place`: Map-only window `w`'s card to world `x`, `y`, or the nearest free spot
+  // (WorkspaceCanvasState::placeCard). The card as `cards` prints it, or why not.
+  std::string agentPlaceCard(const PHLWINDOW& w, double x, double y);
   // Per-window detail for every canvas workspace (live window, Hyprland vs. drawn sizes).
   std::string debugJson() const;
   // "map", "working", or "" when the focused monitor's workspace isn't a canvas.

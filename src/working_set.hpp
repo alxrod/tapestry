@@ -499,7 +499,9 @@ class WorkspaceCanvasState {
 
   // Opening the Map from Working mode: bare ground between cards wider than a new window closes
   // up to that width (CompactMapGaps), the cards around the working set staying put (without a
-  // working set, the cards in the middle of the screen), and the Map scrolls so the middle of the
+  // working set, the cards in the middle of the screen). Cards an agent placed (placeCard) stay
+  // where it put them, with the ground either side of them, so its clusters stay apart. The Map
+  // scrolls so the middle of the
   // screen is at the average of the working set's centres, wherever it was before. A new window's
   // width is about 0.44 band heights; a 16:10 laptop shows about 1.8 of Map and a 9:16 portrait
   // screen 0.62, so wherever the Map is scrolled between its first and last card, a card is on
@@ -522,8 +524,13 @@ class WorkspaceCanvasState {
     const double zoom = holodesk::canvas::MapScale(view);
     // Without a working set, what the Map was last showing stays put.
     const double screen_centre = zoom > 0 ? draft.camera_x + view.width / 2 / zoom : draft.camera_x;
+    std::vector<holodesk::canvas::Id> pinned;
+    for (const auto& c : draft.cards) {
+      if (placed_.contains(holodesk::canvas::Top(c)) && hidden_.contains(holodesk::canvas::Top(c)))
+        pinned.push_back(c.id);
+    }
     draft.cards = holodesk::canvas::CompactMapGaps(draft.cards, holodesk::canvas::kNewWindowWidth,
-                                                   centre().value_or(screen_centre));
+                                                   centre().value_or(screen_centre), pinned);
     // The centre again after compacting: a working set spread over several runs moves.
     if (const auto c = centre(); c && zoom > 0 && view.width > 0) {
       const double camera_x = *c - view.width / 2 / zoom;
@@ -531,6 +538,79 @@ class WorkspaceCanvasState {
     }
     if (draft == engine_.layout()) return false;
     return engine_.ObserveLayout(std::move(draft), now, holodesk::canvas::MotionReason::kTile);
+  }
+
+  // An agent puts Map-only window `id`'s card with its top-left at world `x`, `y` (`tapestry-agent
+  // place`): there, or at the free spot nearest it, never over another card or closer than the
+  // Map gap to one, and within the band. The card is placed from then on: the Map's tidying on
+  // opening leaves it and the ground beside it (openOnWorkingSet), until the user drags it
+  // (userMovedCard). Its bounds where it went; none for a window that isn't Map-only here.
+  std::optional<holodesk::canvas::Bounds> placeCard(WindowId id, double x, double y, double now) {
+    using holodesk::canvas::Bounds;
+    if (!hidden_.contains(id) || !std::isfinite(x) || !std::isfinite(y)) return std::nullopt;
+    auto draft = engine_.layout();
+    holodesk::canvas::Card* card = nullptr;
+    for (auto& c : draft.cards) {
+      if (holodesk::canvas::Top(c) == id) card = &c;
+    }
+    if (!card) return std::nullopt;
+    const double gap = engine_.policy().map_gap;
+    const double w = card->bounds.width, h = card->bounds.height;
+    // Its collision footprint is taller than its bounds by any stack reserve.
+    const double fh = holodesk::canvas::MapCollisionFootprint(*card).height;
+    const double max_y = std::max(0.0, holodesk::canvas::kBandHeight - fh);
+    std::vector<Bounds> others;
+    for (const auto& c : draft.cards) {
+      if (c.id != card->id) others.push_back(holodesk::canvas::MapCollisionFootprint(c));
+    }
+    const double want_y = std::clamp(y, 0.0, max_y);
+    std::vector<double> xs{x}, ys{want_y, 0.0, max_y};
+    double rightmost = x;
+    for (const auto& o : others) {
+      xs.insert(xs.end(), {o.right() + gap, o.x - gap - w});
+      ys.insert(ys.end(), {o.bottom() + gap, o.y - gap - fh});
+      rightmost = std::max(rightmost, o.right() + gap);
+    }
+    xs.push_back(rightmost);  // past every card: always free
+    std::optional<Bounds> best;
+    double best_d = 0;
+    for (const double cx : xs)
+      for (const double cy : ys) {
+        if (cy < 0 || cy > max_y) continue;
+        const Bounds fp{cx, cy, w, fh};
+        if (std::ranges::any_of(others, [&](const Bounds& o) { return holodesk::canvas::Intersects(fp, o, gap - 1e-6); }))
+          continue;
+        const double d = std::hypot(cx - x, cy - want_y);
+        if (!best || d < best_d) {
+          best = Bounds{cx, cy, w, h};
+          best_d = d;
+        }
+      }
+    if (!best) return std::nullopt;
+    card->bounds = *best;
+    if (!(draft == engine_.layout()) &&
+        !engine_.ObserveLayout(std::move(draft), now, holodesk::canvas::MotionReason::kTile))
+      return std::nullopt;
+    if (!map_open_) engine_.Deactivate(now);
+    const auto* placed = holodesk::canvas::WindowCard(engine_.layout(), id);
+    if (!placed) return std::nullopt;
+    placed_[id] = placed->bounds;
+    return placed->bounds;
+  }
+
+  // Whether an agent placed `id`'s card, and where (its bounds then).
+  bool isPlaced(WindowId id) const noexcept { return placed_.contains(id); }
+  std::optional<holodesk::canvas::Bounds> placedBounds(WindowId id) const {
+    const auto it = placed_.find(id);
+    if (it == placed_.end()) return std::nullopt;
+    return it->second;
+  }
+
+  // The user dragged card `card` in the Map: its windows are no longer where an agent placed them.
+  void userMovedCard(holodesk::canvas::Id card) {
+    const auto* c = holodesk::canvas::FindCard(engine_.layout(), card);
+    if (!c) return;
+    for (const auto w : c->windows) placed_.erase(w);
   }
 
   // The working set was laid out from the Map itself (a pick): that is already its Map layout.
@@ -605,6 +685,7 @@ class WorkspaceCanvasState {
     if (active_.contains(id)) last_closed_centre = cardCentre(id);
     active_.erase(id);
     hidden_.erase(id);
+    placed_.erase(id);
     std::erase(picked_, id);
     engine_.ClosedWindow(id, /*approved=*/true, now);
     keepCardsUnstacked(now);
@@ -747,6 +828,8 @@ class WorkspaceCanvasState {
   std::set<WindowId> arranged_windows_;
   std::set<WindowId> active_;
   std::set<WindowId> hidden_;
+  // Cards an agent placed, and where (placeCard).
+  std::map<WindowId, holodesk::canvas::Bounds> placed_;
   std::vector<WindowId> picked_;
   bool map_open_ = false;
 };

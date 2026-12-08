@@ -439,6 +439,99 @@ void TestMapOpensCompactedWithoutWorkingSet() {
   CHECK(std::abs(card_of(3002).x - near_card.right() - holodesk::canvas::kNewWindowWidth) < 1e-6);
 }
 
+// An agent places its Map-only cards in clusters (`tapestry-agent place`): each goes where it is
+// put or to the nearest free spot, never over a card; the Map's tidying on opening leaves placed
+// cards and the ground beside them, so clusters stay apart, until the user drags one.
+void TestAgentPlacesMapOnlyCards() {
+  using holodesk::canvas::Bounds;
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  CHECK(ws.admitWindow(2001, /*tiled=*/true, 10));
+  for (WindowId w : {3001, 3002, 3003, 3004})
+    CHECK(ws.admitWindow(w, /*tiled=*/false, 20, std::pair{900.0, 600.0}));
+  const auto card_of = [&](WindowId w) {
+    const auto* card = holodesk::canvas::WindowCard(ws.engine().layout(), w);
+    return card ? card->bounds : Bounds{};
+  };
+  const double gap = ws.engine().policy().map_gap;
+  const Bounds working = card_of(2001);
+
+  // Working-set cards and unknown windows aren't placed.
+  CHECK(!ws.placeCard(2001, 0, 0, 30));
+  CHECK(!ws.placeCard(9999, 0, 0, 30));
+  CHECK(!ws.isPlaced(2001));
+
+  // Two clusters far apart: west of the working set and far east of it.
+  const double west = working.x - 20000, east = working.right() + 20000;
+  auto a = ws.placeCard(3001, west, 100, 40);
+  CHECK(a && a->x == west && a->y == 100 && ws.isPlaced(3001));
+  // A second card asked for the same spot goes to the nearest free one, clear of the first.
+  auto b = ws.placeCard(3002, west, 100, 50);
+  CHECK(b && !holodesk::canvas::Intersects(*b, card_of(3001), gap - 1e-6));
+  CHECK(std::hypot(b->x - west, b->y - 100) <= 900 + gap + 1e-6);
+  auto c = ws.placeCard(3003, east, 1500, 60);
+  CHECK(c && c->x == east && c->y == 1500);
+  // Below the band's floor: kept inside it.
+  auto d = ws.placeCard(3004, east, 1e6, 70);
+  CHECK(d && d->bottom() <= holodesk::canvas::kBandHeight + 1e-6);
+  CHECK(!holodesk::canvas::Intersects(*d, card_of(3003), gap - 1e-6));
+  CHECK(ws.placedBounds(3004) == d);
+
+  // Opening the Map from Working mode closes no ground beside placed cards: everything stays.
+  std::map<WindowId, Bounds> before;
+  for (WindowId w : {2001, 3001, 3002, 3003, 3004}) before[w] = card_of(w);
+  ws.openOnWorkingSet(80);
+  ws.engine().AdvanceCamera(20000);
+  for (WindowId w : {2001, 3001, 3002, 3003, 3004}) CHECK(card_of(w) == before[w]);
+  // Again, after the Map closed and opened.
+  ws.setMapOpen(true);
+  ws.setMapOpen(false);
+  ws.openOnWorkingSet(90);
+  for (WindowId w : {2001, 3001, 3002, 3003, 3004}) CHECK(card_of(w) == before[w]);
+
+  // The user drags one of the east cards halfway back: it is no longer placed, so the tidying pulls
+  // it in beside the working set, while the placed one keeps its place.
+  const auto* card3 = holodesk::canvas::WindowCard(ws.engine().layout(), 3004);
+  CHECK(card3 != nullptr);
+  if (card3) ws.userMovedCard(card3->id);
+  CHECK(!ws.isPlaced(3004) && ws.isPlaced(3003));
+  auto far = ws.engine().layout();
+  for (auto& card : far.cards)
+    if (holodesk::canvas::Top(card) == 3004) card.bounds.x = working.right() + 10000;
+  CHECK(ws.engine().ObserveLayout(far, 100, holodesk::canvas::MotionReason::kTile));
+  ws.openOnWorkingSet(110);
+  CHECK(card_of(3003) == before[3003]);
+  CHECK(std::abs(card_of(3004).x - working.right() - holodesk::canvas::kNewWindowWidth) < 1e-6);
+
+  // A placed window that closes is forgotten.
+  ws.removeWindow(3001, 120);
+  CHECK(!ws.isPlaced(3001));
+}
+
+// canvas-core's compaction with pinned cards: the pinned runs stay, the ground beside them stays
+// open, and the runs between close up toward the anchor or the pinned run on its side.
+void TestCompactMapGapsKeepsPinnedCards() {
+  using holodesk::canvas::Card;
+  const std::vector<Card> cards = {{1, {0, 0, 100, 100}, {11}},
+                                   {2, {1000, 0, 100, 100}, {12}},     // pinned
+                                   {3, {3000, 0, 100, 100}, {13}},
+                                   {4, {6000, 0, 100, 100}, {14}},
+                                   {5, {-5000, 0, 100, 100}, {15}}};
+  const auto out = holodesk::canvas::CompactMapGaps(cards, 300, 50, {2});
+  const auto x = [&](holodesk::canvas::Id id) {
+    for (const auto& c : out)
+      if (c.id == id) return c.bounds.x;
+    return -1.0;
+  };
+  CHECK(x(1) == 0);       // the anchor's run
+  CHECK(x(2) == 1000);    // pinned: stays, and the ground before it stays open
+  CHECK(x(3) == 3000);    // beside the pinned run: the ground between them stays open
+  CHECK(x(4) == 3400);    // past it, closes up to card 3
+  CHECK(x(5) == -400);    // the other side of the anchor closes as before
+  // No pins: as without the argument.
+  CHECK(holodesk::canvas::CompactMapGaps(cards, 300, 50, {}) == holodesk::canvas::CompactMapGaps(cards, 300, 50));
+}
+
 void TestMapOnlyCardBounds() {
   using holodesk::canvas::Bounds;
   holodesk::canvas::Layout l;
@@ -2731,6 +2824,21 @@ void TestAgentCommandParsing() {
   CHECK(!parseCommand("claim-pid 4242 -1"));
   CHECK(!parseCommand("claim-pid 4242 three"));
   CHECK(!parseCommand("claim-pid 4242 3 4"));
+  // hold, cards and place.
+  c = parseCommand("hold 0xabc");
+  CHECK(c && c->verb == Verb::kHold && c->address == 0xabc);
+  CHECK(!parseCommand("hold 0xabc x"));
+  c = parseCommand("cards 3");
+  CHECK(c && c->verb == Verb::kCards && c->workspace == 3);
+  CHECK(!parseCommand("cards"));
+  CHECK(!parseCommand("cards 0"));
+  CHECK(!parseCommand("cards 3 4"));
+  c = parseCommand("place 0xabc -1200.5 300");
+  CHECK(c && c->verb == Verb::kPlace && c->address == 0xabc && (c->point == APoint{-1200.5, 300}));
+  CHECK(!parseCommand("place 0xabc 1"));
+  CHECK(!parseCommand("place 0xabc 1 y"));
+  CHECK(!parseCommand("place nowindow 1 2"));
+  CHECK(!parseCommand("place 0xabc 1 2 3"));
   // force: the window is the agent's even while the user is in that process (agent open).
   c = parseCommand("claim-pid 4242 3 force");
   CHECK(c && c->verb == Verb::kClaimPid && c->pid == 4242 && c->workspace == 3 && c->force);
@@ -2834,6 +2942,17 @@ void TestAgentClaims() {
   CHECK(later.size() == 1 && later[0] == 0xb);  // idle since 101000
   CHECK(s.pidMarks().size() == 1);
   CHECK(s.expire(305000 + kPidMarkMs).empty() && s.pidMarks().empty());
+
+  // A held claim (a page the agent opened for the user) doesn't lapse for being idle, and doesn't
+  // set the expiry timer; release ends it.
+  ClaimStore h;
+  CHECK(h.hold(0xe, 500000));
+  CHECK(h.find(0xe)->held && !h.nextExpiry());
+  CHECK(h.expire(500000 + 10 * kClaimIdleMs).empty() && h.find(0xe));
+  h.claim(0xf, "x", 500000);
+  CHECK(h.nextExpiry() == 500000 + kClaimIdleMs);
+  CHECK(!h.hold(0xf, 500100) && h.find(0xf)->held && h.find(0xf)->agent == "x");
+  CHECK(h.release(0xe) && !h.find(0xe));
 
   // Plugin exit: every claim ends.
   s.claim(0xc, "x", 400000);
@@ -3510,6 +3629,8 @@ int main() {
   TestArrangementFromTile();
   TestDotGroundWorldLockAndUvSign();
   TestChromeLayoutAndControlHits();
+  TestAgentPlacesMapOnlyCards();
+  TestCompactMapGapsKeepsPinnedCards();
   TestMapOnlyCardBounds();
   TestMapOnlyCardsLandBesideTheWorkingSet();
   TestWorkingSetLifecycle();

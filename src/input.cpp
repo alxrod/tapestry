@@ -281,7 +281,11 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
     g_held_buttons |= heldBit(btn);
     st->engine().PointerDown(local, btn, clicks, now);
   } else {
+    // A card the user drags is theirs to place from then on, not where an agent put it.
+    const auto& g = st->engine().gesture();
+    const auto dragged = g.kind == holodesk::canvas::GestureKind::kMapMove && g.moved ? g.card : 0;
     st->engine().PointerUp(local, btn, now);
+    if (dragged) st->userMovedCard(dragged);
   }
 
   g_session.onMapInputMutated(mon, *st, now);

@@ -3,9 +3,11 @@
 // where it last acted on each, and which processes it just started; which new windows
 // are the agent's; and which layout targets arrive Map-only.
 //
-// `hyprctl tapestry-agent claim ADDR [agent] | claim-pid PID [WORKSPACE] [force] | release ADDR |
-// mark ADDR [x y]` drives it (agent_claims.cpp). A claim lasts until it is released or goes two
-// minutes without an action; a claim and a mark are both actions, and a mark claims the window
+// `hyprctl tapestry-agent claim ADDR [agent] | hold ADDR | claim-pid PID [WORKSPACE] [force] |
+// release ADDR | mark ADDR [x y]` drives it (agent_claims.cpp); `cards WORKSPACE` and
+// `place ADDR X Y` read and arrange the agent's Map cards (session.cpp). A claim lasts until it is
+// released or goes two minutes without an action, and a held one (`hold`: a window the agent
+// opened to show the user, `tapestry agent open`) until it is released or closes; a claim and a mark are both actions, and a mark claims the window
 // first when it isn't claimed, so an expired claim heals on the agent's next action. Each claim
 // keeps the time of its last action (the Map fades its cursor 8 s after the last mark). A pid mark
 // says the next window that process opens is the agent's, and where it goes (the agent's home
@@ -46,7 +48,8 @@ inline constexpr uint32_t kRingRgba = 0x7CF0B0FFu;
 inline constexpr std::size_t kMaxAgentName = 64;
 
 inline constexpr std::string_view kUsage =
-    "usage: tapestry-agent claim ADDR [agent] | claim-pid PID [WORKSPACE] [force] | release ADDR | mark ADDR [x y]";
+    "usage: tapestry-agent claim ADDR [agent] | hold ADDR | claim-pid PID [WORKSPACE] [force] | release ADDR | "
+    "mark ADDR [x y] | cards WORKSPACE | place ADDR X Y";
 
 struct Point {
   double x = 0;  // window-local logical px
@@ -73,6 +76,9 @@ struct Claim {
   std::optional<Mark> mark;
   // When the window opened as the agent's, for a claim made as it opened.
   std::optional<double> opened_ms;
+  // Held (`hold`): no idle limit, so a page the agent opened for the user stays ringed and drawing
+  // in the Map however long they take to look.
+  bool held = false;
 };
 
 class ClaimStore {
@@ -94,6 +100,14 @@ class ClaimStore {
 
   // True when `addr` was claimed.
   bool release(Address addr) { return claims_.erase(addr) != 0; }
+
+  // Claims `addr` (as claim, keeping any agent name) and holds it: it no longer lapses for being
+  // idle. True when the window wasn't claimed before.
+  bool hold(Address addr, double now_ms) {
+    const bool added = claim(addr, {}, now_ms);
+    claims_[addr].held = true;
+    return added;
+  }
 
   // The claimed window `addr` just opened as the agent's (refuseAgentFocus).
   void markOpened(Address addr, double now_ms) {
@@ -142,7 +156,7 @@ class ClaimStore {
   std::vector<Address> expire(double now_ms) {
     std::vector<Address> ended;
     for (auto it = claims_.begin(); it != claims_.end();) {
-      if (now_ms - it->second.last_action_ms >= kClaimIdleMs) {
+      if (!it->second.held && now_ms - it->second.last_action_ms >= kClaimIdleMs) {
         ended.push_back(it->first);
         it = claims_.erase(it);
       } else {
@@ -157,6 +171,7 @@ class ClaimStore {
   std::optional<double> nextExpiry() const {
     std::optional<double> next;
     for (const auto& [addr, c] : claims_) {
+      if (c.held) continue;
       const double at = c.last_action_ms + kClaimIdleMs;
       if (!next || at < *next) next = at;
     }
@@ -229,15 +244,15 @@ inline std::optional<Address> parseAddress(std::string_view s) {
   return v;
 }
 
-enum class Verb { kClaim, kClaimPid, kRelease, kMark };
+enum class Verb { kClaim, kHold, kClaimPid, kRelease, kMark, kCards, kPlace };
 
 struct Command {
   Verb verb = Verb::kClaim;
   Address address = 0;
   std::string agent;           // claim
-  std::optional<Point> point;  // mark
+  std::optional<Point> point;  // mark; place: the card's top-left, world units
   int pid = 0;                 // claim-pid
-  std::optional<int> workspace;  // claim-pid
+  std::optional<int> workspace;  // claim-pid, cards
   bool force = false;            // claim-pid
 };
 
@@ -304,6 +319,13 @@ inline std::optional<Command> parseCommand(std::string_view args) {
     }
     return c;
   }
+  if (w[0] == "cards") {
+    if (w.size() != 2) return std::nullopt;
+    c.verb = Verb::kCards;
+    c.workspace = detail::positiveInt(w[1]);
+    if (!c.workspace) return std::nullopt;
+    return c;
+  }
   const auto addr = parseAddress(w[1]);
   if (!addr) return std::nullopt;
   c.address = *addr;
@@ -316,9 +338,18 @@ inline std::optional<Command> parseCommand(std::string_view args) {
     truncateUtf8(c.agent, kMaxAgentName);
     return c;
   }
-  if (w[0] == "release") {
+  if (w[0] == "release" || w[0] == "hold") {
     if (w.size() != 2) return std::nullopt;
-    c.verb = Verb::kRelease;
+    c.verb = w[0] == "hold" ? Verb::kHold : Verb::kRelease;
+    return c;
+  }
+  if (w[0] == "place") {
+    if (w.size() != 4) return std::nullopt;
+    const auto x = detail::number(w[2]);
+    const auto y = detail::number(w[3]);
+    if (!x || !y) return std::nullopt;
+    c.verb = Verb::kPlace;
+    c.point = Point{*x, *y};
     return c;
   }
   if (w[0] == "mark") {

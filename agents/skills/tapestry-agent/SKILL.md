@@ -43,17 +43,24 @@ tapestry agent home      # prints the home workspace id, e.g. 3
 
 Every `tapestry agent` command has to run outside your sandbox (it talks to
 Hyprland and reads the process list), and so does hypruse, which you run as
-`tapestry agent hypruse ...` so that one approval covers both:
+`tapestry agent hypruse ...` so that one approval covers both.
 
-- **Codex**: run every `tapestry agent` command with
+**Run it plainly first.** When you have no sandbox (Codex in full access or
+`danger-full-access`, Claude Code with its sandbox off, a T3 Code thread in
+full-access mode), a plain run works, and asking for escalation there is
+refused. Ask to run outside the sandbox only when a command exits 5, or when
+you know you are sandboxed:
+
+- **Codex** (sandboxed): run every `tapestry agent` command with
   `sandbox_permissions: "require_escalated"`, a short justification, and
   `prefix_rule: ["tapestry", "agent"]`, so the user approves it once.
 - **Codex rejects the escalation itself** (the error says you cannot ask for
-  escalated permissions under its approval policy): stop. Tell the user
-  plainly that computer use here has to run outside Codex's sandbox, and
-  that they should choose **Ask for approval** in `/permissions` (or start
-  Codex with `-a on-request`); then ask again. Never fall back to stock
-  hypruse.
+  escalated permissions under its approval policy): run it once without
+  escalation; if that exits 0, you have no sandbox, so keep running it
+  plainly. If it exits 5, stop. Tell the user plainly that computer use here
+  has to run outside Codex's sandbox, and that they should choose **Ask for
+  approval** in `/permissions` (or start Codex with `-a on-request`); then
+  ask again. Never fall back to stock hypruse.
 - **Claude Code** with its sandbox on: run it with
   `dangerouslyDisableSandbox: true`.
 
@@ -129,7 +136,9 @@ Each call opens a new window, Map-only in your home with your ring, and the
 user's focus stays where it is. Exit 4 means no window came within 15
 seconds: look with `desktop` before trying again. To open several pages, run
 it once per page. Don't open a page in a window you already have unless the
-task needs that window.
+task needs that window. When you have a link that already carries the search
+(a Google Flights `?q=` search, a booking page with the date and party size),
+open it rather than typing into the site's own search form.
 
 `tapestry agent window` prints your own terminal window's address (`--json`:
 `{"address","class","workspace","pid"}`); exit 4 when you have none (your

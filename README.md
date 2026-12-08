@@ -147,6 +147,13 @@ sudo pacman -R omarchy-tapestry passkey-push cable-uhid-bridge
 Build, checks and source layout: [docs/reference.md](docs/reference.md). Working rules:
 [AGENTS.md](AGENTS.md). MIT license.
 
+### The merge gate
+
+`tools/omarchy-vm/omarchy-vm gate` runs the merge checks natively on a warm x86 machine in the
+cloud, in about the time of an incremental compile, instead of under emulation in Docker on an Apple
+Silicon Mac. `ci/check.sh` stays the fallback without one. Details:
+[docs/omarchy-vm.md](docs/omarchy-vm.md#the-merge-gate-omarchy-vm-gate).
+
 ### Testing a branch
 
 Dev mode runs tapestry.lua, the `tapestry` commands, the shell plugins and passkey-push's watcher

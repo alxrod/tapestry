@@ -36,6 +36,7 @@ your Mac/Linux box: omarchy-vm ──coder──▶ Coder server (t4g.small, one
 | Server stopped | its 20 GiB disk, about $1.60/month |
 | Test machine, spot | about $0.07/hour |
 | Test machine, on-demand | $0.17/hour |
+| Gate machine (on-demand c7i.xlarge, kept up) | about $0.18/hour, $4.30/day |
 | A typical 20-minute test | 2 to 6 cents |
 
 `server up --budget-email you@example.com` adds an AWS Budget that emails you at 80% of a
@@ -108,6 +109,99 @@ in the guest uses it unless told to; `tests/demo/browser.sh --proxy socks5://127
 starts a browser that does, DNS included. `tests/demo/README.md` has the demo harness built on
 this (live-site preflight, consent warm-up, the agent's setup and the omnibar trigger).
 
+## The merge gate: `omarchy-vm gate`
+
+The checks a change needs before it merges (the Linux half of `ci/check.sh`) run natively on a
+long-lived x86 machine in your AWS account instead of under amd64 emulation in Docker on an Apple
+Silicon Mac, where they take 20 to 40 minutes and the compile gets OOM-killed. **This is the
+preferred gate for lanes; `ci/check.sh` on Docker is the fallback** (no gate machine, or the host
+CLI test on macOS).
+
+```sh
+vm=tools/omarchy-vm/omarchy-vm
+$vm gate --up                  # once: creates tap-gate (on-demand c7i.xlarge), then runs a gate
+$vm gate                       # every gate after that: this checkout as it is on disk
+$vm gate --ref origin/main     # a commit instead of the working tree
+$vm gate --channel rc          # the rc image instead of stable (also: edge)
+```
+
+### What a run does
+
+1. **Ship.** The commit is pushed into a git repo kept on the machine (`~/gate/repo.git`) with
+   `git push` over `coder ssh`, so only the objects the machine lacks cross the wire. Without
+   `--ref`, uncommitted and untracked files go too, as a throwaway commit on top of HEAD. Nothing
+   is pushed to any remote, and no credentials, tokens, AWS keys or git remotes reach the machine.
+   It checks the commit out into `~/gate/src`, which the container mounts read-only as `/src`.
+2. **Run, detached.** The checks run under `setsid nohup` on the machine and the command polls
+   the transcript, so a dropped `coder ssh` costs a poll, not the gate. One gate at a time per
+   machine (a second waits for the first).
+3. **Report.** The transcript, the container's `/out` (`compile.log`, `build-env.txt`, the plugin
+   and the two packages) and a summary with each step's status and wall-clock are copied to
+   `build-gate/<machine>/<commit>/` (gitignored; `--out DIR` changes it). The command prints the
+   summary, `GATE PASS` or `GATE FAIL`, and exits nonzero on a failure. The summary also shows the
+   machine's free disk and what the image and caches take.
+
+### What it covers, against `ci/check.sh`
+
+| Check | `omarchy-vm gate` | `ci/check.sh` |
+|---|---|---|
+| Compile the plugin against the channel's Hyprland headers, CTest | yes, in the container | host CTest, then in the container |
+| Symbol check, pkgver check, `tapestry.lua` test, shellcheck | yes (container) | same, in the container |
+| `tests/cli_test.sh` | yes, in the container (Arch userland, real `lua`) | on the host (macOS or Linux), and in the container |
+| `install.sh`, release and passkey-push sealed tests, `makepkg` + `namcap` + package contents | yes (container) | same, in the container |
+| `tests/omarchy_vm_test.sh`, sealed | yes, in the image (shellcheck included) | on the host |
+| No plan documents tracked | yes | yes |
+| Channels | one per run: stable by default, `--channel rc` or `edge` | stable then rc |
+| Host-OS CLI test on macOS (BSD tools) | no | yes |
+
+So for a change that touches nothing macOS-specific, a green gate on stable (and on rc when the
+change is sensitive to Hyprland or OpenSSL: `--channel rc`) is the same evidence as a green
+`ci/check.sh`. Both leave the image pinned to the channel's snapshot, so results match.
+
+### Warm and cold
+
+The machine keeps, between runs: the Docker image (rebuilt only when `ci/build.Dockerfile`, the
+channel or `--fresh-image` changes; labelled with the Dockerfile's hash), a ccache of the compiles
+(`~/gate/ccache-<channel>`, mounted into the container; it is keyed by the preprocessed source, so
+a change can't be missed, and linking, CTest and every check after the compile run every time;
+`--clean` empties it), and the git repo. The first gate on a new machine is the **cold** one
+(Docker install and image build, then a full compile that fills the cache); after that **warm**
+gates compile only what changed. Parallel compiles are `min(vCPUs, memory / 1.5 GB)`; `CI_JOBS=N`
+overrides.
+
+### Several lanes on one machine
+
+Lanes share `tap-gate` by default: each gate pushes its own commit and a lock on the machine
+(`~/gate/lock`) runs one gate at a time, in the order they ask. A gate that finds the machine busy
+prints `another gate is running on this machine; waiting for it` in its transcript and starts when
+the other finishes, so its wall-clock includes the wait. The checkout (`~/gate/src`), the image and
+the compile cache are shared, which is why they can't overlap; the cache only helps, since a
+different branch's unchanged files hit it. For gates that must run in parallel, make a second
+machine with `omarchy-vm gate tap-gate-2 --up` and point some lanes at it
+(`omarchy-vm gate tap-gate-2`); each machine has its own cache, warm after its first run.
+
+### The gate machine
+
+- `omarchy-vm gate` never creates, starts, stops or deletes a machine. If the machine is missing,
+  stopped or has lost its instance, it says so and names `omarchy-vm gate <name> --up`, which
+  creates it (on-demand, never spot; `--type` picks c7i.xlarge or c7i-flex.xlarge), starts a
+  stopped one, or restarts one whose instance is gone, then prepares it and runs the gate.
+  Starting a stopped machine gives a fresh disk, so that first gate is cold again.
+  `--prepare` builds the image on a machine that is already up and stops there (for a second
+  channel, say). Another name works: `omarchy-vm gate tap-gate-2 --up` makes a second machine so
+  two gates run in parallel. Test machines made with `up` are not gate machines (no Docker, and
+  the `coder` user has no sudo), so a lane can't gate on its own test machine.
+- The machine is the template's `purpose = gate`: Ubuntu with Docker, the `coder` user in the
+  `docker` group, and a lifetime of 7 days (`gate_max_hours` in `template/main.tf`) instead of the
+  4 hours of a test machine, so it stays warm. On-demand c7i.xlarge is about $0.18 an hour, $4.30
+  a day, while it is up; it counts toward the 8 machines and 4 vCPUs each like any other. When
+  its week is up it powers off and terminates; `gate --up` makes a new one.
+- Only c7i.xlarge and c7i-flex.xlarge (4 vCPU, 8 GiB) are allowed: the Coder server's IAM role is
+  limited to them. A larger gate machine needs both the template's `instance_type` options and
+  the stack's `ec2:InstanceType` list widened by an admin (`server up --profile`).
+- The root volume is 40 GiB. A stable image is about 3 GB and the caches 1 to 2 GB; a run needs
+  at least 4 GiB free and prunes dangling images and old runs below 6.
+
 ## Agents in the cloud
 
 An agent without AWS credentials can use a running server:
@@ -150,6 +244,8 @@ it.
 ## Limits
 
 - Edge stands in for Tapestry's rc channel; there is no published rc image.
+- A gate machine can't be a larger instance than c7i.xlarge until an admin widens the stack's IAM
+  instance-type list.
 - Mouse-wheel events from the virtual tablet don't pan the Map.
 - The Omarchy VM renders on the CPU, so a recording keeps about 3.5 of the machine's 4 vCPUs busy.
 - Server settings (`--idle-minutes`) apply when the server is created; `server down` and

@@ -1,0 +1,241 @@
+#!/usr/bin/env bash
+# Runs on an omarchy-vm gate machine (purpose gate: Ubuntu with Docker). `omarchy-vm gate` copies
+# it to ~/gate/bin and calls it over `coder ssh`; nothing here is meant to be typed by hand.
+#
+#   omvm-gate prepare                      the repo, and a look at the disk and Docker (idempotent)
+#   omvm-gate start RUN CHANNEL SHA [--jobs N] [--only-image] [--clean] [--fresh-image]
+#                                          start a gate detached and return at once
+#   omvm-gate poll RUN OFFSET              "SIZE running|done", then the transcript from OFFSET
+#   omvm-gate fetch RUN                    the run's results as a tar on stdout
+#   omvm-gate usage                        disk: the volume, docker's images, this directory
+#
+# Layout under ~/gate: repo.git (what `omarchy-vm gate` pushes to), src (the checkout the container
+# mounts read-only), ccache-<channel> (the compile cache the container mounts), runs/<RUN>/
+# (transcript.log, steps.tsv, substeps.tsv, exit, out/ = the container's /out).
+#
+# A gate is the checks a merge needs, natively on x86 with no emulation: no plan documents tracked,
+# the sealed omarchy-vm tests, and ci/linux-check-container.sh in the ci/build.Dockerfile image
+# (compile, CTest, symbol check, Lua, tests/cli_test.sh, installers, passkey-push, makepkg).
+set -euo pipefail
+
+G=${OMVM_GATE_HOME:-$HOME/gate}
+SELF=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/$(basename -- "${BASH_SOURCE[0]}")
+IMAGE=omarchy-canvas-build
+KEEP_RUNS=5
+MIN_FREE_GB=6
+
+die() { echo "omvm-gate: $*" >&2; exit 1; }
+sum() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -c1-16; }
+free_gb() { df -Pk "$G" | awk 'NR == 2 { print int($4 / 1048576) }'; }
+fmt() { printf '%dm%02ds' $(($1 / 60)) $(($1 % 60)); }
+
+cmd_prepare() {
+  command -v docker >/dev/null || die "no docker on this machine (it isn't a gate machine)"
+  docker info >/dev/null 2>&1 || die "this user can't use docker (is it in the docker group?)"
+  mkdir -p "$G/runs" "$G/src" "$G/bin"
+  [[ -d $G/repo.git ]] || git init -q --bare "$G/repo.git"
+  # Refs that keep each run's commit, so the next push sends only what changed. The newest few stay.
+  git --git-dir="$G/repo.git" for-each-ref --format='%(refname)' refs/gate/runs | sort -r | sed '1,20d' |
+    while read -r ref; do git --git-dir="$G/repo.git" update-ref -d "$ref"; done
+  echo "free disk: $(free_gb) GiB; docker $(docker version --format '{{.Server.Version}}')"
+}
+
+cmd_start() {
+  local run=${1:?} dir
+  dir=$G/runs/$run
+  mkdir -p "$dir/out"
+  # Detached: the gate outlives this ssh session and any drop of it.
+  if command -v setsid >/dev/null; then
+    setsid nohup "$SELF" _run "$@" >/dev/null 2>&1 </dev/null &
+  else
+    nohup "$SELF" _run "$@" >/dev/null 2>&1 </dev/null &
+  fi
+  echo "started $run"
+}
+
+cmd_poll() {
+  local f=$G/runs/${1:?}/transcript.log off=${2:?} size state=running
+  [[ -e $f ]] || { echo "0 running"; return; }
+  # The exit file is written after the last transcript line, so a size read once it exists is final.
+  [[ -e $G/runs/$1/exit ]] && state="done"
+  size=$(wc -c <"$f" | tr -d ' ')
+  echo "$size $state"
+  tail -c +$((off + 1)) "$f" | head -c $((size - off))
+}
+
+# Where the machine's disk went: the volume, the image and the other things this directory keeps.
+cmd_usage() {
+  df -Ph "$G" | tail -n 1
+  docker system df 2>/dev/null | head -n 3
+  du -sh "$G"/* 2>/dev/null | awk '{ n = $2; sub(".*/", "", n); print "  " $1, n }'
+}
+
+cmd_fetch() { tar -C "$G/runs/${1:?}" -cf - .; }
+
+# --- one run -----------------------------------------------------------------------------------
+RUN="" CHANNEL="" SHA="" JOBS="" ONLY_IMAGE=0 CLEAN=0 FRESH=0 DIR="" OUT="" SRC="" FAILED=0
+STEP_NOTE() { printf '%s' "$*" >"$DIR/note"; }
+
+# step NAME FUNCTION: FUNCTION runs in a subshell with errexit, so its first failing command is the
+# step's failure. The result goes to steps.tsv (name, PASS|FAIL, seconds, note) and FAILED. step
+# itself never fails and is never called as part of an `||` list: errexit would be off inside it.
+step() {
+  local name=$1 fn=$2 t0=$SECONDS rc=0 note=""
+  echo
+  echo "== $name"
+  rm -f "$DIR/note"
+  set +e
+  ( set -e; "$fn" )
+  rc=$?
+  set -e
+  [[ -s $DIR/note ]] && note=$(cat "$DIR/note")
+  printf '%s\t%s\t%s\t%s\n' "$name" "$([[ $rc == 0 ]] && echo PASS || echo FAIL)" "$((SECONDS - t0))" "$note" >>"$DIR/steps.tsv"
+  echo "-- $name: $([[ $rc == 0 ]] && echo PASS || echo "FAIL ($rc)") in $(fmt $((SECONDS - t0)))${note:+ ($note)}"
+  ((rc == 0)) || FAILED=1
+}
+
+# CI_JOBS from the machine: a -O3 -g compile of the plugin takes over 1 GB, so memory caps it.
+# Removes all but the newest N runs (their names start with the start time).
+prune_runs() {
+  local d
+  for d in $(find "$G/runs" -mindepth 1 -maxdepth 1 | sort -r | tail -n +$(($1 + 1))); do rm -rf "$d"; done
+}
+
+pick_jobs() {
+  local n m
+  n=$(nproc) m=$(awk '/MemTotal/ { print int($2 / 1572864) }' /proc/meminfo 2>/dev/null || echo "$n")
+  ((m < n)) && n=$m
+  ((n >= 1)) || n=1
+  echo "$n"
+}
+
+s_machine() {
+  [[ $(uname -m) == x86_64 ]] || { echo "this machine is $(uname -m): a gate runs natively on x86_64, never emulated"; return 1; }
+  df -Ph "$G" | tail -n 1
+  if (($(free_gb) < MIN_FREE_GB)); then
+    echo "under $MIN_FREE_GB GiB free: removing dangling docker images and the oldest runs"
+    docker image prune -f >/dev/null
+    docker builder prune -f >/dev/null
+    prune_runs 1
+  fi
+  (($(free_gb) >= 4)) || { echo "only $(free_gb) GiB free on $G: not enough for the image and the build"; return 1; }
+  STEP_NOTE "$(free_gb) GiB free"
+}
+
+s_sync() {
+  export GIT_DIR=$G/repo.git GIT_WORK_TREE=$SRC
+  git cat-file -e "$SHA^{commit}"
+  git checkout -q -f --detach "$SHA"
+  git clean -qffdx
+  echo "checked out $(git rev-parse --short=12 HEAD): $(git ls-files | wc -l | tr -d ' ') files"
+}
+
+s_plan() {
+  local tracked
+  tracked=$(git --git-dir="$G/repo.git" ls-tree -r --name-only "$SHA" -- plan shell/omnibar/plan)
+  [[ -z $tracked ]] || { echo "plan/ and shell/omnibar/plan/ are local design scratch, never committed (AGENTS.md):"; echo "$tracked"; return 1; }
+}
+
+s_image() {
+  local tag=$IMAGE:$CHANNEL want have flags=()
+  want=$(sum "$SRC/ci/build.Dockerfile")
+  have=$(docker image inspect -f '{{index .Config.Labels "tapestry.dockerfile"}}' "$tag" 2>/dev/null || true)
+  if ((FRESH == 0)) && [[ $have == "$want" ]]; then
+    STEP_NOTE "cached, $(docker image ls --format '{{.Size}}' "$tag") on disk"
+    return
+  fi
+  ((FRESH)) && flags=(--pull --no-cache)
+  # No --platform: this machine is x86_64, the image's architecture (s_machine checked).
+  docker build "${flags[@]}" --build-arg OMARCHY_CHANNEL="$CHANNEL" --label "tapestry.dockerfile=$want" \
+    -t "$tag" -f "$SRC/ci/build.Dockerfile" "$SRC/ci"
+  docker image prune -f >/dev/null
+  STEP_NOTE "built, $(docker image ls --format '{{.Size}}' "$tag") on disk"
+}
+
+# The sealed omarchy-vm tests, in the image: it has the shellcheck, jq and git they need, and
+# shasum, which Arch keeps outside the default PATH.
+s_vm_tests() {
+  set -o pipefail
+  docker run --rm --name "tapestry-gate-vm-$RUN" -v "$SRC:/src:ro" "$IMAGE:$CHANNEL" \
+    bash -c 'PATH=$PATH:/usr/bin/core_perl exec bash /src/tests/omarchy_vm_test.sh' | tail -n 20
+}
+
+# Closes the container's own "== step" sections into substeps.tsv with their wall-clock.
+substeps() {
+  local line cur="" t0=$SECONDS
+  while IFS= read -r line; do
+    printf '%s\n' "$line"
+    if [[ $line == "== "* ]]; then
+      [[ -z $cur ]] || printf '%s\t%s\n' "$cur" "$((SECONDS - t0))" >>"$DIR/substeps.tsv"
+      cur=${line#== } t0=$SECONDS
+    fi
+  done
+  [[ -z $cur ]] || printf '%s\t%s\n' "$cur" "$((SECONDS - t0))" >>"$DIR/substeps.tsv"
+}
+
+s_linux() {
+  set -o pipefail
+  local cache=$G/ccache-$CHANNEL n=${JOBS:-$(pick_jobs)}
+  ((CLEAN == 0)) || rm -rf "$cache"
+  mkdir -p "$cache"
+  chmod 777 "$cache"
+  STEP_NOTE "$n parallel compiles"
+  # /src is read-only; /out and the compile cache are the container's only writable mounts. The
+  # container hands /out back to this user when it is done.
+  docker run --rm --name "tapestry-gate-$RUN" \
+    -v "$SRC:/src:ro" -v "$OUT:/out" -v "$cache:/ccache" \
+    -e CI_JOBS="$n" -e CCACHE_DIR=/ccache -e CI_OUT_OWNER="$(id -u):$(id -g)" \
+    "$IMAGE:$CHANNEL" bash /src/ci/linux-check-container.sh 2>&1 | substeps
+  STEP_NOTE "$n parallel compiles, compile cache $(du -sh "$cache" | cut -f1)"
+}
+
+cmd_run() {
+  RUN=${1:?} CHANNEL=${2:?} SHA=${3:?}
+  shift 3
+  [[ $CHANNEL =~ ^(stable|rc|edge)$ ]] || die "unknown channel $CHANNEL"
+  while (($#)); do
+    case $1 in
+      --jobs) JOBS=${2:?--jobs needs a number}; shift ;;
+      --only-image) ONLY_IMAGE=1 ;;
+      --clean) CLEAN=1 ;;
+      --fresh-image) FRESH=1 ;;
+      *) die "unknown option $1" ;;
+    esac
+    shift
+  done
+  DIR=$G/runs/$RUN OUT=$DIR/out SRC=$G/src
+  exec >>"$DIR/transcript.log" 2>&1
+  : >"$DIR/steps.tsv"
+  : >"$DIR/substeps.tsv"
+  trap '[[ -e $DIR/exit ]] || echo 1 >"$DIR/exit"' EXIT
+  # One gate at a time per machine: they share the checkout, the image and the compile cache.
+  if command -v flock >/dev/null; then
+    exec 9>"$G/lock"
+    flock -n 9 || { echo "another gate is running on this machine; waiting for it"; flock 9; }
+  fi
+  echo "gate $RUN: $SHA, channel $CHANNEL, $(date -u +%H:%M:%S) UTC on $(hostname), $(nproc 2>/dev/null || echo '?') vCPU"
+  step machine s_machine
+  ((FAILED)) || step sync s_sync
+  ((FAILED)) || step image s_image
+  if ((FAILED == 0 && ONLY_IMAGE == 0)); then
+    # Independent of each other: all three run, so one report lists every failure. tests/cli_test.sh
+    # runs inside linux-checks ("CLI scripts"), on the Arch userland an Omarchy install has.
+    step plan-docs s_plan
+    step omarchy-vm-test s_vm_tests
+    step linux-checks s_linux
+  fi
+  prune_runs "$KEEP_RUNS"
+  echo
+  echo "gate $RUN: $([[ $FAILED == 0 ]] && echo PASS || echo FAIL)"
+  echo "$FAILED" >"$DIR/exit"
+}
+
+case ${1:-} in
+  prepare) shift; cmd_prepare "$@" ;;
+  start) shift; cmd_start "$@" ;;
+  poll) shift; cmd_poll "$@" ;;
+  fetch) shift; cmd_fetch "$@" ;;
+  usage) cmd_usage ;;
+  _run) shift; cmd_run "$@" ;;
+  *) die "usage: omvm-gate prepare | start RUN CHANNEL SHA [options] | poll RUN OFFSET | fetch RUN | usage" ;;
+esac

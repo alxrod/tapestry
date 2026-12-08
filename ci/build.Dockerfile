@@ -20,7 +20,8 @@ ARG OMARCHY_KEY=40DFB630FF42BCFFB047046CF0134EE680CAC571
 
 # pacman's download sandbox (seccomp + alpm user) fails under amd64 emulation on Apple
 # Silicon (DisableSandbox). Package signatures are still verified; only the downloader sandbox
-# is off.
+# is off. It stays on native x86 too, so one Dockerfile gives one image everywhere. ccache is for
+# callers that keep a cache directory between runs (omarchy-vm gate); without one it does nothing.
 RUN set -eu; \
     case "$OMARCHY_CHANNEL" in \
       stable) mirror='https://stable-mirror.omarchy.org/$repo/os/$arch'; pkgs='https://pkgs.omarchy.org/stable/$arch' ;; \
@@ -40,7 +41,7 @@ RUN set -eu; \
       pacman -Rdd --noconfirm openssl-3; \
     fi; \
     pacman -Suu --noconfirm --needed \
-      cmake ninja pkgconf binutils git lua jq python shellcheck namcap \
+      cmake ninja ccache pkgconf binutils git lua jq python shellcheck namcap \
       hyprland cairo pixman pango libdrm libinput wayland wayland-protocols libxkbcommon; \
     pacman -Scc --noconfirm; \
     echo "$OMARCHY_CHANNEL" > /etc/omarchy-canvas-build-channel

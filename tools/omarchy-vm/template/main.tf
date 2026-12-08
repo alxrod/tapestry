@@ -33,9 +33,15 @@ variable "max_running" {
 }
 
 variable "max_hours" {
-  description = "Each machine powers itself off, and is terminated, this many hours after it boots."
+  description = "Each test machine powers itself off, and is terminated, this many hours after it boots."
   type        = number
   default     = 4
+}
+
+variable "gate_max_hours" {
+  description = "The same limit for a gate machine (purpose gate), which stays up between merge gates so its docker image and compile cache stay warm."
+  type        = number
+  default     = 168
 }
 
 variable "subnet_id" {
@@ -91,10 +97,29 @@ data "coder_parameter" "market" {
   }
 }
 
+data "coder_parameter" "purpose" {
+  name         = "purpose"
+  display_name = "Purpose"
+  description  = "test: runs an Omarchy VM and is gone in hours. gate: Docker for `omarchy-vm gate`, kept up for days so its caches stay warm."
+  type         = "string"
+  default      = "test"
+  mutable      = false
+  option {
+    name  = "Test an Omarchy VM"
+    value = "test"
+  }
+  option {
+    name  = "Merge gate (Docker)"
+    value = "gate"
+  }
+}
+
 locals {
   starting      = data.coder_workspace.me.transition == "start"
   is_preview    = data.coder_workspace_owner.me.login_type == null || data.coder_workspace_owner.me.login_type == ""
   instance_type = data.coder_parameter.instance_type.value
+  gate          = data.coder_parameter.purpose.value == "gate"
+  max_hours     = local.gate ? var.gate_max_hours : var.max_hours
   tags = merge(var.extra_tags, {
     TapestryOmarchyVm = var.stack
     OmarchyVmRole     = "workspace"
@@ -103,13 +128,18 @@ locals {
   })
   subnet_id = var.subnet_id != "" ? var.subnet_id : (length(data.aws_subnets.default.ids) > 0 ? sort(data.aws_subnets.default.ids)[0] : "")
   cloud_config = {
-    bootcmd = [["cloud-init-per", "once", "coder-gid", "groupadd", "--gid", "2000", "coder"]]
-    users   = [{ name = "coder", uid = 2000, primary_group = "coder", groups = ["kvm"], shell = "/bin/bash", sudo = null }]
+    # A gate machine's coder user runs docker, so the group must exist before the user and the agent do.
+    bootcmd = concat(
+      [["cloud-init-per", "once", "coder-gid", "groupadd", "--gid", "2000", "coder"]],
+      local.gate ? [["cloud-init-per", "once", "docker-gid", "groupadd", "--system", "docker"]] : []
+    )
+    users = [{ name = "coder", uid = 2000, primary_group = "coder", groups = local.gate ? ["kvm", "docker"] : ["kvm"], shell = "/bin/bash", sudo = null }]
     write_files = [
+      { path = "/etc/omarchy-vm/purpose", owner = "root:root", permissions = "0644", content = "${data.coder_parameter.purpose.value}\n" },
       { path = "/etc/omarchy-vm/agent-init", owner = "root:root", permissions = "0755", content = coder_agent.main.init_script },
       { path = "/etc/systemd/system/omarchy-vm-agent.service", owner = "root:root", permissions = "0644", content = file("${path.module}/agent.service") },
       { path = "/etc/systemd/system/omarchy-vm-hard-stop.service", owner = "root:root", permissions = "0644", content = file("${path.module}/hard-stop.service") },
-      { path = "/etc/systemd/system/omarchy-vm-hard-stop.timer", owner = "root:root", permissions = "0644", content = replace(file("${path.module}/hard-stop.timer"), "@HOURS@", tostring(var.max_hours)) },
+      { path = "/etc/systemd/system/omarchy-vm-hard-stop.timer", owner = "root:root", permissions = "0644", content = replace(file("${path.module}/hard-stop.timer"), "@HOURS@", tostring(local.max_hours)) },
       { path = "/usr/local/sbin/omarchy-vm-setup", owner = "root:root", permissions = "0755", content = file("${path.module}/setup.sh") },
     ]
     runcmd = [["/usr/local/sbin/omarchy-vm-setup"]]

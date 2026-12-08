@@ -1,5 +1,6 @@
 #!/bin/bash
-# First boot of an omarchy-vm workspace machine (cloud-init runcmd). The lifetime timer comes
+# First boot of an omarchy-vm workspace machine (cloud-init runcmd), for purpose test (an Omarchy VM
+# under QEMU) or gate (Docker, for `omarchy-vm gate`). The lifetime timer comes
 # first: if it can't be armed, the machine powers off instead of running without a limit. The
 # Coder agent starts before the packages install, so `coder ssh` connects early; omvm-host waits
 # for this script to finish (/var/lib/omarchy-vm/ready) before it does anything.
@@ -13,6 +14,13 @@ systemctl enable --now omarchy-vm-agent.service
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get -o DPkg::Lock::Timeout=300 -qq update
-apt-get -o DPkg::Lock::Timeout=300 -qq install -y qemu-system-x86 qemu-utils jq zstd socat aria2 ffmpeg
+if [[ $(cat /etc/omarchy-vm/purpose 2>/dev/null) == gate ]]; then
+  # A merge gate runs Docker, not an Omarchy VM. The coder user is already in the docker group
+  # (main.tf makes the group before the user), so the agent's sessions can use the daemon.
+  apt-get -o DPkg::Lock::Timeout=300 -qq install -y docker.io docker-buildx jq git
+  systemctl enable --now docker
+else
+  apt-get -o DPkg::Lock::Timeout=300 -qq install -y qemu-system-x86 qemu-utils jq zstd socat aria2 ffmpeg
+fi
 install -d -m 0755 /var/lib/omarchy-vm
 touch /var/lib/omarchy-vm/ready

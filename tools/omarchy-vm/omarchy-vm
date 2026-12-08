@@ -32,6 +32,13 @@
 #                            127.0.0.1:PORT (default 1080) that leaves from THIS machine's network.
 #                            Nothing uses it unless told to (e.g. tests/demo/browser.sh --proxy).
 #
+# The merge gate (the checks a change needs before it merges), natively on an x86 machine:
+#   omarchy-vm gate [NAME] [--ref REF] [--channel stable|rc|edge] [--out DIR]
+#                          [--clean] [--fresh-image] [--prepare]   NAME defaults to tap-gate
+#   omarchy-vm gate [NAME] --up [--type c7i.xlarge]  the same, creating the on-demand machine or
+#                          starting it when it is missing or stopped; without --up a machine that
+#                          isn't up is an error. Nothing here ever stops or deletes a machine.
+#
 # Cloud agents without AWS credentials can use a running server: set OMARCHY_VM_CODER_URL and
 # OMARCHY_VM_CODER_TOKEN (`omarchy-vm server status --show-token` prints them).
 # Single-quoted strings passed to `coder ssh` are commands for the remote shell, expanded there.
@@ -455,6 +462,19 @@ install_source() {
   git -C "$dir" archive --format=tar.gz "$SRC_TREE" | hostc "$name" install
 }
 
+# Creates the workspace; PURPOSE (gate) is passed only when it isn't the template's default (test).
+ws_create() {
+  local name=$1 type=$2 market=$3 purpose=${4:-} extra=()
+  [[ -z $purpose ]] || extra=(--parameter "purpose=$purpose")
+  say "creating workspace $name ($type, $market${purpose:+, $purpose})"
+  mkdir -p "$home/logs"
+  coderc create "$name" --template "$TEMPLATE" --parameter "instance_type=$type" --parameter "market=$market" "${extra[@]}" --yes \
+    >"$home/logs/$name-create.log" 2>&1 || {
+    grep -E 'Error|error' "$home/logs/$name-create.log" | tail -n 5 >&2
+    die "creating $name failed (log: $home/logs/$name-create.log); run \`omarchy-vm down $name\` before trying again"
+  }
+}
+
 ws_up() {
   local name=${1:-} channel=edge market=spot type=c7i-flex.xlarge checkout=$repo
   [[ -n $name ]] || usage
@@ -476,13 +496,7 @@ ws_up() {
   active=$(active_template_name || true) want=tmpl-$(template_hash)
   [[ $active == "$want" ]] || say "note: the server's template is ${active:-unknown}, this checkout's is $want (\`omarchy-vm template push\` if template/ changed)"
   local t0=$SECONDS
-  say "creating workspace $name ($type, $market)"
-  mkdir -p "$home/logs"
-  coderc create "$name" --template "$TEMPLATE" --parameter "instance_type=$type" --parameter "market=$market" --yes \
-    >"$home/logs/$name-create.log" 2>&1 || {
-    grep -E 'Error|error' "$home/logs/$name-create.log" | tail -n 5 >&2
-    die "creating $name failed (log: $home/logs/$name-create.log); run \`omarchy-vm down $name\` before trying again"
-  }
+  ws_create "$name" "$type" "$market"
   coderc ssh "$name" -- 'mkdir -p "$HOME/bin" && cat > "$HOME/bin/omvm-host" && chmod +x "$HOME/bin/omvm-host"' <"$here/host/omvm-host"
   hostc "$name" fetch "$channel"
   hostc "$name" boot
@@ -529,6 +543,216 @@ ws_shot() {
   echo "$out"
 }
 
+# --- the merge gate -----------------------------------------------------------------------------
+# Runs on a gate machine: a long-lived on-demand workspace (purpose gate) with Docker, which keeps
+# the build image, a compile cache and a git repo between runs, so a run after the first only
+# compiles what changed. tools/omarchy-vm/host/omvm-gate is the part that runs there.
+hostg() {
+  local name=$1
+  shift
+  coderc ssh "$name" -- "\"\$HOME/gate/bin/omvm-gate\" $(printf '%q ' "$@")"
+}
+
+# "missing", or the workspace's build status and its agent's: "running connected".
+gate_status() {
+  coderc list -o json | jq -r --arg n "$1" '[.[] | select(.name == $n)][0]
+    | if . == null then "missing" else "\(.latest_build.status) \([.latest_build.resources[]?.agents[]?.status][0] // "none")" end'
+}
+
+gate_machines_running() {
+  coderc list -o json | jq '[.[] | select(.latest_build.status | IN("running", "starting", "pending"))] | length'
+}
+
+# Leaves the gate machine NAME running with Docker, or dies saying what to do. Only UP lets it
+# create or start one; it never stops or deletes anything.
+GATE_BROUGHT_UP=0
+gate_machine() {
+  local name=$1 up=$2 type=$3 st agent n max line
+  mkdir -p "$home/logs"
+  line=$(gate_status "$name") || die "can't list workspaces on the Coder server"
+  read -r st agent <<<"$line"
+  case $st in
+    running)
+      if [[ $agent == disconnected || $agent == timeout ]]; then
+        ((up)) || die "gate machine $name is gone (its machine powered off at its lifetime limit or was interrupted); omarchy-vm gate $name --up starts a fresh one"
+        say "gate machine $name lost its machine; restarting it (the image and compile cache are rebuilt)"
+        GATE_BROUGHT_UP=1
+        coderc restart "$name" --yes >/dev/null 2>"$home/logs/$name-start.log" || die "restarting $name failed (log: $home/logs/$name-start.log)"
+      fi ;;
+    missing | stopped)
+      ((up)) || die "gate machine $name is $([[ $st == missing ]] && echo "not created" || echo stopped); omarchy-vm gate $name --up $([[ $st == missing ]] && echo "creates it (on-demand $type)" || echo "starts it"), then every gate on it is warm"
+      n=$(gate_machines_running) max=$(template_max_running)
+      ((n < max)) || die "$n of $max machines are running; omarchy-vm list shows them, and a finished test machine's owner runs omarchy-vm down <name>"
+      GATE_BROUGHT_UP=1
+      if [[ $st == missing ]]; then
+        ws_create "$name" "$type" on-demand gate
+      else
+        say "starting gate machine $name (a stopped machine comes back empty: the image and compile cache are rebuilt)"
+        coderc start "$name" --yes >/dev/null 2>"$home/logs/$name-start.log" || die "starting $name failed (log: $home/logs/$name-start.log)"
+      fi ;;
+    starting | pending) die "gate machine $name is still starting; try again in a minute" ;;
+    *) die "gate machine $name is $st; it can't be used (omarchy-vm list; an owner removes it with omarchy-vm down $name, and omarchy-vm gate $name --up makes a new one)" ;;
+  esac
+  local rc=0
+  coderc ssh "$name" -- 'grep -qx gate /etc/omarchy-vm/purpose 2>/dev/null || exit 3
+    for i in $(seq 1 300); do [ -e /var/lib/omarchy-vm/ready ] && break; sleep 3; done
+    [ -e /var/lib/omarchy-vm/ready ] || exit 5
+    docker info >/dev/null 2>&1 || exit 4' || rc=$?
+  case $rc in
+    0) ;;
+    3) die "$name is a test machine, not a gate machine (no Docker, and no sudo to add it); use the default tap-gate, or another new name with omarchy-vm gate <name> --up" ;;
+    4) die "docker isn't answering on $name; omarchy-vm host $name -- systemctl status docker" ;;
+    5) die "$name's first-boot setup didn't finish in 15 minutes; omarchy-vm host $name -- tail /var/log/cloud-init-output.log" ;;
+    *) die "can't reach $name over coder ssh (exit $rc)" ;;
+  esac
+}
+
+# GATE_SHA is the commit to check and GATE_LABEL names it. Without a REF it is the checkout as it is
+# on disk: HEAD, or a throwaway commit on top of it holding the uncommitted and untracked files.
+GATE_SHA="" GATE_LABEL=""
+gate_commit() {
+  local dir=$1 ref=$2
+  git -C "$dir" rev-parse --git-dir >/dev/null 2>&1 || die "$dir is not a git checkout"
+  if [[ -n $ref ]]; then
+    GATE_SHA=$(git -C "$dir" rev-parse --verify --quiet "$ref^{commit}") || die "gate: $ref is not a commit in $dir (git fetch it first?)"
+    GATE_LABEL=${GATE_SHA:0:12}
+    return
+  fi
+  source_tree "$dir"
+  if [[ $SRC_DIRTY == true ]]; then
+    GATE_SHA=$(GIT_AUTHOR_NAME=omarchy-vm GIT_AUTHOR_EMAIL=omarchy-vm@localhost GIT_COMMITTER_NAME=omarchy-vm GIT_COMMITTER_EMAIL=omarchy-vm@localhost \
+      git -C "$dir" -c commit.gpgsign=false commit-tree "$SRC_TREE" -p "$SRC_HEAD" -m "omarchy-vm gate: $SRC_BRANCH plus uncommitted changes")
+    GATE_LABEL=${SRC_HEAD:0:12}+${SRC_TREE:0:8}
+  else
+    GATE_SHA=$SRC_HEAD GATE_LABEL=${SRC_HEAD:0:12}
+  fi
+}
+
+# git's `ssh` for the push below: it runs the command git gives it on the machine, over coder ssh.
+gate_git_ssh() {
+  local name=$1
+  shift 2
+  coderc ssh "$name" -- "$1"
+}
+
+# Pushes the commit into the machine's repo over coder ssh, so only objects it lacks cross the wire
+# and the machine needs no credentials, remotes or tarball of the tree.
+gate_push() {
+  local name=$1 dir=$2 run=$3 sha=$4 try
+  for try in 1 2 3; do
+    GIT_SSH_COMMAND="$(printf '%q ' "$here/omarchy-vm" _git-ssh "$name")" GIT_SSH_VARIANT=simple \
+      git -C "$dir" push --quiet "ssh://$name/home/coder/gate/repo.git" "$sha:refs/gate/runs/$run" && return
+    say "pushing to $name failed (try $try of 3)"
+    sleep 3
+  done
+  die "couldn't push $sha to $name"
+}
+
+# Prints the run's transcript as it grows and returns when it has finished. A dropped coder ssh
+# only costs a poll: the gate runs detached on the machine.
+gate_follow() {
+  local name=$1 run=$2 transcript=$3 off=0 fails=0 tmp hdr size state
+  tmp=$(mktemp)
+  : >"$transcript"
+  while :; do
+    if hostg "$name" poll "$run" "$off" >"$tmp" 2>/dev/null && hdr=$(head -n 1 "$tmp") && [[ $hdr =~ ^([0-9]+)\ (running|done)$ ]]; then
+      fails=0 size=${BASH_REMATCH[1]} state=${BASH_REMATCH[2]}
+      tail -n +2 "$tmp" | tee -a "$transcript"
+      off=$size
+      [[ $state == "done" ]] && break
+    else
+      ((++fails < 60)) || { rm -f "$tmp"; die "lost contact with $name for 5 minutes; the gate keeps running there: omarchy-vm host $name -- tail -f gate/runs/$run/transcript.log"; }
+    fi
+    sleep "${OMARCHY_VM_GATE_POLL:-5}"
+  done
+  rm -f "$tmp"
+}
+
+fmt_secs() { printf '%dm%02ds' $(($1 / 60)) $(($1 % 60)); }
+
+# The summary table from the run's steps.tsv and substeps.tsv; $2 and $3 are the local wall-clock
+# of bringing the machine up and of shipping the commit.
+gate_summary() {
+  local dir=$1 up_s=$2 ship_s=$3 total_s=$4 name st secs note
+  printf '%-20s %-5s %7s  %s\n' step status time note
+  ((GATE_BROUGHT_UP)) && printf '%-20s %-5s %7s  %s\n' machine-up PASS "$(fmt_secs "$up_s")" "created or started, first-boot setup"
+  printf '%-20s %-5s %7s  %s\n' ship PASS "$(fmt_secs "$ship_s")" "push to the machine's repo"
+  while IFS=$'\t' read -r name st secs note; do
+    printf '%-20s %-5s %7s  %s\n' "$name" "$st" "$(fmt_secs "$secs")" "$note"
+    if [[ $name == linux-checks && -s $dir/substeps.tsv ]]; then
+      while IFS=$'\t' read -r name secs; do printf '  %-18s %5s %7s\n' "${name:0:18}" "" "$(fmt_secs "$secs")"; done <"$dir/substeps.tsv"
+    fi
+  done <"$dir/steps.tsv"
+  printf '%-20s %-5s %7s\n' total "" "$(fmt_secs "$total_s")"
+}
+
+ws_gate() {
+  local name="" ref="" channel=stable out="" up=0 prepare=0 clean=0 fresh=0 type=c7i.xlarge checkout=$repo
+  while (($#)); do
+    case $1 in
+      --ref | --channel | --out | --type | --checkout)
+        (($# >= 2)) || die "gate: $1 needs a value"
+        case $1 in
+          --ref) ref=$2 ;; --channel) channel=$2 ;; --out) out=$2 ;; --type) type=$2 ;; --checkout) checkout=$2 ;;
+        esac
+        shift 2 ;;
+      --up) up=1; shift ;;
+      --prepare) prepare=1; shift ;;
+      --clean) clean=1; shift ;;
+      --fresh-image) fresh=1; shift ;;
+      -*) die "gate: unknown option $1" ;;
+      *) [[ -z $name ]] || die "gate: one machine name only (got $name and $1)"; name=$1; shift ;;
+    esac
+  done
+  name=${name:-tap-gate}
+  valid_name "$name"
+  [[ $channel =~ ^(stable|rc|edge)$ ]] || die "gate: --channel is stable, rc or edge"
+  [[ $type =~ ^c7i(-flex)?\.[0-9a-z]+$ ]] || die "gate: --type is an instance type such as c7i.xlarge"
+  [[ -z ${CI_JOBS:-} || ${CI_JOBS:-} =~ ^[1-9][0-9]*$ ]] || die "gate: CI_JOBS is a number"
+  need git jq tar
+  session
+
+  local t0=$SECONDS t_up=0 t_ship t_run run flags=()
+  gate_machine "$name" "$up" "$type"
+  t_up=$((SECONDS - t0))
+
+  gate_commit "$checkout" "$ref"
+  [[ -n $out ]] || out=$(git -C "$checkout" rev-parse --show-toplevel)/build-gate/$name/$GATE_LABEL
+  mkdir -p "$out"
+  run=$(date +%s)-$$-${GATE_LABEL:0:12}
+  say "gate on $name: $GATE_LABEL, $channel channel$([[ $GATE_LABEL == *+* ]] && echo ", with uncommitted changes")"
+
+  t_run=$SECONDS
+  coderc ssh "$name" -- 'mkdir -p "$HOME/gate/bin" && cat > "$HOME/gate/bin/omvm-gate" && chmod +x "$HOME/gate/bin/omvm-gate"' <"$here/host/omvm-gate"
+  hostg "$name" prepare >&2
+  gate_push "$name" "$checkout" "$run" "$GATE_SHA"
+  ((prepare)) && flags+=(--only-image)
+  ((clean)) && flags+=(--clean)
+  ((fresh)) && flags+=(--fresh-image)
+  [[ -z ${CI_JOBS:-} ]] || flags+=(--jobs "$CI_JOBS")
+  hostg "$name" start "$run" "$channel" "$GATE_SHA" ${flags[@]+"${flags[@]}"} >/dev/null
+  t_ship=$((SECONDS - t_run))
+
+  gate_follow "$name" "$run" "$out/transcript.log"
+  hostg "$name" fetch "$run" | tar -xf - -C "$out"
+  {
+    echo "gate $name $GATE_SHA ($GATE_LABEL), $channel channel"
+    gate_summary "$out" "$t_up" "$t_ship" $((SECONDS - t0))
+    echo
+    echo "disk on $name:"
+    hostg "$name" usage 2>/dev/null | sed 's/^/  /' || true
+  } | tee "$out/summary.txt"
+  local rc
+  rc=$(cat "$out/exit" 2>/dev/null || echo 1)
+  echo
+  if [[ $rc == 0 ]]; then
+    echo "GATE PASS ($GATE_LABEL, $channel) in $(fmt_secs $((SECONDS - t0))); results in $out"
+  else
+    echo "GATE FAIL ($GATE_LABEL, $channel): the first failing step's output is in $out/transcript.log" >&2
+    return 1
+  fi
+}
+
 cmd=${1:-}
 shift || true
 case $cmd in
@@ -571,6 +795,8 @@ case $cmd in
     coderc delete "$name" --yes >"$home/logs/$name-delete.log" 2>&1 ||
       { tail -n 5 "$home/logs/$name-delete.log" >&2; die "deleting $name failed (log: $home/logs/$name-delete.log)"; }
     say "deleted $name (its machine is terminated)" ;;
+  gate) ws_gate "$@" ;;
+  _git-ssh) session; gate_git_ssh "$@" ;;
   list) session; coderc list -o json | jq -r '.[] | "\(.name)\t\(.latest_build.status)\t\(.created_at[0:16])"' ;;
   socks)
     name=${1:-}; [[ -n $name ]] || usage; valid_name "$name"; port=${2:-1080}

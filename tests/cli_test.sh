@@ -40,9 +40,10 @@ echo '{}' >"$tmp/glasses-time/i18n/en.json"
 export OMARCHY_CANVAS_GLASSES_TIME="$tmp/glasses-time"
 glasses_time="$HOME/.config/omarchy/plugins/tapestry.glasses-time"
 island="$HOME/.config/omarchy/plugins/tapestry.island"
-mkdir -p "$tmp/skill"
-echo '# tapestry-agent' >"$tmp/skill/SKILL.md"
-export OMARCHY_CANVAS_SKILL="$tmp/skill"
+mkdir -p "$tmp/skills/tapestry-agent"
+echo '# tapestry-agent' >"$tmp/skills/tapestry-agent/SKILL.md"
+export OMARCHY_CANVAS_SKILLS="$tmp/skills"
+skill_target="$tmp/skills/tapestry-agent"
 # The installed Hyprland's pkg-config file: none unless a test writes one (hyprland_pc VERSION).
 export OMARCHY_CANVAS_HYPRLAND_PC="$tmp/hyprland.pc"
 hyprland_pc() { printf 'Name: Hyprland\nVersion: %s\n' "$1" >"$OMARCHY_CANVAS_HYPRLAND_PC"; }
@@ -119,6 +120,62 @@ if [[ $1 == theme && $2 == set ]]; then
 fi
 [[ -z ${OMARCHY_PLUGIN_FAILS:-} ]]
 EOF
+
+# Agent computer use's tools. Only uv is needed here (OMARCHY_CANVAS_AGENT_NEEDS names the
+# commands; the build tools are the build machine's business). uv: tool dir [--bin], and tool
+# install, which logs, writes the receipt and puts the tool's command in the bin folder: hypruse
+# logs and prints its doctor ($HYPRUSE_DOCTOR); deskpilot logs, and its plugin build leaves the
+# build deskpilot names after the running Hyprland's commit (abc in hypr_version).
+export OMARCHY_CANVAS_AGENT_NEEDS="uv:uv"
+uv_tools="$tmp/uv-tools" uv_bin="$tmp/uv-bin"
+export UV_TOOLS="$uv_tools" UV_BIN="$uv_bin" A11Y_SWITCH="$tmp/a11y-switch"
+cat >"$stubs/uv" <<'UV'
+#!/usr/bin/env bash
+if [[ $1 == tool && $2 == dir ]]; then
+  if [[ ${3:-} == --bin ]]; then echo "$UV_BIN"; else echo "$UV_TOOLS"; fi
+  exit 0
+fi
+echo "uv $*" >>"$CALLS"
+[[ $1 == tool && $2 == install ]] || exit 1
+if [[ -n ${UV_FAILS:-} ]]; then echo "network down" >&2; exit 1; fi
+spec=${4:-$3}
+name=${spec%%[ =@]*}
+mkdir -p "$UV_TOOLS/$name" "$UV_BIN"
+echo "requirements = [{ name = \"$spec\" }]" >"$UV_TOOLS/$name/uv-receipt.toml"
+if [[ $name == hypruse ]]; then
+  cat >"$UV_BIN/hypruse" <<'HYPRUSE'
+#!/usr/bin/env bash
+echo "hypruse $*" >>"$CALLS"
+if [[ $1 == doctor ]]; then printf '%s\n' "${HYPRUSE_DOCTOR:-[ok] session}"; fi
+if [[ $1 == a11y && ${2:-} == on ]]; then echo on >"$A11Y_SWITCH"; fi
+if [[ $1 == a11y && -z ${2:-} ]]; then echo "session accessibility switch: $(cat "$A11Y_SWITCH" 2>/dev/null || echo off)"; fi
+HYPRUSE
+else
+  cat >"$UV_BIN/deskpilot" <<'DESKPILOT'
+#!/usr/bin/env bash
+echo "deskpilot $*" >>"$CALLS"
+mkdir -p "$HOME/.local/share/deskpilot"
+touch "$HOME/.local/share/deskpilot/deskpilot-abc-123.so"
+echo '{}'
+DESKPILOT
+fi
+chmod +x "$UV_BIN/$name"
+UV
+# omarchy-default-agent: prints the chosen agent (~/.config/omarchy/defaults/agent); --installed
+# claude succeeds while $CLAUDE_INSTALLED; --select AGENT logs and chooses it.
+cat >"$stubs/omarchy-default-agent" <<'AGENT'
+#!/usr/bin/env bash
+file="$HOME/.config/omarchy/defaults/agent"
+case ${1:-} in
+  "") if [[ -f $file ]]; then cat "$file"; fi ;;
+  --installed) [[ $2 == claude && -n ${CLAUDE_INSTALLED:-} ]] ;;
+  --select) echo "omarchy-default-agent $*" >>"$CALLS"; mkdir -p "${file%/*}"; echo "$2" >"$file" ;;
+  *) echo "omarchy-default-agent $*" >>"$CALLS"; exit 1 ;;
+esac
+AGENT
+# A default agent chosen, so enable has nothing to say about it outside the tests for it.
+mkdir -p "$HOME/.config/omarchy/defaults"
+echo claude >"$HOME/.config/omarchy/defaults/agent"
 
 if [[ -n $omarchy_bin ]]; then
   cp "$omarchy_bin/omarchy-hyprland-workspace-layout-current" "$omarchy_bin/omarchy-hyprland-workspace-layout-default" "$stubs/"
@@ -353,7 +410,9 @@ rm -f "$disabled_file"
 HYPR_VERSION_JSON=$(hypr_version 0.56.2 v0.56.2) HYPR_PLUGINS=$loaded_list "$cli" status >"$tmp/status-old-hypr"
 check "status on Hyprland 0.56: agent computer use off, and why" \
   'grep -qx "disabled (Hyprland 0.56.2; needs Omarchy 4.6 or newer, Hyprland 0.57): agent computer use" "$tmp/status-old-hypr"'
-check "  its other lines as before" '[[ $(grep -v "^disabled" "$tmp/status-old-hypr") == "$(cat "$tmp/status-all-hooks")" ]]'
+# Without agent computer use, no lines about its skills and tools either.
+check "  its other lines as before, without the agent skills' and tools'" \
+  '[[ $(grep -v "^disabled" "$tmp/status-old-hypr") == "$(grep -vE "^(skill |hypruse:|deskpilot:|agent tools:|chrome a11y:)" "$tmp/status-all-hooks")" ]]'
 HYPR_VERSION_JSON=$(hypr_version 0.56.2 v0.56.2) "$cli" status >"$tmp/status-old-hypr"
 check "  with the plugin not loaded too" 'grep -q "^disabled (Hyprland 0.56.2; .*): agent computer use$" "$tmp/status-old-hypr"'
 HYPR_VERSION_JSON=$(hypr_version 0.57.2 v0.57.2) HYPR_PLUGINS=$loaded_list "$cli" status >"$tmp/status-new-hypr"
@@ -639,29 +698,29 @@ OMARCHY_PLUGIN_FAILS=1 "$cli" enable >/dev/null 2>&1 && enable_rc=0 || enable_rc
 check "enable fails when the shell can't enable its plugins" '[[ $enable_rc == 1 ]]'
 "$cli" disable >/dev/null
 
-# The agent skill: enable links it into the skills folder of each agent whose own folder is there,
-# making the skills folder; never into an agent's that isn't, and nothing stops enable.
+# The agent skill: enable links it into Claude Code's skills folder, making ~/.claude/skills when
+# Claude Code isn't installed yet, and into the skills folder of each other agent whose own folder
+# is there; never into another agent's that isn't, and nothing stops enable.
 rm -rf "$HOME/.claude" "$HOME/.codex" "$HOME/.agents"
-mkdir -p "$HOME/.claude"
 echo 'not a folder' >"$HOME/.codex"
 "$cli" enable >/dev/null 2>"$tmp/skill-err" && skill_rc=0 || skill_rc=$?
-check "enable links the agent skill only for agents that are there" \
-  '[[ $skill_rc == 0 && $(readlink "${skill_links[0]}") == "$OMARCHY_CANVAS_SKILL" && ! -e $HOME/.agents && $(<"$HOME/.codex") == "not a folder" ]]'
+check "enable links the agent skill for Claude Code, and the others only when they are there" \
+  '[[ $skill_rc == 0 && $(readlink "${skill_links[0]}") == "$skill_target" && ! -e $HOME/.agents && $(<"$HOME/.codex") == "not a folder" ]]'
 rm -f "$HOME/.codex"
 mkdir -p "$HOME/.agents"
 echo 'not a folder' >"$HOME/.agents/skills"
 "$cli" refresh 2>"$tmp/skill-err" && skill_rc=0 || skill_rc=$?
 check "  a link that can't be made is a note, not a failure" \
-  '[[ $skill_rc == 0 && $(<"$HOME/.agents/skills") == "not a folder" ]] && grep -q "couldn.t link the agent skill at $HOME/.agents/skills/tapestry-agent" "$tmp/skill-err"'
+  '[[ $skill_rc == 0 && $(<"$HOME/.agents/skills") == "not a folder" ]] && grep -q "couldn.t link the tapestry-agent skill at $HOME/.agents/skills/tapestry-agent" "$tmp/skill-err"'
 rm -f "$HOME/.agents/skills"
 mkdir -p "$HOME/.codex"
 "$cli" refresh
-check "  refresh links it for agents installed since" 'links_to "$OMARCHY_CANVAS_SKILL"'
+check "  refresh links it for agents installed since" 'links_to "$skill_target"'
 # A stale link of ours (a checkout's, from dev mode) is replaced; a missing one comes back.
 ln -sfn "$tmp/old checkout/agents/skills/tapestry-agent" "${skill_links[0]}"
 rm "${skill_links[1]}"
 "$cli" refresh
-check "refresh replaces a stale link of ours and restores a missing one" 'links_to "$OMARCHY_CANVAS_SKILL"'
+check "refresh replaces a stale link of ours and restores a missing one" 'links_to "$skill_target"'
 # The user's own entries: a folder, and a link to their own copy.
 rm "${skill_links[1]}" "${skill_links[2]}"
 mkdir -p "${skill_links[1]}"
@@ -688,12 +747,12 @@ rm -rf "${skill_links[1]}" "${skill_links[2]}"
 hyprland_pc 0.56.2
 "$cli" enable >/dev/null 2>"$tmp/skill-err"
 check "enable on Hyprland 0.56 links no skill, and says why" \
-  'no_links && grep -q "agent skill isn.t linked: agent computer use needs Omarchy 4.6 or newer (Hyprland 0.57)" "$tmp/skill-err"'
+  'no_links && grep -q "agent skills aren.t linked: agent computer use needs Omarchy 4.6 or newer (Hyprland 0.57)" "$tmp/skill-err"'
 hyprland_pc 0.57.2
 "$cli" refresh
-check "  refresh once Omarchy 4.6's Hyprland is installed links it (the post-update hook)" 'links_to "$OMARCHY_CANVAS_SKILL"'
+check "  refresh once Omarchy 4.6's Hyprland is installed links it (the post-update hook)" 'links_to "$skill_target"'
 HYPR_VERSION_JSON=$(hypr_version 0.56.2 v0.56.2) "$cli" refresh
-check "  installed 0.57, still running 0.56 (no restart yet): stays linked" 'links_to "$OMARCHY_CANVAS_SKILL"'
+check "  installed 0.57, still running 0.56 (no restart yet): stays linked" 'links_to "$skill_target"'
 rm "${skill_links[2]}"
 ln -s "$tmp/my-skill" "${skill_links[2]}"
 hyprland_pc 0.56.2
@@ -704,14 +763,139 @@ rm -f "${skill_links[2]}" "$OMARCHY_CANVAS_HYPRLAND_PC"
 HYPR_VERSION_JSON=$(hypr_version 0.56.2 v0.56.2) "$cli" refresh
 check "no hyprland.pc: by the running Hyprland (0.56: not linked)" 'no_links'
 HYPR_VERSION_JSON=$(hypr_version 0.57.2 v0.57.2) "$cli" refresh
-check "  (0.57: linked)" 'links_to "$OMARCHY_CANVAS_SKILL"'
+check "  (0.57: linked)" 'links_to "$skill_target"'
 hyprland_pc 0.56.2
 HYPR_VERSION_JSON=$(hypr_version 0.57.2 v0.57.2) "$cli" refresh
 check "  the installed one decides over the running one" 'no_links'
 rm -f "$OMARCHY_CANVAS_HYPRLAND_PC"
 "$cli" refresh
-check "  neither readable: linked, as before" 'links_to "$OMARCHY_CANVAS_SKILL"'
+check "  neither readable: linked, as before" 'links_to "$skill_target"'
 "$cli" disable >/dev/null
+
+# Several skills: each is linked, its status said, and removed by disable. A new skill is a name.
+mkdir -p "$tmp/skills/tapestry-present"
+echo '# tapestry-present' >"$tmp/skills/tapestry-present/SKILL.md"
+export OMARCHY_CANVAS_SKILL_NAMES="tapestry-agent tapestry-present"
+rm -rf "$HOME/.claude" "$HOME/.codex" "$HOME/.agents"
+"$cli" enable >/dev/null 2>&1
+check "every skill in the list is linked for Claude Code" \
+  '[[ $(readlink "$HOME/.claude/skills/tapestry-present") == "$tmp/skills/tapestry-present" && $(readlink "${skill_links[0]}") == "$skill_target" ]]'
+"$cli" status >"$tmp/status" 2>&1
+check "  status says where each is linked" \
+  'grep -qx "skill tapestry-agent: linked ~/.claude/skills/tapestry-agent" "$tmp/status" && grep -qx "skill tapestry-present: linked ~/.claude/skills/tapestry-present" "$tmp/status"'
+# ~/.claude gone after enable (Claude Code removed and installed again): status says how to fix
+# it, and refresh, or the first `tapestry agent`, links them again.
+rm -rf "$HOME/.claude"
+"$cli" status >"$tmp/status" 2>&1
+check "  ~/.claude gone: status says they are missing and to run refresh" \
+  'grep -qx "skill tapestry-present: linked nowhere; MISSING at ~/.claude/skills/tapestry-present (run .tapestry refresh.)" "$tmp/status"'
+"$cli" refresh 2>/dev/null
+check "  refresh links them again" '[[ $(readlink "$HOME/.claude/skills/tapestry-present") == "$tmp/skills/tapestry-present" ]]'
+rm -rf "$HOME/.claude"
+mkdir -p "$HOME/.claude"
+"$cli" agent home >/dev/null 2>&1 || true
+check "  so does the first tapestry agent command" \
+  '[[ $(readlink "$HOME/.claude/skills/tapestry-present") == "$tmp/skills/tapestry-present" && $(readlink "${skill_links[0]}") == "$skill_target" ]]'
+"$cli" disable >/dev/null
+check "  disable removes each" '[[ ! -L $HOME/.claude/skills/tapestry-present && ! -L ${skill_links[0]} ]]'
+unset OMARCHY_CANVAS_SKILL_NAMES
+rm -rf "$tmp/skills/tapestry-present"
+
+# Agent computer use's tools, readied by enable and refresh ahead of the first click: hypruse and
+# deskpilot with uv, deskpilot's plugin built for the running Hyprland; once ready, a refresh
+# changes nothing.
+rm -rf "$uv_tools" "$uv_bin" "$HOME/.local/share/deskpilot" "$A11Y_SWITCH"
+HYPR_VERSION_JSON=$(hypr_version 0.57.2 v0.57.2)
+export HYPR_VERSION_JSON
+# Omarchy's Chrome flags file, its last line without a newline; Chromium's has the flag already.
+chrome_flags="$HOME/.config/chrome-flags.conf" chromium_flags="$HOME/.config/chromium-flags.conf"
+mkdir -p "$HOME/.config"
+printf '%s' '--ozone-platform=wayland' >"$chrome_flags"
+printf '%s\n' '--ozone-platform=wayland' '--force-renderer-accessibility' >"$chromium_flags"
+: >"$log"
+"$cli" enable >/dev/null 2>"$tmp/agent-err"
+check "enable installs hypruse and deskpilot with uv and builds deskpilot's plugin" \
+  'grep -qx "uv tool install --force hypruse==[0-9.]*" "$log" && grep -q "^uv tool install --force deskpilot @ git+https://github.com/alxrod/deskpilot@" "$log" &&
+    grep -qx "deskpilot plugin build" "$log" && [[ -f $HOME/.local/share/deskpilot/deskpilot-abc-123.so ]]'
+"$cli" status >"$tmp/status" 2>&1
+check "  status: hypruse with its doctor, deskpilot's plugin built" \
+  'grep -qx "hypruse:   $uv_bin/hypruse; doctor: no failures" "$tmp/status" && grep -q "^deskpilot: [0-9a-f]\{7\}; plugin built for this Hyprland" "$tmp/status"'
+check "enable gives Chrome its accessibility tree: the flag on a line of its own, the session switch on" \
+  '[[ $(<"$chrome_flags") == $'"'"'--ozone-platform=wayland\n--force-renderer-accessibility'"'"' && $(<"$A11Y_SWITCH") == on ]]'
+check "  and records only the file it added the flag to" \
+  '[[ $(<"$HOME/.local/state/tapestry/chrome-a11y") == "$chrome_flags" && $(grep -c force-renderer "$chromium_flags") == 1 ]]'
+check "  status says so" 'grep -qx "chrome a11y: flag chrome-flags.conf chromium-flags.conf; session switch on; on at each login" "$tmp/status"'
+HYPRUSE_DOCTOR=$'[ok] session\n[FAIL] dependencies missing: grim\n[FAIL] screenshot' "$cli" status >"$tmp/status" 2>&1
+check "  and names what hypruse's doctor fails" \
+  'grep -qx "hypruse:   $uv_bin/hypruse; doctor: 2 failing (dependencies missing: grim;screenshot)" "$tmp/status"'
+snapshot() { find "$HOME" "$uv_tools" "$uv_bin" -printf '%P %y %l %T@\n' 2>/dev/null | sort; }
+before=$(snapshot)
+: >"$log"
+"$cli" refresh 2>"$tmp/agent-err"
+"$cli" refresh 2>>"$tmp/agent-err"
+check "refresh twice when ready changes nothing and says nothing" \
+  '[[ $(snapshot) == "$before" && ! -s $tmp/agent-err ]] && ! grep -qE "^(uv tool install|deskpilot)" "$log"'
+rm -f "$HOME/.local/share/deskpilot/deskpilot-abc-123.so"
+"$cli" refresh 2>/dev/null
+echo off >"$A11Y_SWITCH"
+"$cli" refresh 2>/dev/null
+check "a new login (switch off again): refresh turns it on" '[[ $(<"$A11Y_SWITCH") == on ]]'
+check "  a new Hyprland (no build for its commit): refresh builds the plugin again" '[[ -f $HOME/.local/share/deskpilot/deskpilot-abc-123.so ]]'
+mkdir -p "$tmp/own-bin"
+printf '#!/usr/bin/env bash\necho "own hypruse $*" >>"$CALLS"\n' >"$tmp/own-bin/hypruse"
+chmod +x "$tmp/own-bin/hypruse"
+rm -rf "$uv_tools/hypruse" "$uv_bin/hypruse"
+: >"$log"
+PATH="$tmp/own-bin:$PATH" "$cli" refresh 2>/dev/null
+check "a hypruse of the user's own on PATH is kept: uv installs none" '! grep -q "install --force hypruse" "$log"'
+rm -rf "$uv_tools" "$uv_bin" "$HOME/.local/share/deskpilot"
+OMARCHY_CANVAS_AGENT_NEEDS="uv:uv nonexistent-cc:gcc nonexistent-make:make" "$cli" refresh 2>"$tmp/agent-err"
+check "without the build tools: the one pacman command, nothing installed" \
+  'grep -qx "tapestry: agent computer use needs gcc make: sudo pacman -S --needed gcc make" "$tmp/agent-err" && [[ ! -e $uv_bin ]]'
+OMARCHY_CANVAS_AGENT_NEEDS="uv:uv nonexistent-cc:gcc" "$cli" status >"$tmp/status" 2>&1
+check "  and status says it" \
+  'grep -qx "agent tools: gcc missing (sudo pacman -S --needed gcc, then .tapestry refresh.)" "$tmp/status" && grep -q "^hypruse:   not installed" "$tmp/status" && grep -q "^deskpilot: not installed" "$tmp/status"'
+mv "$stubs/uv" "$stubs/uv.off"
+"$cli" status >"$tmp/status" 2>&1
+check "  without uv: status says deskpilot needs it" \
+  'grep -qx "agent tools: uv missing (sudo pacman -S --needed uv, then .tapestry refresh.)" "$tmp/status" && grep -q "^deskpilot: can.t install or check it without uv" "$tmp/status"'
+mv "$stubs/uv.off" "$stubs/uv"
+UV_FAILS=1 "$cli" refresh 2>"$tmp/agent-err" && agent_rc=0 || agent_rc=$?
+check "a failed uv install is a note, not a failure" '[[ $agent_rc == 0 ]] && grep -q "couldn.t install deskpilot with uv: network down" "$tmp/agent-err"'
+hyprland_pc 0.56.2
+: >"$log"
+HYPR_VERSION_JSON=$(hypr_version 0.56.2 v0.56.2) "$cli" refresh 2>/dev/null
+check "Hyprland 0.56 (no agent computer use): nothing installed or built" '! grep -qE "^(uv|deskpilot) " "$log"'
+rm -f "$OMARCHY_CANVAS_HYPRLAND_PC"
+"$cli" disable >/dev/null
+check "disable takes out only the flag tapestry added, and no switch at the next login" \
+  '[[ $(<"$chrome_flags") == --ozone-platform=wayland && $(grep -c force-renderer "$chromium_flags") == 1 && ! -e $HOME/.local/state/tapestry/chrome-a11y ]]'
+rm -f "$chrome_flags" "$chromium_flags"
+
+# Omarchy's default agent: Claude Code when none is chosen and it is installed; one already chosen
+# stays; without Claude Code, the command that installs it.
+agent_file="$HOME/.config/omarchy/defaults/agent"
+rm -f "$agent_file"
+"$cli" enable >"$tmp/agent-out" 2>"$tmp/agent-err"
+check "enable without Claude Code leaves the default agent unset and says how to set it" \
+  '[[ ! -f $agent_file ]] && grep -qx "tapestry: Omarchy has no default agent: .omarchy default agent claude. installs Claude Code and makes it the default" "$tmp/agent-err"'
+"$cli" status >"$tmp/status" 2>&1
+check "  status says none is chosen" 'grep -qx "default agent: none (.omarchy default agent claude. picks Claude Code)" "$tmp/status"'
+: >"$log"
+CLAUDE_INSTALLED=1 "$cli" enable >"$tmp/agent-out" 2>"$tmp/agent-err"
+check "enable with Claude Code installed and none chosen makes it the default" \
+  '[[ $(<"$agent_file") == claude ]] && grep -qx "omarchy-default-agent --select claude" "$log" && grep -q "Claude Code is now Omarchy.s default agent" "$tmp/agent-out"'
+echo codex >"$agent_file"
+: >"$log"
+CLAUDE_INSTALLED=1 "$cli" enable >"$tmp/agent-out" 2>"$tmp/agent-err"
+check "  never over an agent already chosen" '[[ $(<"$agent_file") == codex ]] && ! grep -q "omarchy-default-agent" "$log"'
+"$cli" status >"$tmp/status" 2>&1
+check "  status names it" 'grep -qx "default agent: codex" "$tmp/status"'
+echo claude >"$agent_file"
+"$cli" disable >/dev/null
+unset HYPR_VERSION_JSON
+# Every agent's folder there again, for the dev mode tests' links_to.
+mkdir -p "$HOME/.claude" "$HOME/.codex" "$HOME/.agents"
 
 # Moving over from omarchy-canvas: a HOME as the old package left it, then enable.
 old_home="$tmp/old-home"
@@ -979,7 +1163,7 @@ check "  the drop-in quotes a path with a space and escapes %" 'grep -qxF "ExecS
 check "  the watcher restarts again" 'grep -q "systemctl --user try-restart passkey-push.service" "$log"'
 check "  and it says so" 'grep -q "^Dev mode switched from $ck_a to $ck_b:" "$tmp/dev-out"'
 check "  the shell plugins follow it" 'plugins_from "$ck_b" && grep -q "checkout b" "$notifications/Service.qml"'
-check "  the skill's links go to the packaged one, as that checkout has none" 'links_to "$OMARCHY_CANVAS_SKILL"'
+check "  the skill's links go to the packaged one, as that checkout has none" 'links_to "$skill_target"'
 
 # A refused foreign file in the links folder.
 : >"$log"
@@ -1022,7 +1206,7 @@ check "  the shell plugins included" 'plugins_from "$ck_a"'
 "$cli" dev off >"$tmp/dev-out"
 check "  off again" 'cmp -s "$stub" "$tmp/stub.enabled" && [[ ! -e $dev_state ]]'
 check "dev off copies the packaged shell plugins back" 'plugins_packaged && grep -q "the shell plugins" "$tmp/dev-out"'
-check "  and points the skill's links at the packaged one" 'links_to "$OMARCHY_CANVAS_SKILL"'
+check "  and points the skill's links at the packaged one" 'links_to "$skill_target"'
 
 # A stopped watcher isn't started (try-restart), and the summary says when it takes effect.
 PASSKEY_ACTIVE=no "$cli" dev "$ck_a" >"$tmp/dev-out"
@@ -2304,13 +2488,14 @@ done
 : >"$log"
 OMARCHY_CANVAS_AGENT_PID=901 agent_rc hypruse desktop
 check "  away from a tapestry it refuses first (exit 4)" '[[ $rc == 4 ]] && ! grep -q "^hypruse" "$log"'
-# No hypruse on PATH (only where the system has none to find): refused, saying where it lives.
+# No hypruse on PATH and none from uv (only where the system has none to find): refused, saying
+# what installs it.
 if ! PATH=/usr/bin:/bin command -v hypruse >/dev/null 2>&1 && [[ -x /usr/bin/jq ]]; then
   mkdir -p "$fix/no-hypruse"
   ln -sf "$abin/hyprctl" "$abin/ss" "$fix/no-hypruse/"
   out=$(PATH="$fix/no-hypruse:/usr/bin:/bin" AGENT_FIX="$fix" OMARCHY_CANVAS_PROC="$proc" XDG_RUNTIME_DIR="$fix/run" \
     HYPRLAND_INSTANCE_SIGNATURE=test TAPESTRY_AGENT_WORKSPACE=3 "$cli" agent hypruse desktop 2>&1) && rc=0 || rc=$?
-  check "  no hypruse: refused, naming where it is normally" '[[ $rc == 1 && $out == *"/usr/bin/hypruse"* ]]'
+  check "  no hypruse: refused, naming what installs it" '[[ $rc == 1 && $out == *"hypruse isn"*"t installed: "*"tapestry refresh"*" installs it with uv"* ]]'
 fi
 
 # Agent computer use needs Hyprland 0.57 (Omarchy 4.6). On 0.56 every verb refuses at once, exit 1,

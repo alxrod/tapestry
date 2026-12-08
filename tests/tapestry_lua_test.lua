@@ -24,7 +24,7 @@ end
 
 local function run_pass(opts)
   local calls = { loads = {}, binds = {}, rebinds = {}, configs = {}, gestures = {}, dispatched = {}, maps = {},
-                  monitors = {}, window_rules = {} }
+                  monitors = {}, window_rules = {}, events = {}, execs = {} }
   local canvas_state = opts.state
   _G.hl = {
     plugin = {
@@ -42,6 +42,8 @@ local function run_pass(opts)
     config = function(t) table.insert(calls.configs, t) end,
     gesture = function(t) table.insert(calls.gestures, t) end,
     dispatch = function(d) table.insert(calls.dispatched, d) end,
+    on = function(event, fn) table.insert(calls.events, { event = event, fn = fn }) end,
+    exec_cmd = function(cmd) table.insert(calls.execs, cmd) end,
     dsp = {
       workspace = { toggle_special = function(name) return "toggle_special:" .. name end },
       global = function(name) return "global:" .. name end,
@@ -272,6 +274,30 @@ do
   assert(io.open(state .. "/tapestry/wear-switch-on", "w")):close()
   check("the flag turns wear detection on", wear_switch(run_pass({ loaded = true })) == true)
   check("pass 1 leaves wear detection alone", wear_switch(run_pass({ loaded = false })) == nil)
+  os.getenv = getenv
+  os.execute("rm -rf '" .. state .. "'")
+end
+
+-- Chrome's accessibility tree for agents: the session switch comes on as Hyprland starts, only
+-- while `tapestry enable` has set it up (its chrome-a11y file), and from the first pass on.
+do
+  local state = os.tmpname()
+  os.remove(state)
+  assert(os.execute("mkdir -p '" .. state .. "/tapestry'"))
+  local getenv = os.getenv
+  os.getenv = function(name) if name == "XDG_STATE_HOME" then return state end return getenv(name) end
+  local function start_hooks(calls)
+    local n = 0
+    for _, e in ipairs(calls.events) do if e.event == "hyprland.start" then n = n + 1 end end
+    return n
+  end
+  check("no a11y start hook unless enable set it up", start_hooks(run_pass({ loaded = true })) == 0)
+  assert(io.open(state .. "/tapestry/chrome-a11y", "w")):close()
+  local first_pass = run_pass({ loaded = false })
+  check("set up: the first pass hooks Hyprland's start", start_hooks(first_pass) == 1)
+  for _, e in ipairs(first_pass.events) do if e.event == "hyprland.start" then e.fn() end end
+  check("  which turns the session switch on with hypruse",
+    first_pass.execs[1] ~= nil and first_pass.execs[1]:find("a11y on", 1, true) ~= nil)
   os.getenv = getenv
   os.execute("rm -rf '" .. state .. "'")
 end

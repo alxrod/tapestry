@@ -26,6 +26,25 @@ if not installed() then
   return
 end
 
+-- Chrome's accessibility tree for coding agents (`tapestry agent hypruse ui`, click_ui): Chrome builds
+-- it only while the session's accessibility switch is on, which is off at every login, and reads
+-- the switch once as it starts (Omarchy pre-warms it two seconds into the session). While
+-- `tapestry enable` has set this up (its chrome-a11y file), the switch comes on as Hyprland starts.
+-- Before the plugin check: the first pass, the one Hyprland starts with, returns there.
+do
+  local state = os.getenv("XDG_STATE_HOME")
+  if not state or state == "" then state = (os.getenv("HOME") or "") .. "/.local/state" end
+  local flag = io.open(state .. "/tapestry/chrome-a11y", "r")
+  if flag then
+    flag:close()
+    if hl.on and hl.exec_cmd then
+      hl.on("hyprland.start", function()
+        hl.exec_cmd('h=$(command -v hypruse || echo "$HOME/.local/bin/hypruse"); "$h" a11y on >/dev/null 2>&1')
+      end)
+    end
+  end
+end
+
 -- Hyprland loads requested plugins after the config pass and reloads the config when the set
 -- changes, and unloads any plugin a pass stops asking for, so this runs on every pass.
 hl.plugin.load(PLUGIN)

@@ -37,10 +37,11 @@ import urllib.parse
 import urllib.request
 import uuid
 
-# Where reports go. Empty until the feedback domain is chosen: then Send only saves to the outbox
-# and nothing leaves this computer. The deploy changes this one line (https only).
-ENDPOINT = ""  # TODO(deploy): "https://feedback.<domain>/v1/bugs"
-# For tests and local servers: https anywhere, or plain http to this computer only.
+# Where reports go: LogCollector's bug route on Tapestry's feedback host (https only). Empty would
+# mean Send only saves to the outbox and nothing leaves this computer.
+ENDPOINT = "https://feedback.alexbrodriguez.net/v1/bugs"
+# For tests and local servers, in place of ENDPOINT: https anywhere, or plain http to this computer
+# only. An override that is neither sends nothing; it never falls back to ENDPOINT.
 ENDPOINT_ENV = "TAPESTRY_FEEDBACK_URL"
 BUNDLE_ID = "io.github.alxrod.tapestry"
 APP_NAME = "Tapestry"

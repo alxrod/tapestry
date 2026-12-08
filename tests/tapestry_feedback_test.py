@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.parse
 
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / "shell/feedback/tapestry-feedback.py"
@@ -87,8 +88,19 @@ class Base(unittest.TestCase):
         self.thread.start()
         self.url = "http://127.0.0.1:%d/v1/bugs" % self.mock.server_address[1]
         os.environ["TAPESTRY_FEEDBACK_URL"] = self.url
-        self.h = runpy.run_path(str(HELPER))
+        # The helper's own globals, not run_path's copy of them: a value set here is what its
+        # functions read.
+        self.h = runpy.run_path(str(HELPER))["endpoint"].__globals__
         self.h["TIMEOUT_S"] = 2
+        # Sealed: ENDPOINT is the real host now, so any request off this computer fails the test.
+        real_post = self.h["post"]
+
+        def loopback_only(url, body):
+            host = urllib.parse.urlsplit(url).hostname
+            if host not in ("127.0.0.1", "::1", "localhost"):
+                raise AssertionError("a test tried to reach %s" % url)
+            return real_post(url, body)
+        self.h["post"] = loopback_only
 
     def tearDown(self):
         self.mock.shutdown()
@@ -330,9 +342,15 @@ class Sending(Base):
 
 
 class Endpoint(Base):
-    def test_no_endpoint_saves_and_sends_nothing(self):
+    def test_default_endpoint_is_the_https_feedback_host(self):
+        self.assertEqual(self.h["ENDPOINT"], "https://feedback.alexbrodriguez.net/v1/bugs")
         del os.environ["TAPESTRY_FEEDBACK_URL"]
-        self.assertEqual(self.h["ENDPOINT"], "")
+        self.assertEqual(self.h["endpoint"](), self.h["ENDPOINT"])
+
+    def test_no_endpoint_saves_and_sends_nothing(self):
+        # A build with ENDPOINT emptied: Send saves, and nothing leaves the computer.
+        del os.environ["TAPESTRY_FEEDBACK_URL"]
+        self.h["ENDPOINT"] = ""
         out = self.send(logs=True)
         self.assertEqual((out["state"], out["error"]), ("queued", "no_endpoint"))
         self.assertEqual(self.mock.requests, [])
@@ -347,6 +365,7 @@ class Endpoint(Base):
                         ("http://feedback.example.org/v1/bugs", False),
                         ("http://10.0.0.2/v1/bugs", False), ("ftp://x/v1/bugs", False)):
             os.environ["TAPESTRY_FEEDBACK_URL"] = url
+            # A refused override sends nothing: it never falls back to the real host.
             self.assertEqual(ep(), url if ok else "", url)
 
 

@@ -886,10 +886,11 @@ retries working. `enable` installs both and places the button the first time onl
 removes both. An upgrade adds the menu rows; the first `tapestry feedback` installs the popup if
 `enable` hasn't run since.
 
-**The server.** `ENDPOINT` at the top of `shell/feedback/tapestry-feedback.py` is the one line a
-deploy changes (https only). While it is empty, Send saves to the outbox and nothing leaves the
-computer. `TAPESTRY_FEEDBACK_URL` overrides it for tests and local servers: https, or http to
-127.0.0.1, ::1 or localhost only. The headers are `x-bundle-id: io.github.alxrod.tapestry`,
+**The server.** `ENDPOINT` at the top of `shell/feedback/tapestry-feedback.py` is
+`https://feedback.alexbrodriguez.net/v1/bugs` (https only); a build with it emptied saves to the
+outbox and sends nothing. `TAPESTRY_FEEDBACK_URL` replaces it for tests and local servers: https,
+or http to 127.0.0.1, ::1 or localhost only; an override that is neither sends nothing rather than
+falling back to `ENDPOINT`. The tests always set it, so they never reach the real host. The headers are `x-bundle-id: io.github.alxrod.tapestry`,
 `x-app-name: Tapestry` and `User-Agent: tapestry-feedback/<version>`; no key is on the computer.
 `tests/feedback_mock.py` is a loopback stand-in for the server, with every answer above.
 

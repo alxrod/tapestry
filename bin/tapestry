@@ -76,6 +76,11 @@
 #   tapestry agent place ADDR X Y [--json]
 #                            Put a Map-only card's top-left at X Y, or the nearest free spot;
 #                            prints where it went
+#   tapestry agent present ADDR... [--beside ADDR] [--focus]
+#                            Bring Map-only windows into the working set as columns right of
+#                            your terminal (or --beside's window), in order; focus stays put
+#   tapestry agent stow ADDR...
+#                            Send them back to the Map: to their placed spot, if any
 #   tapestry agent click ADDR X Y [--button left|right|middle]
 #   tapestry agent type ADDR TEXT | type ADDR --key COMBO
 #                            Click, type or press keys in a window through deskpilot, leaving your
@@ -3496,6 +3501,76 @@ agent_place() {
   fi
 }
 
+# The windows of ADDR... (as hyprctl prints them, in AGENT_ADDRS), each a mapped window on the home,
+# or exit 1.
+agent_home_windows() {
+  local arg ws
+  AGENT_ADDRS=()
+  for arg; do
+    agent_window_address "$arg"
+    ws=$(jq -r --arg a "$AGENT_TARGET_ADDR" 'first(.[] | select(.address == $a and .mapped) | .workspace.id) // empty' <<<"$AGENT_CLIENTS")
+    [[ -n $ws ]] || agent_fail 1 "no window $AGENT_TARGET_ADDR"
+    [[ $ws == "$AGENT_HOME" ]] || agent_fail 1 "$AGENT_TARGET_ADDR is on workspace $ws, not your home $AGENT_HOME"
+    AGENT_ADDRS+=("$AGENT_TARGET_ADDR")
+  done
+}
+
+# `agent present ADDR... [--beside ADDR] [--focus]`: Map-only windows of the home into the working
+# set, each in a new column (on the laptop's tiling, the split's right half) just right of the one
+# before it, the first right of the anchor: --beside's window, else the agent's own terminal
+# (`agent window`) while it is shown on the home, else where a window picked back from the Map goes. The rest of the working set
+# stays as it is, and so does focus, unless --focus, which focuses the first. A window already in
+# the working set stays where it is (and anchors the next). Each keeps its claim and ring. Prints
+# each address.
+agent_present() {
+  local addrs=() beside="" focus=""
+  while (($#)); do
+    case $1 in
+      --beside) (($# >= 2)) || usage 1; beside=$2; shift ;;
+      --focus) focus=1 ;;
+      -*) usage 1 ;;
+      *) addrs+=("$1") ;;
+    esac
+    shift
+  done
+  ((${#addrs[@]})) || usage 1
+  # The terminal anchors only while it is shown on the home: one put away in the Map has no column.
+  local anchor=""
+  if [[ -n $AGENT_WINDOW ]] && jq -e --arg a "$AGENT_WINDOW" --argjson h "$AGENT_HOME" \
+    'any(.[]; .address == $a and .mapped and .workspace.id == $h and .hidden != true)' >/dev/null 2>&1 <<<"$AGENT_CLIENTS"; then
+    anchor=$AGENT_WINDOW
+  fi
+  if [[ -n $beside ]]; then
+    agent_home_windows "$beside"
+    anchor=${AGENT_ADDRS[0]}
+  fi
+  agent_home_windows "${addrs[@]}"
+  local addr extra
+  for addr in "${AGENT_ADDRS[@]}"; do
+    extra=()
+    if [[ -n $anchor ]]; then extra+=(beside "$anchor"); fi
+    if [[ -n $focus ]]; then extra+=(focus); focus=""; fi
+    agent_plugin_json present "$addr" ${extra[@]+"${extra[@]}"} >/dev/null || exit 1
+    echo "$addr"
+    anchor=$addr
+  done
+}
+
+# `agent stow ADDR...`: working-set windows of the home back to the Map, each to where it was
+# placed (`place`), else beside the working set as a window arriving Map-only. Focus moves only off
+# a window stowed while focused. Prints each address.
+agent_stow() {
+  (($#)) || usage 1
+  local arg
+  for arg; do [[ $arg != -* ]] || usage 1; done
+  agent_home_windows "$@"
+  local addr
+  for addr in "${AGENT_ADDRS[@]}"; do
+    agent_plugin_json stow "$addr" >/dev/null || exit 1
+    echo "$addr"
+  done
+}
+
 # ADDR as hyprctl prints it (0x-prefixed lowercase hex) in AGENT_TARGET_ADDR, or exit 1.
 agent_window_address() {
   local addr
@@ -3533,7 +3608,7 @@ cmd_agent() {
   # The Hyprland check comes first, then the home's, before the arguments: a sandboxed agent always
   # learns it is one.
   case $verb in
-    home | window | open | cards | place | claim | release | click | type | hypruse)
+    home | window | open | cards | place | present | stow | claim | release | click | type | hypruse)
       agent_require_hyprland
       # First-run check: skills missing from an agent's folder emptied since enable (Claude Code
       # removed and installed again, say) are linked again, quietly, as refresh would. Before the
@@ -3578,6 +3653,8 @@ cmd_agent() {
     open) agent_open "$@" ;;
     cards) agent_cards "$@" ;;
     place) agent_place "$@" ;;
+    present) agent_present "$@" ;;
+    stow) agent_stow "$@" ;;
     click) agent_click "$@" ;;
     type) agent_type "$@" ;;
     hypruse) agent_hypruse "$@" ;;

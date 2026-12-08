@@ -296,6 +296,25 @@ std::string agentCommand(std::string_view args) {
         reply = "no such window";
       }
       break;
+    case agent::Verb::kPresent:
+      if (const auto w = findWindow(cmd->address)) {
+        PHLWINDOW beside;
+        if (cmd->beside && !(beside = findWindow(*cmd->beside))) {
+          reply = "no such window to go beside";
+          break;
+        }
+        reply = g_session.agentPresent(w, beside, cmd->focus);
+      } else {
+        reply = "no such window";
+      }
+      break;
+    case agent::Verb::kStow:
+      if (const auto w = findWindow(cmd->address)) {
+        reply = g_session.agentStow(w);
+      } else {
+        reply = "no such window";
+      }
+      break;
     case agent::Verb::kRelease: {
       const auto w = windowAtAddress(cmd->address);
       if (g_agent.store.release(cmd->address)) unring(w);
@@ -328,6 +347,10 @@ void claimOpeningWindow(const PHLWINDOW& w, std::string_view agent, double acted
   claimWindow(w, agent, now, acted_ms);
   g_agent.store.markOpened(windowAddress(w), now);
   scheduleExpiry();
+}
+
+void guardAgentWindowFocus(const PHLWINDOW& w) {
+  if (w) g_agent.store.markOpened(windowAddress(w), g_session.nowMs());
 }
 
 agent::OpenDecision agentOpenDecision(int pid, agent::Address parent, agent::Address focused,

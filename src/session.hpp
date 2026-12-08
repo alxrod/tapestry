@@ -88,6 +88,11 @@ class MapSession {
   // `tapestry-agent place`: Map-only window `w`'s card to world `x`, `y`, or the nearest free spot
   // (WorkspaceCanvasState::placeCard). The card as `cards` prints it, or why not.
   std::string agentPlaceCard(const PHLWINDOW& w, double x, double y);
+  // `tapestry-agent present`: Map-only window `w` into the working set right of `beside` (a working
+  // window on its workspace; none: where a window picked back goes), focused only with `focus`.
+  // `stow`: a working-set window back to the Map. Each replies the window's card, or why not.
+  std::string agentPresent(const PHLWINDOW& w, const PHLWINDOW& beside, bool focus);
+  std::string agentStow(const PHLWINDOW& w);
   // Per-window detail for every canvas workspace (live window, Hyprland vs. drawn sizes).
   std::string debugJson() const;
   // "map", "working", or "" when the focused monitor's workspace isn't a canvas.

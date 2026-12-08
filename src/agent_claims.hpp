@@ -55,6 +55,11 @@ agent::OpenDecision agentOpenDecision(int pid, agent::Address parent, agent::Add
 // yet.
 void claimOpeningWindow(const PHLWINDOW& w, std::string_view agent, double acted_ms);
 
+// Claimed window `w` just came into the user's working set at the agent's asking (`present`): for a
+// moment only the user's own choice may focus it, as for a window that just opened as the agent's
+// (agent::refuseAgentFocus), so the pointer resting where it lands doesn't take the user's keyboard.
+void guardAgentWindowFocus(const PHLWINDOW& w);
+
 // `w`'s claim, or nullptr when no agent holds it.
 const agent::Claim* agentClaimOn(const PHLWINDOW& w);
 

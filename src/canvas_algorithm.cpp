@@ -368,6 +368,23 @@ void CCanvasAlgorithm::rowAdd(const SP<Layout::ITarget>& target, std::optional<V
   rowRecalculate();
 }
 
+void CCanvasAlgorithm::rowInsertRight(const SP<Layout::ITarget>& target, const SP<Layout::ITarget>& anchor) {
+  rowPrune();
+  if (!target) return;
+  m_keepPlacement = false;
+  if (locate(m_columns, target)) {
+    rowRecalculate();
+    return;
+  }
+  RowColumn fresh{.windows = {WP<Layout::ITarget>(target)}};
+  restoreSize(fresh);
+  if (const auto at = locate(m_columns, anchor))
+    m_columns.insert(m_columns.begin() + static_cast<long>(at->column) + 1, std::move(fresh));
+  else
+    m_columns.push_back(std::move(fresh));
+  rowRecalculate();
+}
+
 void CCanvasAlgorithm::rowRemove(const SP<Layout::ITarget>& target) {
   const auto at = locate(m_columns, target);
   if (!at) return;

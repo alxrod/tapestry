@@ -238,6 +238,24 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
     CDwindleAlgorithm::newTarget(target);
   }
 
+  // Put a window back into the working set right of `anchor`, a window shown here (an agent
+  // presenting a page beside its terminal): in the row, a new column just after the anchor's; in
+  // dwindle, the anchor's tile split with the window on the right. The rest of the working set keeps
+  // its place, and focus stays where it is. Without a usable anchor, as show().
+  void showBeside(const SP<Layout::ITarget>& target, const SP<Layout::ITarget>& anchor) {
+    if (!target || !isHiddenByCanvas(target)) return;
+    if (!anchor || anchor == target || !owns(anchor) || isHiddenByCanvas(anchor)) {
+      show(target);
+      return;
+    }
+    if (m_row) {
+      unhide(target);
+      rowInsertRight(target, anchor);
+      return;
+    }
+    placeNext(target, anchor->position().middle(), "preselect r");
+  }
+
   // While the Map is open, dwindle's re-tiling (a tiled window closing, a monitor change) is
   // held back: the Map shows windows at their current sizes, and they only resize once the
   // user leaves the Map for the working set.
@@ -353,6 +371,9 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
   bool rowContains(const SP<Layout::ITarget>& target) const;
   // `opened`: a window just opened, rather than one moved here or picked back from the Map.
   void rowAdd(const SP<Layout::ITarget>& target, std::optional<Vector2D> focal, bool opened = false);
+  // A new column for `target` right after `anchor`'s (the last column without one), at the size it
+  // kept (keepSize).
+  void rowInsertRight(const SP<Layout::ITarget>& target, const SP<Layout::ITarget>& anchor);
   void rowRemove(const SP<Layout::ITarget>& target);
   void rowRecalculate();
   void rowResize(const Vector2D& delta, const SP<Layout::ITarget>& target, Layout::eRectCorner corner);

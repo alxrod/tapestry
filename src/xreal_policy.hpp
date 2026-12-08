@@ -658,6 +658,14 @@ inline std::vector<std::string> barCommandFor(BarState state) {
 // after a session that ended with real glasses in. An optional deadline ends it on its own.
 // Real glasses plugged in end it (they take over as from a fresh plug), and it won't start while
 // real ones are in.
+//
+// Taking them off and putting them back on (`tapestry glasses-simulate unworn|worn`) goes through
+// the wear watcher's own Connection::worn, with wear detection on for them whatever `tapestry wear`
+// says (simulatedWearSettings): the lid open, the connection parks, the lid closed, it darkens.
+// There is one screen, so parking can't hand over to the panel: the plugin keeps the monitor's
+// output on, paints it black as the glasses go, and lets it stand in for the panel (no longer
+// glasses to the island, the edge fade or Working mode's row; the laptop's bar, parked). The
+// workspace it showed is carried across as on a park, and shown again when they go back on.
 
 // Seconds a simulation may be asked to last: up to a week.
 inline constexpr int64_t kSimulateMaxSeconds = 7 * 24 * 3600;
@@ -672,14 +680,21 @@ inline Settings simulatedSettings(Settings s) {
   return s;
 }
 
+// The wear verbs: wear detection on for the simulated glasses, the rest as simulatedSettings.
+inline Settings simulatedWearSettings(Settings s) {
+  s = simulatedSettings(s);
+  s.wear_switch = true;
+  return s;
+}
+
 struct Simulation {
   std::string connector;
   std::optional<int64_t> until_ms;  // ends on its own then; none: until `off` or the session ends
 };
 
-// `hyprctl tapestry-xreal-simulate on CONNECTOR [SECONDS] | off | status`.
+// `hyprctl tapestry-xreal-simulate on CONNECTOR [SECONDS] | off | worn | unworn | status`.
 struct SimulateRequest {
-  enum class Verb { kOn, kOff, kStatus };
+  enum class Verb { kOn, kOff, kWorn, kUnworn, kStatus };
   Verb verb = Verb::kStatus;
   std::string connector;
   std::optional<int64_t> seconds;
@@ -699,6 +714,10 @@ inline std::optional<SimulateRequest> parseSimulate(std::string_view args) {
   if (words.empty() || (words.size() == 1 && words[0] == "status")) return req;
   if (words.size() == 1 && words[0] == "off") {
     req.verb = SimulateRequest::Verb::kOff;
+    return req;
+  }
+  if (words.size() == 1 && (words[0] == "worn" || words[0] == "unworn")) {
+    req.verb = words[0] == "worn" ? SimulateRequest::Verb::kWorn : SimulateRequest::Verb::kUnworn;
     return req;
   }
   if (words[0] != "on" || words.size() < 2 || words.size() > 3) return std::nullopt;
@@ -721,14 +740,17 @@ inline std::optional<SimulateRequest> parseSimulate(std::string_view args) {
 }
 
 // The plugin's answer, one line: "simulated CONNECTOR [SECONDS_LEFT]", "connected" (real glasses
-// plugged in) or "none". Seconds round up: one with time left never says 0.
-inline std::string simulateStatus(const std::optional<Simulation>& sim, bool real_connected, int64_t now_ms) {
+// plugged in) or "none", with " unworn" after either of the first two while the glasses are off the
+// head (parked, or dark under a closed lid). Seconds round up: one with time left never says 0.
+inline std::string simulateStatus(const std::optional<Simulation>& sim, bool real_connected, int64_t now_ms,
+                                  bool off_head = false) {
+  const std::string worn = off_head ? " unworn" : "";
   if (sim) {
-    if (!sim->until_ms) return "simulated " + sim->connector;
+    if (!sim->until_ms) return "simulated " + sim->connector + worn;
     const int64_t left_ms = std::max<int64_t>(*sim->until_ms - now_ms, 0);
-    return std::format("simulated {} {}", sim->connector, (left_ms + 999) / 1000);
+    return std::format("simulated {} {}{}", sim->connector, (left_ms + 999) / 1000, worn);
   }
-  return real_connected ? "connected" : "none";
+  return real_connected ? "connected" + worn : "none";
 }
 
 }  // namespace omarchy::canvas::xreal

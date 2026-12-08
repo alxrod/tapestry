@@ -825,12 +825,15 @@ already showing for plugged-in glasses:
 tapestry glasses-simulate on                       # the focused monitor, until off or logout
 tapestry glasses-simulate on --monitor eDP-1 --for 30m   # a named one, ending on its own
 tapestry glasses-simulate                          # on or off, where, and the time left
+tapestry glasses-simulate unworn                   # off the head: black, the laptop's bar
+tapestry glasses-simulate worn                     # back on the head, as before
 tapestry glasses-simulate off                      # as an unplug
 ```
 
 `--for` takes `90`, `90s`, `30m`, `2h` or `1h30m`, up to a week. `tapestry status` shows a
 `glasses:` line while the plugin is loaded: `SIMULATED on eDP-1 (ends in 29m 59s; ...)`, `XREAL
-plugged in` or `none`.
+plugged in` or `none`, with `, off the head` after the first two while the glasses are off the head
+(`SIMULATED on eDP-1, off the head (until ...)`, `XREAL plugged in, off the head`).
 
 The monitor goes through the same path as a plug (`hyprctl tapestry-xreal-simulate`, then the
 plugin's connection as for real glasses), so everything that asks "are these the glasses?" says
@@ -845,6 +848,24 @@ yes for it:
 
 `off` ends it as an unplug does: the bar and your theme come back through `tapestry bar laptop`.
 
+**Off the head and back on.** `unworn` and `worn` take the simulated glasses off and put them back
+on through the plugin's own wear path, the one `xreal-wear` drives on real glasses (`hyprctl
+tapestry-xreal-worn`), with wear detection on for them whatever `tapestry wear` says. Without a
+simulation they refuse and say so; with real glasses in, their sensor decides. With the lid open
+(or no lid) the glasses park as real ones do, on one screen:
+
+- the monitor goes black and stays black, cursor included, but stays on: real glasses turn their
+  output off here and the panel takes over, and there is no second screen to take over;
+- it stands in for the laptop's panel: the laptop's bar and your own theme (`tapestry bar laptop
+  parked`, as when real glasses park), and no island, edge fade or Working mode row;
+- the workspace it showed is carried across and shown again, as on a park.
+
+`worn` puts them back: glasses again, shown, on the same workspace, with the island bar and the
+glasses theme back.
+Windows stay alive throughout, Map-only ones included, at their sizes (an agent's window keeps
+the size it arrived at). With the lid closed, `unworn` darkens them instead, as on real glasses:
+black, the glasses' bar kept. `off` while they are off the head ends it as an unplug, black gone.
+
 **It can't get stuck on.** Only the running plugin holds it, in memory; nothing is written to disk
 for it. Besides `off` it ends after `--for`, when its monitor goes, when real glasses are plugged
 in, when the plugin reloads (`tapestry update`), and when the session ends. After a session that
@@ -858,13 +879,17 @@ off, ultrawide switch, veil, wear watcher. The bar stays gathered across the cha
 **What it can't simulate:**
 
 - the glasses themselves: no USB or HID device, no EDID, so `tapestry xreal`, the ultrawide
-  one-shot and the wear sensor have nothing to talk to. Wear detection and parking off the head,
-  the closed-lid dark mode and the lid-switch block (closing the lid suspends as usual) are off;
+  one-shot and the wear sensor have nothing to talk to. Nothing takes them off but `unworn`, and
+  the lid-switch block is off (closing the lid suspends as usual);
 - the 32:9 screen: the monitor keeps its own size, so the 3840x1080 mode and the 125% scale are
   not applied. A Hyprland headless output (`hyprctl output create headless`) works as a target
   too, at whatever mode you give it, but is only seen through screen sharing or capture;
 - the panel turning off, the mode-change re-plug and its hold, the veil and the shared
-  workspace block: there is no second screen to hand over to;
+  workspace block: there is no second screen to hand over to. Off the head, the panel lighting in
+  the glasses' place, its veil, the panel watch and the glasses' black frames before their output
+  goes are real-hardware only too. The lid is the laptop's real one: closed, `unworn` darkens
+  instead of parking, and closing or opening it over a park does what it does with real glasses,
+  but a VM has no lid and nothing fakes one;
 - time in the glasses: none is counted in `glasses-time.tsv`;
 - on aarch64, the island and the Map: they need Hyprland function hooks that only install on
   x86_64 ([ARM](#arm-aarch64)). The bar there gathers at the clock but stays whole, as it does on

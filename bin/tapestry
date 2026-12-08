@@ -38,6 +38,10 @@
 #                            glasses theme, the black dotted ground and the edge fade. Ends with
 #                            off, after DURATION (90s, 30m, 2h), at logout, or when real glasses
 #                            are plugged in
+#   tapestry glasses-simulate unworn | worn
+#                            Take the simulated glasses off the head, as wear detection sees it:
+#                            their screen goes black and the laptop's bar comes back; worn puts
+#                            them back on, workspace and windows as they were
 #   tapestry glasses-simulate off  End it, as an unplug: the laptop's bar and theme come back
 #   tapestry glasses-simulate  Say whether it is on, where, and for how long
 #   tapestry agent home      For a coding agent: the tapestry workspace it was started from.
@@ -1063,6 +1067,13 @@ cmd_xreal() {
 # monitor going, real glasses plugged in, a plugin reload or the end of the session ends it, and
 # each puts the laptop's bar and theme back as an unplug does (the session's end at the next
 # login). Nothing is written to disk for it.
+#
+# `glasses-simulate unworn` and `worn` take them off the head and put them back on, through the
+# plugin's own wear path (Connection::worn, as xreal-wear's `hyprctl tapestry-xreal-worn` does),
+# with wear detection on for them whatever `tapestry wear` says. With the lid open that parks them:
+# real glasses go black and off and the laptop panel takes over; with one screen, it stays on, black,
+# standing in for the panel (the laptop's bar, the workspace carried across). With the lid closed
+# they go dark instead, as real glasses do.
 
 # Seconds in DURATION: 90, 90s, 30m, 2h or 1h30m. Nothing (and false) for anything else.
 duration_seconds() {
@@ -1094,19 +1105,24 @@ seconds_described() {
   fi
 }
 
-# The plugin's status reply, in words: nothing when the plugin doesn't know the command.
+# The plugin's status reply, in words: nothing when the plugin doesn't know the command. The reply
+# ends in "unworn" while the glasses are off the head.
 glasses_described() {
-  local words
+  local words worn=""
   read -r -a words <<<"${1:-}"
+  if ((${#words[@]} > 1)) && [[ ${words[-1]} == unworn ]]; then
+    worn=", off the head"
+    unset 'words[-1]'
+  fi
   case ${words[0]:-} in
     simulated)
       if [[ -n ${words[2]:-} ]]; then
-        echo "SIMULATED on ${words[1]} (ends in $(seconds_described "${words[2]}"); tapestry glasses-simulate off)"
+        echo "SIMULATED on ${words[1]}$worn (ends in $(seconds_described "${words[2]}"); tapestry glasses-simulate off)"
       else
-        echo "SIMULATED on ${words[1]} (until tapestry glasses-simulate off or logout)"
+        echo "SIMULATED on ${words[1]}$worn (until tapestry glasses-simulate off or logout)"
       fi
       ;;
-    connected) echo "XREAL plugged in" ;;
+    connected) echo "XREAL plugged in$worn" ;;
     none) echo "none" ;;
   esac
 }
@@ -1116,7 +1132,7 @@ glasses_described() {
 simulate_ask() {
   SIMULATE_REPLY=$(hyprctl tapestry-xreal-simulate "$@" 2>&1) || true
   case $SIMULATE_REPLY in
-    simulated* | connected | none) return 0 ;;
+    simulated* | connected | "connected unworn" | none) return 0 ;;
     "unknown request")
       echo "tapestry: the loaded tapestry plugin can't simulate glasses; update it (tapestry update)" >&2 ;;
     refused:*) echo "tapestry: ${SIMULATE_REPLY#refused: }" >&2 ;;
@@ -1127,7 +1143,7 @@ simulate_ask() {
 
 cmd_glasses_simulate() {
   local verb=${1:-}
-  case $verb in "" | status | on | off) ;; *) usage 1 ;; esac
+  case $verb in "" | status | on | off | worn | unworn) ;; *) usage 1 ;; esac
   if ! plugin_loaded; then
     echo "tapestry: the tapestry plugin isn't loaded (see tapestry status), so there is nothing to simulate with" >&2
     exit 1
@@ -1138,7 +1154,7 @@ cmd_glasses_simulate() {
       simulate_ask status || exit 1
       case $SIMULATE_REPLY in
         simulated*) glasses_described "$SIMULATE_REPLY" ;;
-        connected) echo "off (real XREAL glasses are plugged in)" ;;
+        connected*) echo "off (real XREAL glasses are plugged in)" ;;
         *) echo off ;;
       esac
       ;;
@@ -1151,6 +1167,32 @@ cmd_glasses_simulate() {
       fi
       simulate_ask off || exit 1
       echo "Glasses simulation off: the laptop's bar and theme come back, as when glasses are unplugged."
+      ;;
+    worn | unworn)
+      (($# == 1)) || usage 1
+      simulate_ask status || exit 1
+      if [[ $SIMULATE_REPLY != simulated* ]]; then
+        if [[ $SIMULATE_REPLY == connected* ]]; then
+          echo "tapestry: real XREAL glasses are plugged in; their wear sensor says whether they are worn" >&2
+        else
+          echo "tapestry: no glasses are simulated, so there is nothing to take off or put on; start with 'tapestry glasses-simulate on'" >&2
+        fi
+        exit 1
+      fi
+      local was=$SIMULATE_REPLY
+      simulate_ask "$verb" || exit 1
+      if [[ $verb == unworn ]]; then
+        if [[ $was == *" unworn" ]]; then
+          echo "The simulated glasses are already off the head."
+        else
+          echo "Simulated glasses off the head: their screen goes black and the laptop's bar comes back, as when wear detection parks real glasses."
+          echo "Put them back on with 'tapestry glasses-simulate worn'."
+        fi
+      elif [[ $was == *" unworn" ]]; then
+        echo "Simulated glasses back on the head: shown again, with the workspace and windows as they were."
+      else
+        echo "The simulated glasses are already on the head."
+      fi
       ;;
     on)
       shift

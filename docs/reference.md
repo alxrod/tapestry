@@ -640,10 +640,14 @@ hyprctl tapestry-agent mark 0x55d0c3a1b2c0 640 360   # an action, at a window-lo
 hyprctl tapestry-agent release 0x55d0c3a1b2c0
 hyprctl tapestry-agent claim-pid 12345 3             # a process the agent just started, and its workspace
 hyprctl tapestry-agent claim-pid 12345 3 force       # ...its window the agent's even while the user is in that process
+hyprctl tapestry-agent hold 0x55d0c3a1b2c0           # a claim with no idle limit (a page opened for the user)
+hyprctl tapestry-agent cards 3                       # workspace 3's Map cards, as JSON
+hyprctl tapestry-agent place 0x55d0c3a1b2c0 -4000 0  # a Map-only card's top-left, in Map world units
 ```
 
-Each replies `ok`, `no such window`, or its usage. A claim ends on `release`, when the window
-closes, or after two minutes without a `claim` or `mark`; a `mark` on an unclaimed window claims it
+Each replies `ok`, `no such window`, or its usage (`cards` and `place` reply JSON, below). A claim
+ends on `release`, when the window closes, or after two minutes without a `claim` or `mark`
+(a held one, `hold`, only on `release` or when the window closes); a `mark` on an unclaimed window claims it
 again. Ending a claim puts back only what tapestry set: window rules and `set_prop` values are
 never touched. Unloading the plugin ends every claim. `hyprctl tapestry-status` lists the claims
 under `agent_claims`, with each one's age and time since its last action.
@@ -666,6 +670,30 @@ under `agent_claims`, with each one's age and time since its last action.
   or `set_prop` value for the border colour, focus on activate or render-unfocused on the same
   window takes precedence: on such a window the ring and the Map's cursor take that border colour
   instead of the agent's, and an activating app may still take focus.
+- **`hold ADDR`** claims the window, keeping any agent name, with no idle limit. Without it a
+  claimed Map-only window goes back to sleep two minutes after the agent's last action, as Hyprland
+  leaves any hidden window: its card in the Map stops updating and its ring goes. `tapestry agent
+  open` holds the window it opens, so a page the agent opened for the user (a clock, live prices)
+  stays drawing in the Map however long the user takes to look. `hyprctl tapestry-status` shows
+  `"held"` on each claim.
+- **`cards WORKSPACE`** replies a JSON array: every window with a card on that tapestry's Map,
+  open or closed, in the Map's card order, each `{"address","class","title","pid","workspace",
+  "state","claimed","agent","placed","x","y","w","h"}`. `state` is `working` (in the working set)
+  or `map` (Map-only); `agent` is the claiming agent's name, or null (unclaimed or unnamed);
+  `placed` says an agent placed the card and the user hasn't dragged it since. `x`, `y` (the
+  window's top-left; the title bar drawn above it isn't counted), `w`, `h` are Map world units,
+  canvas-core's own coordinates: x along the band without limit, y from 0 to 2905 down it. They
+  don't depend on the screen, the zoom or whether the Map is open, so they stay the same across
+  glasses on and off. `[]` for a workspace with no Map.
+- **`place ADDR X Y`** moves a Map-only window's card so its top-left is at world `X`, `Y`, or,
+  when another card is in the way, to the free spot nearest that: never overlapping a card or
+  closer to one than the Map's gap (which shows as at least 24 px on screen), and inside the band.
+  It replies the card as `cards` prints it, or `not a Map-only window on a tapestry` for a window
+  in the working set or elsewhere. A Map open there shows the card move. A placed card keeps its
+  place: opening the Map from Working mode closes up bare ground wider than a new window
+  (below), but leaves placed cards and the ground either side of them where they are, so an
+  agent's clusters stay apart; the cards between them still close up. Dragging the card in the Map
+  makes it the user's again (`placed` false).
 - **After a release** the window can keep drawing at Hyprland's unfocused frame rate until some
   other window in that list closes (Hyprland prunes the list only then). It is harmless.
 
@@ -967,6 +995,8 @@ tapestry agent detach                        # release its claimed windows and f
 tapestry agent window [--json]               # the agent's own terminal window, the home's
 tapestry agent open [--app] [--json] [--] URL | CMD [ARGS...]
                                              # a new browser window (or app) as the agent's, Map-only
+tapestry agent cards [--json]                # the home's Map cards: ADDR STATE X Y W H TITLE
+tapestry agent place ADDR X Y [--json]       # a Map-only card's top-left in Map world units
 tapestry agent claim ADDR [NAME]             # ring a window as the agent's
 tapestry agent claim --home ADDR [NAME]      # ...and move it to the agent's home, silently
 tapestry agent claim --pid PID               # ...or the next window that process opens, there
@@ -1011,14 +1041,23 @@ terminal; else `setsid`), and before it runs each process that will own the wind
 its name whose parent isn't one too), since a running browser hands the new window to its main
 process. The plugin then opens the window Map-only on the home, claimed and ringed, whatever the
 user is focused on. The first new window of a marked process, or of one the started process
-started, is the one: it is claimed again, and moved home silently (as `claim --home`) if it
-landed elsewhere. No window within 15 seconds: exit 4. A cold start waits longer, up to
+started, is the one: moved home silently (as `claim --home`) if it landed elsewhere, and held
+(`hold`), so it stays ringed and drawing in the Map until it closes or is released. With `--json`
+it prints the window's card, as `cards --json` does. No window within 15 seconds: exit 4. A cold
+start waits longer, up to
 `TAPESTRY_AGENT_OPEN_COLD_WAIT_SECONDS` (45 by default): a browser with no main process running
 before (a first launch can take 16 s to map a window), or a started process still alive with no
 window at 15 s. Any new window of a marked process counts, even while its title is still
 "Untitled" or about:blank; the started process's mark is renewed every 20 s while it waits. The
 error says how long it waited and whether the start was cold. A mark nothing used lapses after
 30 s.
+
+`cards` lists the home's Map cards (`hyprctl tapestry-agent cards HOME`, above): one row each,
+`ADDR STATE X Y W H TITLE`, or with `--json` the plugin's array. `place ADDR X Y` places a
+Map-only card of the home (`hyprctl tapestry-agent place`), and prints where it went, `X Y`, or the
+card with `--json`; a window on another workspace is refused before the plugin is asked, and one
+in the working set by the plugin, both with exit 1. X and Y are plain numbers (a sign and a
+decimal point allowed).
 
 `claim --home` claims the window, then moves it to the home workspace with Hyprland's own silent
 move (`hl.dsp.window.move` with `follow = false`, the request hypruse sends), so the user's view

@@ -52,6 +52,57 @@ std::vector<Card> CompactMapGaps(const std::vector<Card>& cards, double max_gap,
     out[i].bounds.x += shift[run_of[i]] - shift[anchor];
   return out;
 }
+std::vector<Card> CompactMapGaps(const std::vector<Card>& cards, double max_gap,
+                                 double anchor_x,
+                                 const std::vector<Id>& pinned) {
+  if (pinned.empty()) return CompactMapGaps(cards, max_gap, anchor_x);
+  if (cards.size() < 2 || !(max_gap >= 0)) return cards;
+  std::vector<std::size_t> order(cards.size());
+  std::iota(order.begin(), order.end(), std::size_t{0});
+  std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+    return cards[a].bounds.x < cards[b].bounds.x;
+  });
+  struct Run { double x, right; bool pinned; };
+  std::vector<Run> runs;
+  std::vector<std::size_t> run_of(cards.size());
+  for (const std::size_t i : order) {
+    const Bounds& b = cards[i].bounds;
+    const bool pin = std::find(pinned.begin(), pinned.end(), cards[i].id) != pinned.end();
+    if (runs.empty() || b.x > runs.back().right) runs.push_back({b.x, b.right(), pin});
+    else {
+      runs.back().right = std::max(runs.back().right, b.right());
+      runs.back().pinned = runs.back().pinned || pin;
+    }
+    run_of[i] = runs.size() - 1;
+  }
+  std::size_t anchor = 0;
+  double nearest = std::numeric_limits<double>::infinity();
+  for (std::size_t r = 0; r < runs.size(); ++r) {
+    const double d = std::max({runs[r].x - anchor_x, anchor_x - runs[r].right, 0.0});
+    if (d < nearest) { nearest = d; anchor = r; }
+  }
+  // Away from the anchor, each run shifts by the stretches closed between it and the nearest run
+  // that stays (the anchor's, or a pinned one); a stretch beside a pinned run stays open.
+  auto closed = [&](std::size_t left, std::size_t right) {
+    if (runs[left].pinned || runs[right].pinned) return 0.0;
+    const double gap = runs[right].x - runs[left].right;
+    return gap > max_gap + 1e-6 ? gap - max_gap : 0.0;
+  };
+  std::vector<double> shift(runs.size(), 0.0);
+  double acc = 0;
+  for (std::size_t r = anchor + 1; r < runs.size(); ++r) {
+    acc = runs[r].pinned ? 0.0 : acc - closed(r - 1, r);
+    shift[r] = acc;
+  }
+  acc = 0;
+  for (std::size_t r = anchor; r-- > 0;) {
+    acc = runs[r].pinned ? 0.0 : acc + closed(r, r + 1);
+    shift[r] = acc;
+  }
+  auto out = cards;
+  for (std::size_t i = 0; i < out.size(); ++i) out[i].bounds.x += shift[run_of[i]];
+  return out;
+}
 std::vector<Card> RepairMap(const std::vector<Card>& input, Id edited,
                             Bounds desired, double gap, double edited_gap,
                             const MapReserves& reserves) {

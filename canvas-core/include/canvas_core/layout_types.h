@@ -622,6 +622,14 @@ bool MapCardsCrowded(const std::vector<Card>&, double gap);
 // must be finite.
 std::vector<Card> CompactMapGaps(const std::vector<Card>&, double max_gap,
                                  double anchor_x);
+// The same, with the runs holding a `pinned` card kept where they are and the
+// stretches either side of such a run left open: the runs between two pinned
+// runs (or a pinned run and the end) close up among themselves, toward the
+// anchor's run when it is between them, else toward the pinned run on the
+// anchor's side. No run crosses a pinned one, so none can come to overlap.
+std::vector<Card> CompactMapGaps(const std::vector<Card>&, double max_gap,
+                                 double anchor_x,
+                                 const std::vector<Id>& pinned);
 const MapDock* FindMapDock(const Layout&, Id card);
 const MapDock* FindMapDockNode(const Layout&, Id node);
 std::vector<Id> MapDockMembers(const Layout&, const MapDock&);

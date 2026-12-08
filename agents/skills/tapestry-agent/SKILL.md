@@ -145,6 +145,27 @@ open it rather than typing into the site's own search form.
 `{"address","class","workspace","pid"}`); exit 4 when you have none (your
 home came from `TAPESTRY_AGENT_WORKSPACE` or `attach`).
 
+A window you `open` stays yours (ringed, and drawing in the Map) until it
+closes or you release it; it doesn't lapse like a claim.
+
+### Arranging your cards in the Map
+
+```bash
+tapestry agent cards            # ADDR STATE X Y W H TITLE, one per card in your home's Map
+tapestry agent cards --json     # [{"address","class","title","pid","workspace","state",
+                                #   "claimed","agent","placed","x","y","w","h"}, ...]
+tapestry agent place ADDR X Y   # move a Map-only card's top-left there; prints where it went
+```
+
+`state` is `working` (the user's working set: never move or close those) or
+`map` (Map-only). Positions are Map world units: `x` runs along the Map
+without limit, `y` from 0 to 2905 down it; the working set's cards show you
+where the user's work is. `place` never overlaps cards: when the spot is
+taken it uses the nearest free one and prints it. Cards you place stay where
+you put them, also when the Map opens, closes, or the glasses come or go,
+until the user drags them. Group related windows by placing them near each
+other, groups well apart; the user sees the groups, not labels.
+
 ## 4. The app already has a window: use it where it is
 
 If the app has a window on **any** workspace, use that one. Don't launch
@@ -234,7 +255,7 @@ tapestry agent release ADDR
 ```
 
 A claim also lapses after 2 minutes without an action; any click or type
-claims the window again.
+claims the window again. A window you opened with `open` doesn't lapse.
 
 If you attached (step 1), finish your session with:
 

@@ -70,6 +70,12 @@
 #                            Chromium app window), or run CMD, as the agent's: Map-only on the
 #                            home, ringed, the user's focus left alone. Prints the window's
 #                            address; exit 4 when no window came within 15 seconds
+#   tapestry agent cards [--json]
+#                            The home's Map cards, open or closed: ADDR STATE X Y W H TITLE (Map
+#                            world units; --json: every field)
+#   tapestry agent place ADDR X Y [--json]
+#                            Put a Map-only card's top-left at X Y, or the nearest free spot;
+#                            prints where it went
 #   tapestry agent click ADDR X Y [--button left|right|middle]
 #   tapestry agent type ADDR TEXT | type ADDR --key COMBO
 #                            Click, type or press keys in a window through deskpilot, leaving your
@@ -3331,7 +3337,9 @@ agent_from_open() {
 # main process is marked when it runs, and the started one either way (it is the browser when none
 # ran). Then the new window from a marked pid: the plugin has already claimed it and opened it
 # Map-only on the home; one that landed elsewhere is claimed and moved home here (claim --home).
-# Prints its address, or with --json its description; exit 4 when none came in
+# Then it is held (`hold`: a claim with no idle limit, so the page stays ringed and drawing in the
+# Map until it closes or is released). Prints its address, or with --json its card as `cards
+# --json` prints it; exit 4 when none came in
 # AGENT_OPEN_WAIT_SECONDS. A cold start waits longer, up to AGENT_OPEN_COLD_WAIT_SECONDS: a browser
 # none of whose main processes ran (Chrome's first launch on a fresh machine can take 16 s to map a
 # window), or past the warm limit a started process that is still alive. Any window of the marked
@@ -3407,23 +3415,94 @@ agent_open() {
   done
   local ws
   ws=$(jq -r --arg a "$addr" 'first(.[] | select(.address == $a) | .workspace.id)' <<<"$AGENT_CLIENTS")
-  if [[ $ws == "$AGENT_HOME" ]]; then
-    agent_plugin claim "$addr" || exit 1
-  else
-    agent_claim_home "$addr"
-  fi
+  if [[ $ws != "$AGENT_HOME" ]]; then agent_claim_home "$addr"; fi
+  # An attached session's claims carry its name, so detach releases this one with the rest.
+  if [[ -n $AGENT_NAME ]]; then agent_plugin claim "$addr" "$AGENT_NAME" || exit 1; fi
+  # Held, not only claimed: an option page stays ringed and drawing in the Map however long the
+  # user takes to look at it, until it closes or is released.
+  agent_plugin hold "$addr" || exit 1
   if [[ -z $json ]]; then
     echo "$addr"
     return
   fi
-  agent_card_json "$addr"
+  agent_card "$addr"
 }
 
-# The window at ADDR as `agent open --json` prints it.
-agent_card_json() {
-  local clients
-  clients=$(hyprctl clients -j 2>/dev/null) || clients=$AGENT_CLIENTS
-  jq -c --arg a "$1" 'first(.[] | select(.address == $a)) | {address, class, title, pid, workspace: .workspace.id}' <<<"$clients"
+# `hyprctl tapestry-agent ARGS...` for a verb that answers JSON: prints it, or says why not and
+# fails.
+agent_plugin_json() {
+  local reply
+  reply=$(hyprctl -- tapestry-agent "$@" 2>&1) || true
+  if [[ $reply == "{"* || $reply == "["* ]]; then
+    printf '%s\n' "$reply"
+    return 0
+  fi
+  if [[ $reply == "unknown request" ]]; then
+    reply="the loaded tapestry plugin has no agent commands; update it (tapestry update)"
+  fi
+  echo "tapestry: tapestry-agent $1: ${reply:-no answer}" >&2
+  return 1
+}
+
+# The home's card for the window at ADDR, as `cards --json` prints it.
+agent_card() {
+  local cards
+  cards=$(agent_plugin_json cards "$AGENT_HOME") || exit 1
+  jq -ec --arg a "$1" 'first(.[] | select(.address == $a))' <<<"$cards" ||
+    agent_fail 1 "$1 has no card on workspace $AGENT_HOME's Map"
+}
+
+# `agent cards [--json]`: every card on the home's Map, open or closed, in the Map's order (left to
+# right as they were laid out). Plain: one `ADDR STATE X Y W H TITLE` row each.
+agent_cards() {
+  local json=""
+  if (($# == 1)) && [[ $1 == --json ]]; then
+    json=1
+  elif (($# != 0)); then
+    usage 1
+  fi
+  local cards
+  cards=$(agent_plugin_json cards "$AGENT_HOME") || exit 1
+  if [[ -n $json ]]; then
+    printf '%s\n' "$cards"
+    return
+  fi
+  jq -r '.[] | "\(.address) \(.state) \(.x) \(.y) \(.w) \(.h) \(.title)"' <<<"$cards"
+}
+
+# `agent place ADDR X Y [--json]`: a Map-only window's card on the home, its top-left to world X Y
+# (Map units, `cards`), or the free spot nearest it. Prints where it went: `X Y`, or with --json the
+# card. A window elsewhere, or in the working set, is refused (exit 1).
+agent_place() {
+  local json=""
+  if (($# == 4)) && [[ $4 == --json ]]; then
+    json=1
+  elif (($# != 3)); then
+    usage 1
+  fi
+  local x=$2 y=$3 num='^-?[0-9]+(\.[0-9]+)?$'
+  [[ $x =~ $num && $y =~ $num ]] || agent_fail 1 "X and Y are Map world units (numbers), not $x $y"
+  agent_window_address "$1"
+  local ws
+  ws=$(jq -r --arg a "$AGENT_TARGET_ADDR" 'first(.[] | select(.address == $a and .mapped) | .workspace.id) // empty' <<<"$AGENT_CLIENTS")
+  [[ -n $ws ]] || agent_fail 1 "no window $AGENT_TARGET_ADDR"
+  [[ $ws == "$AGENT_HOME" ]] || agent_fail 1 "$AGENT_TARGET_ADDR is on workspace $ws, not your home $AGENT_HOME"
+  local card
+  card=$(agent_plugin_json place "$AGENT_TARGET_ADDR" "$x" "$y") || exit 1
+  if [[ -n $json ]]; then
+    printf '%s\n' "$card"
+  else
+    jq -r '"\(.x) \(.y)"' <<<"$card"
+  fi
+}
+
+# ADDR as hyprctl prints it (0x-prefixed lowercase hex) in AGENT_TARGET_ADDR, or exit 1.
+agent_window_address() {
+  local addr
+  addr=$(tr 'A-F' 'a-f' <<<"$1")
+  [[ $addr == 0x* ]] || addr=0x$addr
+  [[ $addr =~ ^0x[0-9a-f]+$ ]] || agent_fail 1 "$1 isn't a window address (hyprctl clients: 0x...)"
+  AGENT_TARGET_ADDR=$addr
 }
 
 # Refuses, before anything else, on a Hyprland without agent computer use (Omarchy 4.5's 0.56):
@@ -3454,7 +3533,7 @@ cmd_agent() {
   # The Hyprland check comes first, then the home's, before the arguments: a sandboxed agent always
   # learns it is one.
   case $verb in
-    home | window | open | claim | release | click | type | hypruse)
+    home | window | open | cards | place | claim | release | click | type | hypruse)
       agent_require_hyprland
       # First-run check: skills missing from an agent's folder emptied since enable (Claude Code
       # removed and installed again, say) are linked again, quietly, as refresh would. Before the
@@ -3497,6 +3576,8 @@ cmd_agent() {
     detach) agent_detach "$@" ;;
     window) agent_window "$@" ;;
     open) agent_open "$@" ;;
+    cards) agent_cards "$@" ;;
+    place) agent_place "$@" ;;
     click) agent_click "$@" ;;
     type) agent_type "$@" ;;
     hypruse) agent_hypruse "$@" ;;

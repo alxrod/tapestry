@@ -1510,7 +1510,9 @@ EOF2
 
 # hyprctl: the fixtures above; HYPR_DOWN: can't connect. Logged as called, `--` included.
 # version -j prints $HYPR_VERSION_JSON (nothing when unset: a version that can't be read).
-# tapestry-agent answers $AGENT_REPLY (ok); tapestry-status lists $AGENT_CLAIMS ([]) as agent_claims. deskpilot is loaded once dp-loaded exists (DP_STATUS:
+# tapestry-agent answers $AGENT_REPLY (ok); its cards $CARDS_REPLY ([]), its place $PLACE_REPLY (the
+# point asked for, as JSON); tapestry-status lists $AGENT_CLAIMS ([]) as agent_claims. deskpilot is
+# loaded once dp-loaded exists (DP_STATUS:
 # its status answer); a path first answers with ticket 7 (DP_TWO_TICKETS: wait 7 answers ticket 8;
 # DP_PENDING_FOREVER: every wait answers ticket 7 again). GONE_AFTER_ACTION: the window closes on
 # the path (a click on Cancel), so tapestry-agent answers "no such window" from then on.
@@ -1526,6 +1528,9 @@ case "$1 ${2:-}" in
   "workspaces -j") cat "$AGENT_FIX/workspaces.json" ;;
   "monitors -j") cat "$AGENT_FIX/monitors.json" ;;
   tapestry-status*) printf '{"any_map_open":%s,"workspaces":[],"agent_claims":%s}\n' "${MAP_OPEN:-false}" "${AGENT_CLAIMS:-[]}" ;;
+  "tapestry-agent cards") echo "${CARDS_REPLY:-[]}" ;;
+  "tapestry-agent place")
+    if [[ -n ${PLACE_REPLY:-} ]]; then echo "$PLACE_REPLY"; else printf '{"x":%s,"y":%s}\n' "$4" "$5"; fi ;;
   tapestry-agent*)
     if [[ -f $AGENT_FIX/dp-acted ]]; then echo "no such window"; else echo "${AGENT_REPLY:-ok}"; fi ;;
   dispatch*) echo "${DISPATCH_REPLY:-ok}" ;;
@@ -1631,7 +1636,7 @@ check "agent home: Hyprland unreachable is a sandbox: exit 5" '[[ $rc == 5 && $e
 mkdir -p "$tmp/private-proc/1"
 PROC_ROOT=$tmp/private-proc TAPESTRY_AGENT_WORKSPACE=3 agent_rc home
 check "agent home: no window's process in /proc (a private pid namespace) is a sandbox: exit 5" '[[ $rc == 5 && $err == *"outside your sandbox"* ]]'
-for verb in "home extra" "window" "open" "claim" "release" "click" "type 0xe1" "click 0xe1 x y" "hypruse" "hypruse pointer click"; do
+for verb in "home extra" "window" "open" "cards" "place" "claim" "release" "click" "type 0xe1" "click 0xe1 x y" "hypruse" "hypruse pointer click"; do
   # shellcheck disable=SC2086
   HYPR_DOWN=1 agent_rc $verb
   check "  sandboxed, 'agent $verb' exits 5 before reading its arguments" '[[ $rc == 5 ]]'
@@ -2296,7 +2301,7 @@ check "  the renderer (a child of the browser) isn't marked" '! grep -q "claim-p
 started=$(sed -n 's/^chromium pid=\([0-9]*\) .*/\1/p' "$log")
 check "  the started process marked too, under systemd-run's scope" \
   'grep -qx "hyprctl -- tapestry-agent claim-pid $started 3 force" "$log" && grep -q "^systemd-run --user --scope --quiet --collect -- chromium --new-window" "$log"'
-check "  claimed, never moved: it opened at home" 'grep -qx "hyprctl -- tapestry-agent claim 0xc0" "$log" && ! grep -q dispatch "$log"'
+check "  held (no idle limit), never moved: it opened at home" 'grep -qx "hyprctl -- tapestry-agent hold 0xc0" "$log" && ! grep -q dispatch "$log"'
 BROWSER_WINDOW_PID=1000 open_rc https://example.com/trains
 check "  without --: the same" '[[ $rc == 0 && $out == 0xc0 ]] && grep -q "\[--new-window\] \[https://example.com/trains\]" "$log"'
 mv "$proc/1000" "$tmp/proc-1000" && mv "$proc/1001" "$tmp/proc-1001"
@@ -2315,11 +2320,14 @@ check "  a started process still alive past the warm limit: waited for, up to th
   '[[ $rc == 0 && $out == 0xc0 ]]'
 BROWSER_WINDOW_PID=1000 open_rc --app -- https://example.com/bars
 check "  --app: a Chromium app window" '[[ $rc == 0 && $out == 0xc0 ]] && grep -q "^chromium pid=[0-9]* \[--app=https://example.com/bars\]$" "$log"'
-BROWSER_WINDOW_PID=1000 open_rc --json -- https://example.com/x
-check "  --json: the window described" '[[ $rc == 0 ]] && jq -e ".address == \"0xc0\" and .class == \"chromium\" and .title == \"Example\" and .pid == 1000 and .workspace == 3" <<<"$out" >/dev/null'
+card='{"address":"0xc0","class":"chromium","title":"Example","pid":1000,"workspace":3,"state":"map","claimed":true,"agent":null,"placed":false,"x":4200.0,"y":0.0,"w":1600.0,"h":1000.0}'
+CARDS_REPLY="[$card]" BROWSER_WINDOW_PID=1000 open_rc --json -- https://example.com/x
+check "  --json: its card, as cards --json prints it" '[[ $rc == 0 && $out == "$card" ]] && grep -qx "hyprctl -- tapestry-agent cards 3" "$log"'
+CARDS_REPLY="[]" BROWSER_WINDOW_PID=1000 open_rc --json -- https://example.com/x
+check "  --json with no card for it: fails, saying so" '[[ $rc == 1 && $err == *"0xc0 has no card"* ]]'
 BROWSER_WINDOW_PID=1000 BROWSER_WINDOW_WS=7 open_rc -- https://example.com/x
-check "  a window that opened elsewhere is claimed and moved home, the user's view left" \
-  '[[ $rc == 0 && $out == 0xc0 ]] && grep -qF "window = \"address:0xc0\", follow = false" "$log"'
+check "  a window that opened elsewhere is claimed and moved home, the user's view left, then held" \
+  '[[ $rc == 0 && $out == 0xc0 ]] && grep -qF "window = \"address:0xc0\", follow = false" "$log" && before "dispatch" "tapestry-agent hold 0xc0"'
 BROWSER_WINDOW_PID=4242 OPEN_WAIT=2 open_rc -- https://example.com/x
 check "  a new window of another process isn't taken for it: no window, exit 4" '[[ $rc == 4 && -z $out && $err == *"no new window"* ]]'
 NO_WINDOW=1 OPEN_WAIT=1 open_rc -- https://example.com/x
@@ -2358,6 +2366,37 @@ check "  an unknown flag: usage" '[[ $rc == 1 ]]'
 AGENT_REPLY=no BROWSER_WINDOW_PID=1000 open_rc -- https://example.com/x
 check "  a refused mark fails" '[[ $rc == 1 && $err == *"tapestry-agent claim-pid"* ]]'
 clients >"$fix/clients.json"
+
+# agent cards and place: the plugin's JSON, for the home.
+two="[$card,{\"address\":\"0xe1\",\"class\":\"kitty\",\"title\":\"zsh: ~/trip plans\",\"pid\":600,\"workspace\":3,\"state\":\"working\",\"claimed\":false,\"agent\":null,\"placed\":false,\"x\":0.0,\"y\":0.0,\"w\":3000.5,\"h\":1875.0}]"
+: >"$log"
+CARDS_REPLY=$two TAPESTRY_AGENT_WORKSPACE=3 agent_rc cards
+check "agent cards: a row per card, ADDR STATE X Y W H TITLE, for the home" \
+  '[[ $rc == 0 && $out == $'"'"'0xc0 map 4200.0 0.0 1600.0 1000.0 Example\n0xe1 working 0.0 0.0 3000.5 1875.0 zsh: ~/trip plans'"'"' ]] && grep -qx "hyprctl -- tapestry-agent cards 3" "$log"'
+CARDS_REPLY=$two TAPESTRY_AGENT_WORKSPACE=3 agent_rc cards --json
+check "  --json: the plugin's array" '[[ $rc == 0 && $out == "$two" ]]'
+CARDS_REPLY="[]" TAPESTRY_AGENT_WORKSPACE=3 agent_rc cards
+check "  no cards: nothing" '[[ $rc == 0 && -z $out ]]'
+CARDS_REPLY="unknown request" TAPESTRY_AGENT_WORKSPACE=3 agent_rc cards
+check "  an old plugin: says to update" '[[ $rc == 1 && $err == *"tapestry update"* ]]'
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc cards extra
+check "  extra arguments: usage" '[[ $rc == 1 ]]'
+: >"$log"
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc place 0xE1 -1200.5 300
+check "agent place: asks the plugin, prints where the card went" '[[ $rc == 0 && $out == "-1200.5 300" ]] && grep -qx "hyprctl -- tapestry-agent place 0xe1 -1200.5 300" "$log"'
+PLACE_REPLY=$card TAPESTRY_AGENT_WORKSPACE=3 agent_rc place 0xe1 4000 0 --json
+check "  --json: the card" '[[ $rc == 0 && $out == "$card" ]]'
+: >"$log"
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc place 0xa2 0 0
+check "  a window on another workspace: refused before the plugin is asked" '[[ $rc == 1 && $err == *"workspace 5, not your home 3"* ]] && ! grep -q "tapestry-agent" "$log"'
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc place 0x99 0 0
+check "  no such window: refused" '[[ $rc == 1 && $err == *"no window 0x99"* ]]'
+PLACE_REPLY="not a Map-only window on a tapestry" TAPESTRY_AGENT_WORKSPACE=3 agent_rc place 0xe1 0 0
+check "  a working-set card: the plugin's refusal, exit 1" '[[ $rc == 1 && $err == *"not a Map-only window"* ]]'
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc place 0xe1 1e3 0
+check "  X and Y must be plain numbers" '[[ $rc == 1 && $err == *"world units"* ]]'
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc place 0xe1 1
+check "  missing Y: usage" '[[ $rc == 1 ]]'
 
 # deskpilot isn't installed yet, and its plugin isn't loaded.
 : >"$log"
@@ -2543,7 +2582,7 @@ refused_old() {
   [[ $rc == 1 && -z $out && $err == "tapestry: agent computer use needs Omarchy 4.6 or newer (Hyprland 0.57), and this is Hyprland 0.56.2: run \`omarchy update\`" ]] &&
     ! grep -q "hyprctl clients\|hyprctl workspaces\|tapestry-agent\|deskpilot\|^hypruse\|^uv " "$log"
 }
-for args in "home" "window" "open https://example.com" "claim 0xe1" "claim --home 0xe1" "claim --pid 4242" "release 0xe1" "click 0xe1 1 1" "type 0xe1 hello" "type 0xe1 --key Return" "hypruse desktop" "hypruse pointer click" "claim"; do
+for args in "home" "window" "open https://example.com" "cards" "place 0xe1 1 2" "claim 0xe1" "claim --home 0xe1" "claim --pid 4242" "release 0xe1" "click 0xe1 1 1" "type 0xe1 hello" "type 0xe1 --key Return" "hypruse desktop" "hypruse pointer click" "claim"; do
   : >"$log"
   # shellcheck disable=SC2086
   HYPR_VERSION_JSON=$old_hypr TAPESTRY_AGENT_WORKSPACE=3 agent_rc $args
@@ -2649,6 +2688,14 @@ check "agent attach --workspace: one that isn't a tapestry: exit 4, nothing chan
 OMARCHY_CANVAS_AGENT_PID=813 agent_rc attach --workspace 3 --name helper.1
 check "  a tapestry: the session moves there, under the name given" \
   '[[ $rc == 0 && $out == *"=3" && $(<"$attach_dir/811-1811") == $'"'"'workspace 3\nname helper.1\nanchor 811 claude'"'"' ]]'
+OMARCHY_CANVAS_AGENT_PID=813 agent_rc window
+check "  agent window in an attached session: no window, exit 4" '[[ $rc == 4 && -z $out && $err == *"attach"* ]]'
+clients >"$fix/clients.json"
+: >"$log"
+BROWSER_WINDOW_PID=1000 OMARCHY_CANVAS_AGENT_PID=813 OMARCHY_CANVAS_OPEN_WAIT=15 agent_rc open -- https://example.com/x
+check "  agent open in an attached session: the window claimed under the session's name, then held" \
+  '[[ $rc == 0 && $out == 0xc0 ]] && grep -qx "hyprctl -- tapestry-agent claim 0xc0 helper.1" "$log" && before "claim 0xc0 helper.1" "hold 0xc0"'
+clients >"$fix/clients.json"
 OMARCHY_CANVAS_AGENT_PID=813 agent_rc attach --workspace x
 check "  not a workspace id: refused" '[[ $rc == 1 && $err == *"x isn'"'"'t a workspace id"* ]]'
 OMARCHY_CANVAS_AGENT_PID=813 agent_rc attach --name -x

@@ -278,6 +278,24 @@ std::string agentCommand(std::string_view args) {
         reply = "no such window";
       }
       break;
+    case agent::Verb::kHold:
+      if (const auto w = findWindow(cmd->address)) {
+        g_agent.store.hold(cmd->address, now);
+        ring(w);
+      } else {
+        reply = "no such window";
+      }
+      break;
+    case agent::Verb::kCards:
+      reply = g_session.agentCardsJson(static_cast<WorkspaceId>(*cmd->workspace));
+      break;
+    case agent::Verb::kPlace:
+      if (const auto w = findWindow(cmd->address)) {
+        reply = g_session.agentPlaceCard(w, cmd->point->x, cmd->point->y);
+      } else {
+        reply = "no such window";
+      }
+      break;
     case agent::Verb::kRelease: {
       const auto w = windowAtAddress(cmd->address);
       if (g_agent.store.release(cmd->address)) unring(w);
@@ -294,9 +312,9 @@ std::string agentClaimsJson() {
   std::string out = "[";
   for (const auto& [addr, c] : g_agent.store.claims()) {
     if (out.size() > 1) out += ',';
-    out += std::format("{{\"address\":\"0x{:x}\",\"agent\":\"{}\",\"age_s\":{:.1f},\"idle_s\":{:.1f}}}", addr,
-                       jsonEscape(c.agent), (now - c.claimed_ms) / 1000.0,
-                       (now - c.last_action_ms) / 1000.0);
+    out += std::format("{{\"address\":\"0x{:x}\",\"agent\":\"{}\",\"age_s\":{:.1f},\"idle_s\":{:.1f},\"held\":{}}}",
+                       addr, jsonEscape(c.agent), (now - c.claimed_ms) / 1000.0,
+                       (now - c.last_action_ms) / 1000.0, c.held ? "true" : "false");
   }
   return out + "]";
 }

@@ -9,8 +9,8 @@
 #   t3-agent --shim [SHIM OPTIONS]     run shim-agent.sh here instead (no model, no sign-in)
 #
 # The T3 server is started from this terminal, so the provider's processes descend from this
-# window and `tapestry agent home` finds the workspace through it; TAPESTRY_AGENT_WORKSPACE is set
-# to this window's workspace as well. The thread's messages are printed here as they arrive; a
+# window and `tapestry agent home` finds the workspace through it (TAPESTRY_AGENT_WORKSPACE only
+# when no ancestor process has a window). The thread's messages are printed here as they arrive; a
 # line typed at the prompt below them is sent to the thread.
 set -uo pipefail
 
@@ -32,7 +32,9 @@ done
 mkdir -p "$trip"
 cd "$trip" || exit 1
 
-# This window's workspace: the nearest ancestor process Hyprland knows as a window.
+# This window's workspace: the nearest ancestor process Hyprland knows as a window. Through that
+# window `tapestry agent home` finds the home itself (and `tapestry agent window` answers); only
+# when no ancestor has one is TAPESTRY_AGENT_WORKSPACE set, from the focused window.
 own_workspace() {
   local clients pid=$$ ws=""
   clients=$(hyprctl clients -j 2>/dev/null) || return 1
@@ -41,10 +43,15 @@ own_workspace() {
     pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
     [[ -n $pid ]] || break
   done
-  [[ -n $ws ]] || ws=$(hyprctl activewindow -j 2>/dev/null | jq -r '.workspace.id // empty')
-  [[ -n $ws ]] && echo "$ws"
+  [[ -n $ws ]] && { echo "$ws"; return 0; }
+  ws=$(hyprctl activewindow -j 2>/dev/null | jq -r '.workspace.id // empty')
+  [[ -n $ws ]] && echo "focused:$ws"
 }
-ws=$(own_workspace) && export TAPESTRY_AGENT_WORKSPACE=$ws
+ws=$(own_workspace)
+if [[ $ws == focused:* ]]; then
+  ws=${ws#focused:}
+  export TAPESTRY_AGENT_WORKSPACE=$ws
+fi
 printf '\033]2;%s\007' "Agent: New Year's in New York"
 
 if ((shim)); then
@@ -60,6 +67,16 @@ if [[ -z $prompt ]]; then
   read -r -p "Ask: " prompt
 fi
 echo "t3-agent: $provider thread in $trip (workspace ${ws:-?}): tapestry agent home -> $(tapestry agent home 2>&1)"
+
+# The demo browser, from this terminal, before the agent runs (unless DEMO_PREWARM=0): `tapestry agent open` started from
+# a Codex tool command launches the browser inside that command's process group when none runs,
+# and Codex ends the group (the browser and every window it opened) when the command returns.
+# Started here, the browser outlives every command; `agent open` only asks it for new windows.
+# Prewarmed (one window opened and closed) unless DEMO_PREWARM=0, which leaves a cold start to
+# `tapestry agent open` itself.
+if [[ ${DEMO_PREWARM:-1} != 0 ]]; then
+  bash "$demo/browser.sh" prewarm ${PROXY:+--proxy "$PROXY"} || echo "t3-agent: couldn't prewarm the browser"
+fi
 
 # The server, as a child of this terminal (stopped with it). `t3 thread list` answers only while a
 # server runs ("No running T3 Code server ..." otherwise).

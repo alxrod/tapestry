@@ -17,6 +17,7 @@
 # 5. The skills folders, then `tapestry refresh`, which links tapestry's skills into them.
 # 6. deskpilot installed at tapestry's pin and its plugin loaded; hypruse (AUR), `hypruse doctor`.
 # 7. hypridle stopped for the session, so the screen doesn't lock mid-recording.
+# 8. The demo browser prewarmed (DEMO_PREWARM=0 skips it, to test a cold start).
 set -euo pipefail
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -150,6 +151,10 @@ if command -v hypruse >/dev/null; then
 else
   say "hypruse isn't installed (preflight and the guard read pages with it)"
 fi
+# 8. The demo browser's profile warm (DEMO_PREWARM=0 skips it): its first window after a fresh
+# start comes slowly, and t3-agent prewarms again before each prompt.
+bash "$here/browser.sh" prewarm 2>&1 | sed 's/^/agent-setup: /' || true
+
 # 7. No idle lock or screen-off during rehearsals and the recording (this session only).
 pkill -x hypridle 2>/dev/null || true
 say "hypridle stopped for this session: no lock screen while recording"

@@ -64,9 +64,10 @@ signing out first, `codex logout` / `/logout`, also revokes them).
 6. installs deskpilot at tapestry's pin and loads its plugin (what `tapestry agent click|type`
    would do on first use, minutes of build), and runs `hypruse doctor`.
 
-`t3-agent` then, per prompt: sets `TAPESTRY_AGENT_WORKSPACE` to its own window's workspace and
-starts `t3 serve` as its child, so the provider's processes descend from the agent's terminal and
-`tapestry agent home` resolves through it (either way); starts the thread in `~/Work/nyc-trip`
+`t3-agent` then, per prompt: starts `t3 serve` as its child, so the provider's processes descend
+from the agent's terminal and `tapestry agent home` and `tapestry agent window` resolve through
+that window (it sets `TAPESTRY_AGENT_WORKSPACE` only when no ancestor process has a window, as
+`agent window` then has nothing to answer); starts the thread in `~/Work/nyc-trip`
 with the prompt; and prints the thread's messages as they arrive. `t3-agent --shim` runs
 `shim-agent.sh` in the same terminal instead, with no provider at all.
 
@@ -94,15 +95,16 @@ google-chrome-stable URL`, `claim --home ADDR`, `hypruse screenshot|ui --window 
 and `type` through deskpilot. Its browser window stayed Map-only and claimed; the user's pointer
 and focus never moved.
 
-Known limits found by that run:
+What that run found, and what changed since:
 
-- **The skill's Codex rule blocks it under T3 full-access.** The tapestry-agent skill tells Codex
-  to run every `tapestry agent` command with `sandbox_permissions: "require_escalated"`. In T3's
-  full-access mode Codex runs with no sandbox and approval policy "never", so it refuses the
-  escalation request and the agent stops, though the plain command would have worked. The dry run
-  added "You run with full access and no sandbox, so run tapestry agent commands directly, without
-  asking for escalation" to the prompt. The skill should run the command plainly first and
-  escalate only on exit 5; that is a change to the skill, not to this harness.
+- **The skill's Codex rule blocked it under T3 full-access.** The tapestry-agent skill told Codex
+  to request escalation (`sandbox_permissions: "require_escalated"`) for every `tapestry agent`
+  command; in T3's full-access mode Codex has no sandbox and approval policy "never", so it
+  refused the request and the agent stopped. The skill now runs the command plainly first and
+  escalates only on exit 5 (#82). With that skill and the demo's full prompt, nothing about
+  sandboxes in it, the agent ran `tapestry agent home` and `tapestry agent open -- URL` plainly.
+- **Search forms.** Driving Google Flights' own search form was slow and error-prone (its date
+  picker stayed open). The trip folder's `AGENTS.md` now lists the pinned links, and the skill
+  says to open a link that already carries the search: the full-prompt run opened the pinned
+  Google Flights links with `tapestry agent open -- URL`.
 - `t3 thread start --provider` needs `--model` with it.
-- Driving Google Flights' own search form is slow and error-prone for the agent (its date picker
-  stayed open); the demo's pinned deep links (`sites.env`) open results directly.

@@ -38,6 +38,8 @@ d=tests/demo/demo-vm
 $vm list                                   # the account's machine cap is shared: check first
 $vm up tap-demo                            # 1. a VM with this checkout built and installed
                                            #    (or in the guest: ./install.sh --source, for the install beat)
+$d unlock tap-demo                          # wake and unlock the screen (run and preflight do it too)
+                                           # DEMO_PREWARM=0 below: no browser prewarm (a cold start)
 $d run tap-demo agent-setup.sh             # 2. the agent, its default-agent entry, skills, deskpilot, hypruse
 $d preflight tap-demo                      # 3. are the live sites usable from here? table + screenshots
 $d run tap-demo warmup.sh                  # 4. accept consent banners in the demo browser's profile
@@ -46,6 +48,11 @@ $d run tap-demo t3-agent --shim            # 5b. or the deterministic shim in a 
 $vm sh tap-demo 'bash ~/tapestry/tests/demo/assert-not-booked.sh'   # after any booking step
 $vm down tap-demo                          # always
 ```
+
+After `omarchy-vm reinstall` of a build with the same version, the session still runs the old
+plugin: `$vm sh tap-demo 'tapestry disable && tapestry enable'` loads the new one (check with a
+verb the new plugin adds, e.g. `hyprctl -- tapestry-agent claim-pid 999999 2 force` answers
+`ok`, not `usage:`).
 
 `$d run` copies `tests/demo/` into the guest first, so script edits need no rebuild. Results land
 in the guest's `~/demo-out/` and, through `demo-vm preflight` or `demo-vm fetch`, in

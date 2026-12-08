@@ -8,6 +8,10 @@
 #                                    traffic, its DNS lookups included, through that proxy; nothing else on
 #                                    the machine uses it. PROXY in the environment does the same.
 #   browser.sh open URL              open URL in a new window of the running browser (starts it)
+#   browser.sh prewarm               start it, open one window and close it again once it shows, so
+#                                    the profile is warm and the next window comes at once (a cold
+#                                    first window took longer than `tapestry agent open` waits).
+#                                    DEMO_PREWARM=0 skips it, to test a cold start
 #   browser.sh stop                  close it
 #   browser.sh status                say whether it runs, and through which proxy
 #
@@ -61,11 +65,12 @@ start() {
   local f
   mapfile -t f < <(flags "$proxy")
   printf '%s' "$proxy" >"$state"
-  setsid -f "$BIN" "${f[@]}" >"$state_dir/browser.log" 2>&1
+  # No window of its own: a start page would take the user's focus and sit in the working set.
+  # The first `open` (or the agent's `tapestry agent open`) brings the first window.
+  setsid -f "$BIN" "${f[@]}" --no-startup-window >"$state_dir/browser.log" 2>&1
   for _ in $(seq 1 40); do running && break; sleep 0.25; done
   running || { echo "browser.sh: $BIN didn't start (log: $state_dir/browser.log)" >&2; exit 1; }
-  # The first window comes up with the start page; give it a moment.
-  sleep 2
+  sleep 1
 }
 
 stop() {
@@ -83,11 +88,28 @@ open_url() {
   setsid -f "$BIN" "${f[@]}" --new-window "$1" >>"$state_dir/browser.log" 2>&1
 }
 
+prewarm() {
+  [[ ${DEMO_PREWARM:-1} != 0 ]] || { echo "browser.sh: DEMO_PREWARM=0: not prewarming" >&2; return 0; }
+  start "$@"
+  local before addr="" t0=$SECONDS
+  before=$(hyprctl clients -j | jq -r '.[].address' | sort)
+  open_url "about:blank"
+  while ((SECONDS - t0 < 90)); do
+    addr=$(comm -13 <(echo "$before") <(hyprctl clients -j | jq -r '.[].address' | sort) | head -n 1)
+    [[ -n $addr ]] && break
+    sleep 0.5
+  done
+  [[ -n $addr ]] || { echo "browser.sh: no window within 90 s" >&2; return 1; }
+  echo "browser.sh: first window after $((SECONDS - t0)) s" >&2
+  hyprctl dispatch "hl.dsp.window.close({ window = \"address:$addr\" })" >/dev/null
+}
+
 case ${1:-} in
   start) shift; start "$@" ;;
+  prewarm) shift; prewarm "$@" ;;
   open) [[ -n ${2:-} ]] || { echo "usage: browser.sh open URL" >&2; exit 2; }; open_url "$2" ;;
   stop) stop ;;
   status)
     if running; then echo "running ($BIN), proxy: $(cat "$state" 2>/dev/null || true)"; else echo "not running"; fi ;;
-  *) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+  *) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
 esac

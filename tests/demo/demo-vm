@@ -6,6 +6,9 @@
 #   tests/demo/demo-vm run NAME SCRIPT [ARGS...]
 #                                           sync, then run tests/demo/SCRIPT in the guest with the
 #                                           desktop session's environment
+#   tests/demo/demo-vm unlock NAME          wake the screen, unlock Omarchy's lock screen with the
+#                                           guest's password, stop hypridle (run and preflight
+#                                           do it first; so does trigger-omnibar.sh)
 #   tests/demo/demo-vm fetch NAME GUEST_DIR LOCAL_DIR
 #                                           copy a guest directory (e.g. ~/demo-out/preflight) here
 #   tests/demo/demo-vm preflight NAME [LOCAL_DIR]
@@ -21,7 +24,7 @@ root=$(cd -- "$here/../.." && pwd)
 vm=${OMARCHY_VM:-$root/tools/omarchy-vm/omarchy-vm}
 
 die() { echo "demo-vm: $*" >&2; exit 1; }
-usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 # The guest SSH command line, as run on the workspace machine (stdin passed through).
 # shellcheck disable=SC2016 # expanded on the workspace machine
@@ -45,15 +48,34 @@ fetch() {
   guest_in "$name" "tar -C $gdir -czf - ." </dev/null | tar -xzf - -C "$ldir"
 }
 
+# Omarchy's lock is the shell's own session lock (no hyprlock process);
+# omarchy-hyprland-session-locked reads it from the monitors' state (exit 0: locked).
+unlock() {
+  local name=$1
+  "$vm" key "$name" shift
+  sleep 1
+  if "$vm" sh "$name" 'omarchy-hyprland-session-locked'; then
+    "$vm" key "$name" ctrl+a
+    "$vm" key "$name" backspace
+    "$vm" type "$name" "${GUEST_PASSWORD:-omarchy}"
+    "$vm" key "$name" return
+    sleep 2
+    "$vm" sh "$name" '! omarchy-hyprland-session-locked' || die "the screen is still locked"
+  fi
+  "$vm" sh "$name" 'pkill -x hypridle; true'
+}
+
 cmd=${1:-}
 shift || true
 case $cmd in
   sync) (($# == 1)) || usage; sync_demo "$1" ;;
+  unlock) (($# == 1)) || usage; unlock "$1" ;;
   run)
     (($# >= 2)) || usage
     name=$1 script=$2
     shift 2
     sync_demo "$name"
+    unlock "$name"
     args=""
     (($#)) && args=$(printf '%q ' "$@")
     "$vm" sh "$name" "bash ~/tapestry/tests/demo/$script $args" ;;
@@ -62,6 +84,7 @@ case $cmd in
     (($# >= 1)) || usage
     name=$1 out=${2:-$PWD/demo-out/preflight}
     sync_demo "$name"
+    unlock "$name"
     rc=0
     "$vm" sh "$name" 'bash ~/tapestry/tests/demo/preflight.sh' || rc=$?
     fetch "$name" demo-out/preflight "$out"

@@ -4,6 +4,7 @@
 # the Ask row, and the default agent's terminal must appear in the working set running the prompt.
 #
 #   tests/demo/trigger-omnibar.sh NAME [--prompt-file FILE] [--ask-downs N] [--timeout S]
+#                                      [--workspace N]   (the demo's tapestry; default 2)
 #
 # The prompt is typed in pieces (TRIGGER_CHUNK characters, default 24, TRIGGER_CHUNK_PAUSE seconds
 # apart, default 0.8): typed in one go, keys are dropped and repeated.
@@ -19,12 +20,13 @@ vm=${OMARCHY_VM:-$root/tools/omarchy-vm/omarchy-vm}
 
 name=${1:?usage: trigger-omnibar.sh NAME [--prompt-file FILE] [--ask-downs N] [--timeout S]}
 shift
-prompt_file=$here/prompt.txt downs=0 timeout=30 chunk=${TRIGGER_CHUNK:-24} chunk_pause=${TRIGGER_CHUNK_PAUSE:-0.8}
+prompt_file=$here/prompt.txt downs=0 timeout=30 ws=${DEMO_WORKSPACE:-2} chunk=${TRIGGER_CHUNK:-24} chunk_pause=${TRIGGER_CHUNK_PAUSE:-0.8}
 while (($#)); do
   case $1 in
     --prompt-file) prompt_file=$2; shift 2 ;;
     --ask-downs) downs=$2; shift 2 ;;
     --timeout) timeout=$2; shift 2 ;;
+    --workspace) ws=$2; shift 2 ;;
     *) echo "trigger-omnibar.sh: unknown option $1" >&2; exit 2 ;;
   esac
 done
@@ -32,20 +34,20 @@ prompt=$(tr -d '\n' <"$prompt_file")
 out=$PWD/demo-out/trigger
 mkdir -p "$out"
 
-# A screen that idled off, or locked, first: wake it, and unlock with the guest's password.
-"$vm" key "$name" shift
+# A screen that idled off, or locked, first: wake and unlock it (demo-vm unlock).
+"$here/demo-vm" unlock "$name"
+# The omnibar is the tapestry's menu: on any other layout SUPER+SPACE opens Omarchy's own menu,
+# which has no Ask row. Go to the demo's workspace and check it is a tapestry.
+"$vm" key "$name" "super+$ws"
 sleep 1
-# Omarchy's lock is the shell's own session lock (no hyprlock process); Omarchy's
-# omarchy-hyprland-session-locked reads it from the monitors' state.
-if "$vm" sh "$name" 'omarchy-hyprland-session-locked'; then
-  "$vm" key "$name" ctrl+a
-  "$vm" key "$name" backspace
-  "$vm" type "$name" "${GUEST_PASSWORD:-omarchy}"
-  "$vm" key "$name" return
-  sleep 2
-fi
-"$vm" sh "$name" 'pkill -x hypridle; true'
+"$vm" sh "$name" "hyprctl activeworkspace -j | jq -e '.id == $ws and .tiledLayout == \"tapestry\"' >/dev/null" || {
+  echo "trigger: FAIL: workspace $ws isn't a tapestry (SUPER+L until it is, or tapestry default tapestry before it opens)" >&2
+  exit 1
+}
 before=$("$vm" sh "$name" "hyprctl clients -j | jq -r '.[].address'")
+# A menu left open would be toggled shut by SUPER+SPACE: close it first.
+"$vm" key "$name" esc
+sleep 0.5
 "$vm" key "$name" super+space
 sleep 1.5
 # In pieces, a pause after each: typed in one go, the virtual keyboard outruns the omnibar, which

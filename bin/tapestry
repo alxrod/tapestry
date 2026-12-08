@@ -3416,6 +3416,8 @@ agent_open() {
   local ws
   ws=$(jq -r --arg a "$addr" 'first(.[] | select(.address == $a) | .workspace.id)' <<<"$AGENT_CLIENTS")
   if [[ $ws != "$AGENT_HOME" ]]; then agent_claim_home "$addr"; fi
+  # An attached session's claims carry its name, so detach releases this one with the rest.
+  if [[ -n $AGENT_NAME ]]; then agent_plugin claim "$addr" "$AGENT_NAME" || exit 1; fi
   # Held, not only claimed: an option page stays ringed and drawing in the Map however long the
   # user takes to look at it, until it closes or is released.
   agent_plugin hold "$addr" || exit 1

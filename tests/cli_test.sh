@@ -2688,6 +2688,14 @@ check "agent attach --workspace: one that isn't a tapestry: exit 4, nothing chan
 OMARCHY_CANVAS_AGENT_PID=813 agent_rc attach --workspace 3 --name helper.1
 check "  a tapestry: the session moves there, under the name given" \
   '[[ $rc == 0 && $out == *"=3" && $(<"$attach_dir/811-1811") == $'"'"'workspace 3\nname helper.1\nanchor 811 claude'"'"' ]]'
+OMARCHY_CANVAS_AGENT_PID=813 agent_rc window
+check "  agent window in an attached session: no window, exit 4" '[[ $rc == 4 && -z $out && $err == *"attach"* ]]'
+clients >"$fix/clients.json"
+: >"$log"
+BROWSER_WINDOW_PID=1000 OMARCHY_CANVAS_AGENT_PID=813 OMARCHY_CANVAS_OPEN_WAIT=15 agent_rc open -- https://example.com/x
+check "  agent open in an attached session: the window claimed under the session's name, then held" \
+  '[[ $rc == 0 && $out == 0xc0 ]] && grep -qx "hyprctl -- tapestry-agent claim 0xc0 helper.1" "$log" && before "claim 0xc0 helper.1" "hold 0xc0"'
+clients >"$fix/clients.json"
 OMARCHY_CANVAS_AGENT_PID=813 agent_rc attach --workspace x
 check "  not a workspace id: refused" '[[ $rc == 1 && $err == *"x isn'"'"'t a workspace id"* ]]'
 OMARCHY_CANVAS_AGENT_PID=813 agent_rc attach --name -x

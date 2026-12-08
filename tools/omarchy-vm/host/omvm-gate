@@ -151,10 +151,12 @@ s_image() {
   STEP_NOTE "built, $(docker image ls --format '{{.Size}}' "$tag") on disk"
 }
 
-# The sealed omarchy-vm tests, in the image: it has the shellcheck, jq and git they need.
+# The sealed omarchy-vm tests, in the image: it has the shellcheck, jq and git they need, and
+# shasum, which Arch keeps outside the default PATH.
 s_vm_tests() {
   set -o pipefail
-  docker run --rm --name "tapestry-gate-vm-$RUN" -v "$SRC:/src:ro" "$IMAGE:$CHANNEL" bash /src/tests/omarchy_vm_test.sh | tail -n 20
+  docker run --rm --name "tapestry-gate-vm-$RUN" -v "$SRC:/src:ro" "$IMAGE:$CHANNEL" \
+    bash -c 'PATH=$PATH:/usr/bin/core_perl exec bash /src/tests/omarchy_vm_test.sh' | tail -n 20
 }
 
 # Closes the container's own "== step" sections into substeps.tsv with their wall-clock.

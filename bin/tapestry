@@ -89,6 +89,13 @@
 #                            Run hypruse's desktop, ui, screenshot, zoom, marks or wait_for, or
 #                            launch or click_ui with --background, so one approval of
 #                            `tapestry agent` covers it; exits 6 where hypruse finds no result
+#   tapestry agent option --group GROUP [--max N] [--replace ADDR] [--rearrange] [--app] URL
+#                            Open URL as one of the agent's options (flights, trains, restaurants,
+#                            bars, or another lowercase key) and place it in that group's cluster in
+#                            the Map; prints its address. At most 3 flights or trains, 4 of the rest
+#                            (--max N); --replace swaps one out; --rearrange lays all out again
+#   tapestry agent arrange [--json]
+#                            Lay every cluster of the agent's options out again around the working set
 #
 # Nothing under /usr/share/omarchy is touched. enable writes one stub file that Omarchy already
 # loads (~/.local/state/omarchy/toggles/hypr/) and one row in the user's own menu extension file.
@@ -3616,6 +3623,248 @@ agent_window_address() {
   AGENT_TARGET_ADDR=$addr
 }
 
+# `agent option` and `agent arrange`: an agent's options as windows in the Map, grouped by
+# category in unlabelled clusters (the tapestry-present skill). option opens one page with
+# `agent open`, records it in its group's file, and places it with `agent place`, where
+# libexec/tapestry-arrange (pure: JSON in, JSON out) says; arrange lays every cluster out again.
+# Both call those verbs as commands of this same CLI, so each answers its own exit codes and
+# errors, and the tests stand in for them with OMARCHY_CANVAS_AGENT_CLI.
+#
+# The clusters of one agent session live in $XDG_RUNTIME_DIR/tapestry/agent-clusters/HOME-TERM
+# (HOME the home workspace, TERM the agent's terminal from `agent window`; without one, the name
+# `agent attach` gave the session, else "none"): a file per
+# group, one window address per line in the order they were added, and .layout.json, the layout
+# tapestry-arrange made, kept so that later options join their cluster where it is rather than
+# where the anchor has moved to. Addresses `agent cards` no longer lists are dropped first.
+AGENT_CLUSTERS="$AGENT_RUNTIME/tapestry/agent-clusters"
+AGENT_ARRANGE=${OMARCHY_CANVAS_ARRANGE:-/usr/lib/omarchy-tapestry/tapestry-arrange}
+AGENT_SELF=${OMARCHY_CANVAS_AGENT_CLI:-$0}
+
+# A group's most options when no --max says otherwise: the tapestry-present skill's 3 flights,
+# 3 trains, 4 restaurants, 4 bars, and 4 for any other group.
+agent_default_max() {
+  case $1 in flights | trains) echo 3 ;; *) echo 4 ;; esac
+}
+
+agent_addr() { # agent_addr ADDR: ADDR as hyprctl writes it (0x, lower case), or fails
+  local a=${1,,}
+  [[ $a == 0x* ]] || a=0x$a
+  [[ $a =~ ^0x[0-9a-f]+$ ]] || return 1
+  echo "$a"
+}
+
+# Sets AGENT_SESSION_DIR, the session's clusters folder, and holds its lock (fd 9) until exit, so
+# options opened at once each get their own slot.
+agent_clusters_open() {
+  local win
+  win=$("$AGENT_SELF" agent window 2>/dev/null) && win=$(agent_addr "$win") || win=${AGENT_NAME:-none}
+  AGENT_SESSION_DIR=$AGENT_CLUSTERS/$AGENT_HOME-$win
+  mkdir -p "$AGENT_SESSION_DIR" 2>/dev/null || agent_fail 1 "couldn't make $AGENT_SESSION_DIR"
+  if command -v flock >/dev/null 2>&1; then
+    exec 9>"$AGENT_SESSION_DIR/.lock"
+    flock 9
+  fi
+}
+
+# AGENT_CARDS: `agent cards --json`; its own exit code and message when it fails.
+agent_cards_read() {
+  local rc=0
+  AGENT_CARDS=$("$AGENT_SELF" agent cards --json) || rc=$?
+  ((rc == 0)) || exit "$rc"
+  jq -e 'type == "array"' >/dev/null 2>&1 <<<"$AGENT_CARDS" || agent_fail 1 "agent cards --json answered something that isn't a list of cards"
+}
+
+# Drops the addresses AGENT_CARDS doesn't list (windows closed since) from the group files.
+agent_clusters_prune() {
+  local f live
+  live=$(jq -r '.[].address' <<<"$AGENT_CARDS")
+  for f in "$AGENT_SESSION_DIR"/*; do
+    [[ -f $f ]] || continue
+    grep -xF -f <(printf '%s\n' "$live") "$f" >"$f.new" || true
+    mv "$f.new" "$f"
+    [[ -s $f ]] || rm -f "$f"
+  done
+}
+
+# agent_clusters_layout MODE NEW MAXES CARDS: runs tapestry-arrange on the session's clusters,
+# saves its layout, and sets AGENT_PLACES to its places, one `ADDR X Y GROUP` per line.
+agent_clusters_layout() {
+  local groups='{}' others layout=null f answer
+  for f in "$AGENT_SESSION_DIR"/*; do
+    [[ -f $f ]] || continue
+    groups=$(jq --arg g "${f##*/}" --rawfile l "$f" '. + {($g): ($l | split("\n") | map(select(. != "")))}' <<<"$groups")
+  done
+  others=$(find "$AGENT_CLUSTERS" -mindepth 2 -maxdepth 2 -type f ! -name '.*' ! -path "$AGENT_SESSION_DIR/*" -exec cat {} + 2>/dev/null |
+    jq -Rn '[inputs | select(. != "")]')
+  if [[ -s $AGENT_SESSION_DIR/.layout.json ]] && jq -e 'type == "object"' "$AGENT_SESSION_DIR/.layout.json" >/dev/null 2>&1; then
+    layout=$(<"$AGENT_SESSION_DIR/.layout.json")
+  fi
+  answer=$(jq -n --arg mode "$1" --arg new "$2" --argjson maxes "$3" --argjson cards "$4" \
+    --argjson groups "$groups" --argjson others "$others" --argjson layout "$layout" \
+    '{mode: $mode, new: (if $new == "" then null else $new end), maxes: $maxes, cards: $cards,
+      groups: $groups, others: $others, layout: $layout}' | "$AGENT_ARRANGE") ||
+    agent_fail 1 "couldn't lay out the clusters ($AGENT_ARRANGE failed)"
+  jq '.layout' <<<"$answer" >"$AGENT_SESSION_DIR/.layout.json.new" && mv "$AGENT_SESSION_DIR/.layout.json.new" "$AGENT_SESSION_DIR/.layout.json"
+  AGENT_PLACES=$(jq -r '.places[] | "\(.[0]) \(.[1]) \(.[2]) \(.[3])"' <<<"$answer")
+}
+
+# agent_option_place ADDR X Y: `agent place`, its answer (where the card went) unused: `cards`
+# says it after. Fails quietly (its own message is on stderr already).
+agent_option_place() {
+  "$AGENT_SELF" agent place "$1" "$2" "$3" >/dev/null
+}
+
+# `agent option --group GROUP [--max N] [--replace ADDR] [--rearrange] [--app] URL`
+agent_option() {
+  local group="" max="" replace="" rearrange="" app=() url="" have=0
+  while (($#)); do
+    case $1 in
+      --group | --max | --replace)
+        (($# >= 2)) || usage 1
+        case $1 in --group) group=$2 ;; --max) max=$2 ;; --replace) replace=$2 ;; esac
+        shift 2
+        ;;
+      --rearrange) rearrange=1; shift ;;
+      --app) app=(--app); shift ;;
+      --)
+        if (($# != 2 || have)); then usage 1; fi
+        url=$2; have=1; shift 2
+        ;;
+      -*) usage 1 ;;
+      *) ((!have)) || usage 1; url=$1; have=1; shift ;;
+    esac
+  done
+  [[ -n $group && -n $url ]] || usage 1
+  [[ $group =~ ^[a-z][a-z0-9-]*$ ]] ||
+    agent_fail 1 "--group $group: a group is flights, trains, restaurants, bars, or another lowercase key such as hotels"
+  [[ -z $max || $max =~ ^[1-9][0-9]?$ ]] || agent_fail 1 "--max $max: a number from 1 to 99"
+  if [[ -n $replace ]]; then
+    local given=$replace
+    replace=$(agent_addr "$given") || agent_fail 1 "--replace $given isn't a window address (hyprctl clients: 0x...)"
+  fi
+  [[ -x $AGENT_ARRANGE ]] || agent_fail 1 "$AGENT_ARRANGE is missing: reinstall omarchy-tapestry"
+
+  agent_clusters_open
+  agent_cards_read
+  agent_clusters_prune
+  local file=$AGENT_SESSION_DIR/$group count=0 limit
+  [[ ! -f $file ]] || count=$(grep -c . "$file" || true)
+  limit=${max:-$(jq -r --arg g "$group" '.clusters[$g].max // empty' "$AGENT_SESSION_DIR/.layout.json" 2>/dev/null || true)}
+  limit=${limit:-$(agent_default_max "$group")}
+  if [[ -n $replace ]]; then
+    grep -qxF "$replace" "$file" 2>/dev/null || agent_fail 1 "$replace isn't one of this session's $group options"
+  elif ((count >= limit)); then
+    agent_fail 1 "$group already has $count options, its most: swap the weakest with --replace ADDR (or raise the most with --max N)"
+  fi
+
+  local addr rc=0
+  # Without the session's lock (fd 9): the app open starts could inherit it (open's setsid
+  # fallback) and hold it as long as it runs, so the next option would wait for the browser to quit.
+  addr=$("$AGENT_SELF" agent open "${app[@]}" -- "$url" 9>&-) || rc=$?
+  ((rc == 0)) || exit "$rc"
+  addr=$(agent_addr "$(tail -n 1 <<<"$addr")") || agent_fail 1 "agent open didn't print a window address"
+  if [[ -n $replace ]]; then
+    sed -i "s/^$replace\$/$addr/" "$file"
+    hyprctl -- dispatch "hl.dsp.window.close({ window = \"address:$replace\" })" >/dev/null 2>&1 ||
+      echo "tapestry: couldn't close $replace (the option it replaces); close it yourself" >&2
+  else
+    echo "$addr" >>"$file"
+  fi
+
+  agent_cards_read
+  local cards maxes='{}' mode=add
+  # The window it replaces may not have closed yet: its slot is free all the same.
+  cards=$(jq --arg r "$replace" 'map(select(.address != $r))' <<<"$AGENT_CARDS")
+  [[ -z $max ]] || maxes=$(jq -n --arg g "$group" --argjson m "$max" '{($g): $m}')
+  [[ -z $rearrange ]] || mode=all
+  agent_clusters_layout "$mode" "$addr" "$maxes" "$cards"
+
+  echo "$addr"
+  local a x y g failed=""
+  while read -r a x y g; do
+    [[ -n $a ]] || continue
+    agent_option_place "$a" "$x" "$y" && continue
+    if [[ $a == "$addr" ]]; then
+      local at
+      at=$(jq -r --arg a "$a" 'first(.[] | select(.address == $a) | "\(.x) \(.y)") // "unknown"' <<<"$AGENT_CARDS")
+      echo "tapestry: opened $a, but couldn't place it at $x $y in the $group cluster: it is at $at" >&2
+    else
+      echo "tapestry: couldn't move $a ($g) to $x $y" >&2
+    fi
+    failed=1
+  done <<<"$AGENT_PLACES"
+  [[ -z $failed ]] || exit 1
+  agent_clusters_refit
+}
+
+# `place` sizes a card to its window as it is now, which can be bigger than the card `cards` gave
+# before (a page that arrived Map-only and then took the agent's window size). When a card of the
+# session's clusters came out bigger than its cluster's cells, every cluster is laid out again
+# around the sizes the cards have now, so none overlaps the next; twice at most, as that layout's
+# own first placements can grow cards too. Exit 1 when a move fails.
+agent_clusters_refit() {
+  local a x y g failed=""
+  for _ in 1 2; do
+    agent_cards_read
+    agent_clusters_grown || return 0
+    agent_clusters_layout all "" '{}' "$AGENT_CARDS"
+    while read -r a x y g; do
+      [[ -n $a ]] || continue
+      agent_option_place "$a" "$x" "$y" || { echo "tapestry: couldn't move $a ($g) to $x $y" >&2; failed=1; }
+    done <<<"$AGENT_PLACES"
+    [[ -z $failed ]] || exit 1
+  done
+}
+
+# Whether a card of the session's clusters (AGENT_CARDS) is bigger than its cluster's cells.
+agent_clusters_grown() {
+  local f groups='{}'
+  for f in "$AGENT_SESSION_DIR"/*; do
+    [[ -f $f ]] || continue
+    groups=$(jq --arg g "${f##*/}" --rawfile l "$f" '. + {($g): ($l | split("\n") | map(select(. != "")))}' <<<"$groups")
+  done
+  jq -e --argjson groups "$groups" --slurpfile l "$AGENT_SESSION_DIR/.layout.json" '
+    . as $cards | any($groups | to_entries[]; .key as $g | ($l[0].clusters[$g]) as $c | $c != null and
+      any(.value[]; . as $a | any($cards[]; .address == $a and (.w > $c.w + 0.5 or .h > $c.h + 0.5))))
+  ' <<<"$AGENT_CARDS" >/dev/null 2>&1
+}
+
+# `agent arrange [--json]`: every cluster of this session laid out again around the anchor as it is
+# now. Prints `GROUP ADDR X Y` per card where it is after that (--json: a list of {group, address,
+# x, y}).
+agent_arrange() {
+  local json=""
+  case $# in
+    0) ;;
+    1) [[ $1 == --json ]] || usage 1; json=1 ;;
+    *) usage 1 ;;
+  esac
+  [[ -x $AGENT_ARRANGE ]] || agent_fail 1 "$AGENT_ARRANGE is missing: reinstall omarchy-tapestry"
+  agent_clusters_open
+  agent_cards_read
+  agent_clusters_prune
+  agent_clusters_layout all "" '{}' "$AGENT_CARDS"
+  local a x y g failed="" rows="" f
+  while read -r a x y g; do
+    [[ -n $a ]] || continue
+    agent_option_place "$a" "$x" "$y" || { echo "tapestry: couldn't move $a ($g) to $x $y" >&2; failed=1; }
+  done <<<"$AGENT_PLACES"
+  [[ -n $failed ]] || agent_clusters_refit
+  # Where each card is now, group by group, in the order they joined.
+  agent_cards_read
+  for f in "$AGENT_SESSION_DIR"/*; do
+    [[ -f $f ]] || continue
+    rows+=$(jq -r --arg g "${f##*/}" --rawfile l "$f" '. as $cards | $l | split("\n")[] | select(. != "") as $a
+      | first($cards[] | select(.address == $a)) | "\($g) \($a) \(.x) \(.y)"' <<<"$AGENT_CARDS")$'\n'
+  done
+  if [[ -n $json ]]; then
+    jq -Rn '[inputs | select(. != "") | split(" ") | {group: .[0], address: .[1], x: (.[2] | tonumber), y: (.[3] | tonumber)}]' <<<"$rows"
+  else
+    printf '%s' "$rows"
+  fi
+  [[ -z $failed ]] || exit 1
+}
+
 # Refuses, before anything else, on a Hyprland without agent computer use (Omarchy 4.5's 0.56):
 # claims and the ring would work there, but every click and type would fail building deskpilot's
 # plugin. Exit 1, "anything else refused", with the reason and the fix on stderr: the skill's row
@@ -3644,7 +3893,7 @@ cmd_agent() {
   # The Hyprland check comes first, then the home's, before the arguments: a sandboxed agent always
   # learns it is one.
   case $verb in
-    home | window | open | cards | place | present | stow | claim | release | click | type | hypruse)
+    home | window | open | cards | place | present | stow | option | arrange | claim | release | click | type | hypruse)
       agent_require_hyprland
       # First-run check: skills missing from an agent's folder emptied since enable (Claude Code
       # removed and installed again, say) are linked again, quietly, as refresh would. Before the
@@ -3694,6 +3943,8 @@ cmd_agent() {
     click) agent_click "$@" ;;
     type) agent_type "$@" ;;
     hypruse) agent_hypruse "$@" ;;
+    option) agent_option "$@" ;;
+    arrange) agent_arrange "$@" ;;
   esac
 }
 

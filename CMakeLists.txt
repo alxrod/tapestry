@@ -167,4 +167,6 @@ if(OMARCHY_CANVAS_BUILD_PLUGIN)
   install(PROGRAMS libexec/xreal-ultrawide DESTINATION "${CMAKE_INSTALL_LIBDIR}/omarchy-tapestry")
   # Started by the plugin when XREAL One-family glasses arrive; tells it when they come off the head.
   install(PROGRAMS libexec/xreal-wear DESTINATION "${CMAKE_INSTALL_LIBDIR}/omarchy-tapestry")
+  # Run by `tapestry agent option` and `arrange`: where an agent's option windows go in the Map.
+  install(PROGRAMS libexec/tapestry-arrange DESTINATION "${CMAKE_INSTALL_LIBDIR}/omarchy-tapestry")
 endif()

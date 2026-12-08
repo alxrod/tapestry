@@ -1012,7 +1012,13 @@ its name whose parent isn't one too), since a running browser hands the new wind
 process. The plugin then opens the window Map-only on the home, claimed and ringed, whatever the
 user is focused on. The first new window of a marked process, or of one the started process
 started, is the one: it is claimed again, and moved home silently (as `claim --home`) if it
-landed elsewhere. No window within 15 seconds: exit 4. A mark nothing used lapses after 30 s.
+landed elsewhere. No window within 15 seconds: exit 4. A cold start waits longer, up to
+`TAPESTRY_AGENT_OPEN_COLD_WAIT_SECONDS` (45 by default): a browser with no main process running
+before (a first launch can take 16 s to map a window), or a started process still alive with no
+window at 15 s. Any new window of a marked process counts, even while its title is still
+"Untitled" or about:blank; the started process's mark is renewed every 20 s while it waits. The
+error says how long it waited and whether the start was cold. A mark nothing used lapses after
+30 s.
 
 `claim --home` claims the window, then moves it to the home workspace with Hyprland's own silent
 move (`hl.dsp.window.move` with `follow = false`, the request hypruse sends), so the user's view

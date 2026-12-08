@@ -134,7 +134,8 @@ tapestry agent open -- APP [ARGS...]                # an app's new window, the s
 
 Each call opens a new window, Map-only in your home with your ring, and the
 user's focus stays where it is. Exit 4 means no window came within 15
-seconds: look with `desktop` before trying again. To open several pages, run
+seconds (45 when the browser wasn't running yet and had to start cold): look
+with `desktop` before trying again. To open several pages, run
 it once per page. Don't open a page in a window you already have unless the
 task needs that window. When you have a link that already carries the search
 (a Google Flights `?q=` search, a booking page with the date and party size),

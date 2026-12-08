@@ -1152,11 +1152,22 @@ session, a cron job, any service's agent. `tapestry agent attach` gives its sess
 | 1 | Anything else refused: the reason is on stderr. On Hyprland 0.56 (Omarchy 4.5) every verb refuses so, before it looks for the home: computer use needs Omarchy 4.6 or newer |
 
 **deskpilot** is installed per user with `uv tool install`, pinned to one commit (`DESKPILOT_PIN`
-in `bin/tapestry`) of tapestry's fork, `alxrod/deskpilot`: upstream plus two fixes, until upstream
-releases them. One makes typing work while a virtual keyboard such as `wtype`'s is the seat's
-keyboard. The other makes a menu the agent opens in a Map-only window take no grab, so the user's
-typing never goes into it and their clicks elsewhere don't close it (deskpilot took a hidden window
-on the workspace in view as on screen). `tapestry enable` and `tapestry refresh` install it and
+in `bin/tapestry`) of tapestry's fork, `alxrod/deskpilot` (its `focus-borrow` branch): upstream plus
+tapestry's fixes, until upstream releases them.
+
+- Typing works while a virtual keyboard such as `wtype`'s is the seat's keyboard.
+- A menu the agent opens in a Map-only window takes no grab, so the user's typing never goes into it
+  and their clicks elsewhere don't close it (deskpilot took a hidden window on the workspace in view
+  as on screen).
+- Hidden keys, pastes and clicks for a window of the app the user is in (one Chrome process holds
+  the user's windows and every web app's) borrow that app's focus instead of being refused; see
+  "Focus borrowing" below.
+- Borrowed input goes as fast as the app takes it: keys wait for the app's ack every 32 events, a
+  paste is one chord, an IME commit is one `commit_string`, a click runs in one event-loop turn.
+- The user's surface is entered again with the keys the keyboards hold, not Hyprland's seat list,
+  which keeps a key pressed before fcitx5 grabs the keyboard and released after.
+
+`tapestry enable` and `tapestry refresh` install it and
 build its plugin for the running Hyprland ahead of the first click (see [Install](#install)); a
 verb that needs it installs it too when it isn't there, or is at another commit. uv, git, gcc,
 make and pkgconf are the package's optional dependencies for this (`install.sh` installs them).
@@ -1169,6 +1180,58 @@ Arch repository. `tapestry agent hypruse` runs the one on `PATH`, else uv's
 and `type` refuse with uv's error if the install fails, and give up on an action still pending
 after 60 seconds. A deskpilot plugin of another build already loaded may answer `usage:`:
 `tapestry agent` says so, and `$(uv tool dir --bin)/deskpilot plugin load` replaces it.
+
+### Focus borrowing
+
+A client has one `wl_keyboard` focus and one `wl_pointer` focus. When the agent's window and the
+user's are windows of one app, the agent's input can only reach its window if that app's focus is
+lent to it for a moment. The plugin's `tapestry-focus-borrow` brokers this for deskpilot, in-process:
+
+1. **The user isn't in the app**: input goes straight through, as before.
+2. **The user is in the app**: the action waits until the user has been idle `idle` ms (no key,
+   button, scroll or motion). It also waits while the app has a menu or popup open, an input
+   method is composing in it, a key or button is held, or the user is in the agent's window itself.
+   It gives up after `wait` ms.
+3. **Borrow**: the plugin snapshots the user's window and draws the snapshot in its place, so the
+   app's blur repaint (caret, selection colour) never shows. deskpilot enters the agent's window on
+   the app's own keyboard or pointer, sends the input, and enters the user's surface again. The
+   snapshot goes once the app has drawn twice after that. Hyprland's focus, the active window, the
+   border and the IPC events never change.
+4. **Preemption**: any user input ends a borrow. Between keystrokes the keyboard goes back before
+   the input is delivered; mid-keystroke the user's keys are held to the end of that keystroke and
+   replayed. The rest waits for the next idle moment.
+
+The app still sees one blur and one focus per borrow: `blur`/`focus` handlers run (autosave,
+onblur validation, a typing indicator stopping). Caret and selection come back as they were.
+
+| Setting (`hl.config({ plugin = { tapestry = { ... } } })`) | Default | What |
+| --- | --- | --- |
+| `focus_borrow` | `""` | Per-app rules, first match wins: `APP=borrow\|wait-until-user-leaves-app\|refuse [idle:MS] [wait:MS] [method:keys\|paste\|ime] [chord:CHORD]; ...`. `APP` is a class glob (`*`, `?`); `*=...` sets the rest. Defaults: `borrow idle:1500 wait:30000 method:keys chord:ctrl+v` |
+| `focus_borrow_freeze` | `1` | Draw the user's window from a snapshot during a borrow |
+| `focus_borrow_defer` | `button,key,popup,ime` | Which states defer a borrow |
+| `focus_borrow_ack_every` | `32` | Key events between waits for the app's ack |
+| `focus_borrow_hold_ms`, `focus_borrow_gap_ms` | `0`, `0` | Key hold and keystroke gap while borrowed |
+| `focus_borrow_thaw_commits`, `_thaw_settle_ms`, `_thaw_max_ms` | `2`, `32`, `400` | When the snapshot goes |
+
+**Agents type with keys by default.** `paste` and `ime` are opt-in per app (`method:` in
+`focus_borrow`), and off unless set:
+
+- A paste can fail without an error: the app reads the offer in its own time, and nothing tells the
+  compositor when it has pasted. An agent using it must check that the text landed (a `ui` read or
+  a screenshot of the field).
+- `ime` stays off until its interplay with fcitx5 is understood: with `--enable-wayland-ime`, a
+  user's textarea once got a run of stray Enters.
+
+`tapestry agent type` uses the app's `method` when the user is in the window's app:
+
+- **`paste`** offers the text to that app alone and sends `chord` (`ctrl+shift+v` for a terminal).
+  The user's clipboard stays theirs. If the app itself owns it, it is first copied byte for byte in
+  every type and served by the compositor.
+- **`ime`** commits the text in one text-input-v3 `commit_string`. Chrome and Electron accept it
+  only when started with `--enable-wayland-ime`.
+- **`keys`** types it.
+
+A newline is text in a paste or commit, not a Return key.
 
 ## Layout
 

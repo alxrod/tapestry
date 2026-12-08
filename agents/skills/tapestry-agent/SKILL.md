@@ -209,6 +209,14 @@ their cursor. Verify each action with `ui` or a fresh screenshot.
 - **Menus** work. Some apps close a menu as soon as they lose focus (a page's
   dropdown in Chrome): there, prefer the keyboard (`--key Down`, `--key Return`,
   or type the option's text).
+- **A window of the app the user is in** (a web app in the same Chrome as
+  theirs): `click` and `type` wait until the user pauses, then borrow that
+  app's focus for a moment without them seeing it. That may take a few
+  seconds; an action the user keeps you from for 30 s exits 1 with the reason.
+  Text is typed key by key by default. If the user's config makes an app paste
+  your text instead (`method:paste`), check that it landed with `ui` or a
+  fresh screenshot of the field: a paste can fail without an error. Never
+  change that config yourself.
 
 ## 7. Never
 

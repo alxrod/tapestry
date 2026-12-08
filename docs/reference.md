@@ -59,6 +59,9 @@ checks. Contributors and agents working on the code: see [AGENTS.md](../AGENTS.m
   whose results can be ranked by a Jev server; anywhere else it opens Omarchy's own menu,
   unchanged. `enable` installs `tapestry.omnibar`, which replaces the built-in menu and
   holds both; `disable` gives Omarchy's back. See `shell/omnibar/CLAUDE.md`.
+- **Feedback**: Tapestry > Report a Bug (or Request a Feature) in the Omarchy menu, or the bug
+  button on the bar, opens a popup that files the report with Tapestry's developer, with
+  Tapestry's own logs if you tick the box, redacted first. See [Feedback](#feedback).
 
 - **XREAL glasses**: plugging in XREAL glasses makes them the only display. The laptop panel turns
   off, and One, One Pro and 1S glasses switch to their 32:9 ultrawide mode (3840x1080 at 125%).
@@ -826,6 +829,70 @@ line of code:
    line. Check that `readelf -n` on that file shows the logged `build_id`: an update since the
    crash replaced it.
 
+## Feedback
+
+Tapestry > Report a Bug and Request a Feature in the Omarchy menu (`tapestry feedback bug` and
+`tapestry feedback feature`), and the bug button `enable` puts on the bar, open one popup: a card
+over the focused screen, not a window (a window would tile as a card). Bug or Feature, a title
+(required, up to 200 characters), details (up to 10,000), and **Attach Tapestry logs**, off by
+default. Ctrl+Enter sends, Esc closes and keeps what you typed for the next open, Tab moves between
+fields. On the glasses the card is `min(640, W - 0.6*H)` px wide and centered, which keeps it clear
+of the edge fade on every screen.
+
+**What is sent**, as one JSON `POST` to LogCollector's `/v1/bugs`, which files it in Linear (team
+TAP, labelled bug or feature): the title, the details, Tapestry's version (`pacman -Q`), the
+Omarchy, Hyprland and kernel versions and the CPU type, and with the box ticked the newest lines of
+Tapestry's own logs, 512 KiB at most in all:
+
+| Shown as | What |
+| --- | --- |
+| `~/.local/state/tapestry/loads.log` | Plugin loads and unloads |
+| `~/.local/state/tapestry/xreal-plug.log` | The plugin's XREAL trace |
+| `~/.local/state/tapestry/xreal-wear.log` | Wear detection's trace |
+| `~/.local/state/tapestry/disabled-features` | Hooks that didn't install |
+| `journalctl --user -t tapestry-xreal --no-hostname` | What the plugin started for XREAL glasses |
+| `tapestry status` | Versions, flags and theme |
+
+Never: `hyprland.log` (Hyprland's own lines carry window titles), passkey-push's journal (sign-in
+links), the omnibar's tokens, the user or host name, the machine id, or any install id. The logs
+are redacted on the computer before they are written anywhere: the home folder becomes `~`, any
+`/home/<name>` becomes `/home/[user]`, then email addresses, the user name (three characters or
+more, not a generic one) and anything shaped like a key (`sk-`, `ghp_`, `github_pat_`, `lin_api_`,
+`xox?-`, `AKIA`) are replaced. The popup lists each source with its lines, size and redactions, and
+the file that is exactly the `logs` string sent: a new log writer should add its lines to the
+corpus in `tests/tapestry_feedback_test.py`.
+
+**When it can't send.** Every report is saved first, in
+`~/.local/state/tapestry/feedback/outbox/` (`<id>.json`, and `<id>.txt` for its logs), and deleted
+once the server takes it. The popup says what happened:
+
+| Answer | The popup says | The report |
+| --- | --- | --- |
+| 201 (or the first answer again, for the same report sent twice) | Filed as TAP-n (a link), or Received (kept by LogCollector, not in Linear) | Deleted |
+| 400, 401, 413 | Rejected: the server's reason, with Discard | Kept until discarded; never sent again |
+| 429 (`daily_limit` or `global_limit`) | Saved, will send when online, until the time `Retry-After` gives | Sent after then |
+| 408, 5xx, no answer in 30 s, no network | Saved, will send when online, with Retry now | Sent at the next try |
+
+Tries happen at Send, each time the popup opens, at Retry now, and from the `tapestry.feedback`
+plugin's service when the shell starts and every 15 minutes, whether or not the bar's button is
+there. A report is locked while one process sends it, so two never send it twice.
+
+**Pieces.** `tapestry.feedback` (`shell/feedback/`) is the popup and the retry service, and
+`tapestry-feedback.py` in it is the only part that reads logs or uses the network (Python's
+standard library; `prepare`, `send`, `flush`, `discard`). `tapestry.feedback-bar`
+(`shell/feedback-bar/`) is only the button: for a bar widget, its place on the bar is its on/off
+switch, so it is a plugin of its own, and taking it off the bar leaves the menu rows and the
+retries working. `enable` installs both and places the button the first time only; `disable`
+removes both. An upgrade adds the menu rows; the first `tapestry feedback` installs the popup if
+`enable` hasn't run since.
+
+**The server.** `ENDPOINT` at the top of `shell/feedback/tapestry-feedback.py` is the one line a
+deploy changes (https only). While it is empty, Send saves to the outbox and nothing leaves the
+computer. `TAPESTRY_FEEDBACK_URL` overrides it for tests and local servers: https, or http to
+127.0.0.1, ::1 or localhost only. The headers are `x-bundle-id: io.github.alxrod.tapestry`,
+`x-app-name: Tapestry` and `User-Agent: tapestry-feedback/<version>`; no key is on the computer.
+`tests/feedback_mock.py` is a loopback stand-in for the server, with every answer above.
+
 ## Testing a branch: dev mode
 
 `tapestry dev` makes the laptop run tapestry and passkey-push from a git checkout: no package, no
@@ -1359,6 +1426,8 @@ A newline is text in a paste or commit, not a Return key.
 | `lua/tapestry.lua` | Loaded through Omarchy's toggles folder; loads the plugin and binds keys |
 | `shell/notifications/` | The notifications shell plugin: Omarchy's own, top-center in glasses mode |
 | `shell/dock/` | The dock shell plugin: Omarchy's own, never shown on a tapestry |
+| `shell/feedback/` | The feedback popup, its retry service and `tapestry-feedback.py`, the helper that collects, redacts and sends reports (see [Feedback](#feedback)) |
+| `shell/feedback-bar/` | The bar's button that opens the feedback popup |
 | `shell/omnibar/` | The menu shell plugin: the omnibar on tapestries, Omarchy's own menu elsewhere; also its Jev server (`server/`, not packaged) and plan |
 | `config/tapestry-glasses.lua` | Defaults for Working mode on XREAL glasses, copied to `~/.config/hypr/` |
 | `bin/` | `tapestry` and the four-way `tapestry-layout-toggle` |
@@ -1380,6 +1449,8 @@ bash tests/passkey_push/run.sh   # passkey-push, sealed (Linux; the container ru
 bash tests/install_test.sh       # install.sh and tapestry update, sealed: fake pacman, sudo and makepkg, release on loopback (Linux)
 bash tests/release_test.sh       # release-manifest.py and hyprland-watch.sh against fixture databases (Linux)
 bash tests/omarchy_vm_test.sh    # tools/omarchy-vm, sealed: fake coder, no AWS (macOS or Linux)
+python3 tests/tapestry_feedback_test.py  # the feedback helper against a loopback mock server (in CTest)
+python3 tests/feedback_mock.py --mode linear   # the mock alone, for trying the popup by hand
 ```
 
 To see a change working in real Omarchy without a spare machine, `tools/omarchy-vm/omarchy-vm`

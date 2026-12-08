@@ -119,6 +119,15 @@ usr/share/licenses/omarchy-tapestry/LICENSE
 usr/share/licenses/omarchy-tapestry/NOTICE
 usr/share/omarchy-tapestry/dock/Dock.qml
 usr/share/omarchy-tapestry/dock/manifest.json
+usr/share/omarchy-tapestry/feedback-bar/BarWidget.qml
+usr/share/omarchy-tapestry/feedback-bar/i18n/en.json
+usr/share/omarchy-tapestry/feedback-bar/manifest.json
+usr/share/omarchy-tapestry/feedback/Card.qml
+usr/share/omarchy-tapestry/feedback/Panel.qml
+usr/share/omarchy-tapestry/feedback/Service.qml
+usr/share/omarchy-tapestry/feedback/i18n/en.json
+usr/share/omarchy-tapestry/feedback/manifest.json
+usr/share/omarchy-tapestry/feedback/tapestry-feedback.py
 usr/share/omarchy-tapestry/glasses-time/GlassesTime.qml
 usr/share/omarchy-tapestry/glasses-time/i18n/en.json
 usr/share/omarchy-tapestry/glasses-time/manifest.json

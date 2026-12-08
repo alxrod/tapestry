@@ -40,6 +40,15 @@ echo '{}' >"$tmp/glasses-time/i18n/en.json"
 export OMARCHY_CANVAS_GLASSES_TIME="$tmp/glasses-time"
 glasses_time="$HOME/.config/omarchy/plugins/tapestry.glasses-time"
 island="$HOME/.config/omarchy/plugins/tapestry.island"
+mkdir -p "$tmp/feedback/i18n" "$tmp/feedback-bar/i18n"
+echo '{"id":"tapestry.feedback","kinds":["panel","service"]}' >"$tmp/feedback/manifest.json"
+for f in Panel.qml Card.qml Service.qml tapestry-feedback.py i18n/en.json; do echo "$f" >"$tmp/feedback/$f"; done
+echo '{"id":"tapestry.feedback-bar","kinds":["bar-widget"]}' >"$tmp/feedback-bar/manifest.json"
+for f in BarWidget.qml i18n/en.json; do echo "$f" >"$tmp/feedback-bar/$f"; done
+export OMARCHY_CANVAS_FEEDBACK="$tmp/feedback" OMARCHY_CANVAS_FEEDBACK_BAR="$tmp/feedback-bar"
+feedback="$HOME/.config/omarchy/plugins/tapestry.feedback"
+feedback_bar="$HOME/.config/omarchy/plugins/tapestry.feedback-bar"
+bar_placed="$HOME/.local/state/tapestry/feedback-bar-placed"
 mkdir -p "$tmp/skills/tapestry-agent"
 echo '# tapestry-agent' >"$tmp/skills/tapestry-agent/SKILL.md"
 export OMARCHY_CANVAS_SKILLS="$tmp/skills"
@@ -99,7 +108,14 @@ case "$1" in
   eval|reload) ;;
 esac
 EOF
-for cmd in omarchy-restart-hyprctl omarchy-shell omarchy-notification-send; do
+# omarchy-shell shell summon: answers $SUMMON_ANSWER (ok unless set), like the shell's IPC.
+cat >"$stubs/omarchy-shell" <<'EOF'
+#!/usr/bin/env bash
+echo "omarchy-shell $*" >>"$CALLS"
+[[ ${1:-} == shell && ${2:-} == summon ]] && echo "${SUMMON_ANSWER-ok}"
+exit 0
+EOF
+for cmd in omarchy-restart-hyprctl omarchy-notification-send; do
   printf '#!/usr/bin/env bash\necho "%s $*" >>"$CALLS"\n' "$cmd" >"$stubs/$cmd"
 done
 printf '#!/usr/bin/env bash\necho "$1"\n' >"$stubs/omarchy-i18n"
@@ -260,10 +276,20 @@ s = re.sub(r",(\s*[}\]])", r"\1", s)
 print(" ".join(sorted(json.loads(s))))
 PY
 }
-check "menu keeps user entries and adds tapestry" '[[ $(parse_menu "$menu") == "appearance.workspace-layout.tapestry personal personal.notes tapestry tapestry.glasses-theme-dark tapestry.glasses-theme-light trigger.toggle.xreal-wear-off trigger.toggle.xreal-wear-on" ]]'
+check "menu keeps user entries and adds tapestry" '[[ $(parse_menu "$menu") == "appearance.workspace-layout.tapestry personal personal.notes tapestry tapestry.glasses-theme-dark tapestry.glasses-theme-light tapestry.report-bug tapestry.request-feature trigger.toggle.xreal-wear-off trigger.toggle.xreal-wear-on" ]]'
+check "the menu's Report a Bug and Request a Feature open the popup" \
+  'grep -q "\"tapestry.report-bug\".*\"action\":\"tapestry feedback bug\"" "$menu" && grep -q "\"tapestry.request-feature\".*\"action\":\"tapestry feedback feature\"" "$menu"'
+check "enable copies the feedback popup and enables it" 'diff -r "$feedback" "$OMARCHY_CANVAS_FEEDBACK" >/dev/null && grep -q "omarchy plugin enable tapestry.feedback$" "$log"'
+check "enable copies the feedback button and places it the first time" \
+  'diff -r "$feedback_bar" "$OMARCHY_CANVAS_FEEDBACK_BAR" >/dev/null && grep -q "omarchy plugin enable tapestry.feedback-bar" "$log" && [[ -f $bar_placed ]]'
+popup_enables=$(grep -c "omarchy plugin enable tapestry.feedback$" "$log")
 "$cli" enable >/dev/null
 check "enabling twice adds one row" '[[ $(grep -c "appearance.workspace-layout.tapestry" "$menu") == 1 && $(grep -c "trigger.toggle.xreal-wear-on" "$menu") == 1 ]]'
 check "enabling twice adds one Tapestry submenu" '[[ $(grep -c "\"tapestry\":" "$menu") == 1 && $(grep -cF "\"tapestry.glasses-theme-dark\"" "$menu") == 1 ]]'
+check "enabling twice adds each feedback row once" '[[ $(grep -c "\"tapestry.report-bug\"" "$menu") == 1 && $(grep -c "\"tapestry.request-feature\"" "$menu") == 1 ]]'
+check "enabling again enables the popup again" '[[ $(grep -c "omarchy plugin enable tapestry.feedback$" "$log") == $((popup_enables + 1)) ]]'
+check "  but places the button only the first time, so one taken off the bar stays off" \
+  '[[ $(grep -c "omarchy plugin enable tapestry.feedback-bar" "$log") == 1 ]]'
 check "enable reloads Hyprland" 'grep -q "omarchy-restart-hyprctl" "$log"'
 check "enable leaves the theme alone" '[[ $(<"$theme_name") == tokyo-night ]] && ! grep -q "omarchy theme set" "$log"'
 check "the stub loads tapestry.lua when it is there" '[[ $(lua -e "dofile = function(p) io.write(p) end" "$stub") == "$OMARCHY_CANVAS_LUA" ]]'
@@ -287,6 +313,32 @@ rm -rf "$HOME/.config/omarchy/plugins/alex.passkey-push"
 echo stale >"$omnibar/i18n/en.json"
 "$cli" bar laptop
 check "bar (run after every plugin load) refreshes the copies" 'cmp -s "$omnibar/i18n/en.json" "$OMARCHY_CANVAS_OMNIBAR/i18n/en.json"'
+# tapestry feedback: summons the popup, preset to a bug or a feature request.
+: >"$log"
+"$cli" feedback bug
+check "feedback bug summons the popup as a bug" 'grep -qx "omarchy-shell shell summon tapestry.feedback {\"type\":\"bug\"}" "$log"'
+"$cli" feedback feature
+check "feedback feature summons it as a feature request" 'grep -qx "omarchy-shell shell summon tapestry.feedback {\"type\":\"feature\"}" "$log"'
+"$cli" feedback
+check "feedback alone summons it as it was" 'grep -qx "omarchy-shell shell summon tapestry.feedback {}" "$log"'
+"$cli" feedback praise >/dev/null 2>&1 && rc=0 || rc=$?
+check "feedback with another kind is a usage error" '[[ $rc == 1 ]]'
+SUMMON_ANSWER="unknown" "$cli" feedback bug 2>"$tmp/fb-err" && rc=0 || rc=$?
+check "feedback says so when the shell can't open it" '[[ $rc == 1 ]] && grep -q "couldn.t open the feedback popup" "$tmp/fb-err"'
+# The bar's button taken off (for a bar widget that is its off switch): the menu row and the
+# retry service are the other plugin, and still there.
+omarchy plugin disable tapestry.feedback-bar
+: >"$log"
+"$cli" feedback bug
+check "with the button off the bar, the menu row still opens the popup" \
+  'grep -q "summon tapestry.feedback {\"type\":\"bug\"}" "$log" && ! grep -q "plugin disable tapestry.feedback$" "$log" && [[ -f $feedback/Service.qml ]]'
+# A menu row an upgrade added before enable ran again: the popup is installed on first use.
+rm -rf "$feedback"
+: >"$log"
+"$cli" feedback bug
+check "feedback installs a missing popup, then opens it" \
+  '[[ -f $feedback/Panel.qml ]] && (( $(grep -n "omarchy plugin enable tapestry.feedback$" "$log" | head -1 | cut -d: -f1) < $(grep -n "shell summon tapestry.feedback" "$log" | head -1 | cut -d: -f1) ))'
+check "  without the bar's button" '! grep -q "tapestry.feedback-bar" "$log"'
 # rebuild: only when Hyprland's build ID isn't the one compiled into the plugin.
 printf '#!/usr/bin/env bash\necho "    Build ID: $(cat "$FAKE_BUILD_ID")"\n' >"$stubs/readelf"; chmod +x "$stubs/readelf"
 # yay lists the package as foreign (from the AUR): nothing recorded that it was installed otherwise.
@@ -341,6 +393,8 @@ check "disable gives the menu back" 'grep -q "omarchy plugin disable tapestry.om
 check "disable restores the user menu exactly" 'cmp -s "$menu" "$tmp/menu.orig"'
 check "disable removes the island widget" '[[ ! -e $island ]]'
 check "disable removes the glasses-time widget" '[[ ! -e $glasses_time ]]'
+check "disable removes the feedback popup and its button" \
+  'grep -q "omarchy plugin disable tapestry.feedback$" "$log" && grep -q "omarchy plugin disable tapestry.feedback-bar" "$log" && [[ ! -e $feedback && ! -e $feedback_bar && ! -e $bar_placed ]]'
 check "disable drops a tapestry default" '[[ ! -f $modes/default.lua ]]'
 check "disable leaves the theme alone" '[[ $(<"$theme_name") == tokyo-night ]]'
 check "disable removes the theme-set hook" '[[ ! -e $theme_hook ]]'
@@ -348,7 +402,8 @@ check "disable removes the theme-set hook" '[[ ! -e $theme_hook ]]'
 # A user with no menu file gets a valid one.
 rm -f "$menu"
 "$cli" enable >/dev/null
-check "fresh menu file parses" '[[ $(parse_menu "$menu") == "appearance.workspace-layout.tapestry tapestry tapestry.glasses-theme-dark tapestry.glasses-theme-light trigger.toggle.xreal-wear-off trigger.toggle.xreal-wear-on" ]]'
+check "fresh menu file parses" '[[ $(parse_menu "$menu") == "appearance.workspace-layout.tapestry tapestry tapestry.glasses-theme-dark tapestry.glasses-theme-light tapestry.report-bug tapestry.request-feature trigger.toggle.xreal-wear-off trigger.toggle.xreal-wear-on" ]]'
+check "enable after disable places the button again" '[[ -f $bar_placed ]] && grep -q "omarchy plugin enable tapestry.feedback-bar" "$log"'
 
 # wear: a flag tapestry.lua reads, applied with a reload; off by default.
 wear_flag="$HOME/.local/state/tapestry/wear-switch-on"
@@ -1001,7 +1056,7 @@ HOME=$old_home "$cli" bar glasses
 old_menu="$old_home/.config/omarchy/extensions/omarchy-menu.jsonc"
 check "migration: the old menu mark and row are gone" '! grep -q "omarchy-canvas" "$old_menu"'
 check "migration: the menu has the new rows once, and the user's" \
-  '[[ $(parse_menu "$old_menu") == "appearance.workspace-layout.tapestry personal tapestry tapestry.glasses-theme-dark tapestry.glasses-theme-light trigger.toggle.xreal-wear-off trigger.toggle.xreal-wear-on" && $(grep -c "xreal-wear-on" "$old_menu") == 1 ]]'
+  '[[ $(parse_menu "$old_menu") == "appearance.workspace-layout.tapestry personal tapestry tapestry.glasses-theme-dark tapestry.glasses-theme-light tapestry.report-bug tapestry.request-feature trigger.toggle.xreal-wear-off trigger.toggle.xreal-wear-on" && $(grep -c "xreal-wear-on" "$old_menu") == 1 ]]'
 check "migration: the old post-update hook is gone" '[[ ! -e $old_home/.config/omarchy/hooks/post-update.d/60-omarchy-canvas && -f $old_home/.config/omarchy/hooks/post-update.d/60-tapestry ]]'
 HOME=$old_home "$cli" status >"$tmp/old-status"
 check "migration: status lists the tapestry" 'grep -qx "tapestries: 1" "$tmp/old-status"'

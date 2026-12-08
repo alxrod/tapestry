@@ -796,10 +796,30 @@ mkdir -p "$HOME/.claude"
 "$cli" agent home >/dev/null 2>&1 || true
 check "  so does the first tapestry agent command" \
   '[[ $(readlink "$HOME/.claude/skills/tapestry-present") == "$tmp/skills/tapestry-present" && $(readlink "${skill_links[0]}") == "$skill_target" ]]'
+# Each skill on its own: the user's own tapestry-present in an agent's folder stays, beside the
+# tapestry-agent link made there, and disable leaves it.
+mkdir -p "$HOME/.codex/skills/tapestry-present"
+echo mine >"$HOME/.codex/skills/tapestry-present/SKILL.md"
+"$cli" enable >/dev/null 2>"$tmp/skill-err"
+check "  a user's own tapestry-present is left, beside tapestry-agent's link, and enable says so" \
+  '[[ ! -L $HOME/.codex/skills/tapestry-present && $(<"$HOME/.codex/skills/tapestry-present/SKILL.md") == mine &&
+    $(readlink "${skill_links[1]}") == "$skill_target" ]] && grep -q "codex/skills/tapestry-present isn.t a link tapestry made" "$tmp/skill-err"'
 "$cli" disable >/dev/null
 check "  disable removes each" '[[ ! -L $HOME/.claude/skills/tapestry-present && ! -L ${skill_links[0]} ]]'
+check "  and leaves the user's own" '[[ $(<"$HOME/.codex/skills/tapestry-present/SKILL.md") == mine ]]'
+rm -rf "$HOME/.codex/skills/tapestry-present"
 unset OMARCHY_CANVAS_SKILL_NAMES
+# The package's own list (no OMARCHY_CANVAS_SKILL_NAMES) is tapestry-agent and tapestry-present.
+"$cli" enable >/dev/null 2>&1
+check "the packaged list links tapestry-agent and tapestry-present" \
+  '[[ $(readlink "$HOME/.claude/skills/tapestry-present") == "$tmp/skills/tapestry-present" && $(readlink "${skill_links[0]}") == "$skill_target" ]]'
+"$cli" disable >/dev/null
 rm -rf "$tmp/skills/tapestry-present"
+# A package without one of them (built before it existed): the other is linked, nothing said.
+"$cli" enable >/dev/null 2>"$tmp/skill-err" && skill_rc=0 || skill_rc=$?
+check "  a package without tapestry-present links tapestry-agent alone, quietly" \
+  '[[ $skill_rc == 0 && $(readlink "${skill_links[0]}") == "$skill_target" && ! -e $HOME/.claude/skills/tapestry-present && ! -L $HOME/.claude/skills/tapestry-present ]] && ! grep -q "tapestry-present" "$tmp/skill-err"'
+"$cli" disable >/dev/null
 
 # Agent computer use's tools, readied by enable and refresh ahead of the first click: hypruse and
 # deskpilot with uv, deskpilot's plugin built for the running Hyprland; once ready, a refresh
@@ -1117,6 +1137,7 @@ check "dev on says what runs from where" \
 check "dev on copies the checkout's shell plugins over the installed ones" 'plugins_from "$ck_a"'
 check "  and says so" 'grep -q "shell plugins .*$ck_a/shell/" "$tmp/dev-out"'
 check "dev on points the agent skill's links at the checkout's" 'links_to "$ck_a/agents/skills/tapestry-agent"'
+check "  tapestry-present's too" '[[ $(readlink "$HOME/.claude/skills/tapestry-present") == "$ck_a/agents/skills/tapestry-present" ]]'
 check "dev with no argument names the checkout" '[[ $("$cli" dev) == "Dev mode is on, from $ck_a." ]]'
 # grep without -q: one that stops at an early line would fail the pipe under pipefail.
 check "status shows dev mode" '"$cli" status | grep -x "dev mode:  $ck_a" >/dev/null'
@@ -1164,6 +1185,16 @@ check "  the watcher restarts again" 'grep -q "systemctl --user try-restart pass
 check "  and it says so" 'grep -q "^Dev mode switched from $ck_a to $ck_b:" "$tmp/dev-out"'
 check "  the shell plugins follow it" 'plugins_from "$ck_b" && grep -q "checkout b" "$notifications/Service.qml"'
 check "  the skill's links go to the packaged one, as that checkout has none" 'links_to "$skill_target"'
+# A checkout with one of the skills: that one comes from it, the other stays packaged.
+mkdir -p "$ck_b/agents/skills/tapestry-agent" "$tmp/skills/tapestry-present"
+echo '# tapestry-agent, checkout b' >"$ck_b/agents/skills/tapestry-agent/SKILL.md"
+echo '# tapestry-present' >"$tmp/skills/tapestry-present/SKILL.md"
+"$cli" refresh
+check "  a checkout with only tapestry-agent: that one from it, tapestry-present packaged" \
+  '[[ $(readlink "${skill_links[0]}") == "$ck_b/agents/skills/tapestry-agent" && $(readlink "$HOME/.claude/skills/tapestry-present") == "$tmp/skills/tapestry-present" ]]'
+rm -r "$ck_b/agents" "$tmp/skills/tapestry-present"
+"$cli" refresh
+check "  and back to the packaged one when it goes" 'links_to "$skill_target"'
 
 # A refused foreign file in the links folder.
 : >"$log"
@@ -2839,5 +2870,98 @@ for args in attach detach; do
   check "agent $args on Hyprland 0.56: refused (exit 1) at once" 'refused_old'
 done
 rm -rf "$attach_dir"
+
+# The skills name only real CLI: every `tapestry agent VERB` (and `tapestry agent hypruse VERB`) a
+# SKILL.md shows, in a code block or an inline code span, is one cmd_agent (agent_hypruse)
+# dispatches and the usage text lists, and every --flag shown with it (before a bare --) is in that
+# verb's usage entry (for hypruse's verbs, in agent_hypruse, which checks them). Verbs another
+# change is still adding are named in skill_pending: skipped with a note while bin/tapestry lacks
+# them, checked in full (flags too) once it has them. A skill leaves draft with skill_pending empty.
+skill_pending=" option arrange "
+# fn_body NAME: the body of bin/tapestry's function NAME.
+fn_body() { awk -v f="$1() {" '$0 == f { on = 1; next } on && /^}/ { exit } on' "$cli"; }
+# case_words: the words of the case patterns in a function body (`home | claim)` -> home claim).
+case_words() { grep -E '^[[:space:]]+[a-z_| -]+\)' | sed -E 's/\).*//; s/\|/ /g' | tr -s ' \t' '\n' | grep -v '^$' || true; }
+# The usage text's agent entries: each `#   tapestry agent ...` line with its continuation lines.
+agent_usage=$(awk '/^#   tapestry / { on = /^#   tapestry agent / } on' "$cli")
+agent_verbs=" $(fn_body cmd_agent | case_words | tr '\n' ' ') "
+hypruse_verbs=" $(fn_body agent_hypruse | case_words | tr '\n' ' ') "
+hypruse_flags=$(fn_body agent_hypruse | grep -oE -- '--[a-z][a-z0-9-]*' | sort -u)
+# usage_flags VERB: the --flags in the usage entries that show VERB as a tapestry agent verb.
+usage_flags() {
+  awk -v v="$1" '
+    /^#   tapestry agent / { keep = 0; n = split($0, w, /[ |]+/); for (i = 1; i <= n; i++) if (w[i] == v) keep = 1 }
+    keep' <<<"$agent_usage" | grep -oE -- '--[a-z][a-z0-9-]*' | sort -u
+}
+# skill_commands FILE: each `tapestry agent ...` the file shows, one per line: from code blocks
+# (less a trailing # comment) and from inline code spans elsewhere.
+skill_commands() {
+  awk '
+    /^```/ { fence = !fence; next }
+    fence { sub(/[[:space:]]#.*/, ""); if ((i = index($0, "tapestry agent")) > 0) print substr($0, i); next }
+    { line = $0
+      while (match(line, /`[^`]*`/)) {
+        span = substr(line, RSTART + 1, RLENGTH - 2); line = substr(line, RSTART + RLENGTH)
+        if ((i = index(span, "tapestry agent")) > 0) print substr(span, i)
+      } }' "$1"
+}
+lint_err=""
+lint_notes=""
+lint_seen=0
+for skill_md in "$root"/agents/skills/*/SKILL.md; do
+  skill_name=$(basename "$(dirname "$skill_md")")
+  while IFS= read -r cmd; do
+    read -r -a words <<<"$cmd"
+    verb_field=${words[2]:-}
+    verb_field=${verb_field%%[^a-z_|-]*} # `eval "$(tapestry agent attach)"`: the verb ends at `)`
+    [[ $verb_field =~ ^[a-z] ]] || continue # `tapestry agent` alone, or a placeholder (VERB)
+    flags=$(sed -E 's/ -- .*//; s/ --$//' <<<"$cmd" | grep -oE -- '--[a-z][a-z0-9-]*' | sort -u || true)
+    IFS='|' read -r -a verbs <<<"$verb_field"
+    for verb in "${verbs[@]}"; do
+      lint_seen=$((lint_seen + 1))
+      if [[ $agent_verbs != *" $verb "* ]] || ! grep -qE "^#   tapestry agent (.*[ |])?$verb([ |]|$)" <<<"$agent_usage"; then
+        if [[ $skill_pending == *" $verb "* ]]; then
+          [[ $lint_notes == *" $verb "* ]] || lint_notes+=" $verb "
+        else
+          lint_err+="$skill_name: tapestry agent $verb isn't a verb bin/tapestry dispatches and lists; "
+        fi
+        continue
+      fi
+      if [[ $verb == hypruse ]]; then
+        sub=${words[3]:-}
+        [[ $sub =~ ^[a-z] ]] || continue
+        IFS='|' read -r -a subs <<<"$sub"
+        for sub in "${subs[@]}"; do
+          [[ $hypruse_verbs == *" $sub "* ]] || lint_err+="$skill_name: tapestry agent hypruse $sub isn't allowed by agent_hypruse; "
+        done
+        for flag in $flags; do
+          grep -qxF -- "$flag" <<<"$hypruse_flags" || lint_err+="$skill_name: tapestry agent hypruse ... $flag isn't checked by agent_hypruse; "
+        done
+      else
+        for flag in $flags; do
+          grep -qxF -- "$flag" <<<"$(usage_flags "$verb")" || lint_err+="$skill_name: tapestry agent $verb $flag isn't in $verb's usage; "
+        done
+      fi
+    done
+  done < <(skill_commands "$skill_md")
+done
+check "the skills show only tapestry agent verbs and flags bin/tapestry has" '[[ $lint_seen -gt 10 && -z $lint_err ]] || { echo "  $lint_err" >&2; false; }'
+[[ -z $lint_notes ]] || echo "note: verbs the skills use that bin/tapestry doesn't have yet (skill_pending):$lint_notes"
+# The lint finds what it should: a made-up verb and a made-up flag.
+printf '```bash\ntapestry agent frobnicate ADDR\ntapestry agent click ADDR 1 2 --twice\n```\n' >"$tmp/bad-skill.md"
+bad_cmds=$(skill_commands "$tmp/bad-skill.md")
+check "  (the lint's extraction sees both lines of a bad skill)" '[[ $(grep -c . <<<"$bad_cmds") == 2 && $agent_verbs != *" frobnicate "* ]] && ! usage_flags click | grep -qx -- --twice && usage_flags click | grep -qx -- --button'
+
+# tapestry-present states its limits in words an agent can't miss.
+present_md="$root/agents/skills/tapestry-present/SKILL.md"
+check "tapestry-present: at most 3 flights, 3 trains, 4 restaurants, 4 bars" \
+  'grep -q "| 3 flights |" "$present_md" && grep -q "| 3 trains |" "$present_md" && grep -q "| 4 restaurants |" "$present_md" && grep -q "| 4 bars |" "$present_md" && grep -q "swap, don.t add" "$present_md"'
+check "  always stops at the final confirm, never completes a booking" \
+  'grep -q "Always stop at the final confirm step" "$present_md" && grep -q "Never complete a real" "$present_md"'
+check "  never says booked, reserved or confirmed; says ready to confirm" \
+  'grep -q "never say \"booked\"," "$present_md" && grep -q "\"reserved\" or \"confirmed\"" "$present_md" && grep -q "Say \"ready to confirm, I stopped before booking\"" "$present_md"'
+check "  loads tapestry-agent first, and never focuses or messages" \
+  'grep -q "Load .tapestry-agent. first" "$present_md" && grep -q "hyprctl dispatch focus" "$present_md" && grep -q "Never message anyone" "$present_md"'
+check "  its front matter names it" '[[ $(sed -n 2p "$present_md") == "name: tapestry-present" ]]'
 
 exit $fail

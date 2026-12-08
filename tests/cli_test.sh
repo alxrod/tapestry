@@ -2247,7 +2247,8 @@ check "  extra arguments: usage" '[[ $rc == 1 ]]'
 # xdg-settings. The fake chromium logs its arguments and opens a window (BROWSER_WINDOW_PID: whose,
 # "self" by default: the started one's; BROWSER_WINDOW_WS: where, 3; NO_WINDOW: none;
 # BROWSER_DELAY: after that many seconds, alive meanwhile, as a cold browser) as the running browser
-# would; systemd-run's scope runs it in place.
+# would. systemd-run starts it as a transient service (in the background here; systemctl answers its
+# MainPID), or fails with SYSTEMD_RUN_FAIL; setsid -f starts it in the background too.
 mkproc 1000 50 chromium
 mkproc 1001 1000 chromium
 mkdir -p "$HOME/.local/share/applications"
@@ -2258,14 +2259,24 @@ cat >"$abin/xdg-settings" <<'EOF2'
 EOF2
 cat >"$abin/systemctl" <<'EOF2'
 #!/usr/bin/env bash
+if [[ $* == "--user show --property=MainPID --value "* ]]; then cat "$AGENT_FIX/unit-${*: -1}" 2>/dev/null || echo 0; exit 0; fi
 [[ -z ${NO_USER_MANAGER:-} ]]
 EOF2
 cat >"$abin/systemd-run" <<'EOF2'
 #!/usr/bin/env bash
 echo "systemd-run $*" >>"$CALLS"
-while [[ $1 != -- ]]; do shift; done
+[[ -z ${SYSTEMD_RUN_FAIL:-} ]] || exit 1
+unit=""
+while [[ $1 != -- ]]; do [[ $1 != --unit=* ]] || unit=${1#--unit=}; shift; done
 shift
-exec "$@"
+"$@" </dev/null >/dev/null 2>&1 &
+echo $! >"$AGENT_FIX/unit-$unit.service"
+EOF2
+cat >"$abin/setsid" <<'EOF2'
+#!/usr/bin/env bash
+echo "setsid $*" >>"$CALLS"
+[[ $1 != -f ]] || shift
+"$@" </dev/null >/dev/null 2>&1 &
 EOF2
 browser_stub() { # browser_stub NAME
   cat <<EOF2
@@ -2300,8 +2311,8 @@ check "  its main process marked with force for the home, before the browser is 
   'grep -qx "hyprctl -- tapestry-agent claim-pid 1000 3 force" "$log" && before "claim-pid 1000 3 force" "chromium pid="'
 check "  the renderer (a child of the browser) isn't marked" '! grep -q "claim-pid 1001" "$log"'
 started=$(sed -n 's/^chromium pid=\([0-9]*\) .*/\1/p' "$log")
-check "  the started process marked too, under systemd-run's scope" \
-  'grep -qx "hyprctl -- tapestry-agent claim-pid $started 3 force" "$log" && grep -q "^systemd-run --user --scope --quiet --collect -- chromium --new-window" "$log"'
+check "  the started process marked too: a transient user service's MainPID, not a scope in the caller's group" \
+  'grep -qx "hyprctl -- tapestry-agent claim-pid $started 3 force" "$log" && grep -q "^systemd-run --user --quiet --collect --unit=tapestry-open-[0-9]*-[0-9]* --property=ExitType=cgroup .*--setenv=PATH .*-- [^ ]*sh -c .* sh chromium --new-window https://example.com/flights$" "$log" && ! grep -q -- "--scope" "$log" && ! grep -q "^setsid" "$log"'
 check "  held (no idle limit), never moved: it opened at home" 'grep -qx "hyprctl -- tapestry-agent hold 0xc0" "$log" && ! grep -q dispatch "$log"'
 BROWSER_WINDOW_PID=1000 open_rc https://example.com/trains
 check "  without --: the same" '[[ $rc == 0 && $out == 0xc0 ]] && grep -q "\[--new-window\] \[https://example.com/trains\]" "$log"'
@@ -2334,7 +2345,10 @@ check "  a new window of another process isn't taken for it: no window, exit 4" 
 NO_WINDOW=1 OPEN_WAIT=1 open_rc -- https://example.com/x
 check "  no window at all: exit 4, after the warm limit" '[[ $rc == 4 && -z $out && $err == *"within 1 s (it was already running)"* ]]'
 NO_USER_MANAGER=1 BROWSER_WINDOW_PID=1000 open_rc -- https://example.com/x
-check "  no user service manager: started without systemd-run" '[[ $rc == 0 ]] && ! grep -q "^systemd-run" "$log"'
+check "  no user service manager: started under setsid -f, its own session, and marked" \
+  '[[ $rc == 0 ]] && ! grep -q "^systemd-run" "$log" && grep -q "^setsid -f [^ ]*sh -c .* chromium --new-window https://example.com/x$" "$log" && started=$(sed -n "s/^chromium pid=\([0-9]*\) .*/\1/p" "$log") && grep -qx "hyprctl -- tapestry-agent claim-pid $started 3 force" "$log"'
+SYSTEMD_RUN_FAIL=1 BROWSER_WINDOW_PID=1000 open_rc -- https://example.com/x
+check "  a service that won't start: setsid -f instead" '[[ $rc == 0 ]] && grep -q "^systemd-run" "$log" && grep -q "^setsid -f" "$log"'
 printf '[Desktop Entry]\nExec=firefox -P default %%u\n' >"$HOME/.local/share/applications/firefox.desktop"
 DEFAULT_BROWSER=firefox.desktop open_rc --app -- https://example.com/x
 check "  --app with a default browser that isn't Chromium: refused" '[[ $rc == 1 && $err == *"t Chromium"* ]] && ! grep -q "claim-pid\|^firefox" "$log"'

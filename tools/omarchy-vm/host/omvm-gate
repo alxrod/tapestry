@@ -141,14 +141,14 @@ s_image() {
   want=$(sum "$SRC/ci/build.Dockerfile")
   have=$(docker image inspect -f '{{index .Config.Labels "tapestry.dockerfile"}}' "$tag" 2>/dev/null || true)
   if ((FRESH == 0)) && [[ $have == "$want" ]]; then
-    STEP_NOTE "cached, $(docker image inspect -f '{{.Size}}' "$tag" | awk '{ printf "%.1f GB", $1 / 1e9 }')"
+    STEP_NOTE "cached, $(docker image ls --format '{{.Size}}' "$tag") on disk"
     return
   fi
   ((FRESH)) && flags=(--pull --no-cache)
   # No --platform: this machine is x86_64, the image's architecture (s_machine checked).
   docker build "${flags[@]}" --build-arg OMARCHY_CHANNEL="$CHANNEL" --label "tapestry.dockerfile=$want" \
     -t "$tag" -f "$SRC/ci/build.Dockerfile" "$SRC/ci"
-  STEP_NOTE "built, $(docker image inspect -f '{{.Size}}' "$tag" | awk '{ printf "%.1f GB", $1 / 1e9 }')"
+  STEP_NOTE "built, $(docker image ls --format '{{.Size}}' "$tag") on disk"
 }
 
 # The sealed omarchy-vm tests, in the image: it has the shellcheck, jq and git they need.

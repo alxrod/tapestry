@@ -145,6 +145,7 @@ case $1 in
   version) echo 28.0.0-fake ;;
   image)
     case $* in
+      ls*) echo 4.1GB ;;
       *Labels*) [[ -f $FAKE_DIR/image-label-${!#//:/-} ]] && cat "$FAKE_DIR/image-label-${!#//:/-}" || exit 1 ;;
       *) echo 3000000000 ;;
     esac ;;

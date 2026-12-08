@@ -72,7 +72,7 @@ echo "t3-agent: $provider thread in $trip (workspace ${ws:-?}): tapestry agent h
 # a Codex tool command launches the browser inside that command's process group when none runs,
 # and Codex ends the group (the browser and every window it opened) when the command returns.
 # Started here, the browser outlives every command; `agent open` only asks it for new windows.
-# Prewarmed (one window opened and closed) unless DEMO_PREWARM=0, which leaves a cold start to
+# Prewarmed (one window kept on a hidden special workspace) unless DEMO_PREWARM=0, which leaves a cold start to
 # `tapestry agent open` itself.
 if [[ ${DEMO_PREWARM:-1} != 0 ]]; then
   bash "$demo/browser.sh" prewarm ${PROXY:+--proxy "$PROXY"} || echo "t3-agent: couldn't prewarm the browser"

@@ -16,7 +16,7 @@
 #    the pinned links and the stop-before-confirm rule.
 # 5. The skills folders, then `tapestry refresh`, which links tapestry's skills into them.
 # 6. deskpilot installed at tapestry's pin and its plugin loaded; hypruse (AUR), `hypruse doctor`.
-# 7. hypridle stopped for the session, so the screen doesn't lock mid-recording.
+# 7. Omarchy's idle off (stay-awake), so the screen doesn't lock or screensave mid-recording.
 # 8. The demo browser prewarmed (DEMO_PREWARM=0 skips it, to test a cold start).
 set -euo pipefail
 
@@ -156,6 +156,8 @@ fi
 bash "$here/browser.sh" prewarm 2>&1 | sed 's/^/agent-setup: /' || true
 
 # 7. No idle lock or screen-off during rehearsals and the recording (this session only).
+# Omarchy 4.6's idle (lock and screensaver) is the shell's idle service; stay-awake turns it off.
+omarchy-toggle-idle stay-awake >/dev/null 2>&1 || true
 pkill -x hypridle 2>/dev/null || true
-say "hypridle stopped for this session: no lock screen while recording"
+say "idle: $(omarchy-toggle-idle status 2>/dev/null || echo '?') (no lock screen or screensaver while recording)"
 say "done. Sign the provider in before the demo (AGENT.md): $pcmd login"

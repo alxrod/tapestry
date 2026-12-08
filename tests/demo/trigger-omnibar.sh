@@ -37,11 +37,19 @@ mkdir -p "$out"
 # A screen that idled off, or locked, first: wake and unlock it (demo-vm unlock).
 "$here/demo-vm" unlock "$name"
 # The omnibar is the tapestry's menu: on any other layout SUPER+SPACE opens Omarchy's own menu,
-# which has no Ask row. Go to the demo's workspace and check it is a tapestry.
+# which has no Ask row. Go to the demo's workspace and make it a tapestry with the user's own key,
+# SUPER+L (it cycles dwindle, scrolling, floating, tapestry); `tapestry disable && enable` leaves
+# open workspaces on dwindle.
 "$vm" key "$name" "super+$ws"
 sleep 1
-"$vm" sh "$name" "hyprctl activeworkspace -j | jq -e '.id == $ws and .tiledLayout == \"tapestry\"' >/dev/null" || {
-  echo "trigger: FAIL: workspace $ws isn't a tapestry (SUPER+L until it is, or tapestry default tapestry before it opens)" >&2
+is_tapestry() { "$vm" sh "$name" "hyprctl activeworkspace -j | jq -e '.id == $ws and .tiledLayout == \"tapestry\"' >/dev/null"; }
+for ((i = 0; i < 4; i++)); do
+  is_tapestry && break
+  "$vm" key "$name" super+l
+  sleep 1
+done
+is_tapestry || {
+  echo "trigger: FAIL: workspace $ws isn't a tapestry after SUPER+L x4" >&2
   exit 1
 }
 before=$("$vm" sh "$name" "hyprctl clients -j | jq -r '.[].address'")

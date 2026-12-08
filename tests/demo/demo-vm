@@ -7,7 +7,8 @@
 #                                           sync, then run tests/demo/SCRIPT in the guest with the
 #                                           desktop session's environment
 #   tests/demo/demo-vm unlock NAME          wake the screen, unlock Omarchy's lock screen with the
-#                                           guest's password, stop hypridle (run and preflight
+#                                           guest's password, keep it awake (omarchy-toggle-idle
+#                                           stay-awake: no lock or screensaver; run and preflight
 #                                           do it first; so does trigger-omnibar.sh)
 #   tests/demo/demo-vm fetch NAME GUEST_DIR LOCAL_DIR
 #                                           copy a guest directory (e.g. ~/demo-out/preflight) here
@@ -62,7 +63,9 @@ unlock() {
     sleep 2
     "$vm" sh "$name" '! omarchy-hyprland-session-locked' || die "the screen is still locked"
   fi
-  "$vm" sh "$name" 'pkill -x hypridle; true'
+  # Omarchy 4.6's idle (lock and screensaver) is the shell's idle service, not hypridle:
+  # omarchy-toggle-idle stay-awake turns it off (its bar indicator shows "stay awake").
+  "$vm" sh "$name" 'omarchy-toggle-idle stay-awake >/dev/null 2>&1 || true; pkill -x hypridle; true'
 }
 
 cmd=${1:-}

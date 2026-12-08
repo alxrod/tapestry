@@ -100,6 +100,12 @@ check "the source record names the commit and the uncommitted changes" \
   'jq -e --arg head "$(git -C "$src" rev-parse HEAD)" ".commit == \$head and .uncommitted_changes == true and (.tree | length) == 40" "$scratch/source.json" >/dev/null'
 check "up warns when the server's template differs from the checkout's" 'grep -q "template push" "$scratch/up.err"'
 
+: >"$log"
+vm template push 2>/dev/null
+cap=$(sed -n '/^variable "max_running"/,/^}/s/^ *default *= *\([0-9]*\).*/\1/p' "$tool/template/main.tf")
+check "template push sets max_running to main.tf's default ($cap), not the previous version's value" \
+  '[[ -n $cap ]] && grep -q "^templates push omarchy-vm .*--variable max_running=$cap\$" "$log"'
+
 out=$(vm record tap-test stop --out "$scratch/evidence" 2>/dev/null)
 check "record stop saves the video and a receipt" '[[ -s ${out%%$'"'"'\n'"'"'*} && -s "$scratch/evidence/$(basename "${out##*$'"'"'\n'"'"'}")" ]]'
 receipt=$(ls "$scratch"/evidence/*.json 2>/dev/null | head -n 1)

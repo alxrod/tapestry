@@ -29,7 +29,7 @@ variable "stack" {
 variable "max_running" {
   description = "How many workspace machines may run at once in this account and region."
   type        = number
-  default     = 3
+  default     = 8
 }
 
 variable "max_hours" {

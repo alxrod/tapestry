@@ -187,7 +187,20 @@ wake_server() {
 }
 
 # --- server ----------------------------------------------------------------------------------
-template_hash() { (cd "$here/template" && cat main.tf .terraform.lock.hcl agent.service hard-stop.service hard-stop.timer setup.sh) | shasum -a 256 | cut -c1-12; }
+# The cap on machines running at once, read from main.tf's default. A push passes it explicitly:
+# Coder keeps the previous version's value for any variable a push leaves out, so a new default
+# alone never takes effect on a server that already has the template.
+template_max_running() {
+  local n
+  n=$(sed -n '/^variable "max_running"/,/^}/s/^ *default *= *\([0-9][0-9]*\) *$/\1/p' "$here/template/main.tf")
+  [[ $n =~ ^[0-9]+$ ]] || die "can't read max_running's default from $here/template/main.tf"
+  echo "$n"
+}
+# The version name covers the files and the variables a push sets, so changing either pushes anew.
+template_hash() {
+  { (cd "$here/template" && cat main.tf .terraform.lock.hcl agent.service hard-stop.service hard-stop.timer setup.sh)
+    echo "max_running=$(template_max_running)"; } | shasum -a 256 | cut -c1-12
+}
 active_template_name() {
   coderc templates versions list "$TEMPLATE" -o json 2>/dev/null |
     jq -r '.[] | select(.active == true) | .TemplateVersion.name' 2>/dev/null | head -n 1
@@ -202,7 +215,8 @@ template_push() {
   say "pushing template $TEMPLATE ($name)"
   mkdir -p "$home/logs"
   coderc templates push "$TEMPLATE" -d "$here/template" --name "$name" --yes \
-    --variable "region=$REGION" --variable "stack=$STACK" >"$home/logs/template-push.log" 2>&1 ||
+    --variable "region=$REGION" --variable "stack=$STACK" --variable "max_running=$(template_max_running)" \
+    >"$home/logs/template-push.log" 2>&1 ||
     { grep -E 'Error|error' "$home/logs/template-push.log" | tail -n 5 >&2; die "template push failed (log: $home/logs/template-push.log)"; }
 }
 

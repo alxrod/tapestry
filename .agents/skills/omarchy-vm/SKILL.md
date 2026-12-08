@@ -17,7 +17,7 @@ it (`makepkg`, so the plugin is built against that VM's exact Hyprland), install
    they start it. Never run `server up`, `server down`, `server stop` or `server rotate-key`
    yourself unless asked, and never pass `--profile`: everything you need runs on the operator key.
 2. Pick a workspace name from your branch: `tap-<topic>`, lowercase, at most 32 characters.
-   Several agents can run at once (default limit: 3 machines per account).
+   Several agents can run at once (default limit: 8 machines per account).
 
 ## The run
 

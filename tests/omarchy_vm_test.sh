@@ -183,7 +183,7 @@ check "gate without --up and without a machine says how to create one, and creat
   '! gate 2>"$scratch/gate.err" && grep -q "omarchy-vm gate tap-gate --up" "$scratch/gate.err" && ! grep -q "^create " "$log"'
 gate_ws tap-gate stopped
 check "gate without --up on a stopped machine says how to start it, and starts nothing" \
-  '! gate 2>"$scratch/gate.err" && grep -q "stopped" "$scratch/gate.err" && grep -q -- "--up" "$scratch/gate.err" && ! grep -qE "^(start|restart|create) " "$log"'
+  '! gate 2>"$scratch/gate.err" && grep -q "stopped" "$scratch/gate.err" && grep -q "omarchy-vm gate tap-gate --up starts it" "$scratch/gate.err" && ! grep -qE "^(start|restart|create) " "$log"'
 gate_ws tap-gate running disconnected
 check "gate without --up on a machine that lost its instance says so, and restarts nothing" \
   '! gate 2>"$scratch/gate.err" && grep -q "is gone" "$scratch/gate.err" && ! grep -qE "^(start|restart|create) " "$log"'

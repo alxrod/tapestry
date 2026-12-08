@@ -169,6 +169,17 @@ a change can't be missed, and linking, CTest and every check after the compile r
 gates compile only what changed. Parallel compiles are `min(vCPUs, memory / 1.5 GB)`; `CI_JOBS=N`
 overrides.
 
+### Several lanes on one machine
+
+Lanes share `tap-gate` by default: each gate pushes its own commit and a lock on the machine
+(`~/gate/lock`) runs one gate at a time, in the order they ask. A gate that finds the machine busy
+prints `another gate is running on this machine; waiting for it` in its transcript and starts when
+the other finishes, so its wall-clock includes the wait. The checkout (`~/gate/src`), the image and
+the compile cache are shared, which is why they can't overlap; the cache only helps, since a
+different branch's unchanged files hit it. For gates that must run in parallel, make a second
+machine with `omarchy-vm gate tap-gate-2 --up` and point some lanes at it
+(`omarchy-vm gate tap-gate-2`); each machine has its own cache, warm after its first run.
+
 ### The gate machine
 
 - `omarchy-vm gate` never creates, starts, stops or deletes a machine. If the machine is missing,

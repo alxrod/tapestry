@@ -121,4 +121,4 @@ channel, steps, wall-clock) in the PR description, and never commit `build-gate/
 - A warm gate compiles only what changed. `--clean` empties the compile cache and `--fresh-image`
   rebuilds the image; use them only when a result looks stale.
 - Your own test machine (from `up`) can't run it: no Docker there. Always `gate` on `tap-gate`.
-- A gate holds the machine's one slot: a second gate at the same time waits for the first.
+- Lanes share `tap-gate`: one gate runs at a time and a second prints "another gate is running on this machine; waiting for it" and starts when the first finishes (the compile cache is shared). A second machine, `$vm gate tap-gate-2`, is the owner's call (`--up`).

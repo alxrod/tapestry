@@ -117,7 +117,9 @@ newest_window() { # newest_window TITLE_REGEX: the most recently mapped window w
   hyprctl clients -j | jq -r --arg r "$1" '[.[] | select(.title | test($r; "i"))] | max_by(.address | ltrimstr("0x") | explode | length) // empty | .address' 2>/dev/null
 }
 
-"$here/browser.sh" start ${proxy:+--proxy "$proxy"}
+# The browser starts on its own with the first `agent open`; only a proxy needs it started first,
+# with the proxy's flags.
+[[ -n $proxy ]] && "$here/browser.sh" start --proxy "$proxy"
 
 # 1. Where am I?
 step home "" v_home || { echo "shim: not on a tapestry (exit 4) or sandboxed (5); nothing else can run" >&2; exit 1; }

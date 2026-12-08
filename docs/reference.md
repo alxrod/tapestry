@@ -1213,6 +1213,15 @@ onblur validation, a typing indicator stopping). Caret and selection come back a
 | `focus_borrow_hold_ms`, `focus_borrow_gap_ms` | `0`, `0` | Key hold and keystroke gap while borrowed |
 | `focus_borrow_thaw_commits`, `_thaw_settle_ms`, `_thaw_max_ms` | `2`, `32`, `400` | When the snapshot goes |
 
+**Agents type with keys by default.** `paste` and `ime` are opt-in per app (`method:` in
+`focus_borrow`), and off unless set:
+
+- A paste can fail without an error: the app reads the offer in its own time, and nothing tells the
+  compositor when it has pasted. An agent using it must check that the text landed (a `ui` read or
+  a screenshot of the field).
+- `ime` stays off until its interplay with fcitx5 is understood: with `--enable-wayland-ime`, a
+  user's textarea once got a run of stray Enters.
+
 `tapestry agent type` uses the app's `method` when the user is in the window's app:
 
 - **`paste`** offers the text to that app alone and sends `chord` (`ctrl+shift+v` for a terminal).

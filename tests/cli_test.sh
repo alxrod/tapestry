@@ -2427,6 +2427,12 @@ check "  waiting for the user counts too; the app's chord (ctrl+shift+v)" '[[ $r
 FB_VERDICT=borrow FB_METHOD=ime TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
 check "  method ime: one ime request carried by a shift tap" '[[ $rc == 0 ]] && grep -q "^hyprctl -- deskpilot ime 0xe1 hidden .* 30 10 none +42 -42$" "$log"'
 : >"$log"
+FB_VERDICT=borrow FB_METHOD=keys TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
+check "  method keys (the default): typed" '[[ $rc == 0 ]] && grep -q "^hyprctl -- deskpilot keys 0xe1 hidden 30 10 none t68 t69$" "$log" && ! grep -q "deskpilot paste\|deskpilot ime" "$log"'
+: >"$log"
+FB_VERDICT=borrow TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
+check "  no method answer (a plugin without the broker): typed" '[[ $rc == 0 ]] && grep -q "^hyprctl -- deskpilot keys 0xe1 hidden 30 10 none t68 t69$" "$log"'
+: >"$log"
 FB_VERDICT=go FB_METHOD=paste TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
 check "  the user not in the app: typed, whatever the method" '[[ $rc == 0 ]] && grep -q "^hyprctl -- deskpilot keys 0xe1 hidden 30 10 none t68 t69$" "$log" && ! grep -q "deskpilot paste" "$log"'
 : >"$log"

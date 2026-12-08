@@ -35,6 +35,9 @@ void Parsing() {
   auto rules = ParseBorrowRules("", &errors);
   CHECK(rules.rules.empty() && errors.empty());
   CHECK(PolicyFor(rules, "anything") == BorrowPolicy{});
+  // Agents type with keys unless a rule says otherwise: paste and ime are opt-in.
+  CHECK(PolicyFor(rules, "google-chrome").method == TextMethod::kKeys);
+  CHECK(PolicyFor(ParseBorrowRules("*=borrow idle:800"), "x").method == TextMethod::kKeys);
 
   rules = ParseBorrowRules(
       " *discord* = wait-until-user-leaves-app ; chrome-*=borrow idle:800 wait:5000;"

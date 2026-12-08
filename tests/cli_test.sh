@@ -195,6 +195,12 @@ case ${1:-} in
   *) echo "omarchy-default-agent $*" >>"$CALLS"; exit 1 ;;
 esac
 AGENT
+# omarchy-default-dictation: prints $DICTATION; with none chosen, fails as Omarchy's does.
+cat >"$stubs/omarchy-default-dictation" <<'DICTATION'
+#!/usr/bin/env bash
+if [[ -n ${DICTATION:-} ]]; then echo "$DICTATION"; else echo "No dictation backend configured." >&2; exit 1; fi
+DICTATION
+chmod +x "$stubs/omarchy-default-dictation"
 # A default agent chosen, so enable has nothing to say about it outside the tests for it.
 mkdir -p "$HOME/.config/omarchy/defaults"
 echo claude >"$HOME/.config/omarchy/defaults/agent"
@@ -1571,7 +1577,7 @@ rm -f "$modes/default.lua" "$modes/3.lua"
 # onboarding --json: the checklist rows, in order, and their fixes.
 state_of() { "$cli" onboarding --json | jq -r --arg id "$1" '.rows[] | select(.id == $id) | .state'; }
 fix_of() { "$cli" onboarding --json | jq -c --arg id "$1" '.rows[] | select(.id == $id) | .fix.argv'; }
-check "onboarding: the rows, in order" '[[ $("$cli" onboarding --json | jq -r "[.rows[].id] | join(\" \")") == "enabled hyprland shell map default wear passkey" ]]'
+check "onboarding: the rows, in order" '[[ $("$cli" onboarding --json | jq -r "[.rows[].id] | join(\" \")") == "enabled hyprland shell map default wear passkey agent dictation skills computer" ]]'
 check "onboarding: not loaded, Turn on" '[[ $(state_of enabled) == todo && $(fix_of enabled) == "[\"tapestry\",\"enable\",\"--reopen-welcome\"]" ]]'
 check "onboarding: Turn on runs detached" '[[ $("$cli" onboarding --json | jq -r ".rows[] | select(.id == \"enabled\") | .fix | \"\\(.label) \\(.detached)\"") == "Turn on true" ]]'
 export HYPR_PLUGINS=$loaded_list
@@ -1645,6 +1651,32 @@ check "onboarding: on a saved tapestry Hyprland still reports as dwindle" '[[ $(
 printf 'o.workspace_mode({ workspace = "3", mode = "floating" })\n' >"$modes/3.lua"
 check "onboarding: not on a floating workspace Hyprland still reports as tapestry" '[[ $(HYPR_ACTIVE=$busy here) == false ]]'
 rm -f "$modes/3.lua"
+# The rows for a coding agent started from a tapestry (enabled here): Omarchy's default agent,
+# a dictation backend, the agent skills' links, agent computer use's tools.
+agent_row() { "$cli" onboarding --json | jq -c --arg id "$1" '.rows[] | select(.id == $id)'; }
+check "onboarding: a default agent chosen" '[[ $(state_of agent) == done ]] && agent_row agent | jq -e ".detail | test(\"claude\")" >/dev/null'
+mv "$HOME/.config/omarchy/defaults/agent" "$tmp/agent.kept"
+check "onboarding: none chosen, Claude Code installed: Use Claude Code, which sets it" \
+  '[[ $(CLAUDE_INSTALLED=1 state_of agent) == todo && $(CLAUDE_INSTALLED=1 fix_of agent) == "[\"omarchy-default-agent\",\"--select\",\"claude\"]" ]]'
+check "onboarding: none chosen, no Claude Code: Install, detached in a terminal" \
+  '[[ $(state_of agent) == todo && $(agent_row agent | jq -r ".fix | \"\\(.label) \\(.detached) \\(.argv[-1])\"") == "Install true omarchy-default-agent --install claude" ]]'
+mv "$tmp/agent.kept" "$HOME/.config/omarchy/defaults/agent"
+check "onboarding: no dictation backend, optional" '[[ $(state_of dictation) == optional ]]'
+check "onboarding: a dictation backend" '[[ $(DICTATION=superwhisper state_of dictation) == done ]] && DICTATION=superwhisper agent_row dictation | jq -e ".detail | test(\"superwhisper\")" >/dev/null'
+rm -rf "$HOME/.claude/skills"
+check "onboarding: a skill link missing, Link runs refresh" '[[ $(state_of skills) == todo && $(fix_of skills) == "[\"tapestry\",\"refresh\"]" ]]'
+"$cli" refresh 2>/dev/null
+check "onboarding: the skills linked" '[[ $(state_of skills) == done ]]'
+rm -rf "$uv_tools" "$uv_bin" "$HOME/.local/share/deskpilot"
+check "onboarding: computer use not ready, Prepare runs refresh in a terminal" \
+  '[[ $(HYPR_VERSION_JSON=$(hypr_version 0.57.2 v0.57.2) state_of computer) == todo && $(fix_of computer | jq -r ".[-1]") == "tapestry refresh" ]]'
+check "onboarding: build tools missing, Install names them" \
+  '[[ $(OMARCHY_CANVAS_AGENT_NEEDS="uv:uv nonexistent-cc:gcc" fix_of computer | jq -r ".[-1]") == "sudo pacman -S --needed gcc && tapestry refresh" ]]'
+HYPR_VERSION_JSON=$(hypr_version 0.57.2 v0.57.2) "$cli" refresh 2>/dev/null
+check "onboarding: computer use ready" '[[ $(HYPR_VERSION_JSON=$(hypr_version 0.57.2 v0.57.2) state_of computer) == done ]]'
+hyprland_pc 0.56.2
+check "onboarding: Hyprland 0.56, skills and computer use unavailable" '[[ $(state_of skills) == unavailable && $(state_of computer) == unavailable ]]'
+rm -f "$OMARCHY_CANVAS_HYPRLAND_PC"
 check "onboarding needs --json" '! "$cli" onboarding >/dev/null 2>&1'
 
 # enable rewrites no plugin file that is already current: the shell reloads every plugin when one

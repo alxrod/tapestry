@@ -4294,6 +4294,50 @@ cmd_onboarding() {
     rows+=("$(onboarding_row passkey "Phone connected for passkeys" todo "Sign in with your phone's passkeys without scanning a QR code" "Connect phone~" "$PASSKEY_PUSH" pair --menu)")
   fi
 
+  # What a coding agent started from a tapestry needs (tapestry status says the same): Omarchy's
+  # default agent, a dictation backend to talk to it, the agent skills' links, and agent computer
+  # use (hypruse, deskpilot and its plugin built).
+  if command -v omarchy-default-agent >/dev/null 2>&1; then
+    local agent
+    agent=$(omarchy-default-agent 2>/dev/null || true)
+    if [[ -n $agent ]]; then
+      rows+=("$(onboarding_row agent "Default coding agent" "done" "Omarchy's agent launcher opens $agent")")
+    elif omarchy-default-agent --installed claude >/dev/null 2>&1; then
+      rows+=("$(onboarding_row agent "Default coding agent" todo "None is chosen; Claude Code is installed" "Use Claude Code" omarchy-default-agent --select claude)")
+    else
+      rows+=("$(onboarding_row agent "Default coding agent" todo "None is chosen: install Claude Code and make it the default" "Install~" omarchy-launch-floating-terminal-with-presentation "omarchy-default-agent --install claude")")
+    fi
+  fi
+  if command -v omarchy-default-dictation >/dev/null 2>&1; then
+    local dictation
+    if dictation=$(omarchy-default-dictation 2>/dev/null) && [[ -n $dictation ]]; then
+      rows+=("$(onboarding_row dictation "Dictation" "done" "ALT+SPACE, or holding Right Alt, dictates through $dictation")")
+    else
+      rows+=("$(onboarding_row dictation "Dictation" optional "No dictation backend: pick one in Omarchy's Setup > Defaults > Dictation")")
+    fi
+  fi
+  if ! skill_wanted; then
+    rows+=("$(onboarding_row skills "Agent skill linked" unavailable "$AGENT_UNSUPPORTED")")
+    rows+=("$(onboarding_row computer "Agent computer use ready" unavailable "$AGENT_UNSUPPORTED")")
+  else
+    if [[ ! -f $STUB ]]; then
+      rows+=("$(onboarding_row skills "Agent skill linked" unavailable "Turn Tapestry on first")")
+    elif skills_linked; then
+      rows+=("$(onboarding_row skills "Agent skill linked" "done" "Claude Code and your other agents know tapestry agent")")
+    else
+      rows+=("$(onboarding_row skills "Agent skill linked" todo "An agent's skills folder lacks the Tapestry skill" "Link" tapestry refresh)")
+    fi
+    local missing
+    missing=$(agent_needs_missing)
+    if [[ -n $missing ]]; then
+      rows+=("$(onboarding_row computer "Agent computer use ready" todo "Needs $missing from Arch's repositories" "Install~" omarchy-launch-floating-terminal-with-presentation "sudo pacman -S --needed $missing && tapestry refresh")")
+    elif [[ -n $(hypruse_cmd) ]] && grep -qsF "$DESKPILOT_PIN" "$(uv tool dir 2>/dev/null)/deskpilot/uv-receipt.toml" && deskpilot_built; then
+      rows+=("$(onboarding_row computer "Agent computer use ready" "done" "hypruse and deskpilot are installed, deskpilot's plugin is built")")
+    else
+      rows+=("$(onboarding_row computer "Agent computer use ready" todo "Install hypruse and deskpilot and build deskpilot's plugin (a minute or two)" "Prepare~" omarchy-launch-floating-terminal-with-presentation "tapestry refresh")")
+    fi
+  fi
+
   [[ -f $WELCOME_OFF ]] && show=false
   if active_tapestry; then here=true; fi
   printf '%s\n' "${rows[@]}" | jq -cs --argjson show "$show" --argjson here "$here" \

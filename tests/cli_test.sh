@@ -1042,9 +1042,11 @@ check "enable after disable writes the packaged stub" 'cmp -s "$stub" "$tmp/stub
 # The plugin's hyprctl tapestry-xreal-simulate, as a file: "MONITOR DEADLINE" (epoch seconds, or
 # "-" for none), with the clock at $SIM_NOW. Like the plugin, it runs `tapestry bar glasses` when a
 # simulation starts and `tapestry bar laptop` when one ends (off or the deadline), so the theme's
-# round trip is the real one. $SIM_REAL: real glasses are plugged in. $SIM_OLD: a plugin from
-# before the command. The policy itself (deadline, refusals, what's left out) is in
-# plugin_core_tests.cc.
+# round trip is the real one. $SIM_REAL: real glasses are plugged in ($SIM_REAL_UNWORN: and off the
+# head). $SIM_OLD: a plugin from before the command. `unworn` and `worn` keep a third field, "unworn",
+# and run `tapestry bar laptop parked` and `tapestry bar glasses` as the plugin's park and unpark do;
+# off while unworn ends it as an unplug. The policy itself (deadline, refusals, what's left out, the
+# wear path) is in plugin_core_tests.cc.
 simbin="$tmp/simbin"
 mkdir -p "$simbin"
 cat >"$simbin/hyprctl" <<'EOF'
@@ -1053,30 +1055,42 @@ echo "hyprctl $*" >>"$CALLS"
 now=${SIM_NOW:-1000}
 reply() {
   if [[ -s $SIM_STATE ]]; then
-    read -r mon until <"$SIM_STATE"
-    if [[ $until == - ]]; then echo "simulated $mon"; else echo "simulated $mon $((until - now))"; fi
-  elif [[ -n ${SIM_REAL:-} ]]; then echo connected
+    read -r mon until worn <"$SIM_STATE"
+    if [[ $until == - ]]; then echo "simulated $mon${worn:+ $worn}"; else echo "simulated $mon $((until - now))${worn:+ $worn}"; fi
+  elif [[ -n ${SIM_REAL:-} ]]; then echo "connected${SIM_REAL_UNWORN:+ unworn}"
   else echo none; fi
 }
 end() { rm -f "$SIM_STATE"; "$SIM_CLI" bar laptop >/dev/null; }
 if [[ -s $SIM_STATE ]]; then
-  read -r _ until <"$SIM_STATE"
+  read -r _ until _ <"$SIM_STATE"
   [[ $until == - ]] || ((now < until)) || end
 fi
 case "$1" in
-  plugin) echo '[{"name":"tapestry"}]' ;;
+  plugin) echo "[{\"name\":\"tapestry\"${SIM_VERSION:+,\"version\":\"$SIM_VERSION\"}}]" ;;
   monitors) echo '[{"name":"eDP-1","focused":false},{"name":"HDMI-A-1","focused":true}]' ;;
   tapestry-xreal-simulate)
     [[ -z ${SIM_OLD:-} ]] || { echo "unknown request"; exit 0; }
     case "${2:-status}" in
       status) reply ;;
       off) [[ ! -s $SIM_STATE ]] || end; reply ;;
+      worn | unworn)
+        if [[ ! -s $SIM_STATE ]]; then echo "refused: no glasses are simulated (tapestry glasses-simulate on)"; exit 0; fi
+        read -r mon until worn <"$SIM_STATE"
+        if [[ $2 == unworn && -z $worn ]]; then
+          echo "$mon $until unworn" >"$SIM_STATE"; "$SIM_CLI" bar laptop parked >/dev/null
+        elif [[ $2 == worn && -n $worn ]]; then
+          echo "$mon $until" >"$SIM_STATE"; "$SIM_CLI" bar glasses >/dev/null
+        fi
+        reply
+        ;;
       on)
         if [[ ! -s $SIM_STATE && -n ${SIM_REAL:-} ]]; then echo "refused: XREAL glasses are plugged in"; exit 0; fi
         [[ $3 == eDP-1 || $3 == HDMI-A-1 ]] || { echo "refused: no monitor $3 is showing"; exit 0; }
         started=yes
         [[ ! -s $SIM_STATE ]] || started=""
-        if [[ -n ${4:-} ]]; then echo "$3 $((now + $4))" >"$SIM_STATE"; else echo "$3 -" >"$SIM_STATE"; fi
+        worn=""
+        [[ ! -s $SIM_STATE ]] || read -r _ _ worn <"$SIM_STATE"
+        if [[ -n ${4:-} ]]; then echo "$3 $((now + $4))${worn:+ $worn}" >"$SIM_STATE"; else echo "$3 -${worn:+ $worn}" >"$SIM_STATE"; fi
         [[ -z $started ]] || "$SIM_CLI" bar glasses >/dev/null
         reply
         ;;
@@ -1167,6 +1181,46 @@ rc=0; "$cli" glasses-simulate on >/dev/null 2>"$tmp/sim-err" || rc=$?
 check "no plugin loaded: refused, with the reason" '[[ $rc == 1 ]] && grep -q "plugin isn.t loaded" "$tmp/sim-err"'
 "$cli" status >"$tmp/sim-status"
 check "  status has no glasses line" '! grep -q "^glasses:" "$tmp/sim-status"'
+rm -f "$SIM_STATE"
+
+# --- tapestry glasses-simulate unworn | worn ----------------------------------------------------
+screen_file="$HOME/.local/state/tapestry/screen"
+: >"$log"
+sim_rc glasses-simulate unworn
+check "unworn without a simulation: a clear error, nothing sent" '[[ $rc == 1 && $err == *"no glasses are simulated"*"tapestry glasses-simulate on"* ]] && ! grep -q "tapestry-xreal-simulate unworn" "$log"'
+sim_rc glasses-simulate worn
+check "  worn too" '[[ $rc == 1 && $err == *"no glasses are simulated"* ]] && ! grep -q "tapestry-xreal-simulate worn" "$log"'
+SIM_REAL=1 sim_rc glasses-simulate unworn
+check "  real glasses in: their sensor decides" '[[ $rc == 1 && $err == *"real XREAL glasses are plugged in; their wear sensor"* ]] && ! grep -q "tapestry-xreal-simulate unworn" "$log"'
+rc=0; "$cli" glasses-simulate unworn >/dev/null 2>"$tmp/sim-err" || rc=$?
+check "  no plugin loaded: refused" '[[ $rc == 1 ]] && grep -q "plugin isn.t loaded" "$tmp/sim-err"'
+check "  extra words are a usage error" '! sim glasses-simulate unworn now >/dev/null 2>&1 && ! sim glasses-simulate worn Virtual-1 >/dev/null 2>&1'
+
+sim glasses-simulate on >/dev/null
+: >"$log"
+sim_rc glasses-simulate unworn
+check "unworn: sent to the plugin, and said" '[[ $rc == 0 && $out == "Simulated glasses off the head: their screen goes black"* ]] && grep -qx "hyprctl tapestry-xreal-simulate unworn" "$log"'
+check "  the laptop's screen, bar and theme (parked)" '[[ $(<"$screen_file") == laptop && $(<"$theme_name") == tokyo-night ]]'
+check "  glasses-simulate says off the head" '[[ $(sim glasses-simulate) == "SIMULATED on HDMI-A-1, off the head (until tapestry glasses-simulate off or logout)" ]]'
+sim status >"$tmp/sim-status"
+check "  tapestry status says off the head" 'grep -qx "glasses:   SIMULATED on HDMI-A-1, off the head (until tapestry glasses-simulate off or logout)" "$tmp/sim-status"'
+SIM_VERSION=0.1.4 sim status >"$tmp/sim-status"
+check "  also from a plugin that reports its version" 'grep -q "^loaded:    0.1.4\|^loaded:    yes (0.1.4)" "$tmp/sim-status" && grep -qx "glasses:   SIMULATED on HDMI-A-1, off the head (until tapestry glasses-simulate off or logout)" "$tmp/sim-status"'
+sim_rc glasses-simulate unworn
+check "  unworn again: already off" '[[ $rc == 0 && $out == "The simulated glasses are already off the head." ]]'
+sim_rc glasses-simulate worn
+check "worn: back on, the glasses' screen again" '[[ $rc == 0 && $out == "Simulated glasses back on the head"* && $(<"$screen_file") == glasses && $(<"$theme_name") == lupine ]] && grep -qx "hyprctl tapestry-xreal-simulate worn" "$log"'
+check "  status as before" '[[ $(sim glasses-simulate) == "SIMULATED on HDMI-A-1 (until tapestry glasses-simulate off or logout)" ]]'
+sim_rc glasses-simulate worn
+check "  worn again: already on" '[[ $rc == 0 && $out == "The simulated glasses are already on the head." ]]'
+sim glasses-simulate on --for 30m >/dev/null
+sim glasses-simulate unworn >/dev/null
+check "a deadline and off the head, both said" '[[ $(SIM_NOW=1001 sim glasses-simulate) == "SIMULATED on HDMI-A-1, off the head (ends in 29m 59s; tapestry glasses-simulate off)" ]]'
+sim_rc glasses-simulate off
+check "off while off the head: an unplug, the laptop theme back, no wear state left" '[[ $rc == 0 && ! -s $SIM_STATE && $(<"$theme_name") == tokyo-night && $(<"$screen_file") == laptop && $(sim glasses-simulate) == off ]]'
+SIM_REAL=1 SIM_REAL_UNWORN=1 sim status >"$tmp/sim-status"
+check "real glasses off the head: status says so" 'grep -qx "glasses:   XREAL plugged in, off the head" "$tmp/sim-status"'
+check "  glasses-simulate still says why it is off" '[[ $(SIM_REAL=1 SIM_REAL_UNWORN=1 sim glasses-simulate) == "off (real XREAL glasses are plugged in)" ]]'
 rm -f "$SIM_STATE"
 
 # --- tapestry agent -----------------------------------------------------------------------------

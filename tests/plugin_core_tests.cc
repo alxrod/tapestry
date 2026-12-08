@@ -1572,6 +1572,61 @@ void TestXrealSimulation() {
   CHECK(simulateStatus(Simulation{"eDP-1", 10'500}, false, 9'000) == "simulated eDP-1 2");
   CHECK(simulateStatus(Simulation{"eDP-1", 10'000}, false, 9'999) == "simulated eDP-1 1");
   CHECK(simulateStatus(Simulation{"eDP-1", 10'000}, false, 12'000) == "simulated eDP-1 0");
+  // Off the head: a word after the rest, for simulated and real glasses alike.
+  CHECK(simulateStatus(Simulation{"eDP-1", std::nullopt}, false, 0, true) == "simulated eDP-1 unworn");
+  CHECK(simulateStatus(Simulation{"eDP-1", 10'500}, false, 9'000, true) == "simulated eDP-1 2 unworn");
+  CHECK(simulateStatus(std::nullopt, true, 0, true) == "connected unworn");
+  CHECK(simulateStatus(std::nullopt, false, 0, true) == "none");
+
+  // The wear verbs.
+  CHECK(parseSimulate("worn") && parseSimulate("worn")->verb == Verb::kWorn);
+  CHECK(parseSimulate(" unworn ") && parseSimulate(" unworn ")->verb == Verb::kUnworn);
+  for (const char* bad : {"worn now", "unworn Virtual-1", "wear", "on worn x"}) CHECK(!parseSimulate(bad));
+}
+
+// `tapestry glasses-simulate unworn|worn`: the wear watcher's own Connection::worn, with wear
+// detection on for the simulated glasses whatever `tapestry wear` says.
+void TestXrealSimulatedWear() {
+  using namespace omarchy::canvas::xreal;
+  Settings user;  // wear detection off, as by default
+  const Settings wear = simulatedWearSettings(user);
+  CHECK(wear.wear_switch && !wear.panel_off && !wear.ultrawide && !wear.share_workspaces && !wear.veil);
+  Arrival a;
+  a.kind = Kind::kGlasses;
+  Connection c;
+  c.arrived(a, simulatedSettings(user), 0);
+
+  // Off the head, the lid open: parked, the laptop's bar (parked), no veil (nothing to settle).
+  Actions act = c.worn(false, wear, 100);
+  CHECK(act.park && !act.veil && !act.darken && c.parked() && c.connected());
+  CHECK(barStateFor(c.connected(), c.parked()) == BarState::Parked);
+  // Said again: nothing more.
+  act = c.worn(false, wear, 200);
+  CHECK(!act.park && !act.darken && c.parked());
+  // Back on: unparked, no veil, the glasses' bar again.
+  act = c.worn(true, wear, 300);
+  CHECK(act.unpark && !act.veil && !c.parked() && c.connected());
+  CHECK(barStateFor(c.connected(), c.parked()) == BarState::Glasses);
+  // On again: nothing.
+  act = c.worn(true, wear, 400);
+  CHECK(!act.unpark && !act.undarken);
+
+  // The lid closed: dark instead, the glasses' bar kept, the workspaces where they are.
+  c.lid(true, wear, 500);
+  act = c.worn(false, wear, 600);
+  CHECK(act.darken && !act.park && c.dark() && !c.parked());
+  CHECK(barStateFor(c.connected(), c.parked()) == BarState::Glasses);
+  act = c.worn(true, wear, 700);
+  CHECK(act.undarken && !c.dark());
+  c.lid(false, wear, 800);
+
+  // `glasses-simulate off` while off the head: an unplug while parked, then the connection ends.
+  c.worn(false, wear, 900);
+  act = c.gone();
+  CHECK(act.forget_park && !c.parked());
+  act = c.removed(false, 1000);
+  CHECK(!act.begin_hold && !c.connected() && !c.pluggedIn());
+  CHECK(barStateFor(c.connected(), c.parked()) == BarState::Laptop);
 }
 
 void TestXrealSavedScale() {
@@ -3401,6 +3456,7 @@ int main() {
   TestWorkingRowFromTheMap();
   TestXrealSharesThePanelsWorkspaces();
   TestXrealSimulation();
+  TestXrealSimulatedWear();
   TestXrealGlassesAreRecognised();
   TestXrealConnection();
   TestXrealVeil();

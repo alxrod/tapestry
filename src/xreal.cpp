@@ -615,11 +615,18 @@ bool blackedOut(const PHLMONITOR& mon) {
   return mon && g_xreal.panelBlackout && xreal::builtInConnector(mon->m_name);
 }
 
+// Simulated glasses off the head (`tapestry glasses-simulate unworn`): parked, with their one
+// screen kept on and black where real glasses would have turned their output off.
+bool simulatedOffHead(const PHLMONITOR& mon) {
+  return mon && g_xreal.simulation && g_xreal.connection.parked() && mon->m_name == g_xreal.simulation->connector;
+}
+
 bool veiledMonitor(const PHLMONITOR& mon) {
   // Going off for the panel, or dark off the head with the lid closed: black, cursor included.
   if (mon && (g_xreal.parkBlackout || g_xreal.connection.dark()) && g_xreal.glasses.contains(mon->m_name)) {
     return true;
   }
+  if (simulatedOffHead(mon)) return true;
   if (!mon || !g_xreal.connection.veiled()) return false;
   if (g_xreal.connection.veilOnPanel()) return xreal::builtInConnector(mon->m_name);
   return g_xreal.glasses.contains(mon->m_name) ||
@@ -1118,14 +1125,17 @@ bool wearWatcherRunning() {
 void onWearCheck() {
   // Wear detection turned off (`tapestry wear off`) while the glasses were off the head:
   // they come back as if put on, and stay on from then.
-  if ((g_xreal.connection.parked() || g_xreal.connection.dark()) && !settings().wear_switch) {
+  // Simulated glasses are taken off and put on by hand, wear detection on for them or not.
+  if ((g_xreal.connection.parked() || g_xreal.connection.dark()) && !settings().wear_switch && !g_xreal.simulation) {
     xrealTrace("wear detection off: unparking", false, true);
     apply(g_xreal.connection.worn(true, settings(), nowMs()), nullptr);
   }
   const bool ultrawide = std::ranges::any_of(g_xreal.glasses, [](const auto& g) {
     return g.second == Kind::kUltrawideGlasses;
   });
-  const bool wanted = g_xreal.connection.parked() || (g_xreal.connection.connected() && ultrawide);
+  // Simulated glasses have no sensor to watch.
+  const bool wanted =
+      !g_xreal.simulation && (g_xreal.connection.parked() || (g_xreal.connection.connected() && ultrawide));
   if (wanted && !wearWatcherRunning()) {
     LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: xreal: wear watcher not running; starting it");
     spawn({"python3", "-I", kWearWatch});
@@ -1141,6 +1151,47 @@ void clearStalePark() {
 
 void applyActions(const xreal::Actions& act, const PHLMONITOR& mon);
 
+PHLMONITOR simulatedMonitor() {
+  if (!g_xreal.simulation || !State::monitorState()) return nullptr;
+  for (const auto& mon : State::monitorState()->monitors()) {
+    if (mon && mon->m_name == g_xreal.simulation->connector) return mon;
+  }
+  return nullptr;
+}
+
+// A park of simulated glasses. Real ones go black, their output goes and the panel lights in their
+// place; here one screen is both, so it stays on, black from now on (veiledMonitor), and stops being
+// glasses: the island, the edge fade and Working mode's row go as they do with the panel, and the
+// bar goes back to the laptop's (parked). The workspace it showed is carried across as on a park.
+void parkSimulated() {
+  const std::string name = g_xreal.simulation->connector;
+  const auto mon = simulatedMonitor();
+  if (mon) rememberWorkspace(mon, true);
+  g_xreal.glasses.erase(name);
+  forgetGlassesIsland(name);
+  xrealTrace(std::format("simulate: {} off the head: black, the laptop's layout", name), false, true);
+  hideCursors();
+  damageAll();
+  updateBar();
+  syncGlassesRowsSoon();
+  showWantedWorkspace();
+}
+
+// Back on: glasses again, shown, with the workspace the stand-in panel showed, as on an unpark.
+void unparkSimulated() {
+  const std::string name = g_xreal.simulation->connector;
+  const auto mon = simulatedMonitor();
+  if (mon) rememberWorkspace(mon, true);
+  g_xreal.glasses[name] = Kind::kGlasses;
+  xrealTrace(std::format("simulate: {} back on the head", name), false, true);
+  showCursors();
+  hideCursors();  // still black for another reason (dark under a closed lid)
+  damageAll();
+  updateBar();
+  syncGlassesRowsSoon();
+  showWantedWorkspace();
+}
+
 void apply(const xreal::Actions& act, const PHLMONITOR& mon) {
   applyActions(act, mon);
   updateLidBlock();
@@ -1155,7 +1206,9 @@ void applyActions(const xreal::Actions& act, const PHLMONITOR& mon) {
     hideCursors();
     damageAll();
   }
-  if (act.park) {
+  if (act.park && g_xreal.simulation) {
+    parkSimulated();
+  } else if (act.park) {
     g_xreal.parkedConnectors.clear();
     for (const auto& [name, kind] : g_xreal.glasses) g_xreal.parkedConnectors.push_back(name);
     if (State::monitorState()) {
@@ -1181,7 +1234,9 @@ void applyActions(const xreal::Actions& act, const PHLMONITOR& mon) {
       finishParkBlackout();
     }
   }
-  if (act.unpark) {
+  if (act.unpark && g_xreal.simulation) {
+    unparkSimulated();
+  } else if (act.unpark) {
     const bool never_left = g_xreal.parkBlackout;
     if (never_left) {
       // Back on before their output even went: nothing to undo but the black.
@@ -1196,7 +1251,9 @@ void applyActions(const xreal::Actions& act, const PHLMONITOR& mon) {
     g_xreal.unparking = true;
     unpark(settings().panel_off);
   }
-  if (act.forget_park) forgetPark();
+  // Simulated glasses ended off the head: their screen was never turned off, so there is no rule
+  // to drop and nothing to reload; endSimulation makes it no longer glasses.
+  if (act.forget_park && !g_xreal.simulation) forgetPark();
   if (act.start_wear_watch) spawn({"python3", "-I", kWearWatch});
   if (act.veil || act.unveil) {
     if (act.veil && !g_xreal.connection.settling()) xrealTrace("veil: black until ultrawide", true);
@@ -1254,6 +1311,11 @@ bool simulatedOn(const std::string& connector) {
 void endSimulation(bool bar, const char* why) {
   if (!g_xreal.simulation) return;
   const std::string name = g_xreal.simulation->connector;
+  // Off the head: unplugged while parked or dark, as the wear watcher reports an unplug.
+  if (g_xreal.connection.parked() || g_xreal.connection.dark()) {
+    apply(g_xreal.connection.gone(), nullptr);
+    damageAll();
+  }
   g_xreal.simulation.reset();
   if (g_xreal.simulationTimer) g_xreal.simulationTimer->updateTimeout(std::nullopt);
   g_xreal.glasses.erase(name);
@@ -1318,6 +1380,18 @@ std::string onSimulateCommand(std::string_view args) {
   if (!req) return "usage: tapestry-xreal-simulate on <monitor> [seconds] | off | status";
   using Verb = xreal::SimulateRequest::Verb;
   if (req->verb == Verb::kOff) endSimulation(true, "turned off");
+  if (req->verb == Verb::kWorn || req->verb == Verb::kUnworn) {
+    if (!g_xreal.simulation) {
+      if (g_xreal.connection.connected() || g_xreal.connection.parked()) {
+        return "refused: real XREAL glasses are plugged in; their wear sensor says whether they are worn";
+      }
+      return "refused: no glasses are simulated (tapestry glasses-simulate on)";
+    }
+    // The wear watcher's own path, as if it had said on or off.
+    const bool on = req->verb == Verb::kWorn;
+    xrealTrace(std::format("simulate: {}", on ? "worn" : "unworn"), false, true);
+    apply(g_xreal.connection.worn(on, xreal::simulatedWearSettings(settings()), nowMs()), simulatedMonitor());
+  }
   if (req->verb == Verb::kOn) {
     if (!g_xreal.simulation && (g_xreal.connection.connected() || g_xreal.connection.parked())) {
       return "refused: XREAL glasses are plugged in";
@@ -1331,8 +1405,8 @@ std::string onSimulateCommand(std::string_view args) {
     if (!target || target->m_name == "FALLBACK") return "refused: no monitor " + req->connector + " is showing";
     startSimulation(target, req->seconds);
   }
-  return xreal::simulateStatus(g_xreal.simulation,
-                               g_xreal.connection.connected() || g_xreal.connection.parked(), nowMs());
+  return xreal::simulateStatus(g_xreal.simulation, g_xreal.connection.connected() || g_xreal.connection.parked(),
+                               nowMs(), g_xreal.connection.parked() || g_xreal.connection.dark());
 }
 
 void onMonitorAdded(const PHLMONITOR& mon) {

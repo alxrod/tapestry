@@ -1099,6 +1099,71 @@ void MapSession::postTourEvent(std::string_view kind, WorkspaceId ws, std::vecto
   hc::postEvent("tapestry", tour::eventData(kind, static_cast<std::int64_t>(ws), extra));
 }
 
+bool MapSession::setTourHighlights(std::string_view arg) {
+  auto parsed = tour::parseHighlights(arg);
+  if (!parsed) return false;
+  tour_highlights_ = std::move(*parsed);
+  // Draw (or clear) them now, not at the next frame something else asks for.
+  if (State::monitorState())
+    for (const auto& mon : State::monitorState()->monitors())
+      if (mon) {
+        damageTourHighlights(mon);
+        mon->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_ANIMATION);
+      }
+  return true;
+}
+
+std::optional<holodesk::canvas::Bounds> MapSession::tourHighlightBox(PHLMONITOR mon, WindowId id,
+                                                                     const PHLWINDOW& w) {
+  if (!mon || !w || !hc::mapped(w)) return std::nullopt;
+  const auto frame = frames_.find(mon.get());
+  if (isMapOpenOn(mon) || close_holds_.contains(mon.get())) {
+    // The card as this frame presents it (RENDER_PRE projected it).
+    if (frame == frames_.end() || !frame->second.valid) return std::nullopt;
+    for (const auto& card : frame->second.presentation.cards)
+      if (card.window == id && !card.retiring) return card.bounds;
+    return std::nullopt;
+  }
+  if (w->m_workspace != mon->m_activeWorkspace || isHiddenByCanvas(w) || w->isHidden()) return std::nullopt;
+  // The window where it is drawn this frame: mid-animation, mid-swipe, wherever.
+  const auto pos = w->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT) - mon->m_position;
+  const auto size = w->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+  if (size.x <= 0 || size.y <= 0) return std::nullopt;
+  return holodesk::canvas::Bounds{pos.x, pos.y, size.x, size.y};
+}
+
+std::vector<std::pair<holodesk::canvas::Bounds, std::string>> MapSession::tourHighlightsOn(PHLMONITOR mon) {
+  std::vector<std::pair<holodesk::canvas::Bounds, std::string>> out;
+  if (tour_highlights_.empty() || !mon) return out;
+  for (const auto& [id, ref] : windows_by_id_) {
+    const auto w = ref.lock();
+    if (!w) continue;
+    const auto addr = tour::address(reinterpret_cast<std::uintptr_t>(w.get()));
+    for (const auto& h : tour_highlights_) {
+      if (h.address != addr) continue;
+      if (const auto box = tourHighlightBox(mon, id, w)) out.emplace_back(*box, h.label);
+    }
+  }
+  return out;
+}
+
+// Damage, before the frame renders, each highlight where it was drawn last and where it is now,
+// with room for the outline and its label: a moved highlight leaves nothing behind.
+void MapSession::damageTourHighlights(PHLMONITOR mon) {
+  if (!mon || !g_pHyprRenderer) return;
+  auto& drawn = tour_drawn_[mon.get()];
+  std::vector<holodesk::canvas::Bounds> now;
+  for (const auto& [box, label] : tourHighlightsOn(mon)) now.push_back(box);
+  if (now.empty() && drawn.empty()) return;
+  if (now == drawn) return;
+  constexpr double kMargin = 12.0;
+  for (const auto* list : {&drawn, &now})
+    for (const auto& b : *list)
+      g_pHyprRenderer->damageBox(CBox{mon->m_position.x + b.x - kMargin, mon->m_position.y + b.y - kMargin,
+                                      b.width + 2 * kMargin, b.height + 2 * kMargin});
+  drawn = std::move(now);
+}
+
 void MapSession::postMapLeft(WorkspaceId ws, const WorkspaceCanvasState& st, tour::Leave how) {
   std::vector<std::string> extra{std::string(tour::leaveName(how))};
   for (WindowId wid : st.activeWindows()) {
@@ -1872,8 +1937,20 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
   auto mon = event.monitor;
   if (!mon) return;
 
+  if (event.stage == RENDER_POST_WINDOWS) {
+    // The tour's highlights, over the windows (or the Map's cards) and under the shell's layers,
+    // where they are this frame.
+    if (tour_highlights_.empty() || !event.context) return;
+    auto& ctx = event.context->get();
+    if (ctx.m_mode != Render::RENDER_MODE_NORMAL) return;
+    for (const auto& [box, label] : tourHighlightsOn(mon)) renderTourHighlight(ctx, mon, box, label);
+    return;
+  }
+
   if (event.stage == RENDER_PRE) {
     pruneNonCanvasWorkspaces();
+    // Before beginRender() takes this frame's damage: the tour's highlights where they moved.
+    if (!tour_highlights_.empty() || tour_drawn_.contains(mon.get())) damageTourHighlights(mon);
     // Whatever path showed or hid a dialog's window (a focus, the stack's next card, a layout
     // change), the dialog follows it by this frame; and whatever hid a claimed window, it stays
     // awake.

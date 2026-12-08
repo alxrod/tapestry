@@ -47,6 +47,12 @@ void renderEdgeMarkers(Render::CRenderContext& ctx, PHLMONITOR mon, const Monito
 void renderIslandStrip(Render::CRenderContext& ctx, PHLMONITOR mon, const MonitorMapFrame& phase,
                        const island::Cut& cut, const CanvasTheme& theme, float alpha);
 
+// One of the onboarding tour's highlights: an outline around `box_local` (a window or its Map
+// card, monitor-local logical px) in the active border's colours, and `label` on a pill in its
+// top-left corner. Drawn on every frame from where the window is then, so it never lags.
+void renderTourHighlight(Render::CRenderContext& ctx, PHLMONITOR mon,
+                         const holodesk::canvas::Bounds& box_local, const std::string& label);
+
 void resetChromeCaches() noexcept;
 
 }  // namespace omarchy::canvas

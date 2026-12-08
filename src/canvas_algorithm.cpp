@@ -4,6 +4,7 @@
 #include "aspect_lock.hpp"
 #include "glasses_row.hpp"
 #include "hypr_compat.hpp"
+#include "session.hpp"
 
 #include <hyprland/src/layout/algorithm/Algorithm.hpp>
 #include <hyprland/src/layout/space/Space.hpp>
@@ -496,6 +497,12 @@ SP<Layout::ITarget> CCanvasAlgorithm::rowNextCandidate(const SP<Layout::ITarget>
 // the default width), `full-width` (SUPER+F's toggle) and `togglesplit` (SUPER+J: stack the focused
 // window with its neighbor, or put stacked ones side by side). Dwindle's other messages have nothing
 // to act on in the row.
+// SUPER+F and SUPER+J in the row, for the onboarding tour's steps (tour_events.hpp).
+static void postRowTourEvent(const PHLWORKSPACE& ws, std::string_view kind) {
+  if (!ws) return;
+  if (const auto id = hc::numberedID(ws)) g_session.postTourEvent(kind, *id);
+}
+
 Config::ErrorResult CCanvasAlgorithm::rowLayoutMsg(std::string_view sv) {
   const auto area = rowArea();
   if (!area) return {};
@@ -518,6 +525,7 @@ Config::ErrorResult CCanvasAlgorithm::rowLayoutMsg(std::string_view sv) {
     return {};
   } else if (sv == "togglesplit" && at) {
     rowToggleSplit(at->column, at->index);
+    postRowTourEvent(rowWorkspace(), "row-stack");
     return {};
   } else {
     return {};
@@ -552,6 +560,8 @@ bool CCanvasAlgorithm::toggleFullWidth() {
   m_offset = row::revealOffset(rowWidths(area->w), at->column, m_offset, area->w);
   m_lastFocused = focusedTarget();
   rowRecalculate();
+  // Here, not in rowLayoutMsg: SUPER+F reaches this through hl.plugin.tapestry.full_width().
+  postRowTourEvent(rowWorkspace(), "row-full-width");
   return true;
 }
 

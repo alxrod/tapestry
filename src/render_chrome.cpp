@@ -737,6 +737,60 @@ void renderIslandStrip(Render::CRenderContext& ctx, PHLMONITOR mon, const Monito
   }
 }
 
+void renderTourHighlight(Render::CRenderContext& ctx, PHLMONITOR mon,
+                         const holodesk::canvas::Bounds& box_local, const std::string& label) {
+  if (!mon || !g_pHyprRenderer || box_local.width <= 0.0 || box_local.height <= 0.0) return;
+  static auto PACTIVEBORDER = CConfigValue<Config::IComplexConfigValue>("general:col.active_border");
+  const auto* grad = static_cast<const Config::CGradientValueData*>(PACTIVEBORDER.ptr());
+  if (!grad || grad->m_colors.empty()) return;
+  const double scale = mon->m_scale;
+  const auto screen = mon->logicalBox();
+  const CBox clip_px = toMonitorPxBox({0, 0, screen.w, screen.h}, scale);
+
+  // An outline a little outside the window or card, in the active border's colours. Hyprland
+  // draws a border outside its box and scales its width itself.
+  constexpr double kGap = 4.0;
+  const holodesk::canvas::Bounds ring{box_local.x - kGap, box_local.y - kGap, box_local.width + 2 * kGap,
+                                      box_local.height + 2 * kGap};
+  CClippedBorderPassElement::SData bd;
+  bd.logical_box = CBox{ring.x, ring.y, ring.width, ring.height};
+  bd.pixel_box = toMonitorPxBox(ring, scale);
+  bd.clip_px = clip_px;
+  bd.grad = *grad;
+  bd.border_size = std::max(2, static_cast<int>(std::llround(3.0 * scale)));
+  bd.round = std::max(0, static_cast<int>(std::llround((canvasCornerRadius() + kGap) * scale)));
+  bd.alpha = 1.0f;
+  hc::addPass(ctx, makeUnique<CClippedBorderPassElement>(std::move(bd)));
+
+  if (label.empty()) return;
+  // The label on a pill in the border's first colour, in its top-left corner, with black or
+  // white text, whichever reads better on it.
+  const auto& fill = grad->m_colors.front();
+  const double luma = 0.2126 * fill.r + 0.7152 * fill.g + 0.0722 * fill.b;
+  const uint32_t ink = luma > 0.55 ? 0x000000FFu : 0xFFFFFFFFu;
+  constexpr int kPt = 20;
+  constexpr double kPillH = 40.0, kPad = 14.0, kInset = 12.0;
+  const double max_w = std::max(kPillH, box_local.width - 2 * kInset);
+  auto tex = g_text_lru.get(label, ink, std::max(6, static_cast<int>(std::llround(kPt * scale))),
+                            quantizeTextMaxWidthPx(max_w - 2 * kPad, scale));
+  if (!tex) return;
+  const double text_w = tex->m_size.x / scale;
+  const holodesk::canvas::Bounds pill{box_local.x + kInset, box_local.y + kInset,
+                                      std::min(max_w, std::max(kPillH, text_w + 2 * kPad)), kPillH};
+  CHyprColor solid = fill;
+  solid.a = 1.0;
+  emitRect(ctx, pill, clip_px, scale, solid,
+           static_cast<int>(std::llround(kPillH / 2.0 * scale)));
+  const CBox pill_px = toMonitorPxBox(pill, scale);
+  CTexPassElement::SRenderData td;
+  td.tex = tex;
+  td.box = CBox{pill_px.x + std::max(0.0, (pill_px.w - tex->m_size.x) * 0.5),
+                pill_px.y + std::max(0.0, (pill_px.h - tex->m_size.y) * 0.5), tex->m_size.x, tex->m_size.y};
+  td.a = 1.0f;
+  td.clipRegion = CRegion{pill_px};
+  hc::addPass(ctx, makeUnique<CTexPassElement>(td));
+}
+
 void resetChromeCaches() noexcept {
   g_dot_cache.clear();
   for (auto& c : g_cap_cache) c.tex.reset();

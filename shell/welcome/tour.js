@@ -19,45 +19,37 @@ function parseTapestry(data) {
   return ev
 }
 
-// The tour starts in the Map and ends in Working mode. map: needs the Map. target: practice
-// windows the coach points at. button: a step finished by a button, not a gesture.
+// The tour starts in the Map (Welcome.qml opens it once the practice windows are up) and ends in
+// focus mode. map: needs the Map. target: practice windows the plugin outlines, each with its
+// number. button: a step finished by a button, not a gesture; the last one ends the tour.
 var STEPS = [
-  { id: "intro", map: true, button: "Next", target: [],
-    text: "Tapestry has two modes. The Map shows every window on this workspace as a card, and you pick the ones to work with. Working mode lays those out as a row. The tour starts in the Map.",
+  { id: "pan", map: true, button: "", target: [1, 2, 3],
+    text: "This is the Map: every window on this workspace is a card on one big canvas. Pan and scroll around it: move three fingers in any direction, or scroll with the mouse wheel.",
+    alt: "If the Map isn't showing, swipe three fingers up or press SUPER+E." },
+  { id: "move", map: true, button: "", target: [1, 2, 3],
+    text: "Drag the top of any window to move it somewhere else on the Map.",
+    alt: "Grab it by its title bar." },
+  { id: "pick", map: true, button: "", target: [1, 2, 3],
+    text: "Click any one of the 3 windows to work on it. You leave the Map with only that window, in focus mode.",
     alt: "" },
-  { id: "open", map: true, button: "", target: [],
-    text: "Swipe three fingers up to open the Map: the three practice windows become cards.",
-    alt: "Or press SUPER+E." },
-  { id: "pan", map: true, button: "", target: [],
-    text: "Pan the Map: move three fingers in any direction.",
-    alt: "Or use the mouse wheel." },
-  { id: "move", map: true, button: "", target: [2],
-    text: "Drag card 2 somewhere new by its title.",
+  { id: "pick-other", map: true, button: "", target: [1, 2, 3],
+    text: "You can work on any window this way. Open the Map again (three fingers up, or SUPER+E) and click a different one.",
     alt: "" },
-  { id: "pick", map: true, button: "", target: [1],
-    text: "Click card 1. You leave the Map with only window 1.",
+  { id: "multi", map: true, button: "", target: [1, 2, 3],
+    text: "Now take several at once: open the Map, then drag a box across two or more windows from the empty ground, or hold Shift and click each of them.",
+    alt: "With Shift, let go of it once you've picked them." },
+  { id: "fullscreen", map: false, button: "", target: [],
+    text: "This is focus mode with several windows. The standard dwindle key bindings for Omarchy work here: press SUPER+F to make the focused window full screen, then SUPER+F again to bring it back.",
+    alt: "Click a window first to focus it." },
+  { id: "stack", map: false, button: "", target: [],
+    text: "Press SUPER+J to stack the focused window with the one beside it, one above the other. SUPER+J again puts them back side by side.",
     alt: "" },
-  { id: "reopen", map: true, button: "", target: [],
-    text: "Open the Map again.",
-    alt: "Three fingers up, or SUPER+E." },
-  { id: "shift", map: true, button: "", target: [1, 3],
-    text: "Hold Shift, click cards 1 and 3, then let go of Shift. Both come back as a row.",
-    alt: "Click a picked card again to take it back out." },
-  { id: "marquee", map: true, button: "", target: [1, 2, 3],
-    text: "Open the Map, then drag a box on the empty ground across all three cards. Letting go takes them all.",
-    alt: "Start the drag on the dotted ground, not on a card." },
-  { id: "dismiss", map: true, button: "", target: [],
-    text: "Open the Map, then swipe three fingers down. You leave without changing what's open.",
-    alt: "Or press Esc or SUPER+E." },
-  { id: "working", map: false, button: "Next", target: [],
-    text: "This is Working mode: your windows side by side as a row of columns. When they don't all fit, the row scrolls sideways.",
-    alt: "" },
-  { id: "scroll", map: false, button: "", target: [1, 2, 3],
-    text: "Swipe three fingers sideways to scroll the row.",
-    alt: "Or move between the windows with SUPER+arrow keys." },
-  { id: "done", map: false, button: "Close practice windows", target: [],
-    text: "That's the tour. Also worth knowing: SUPER+F makes a window full width, SUPER+J stacks two in a column, SUPER+Z undoes a Map change, and Tab shows the next window in a stack.",
-    alt: "" }
+  { id: "swipe", map: false, button: "", target: [1, 2, 3],
+    text: "Swipe three fingers side to side to move between the windows in focus mode.",
+    alt: "Or press SUPER+arrow keys." },
+  { id: "omnibar", map: false, button: "Finish tour", target: [],
+    text: "Last, the omnibar: press SUPER+SPACE and type straight to an agent, then press Enter on Ask agent. The agent's window opens for you in focus mode. That's the tour.",
+    alt: "Finishing closes the practice windows." }
 ]
 
 function copy(s) { return JSON.parse(JSON.stringify(s)) }
@@ -67,7 +59,7 @@ function copy(s) { return JSON.parse(JSON.stringify(s)) }
 function start(practice, mapAvailable, ws) {
   var p = {}
   for (var n in practice) p[n] = addr(practice[n])
-  var t = { index: 0, practice: p, ws: Number(ws) || 0, skipMap: !mapAvailable, hint: "" }
+  var t = { index: 0, practice: p, ws: Number(ws) || 0, skipMap: !mapAvailable, hint: "", picked: 0 }
   while (t.skipMap && STEPS[t.index].map) t.index++
   return t
 }
@@ -125,16 +117,30 @@ function hasAll(s, windows, numbers) {
   return true
 }
 
+// The one practice window a single pick took, or 0.
+function pickedOne(s, ev) {
+  if (ev.kind !== "map-close" || ev.how !== "pick" || ev.windows.length !== 1) return 0
+  return numberOf(s, ev.windows[0])
+}
+
+// How many practice windows the event's windows include.
+function practiceCount(s, windows) {
+  var n = 0
+  for (var i = 0; i < windows.length; i++) if (numberOf(s, windows[i])) n++
+  return n
+}
+
 function finishes(s, ev) {
   switch (current(s).id) {
-  case "scroll": return ev.kind === "row-scroll"
-  case "open": case "reopen": return ev.kind === "map-open"
   case "pan": return ev.kind === "map-pan"
-  case "move": return ev.kind === "card-moved" && ev.window === s.practice[2]
-  case "pick": return ev.kind === "map-close" && ev.how === "pick" && sameSet(s, ev.windows, [1])
-  case "shift": return ev.kind === "map-close" && ev.how === "shift-pick" && sameSet(s, ev.windows, [1, 3])
-  case "marquee": return ev.kind === "map-close" && ev.how === "marquee" && hasAll(s, ev.windows, [1, 2, 3])
-  case "dismiss": return ev.kind === "map-close" && ev.how === "dismiss"
+  case "move": return ev.kind === "card-moved" && numberOf(s, ev.window) !== 0
+  case "pick": return pickedOne(s, ev) !== 0
+  case "pick-other": return pickedOne(s, ev) !== 0 && pickedOne(s, ev) !== s.picked
+  case "multi": return ev.kind === "map-close" && (ev.how === "marquee" || ev.how === "shift-pick")
+    && practiceCount(s, ev.windows) >= 2
+  case "fullscreen": return ev.kind === "row-full-width"
+  case "stack": return ev.kind === "row-stack"
+  case "swipe": return ev.kind === "row-scroll"
   }
   return false
 }
@@ -143,38 +149,26 @@ function finishes(s, ev) {
 // in a step that starts by opening it, say).
 function hintFor(s, ev) {
   var step = current(s).id
-  if (step === "move" && ev.kind === "card-moved") {
-    var n = numberOf(s, ev.window)
-    return "That was " + (n ? "card " + n : "another card") + ". Drag card 2."
-  }
+  if (step === "move" && ev.kind === "card-moved")
+    return "That was another window. Drag one of the numbered practice windows by its top."
   if (ev.kind !== "map-close") return ""
   if (step === "pan" || step === "move")
     return "The Map closed. Open it again: three fingers up, or SUPER+E."
-  if (step === "pick" || step === "shift" || step === "marquee") {
-    if (ev.how === "dismiss") return "You left the Map without picking anything. Open the Map and try again."
-    if (ev.how === "launch") return "That opened an app. Open the Map and try again."
-  }
+  if (step !== "pick" && step !== "pick-other" && step !== "multi") return ""
+  if (ev.how === "dismiss") return "You left the Map without picking anything. Open the Map and try again."
+  if (ev.how === "launch") return "That opened an app. Open the Map and try again."
   var took = names(s, ev.windows)
   var phrase = took === "" ? "That didn't take any windows." : "That took " + took + "."
-  switch (step) {
-  case "pick":
-    return phrase + " Open the Map and click only card 1."
-  case "shift":
-    if (ev.how !== "shift-pick")
-      return "Hold Shift while you click the cards, and let go of it at the end. Open the Map and try again."
-    return phrase + " Open the Map, hold Shift and click cards 1 and 3."
-  case "marquee":
-    if (ev.how === "shift-pick") return "Without Shift this time: open the Map and drag on the empty ground."
-    if (ev.how === "marquee") return phrase + " Open the Map and drag across all three cards."
-    return "That was a click on a card, or a box around only one card. Open the Map and drag across all three cards from the dotted ground."
-  case "dismiss":
-    if (ev.how === "launch") return "That opened an app. Open the Map again and swipe three fingers down."
-    return "That picked windows. Open the Map again and swipe three fingers down."
+  if (step === "pick") return phrase + " Open the Map and click just one of the numbered windows."
+  if (step === "pick-other") {
+    if (pickedOne(s, ev) === s.picked) return "That's window " + s.picked + " again. Open the Map and click a different one."
+    return phrase + " Open the Map and click just one window, a different one this time."
   }
-  return ""
+  if (ev.how === "pick") return phrase + " Open the Map, then drag a box across two or more windows, or hold Shift while you click them."
+  return phrase + " Open the Map and take at least two of the numbered windows."
 }
 
-var KINDS = ["map-open", "map-close", "map-pan", "card-moved", "row-scroll"]
+var KINDS = ["map-open", "map-close", "map-pan", "card-moved", "row-scroll", "row-full-width", "row-stack"]
 
 // The tour after a parsed tapestry event. Anything else (focus changes, other workspaces) leaves
 // the tour, and its hint, as it was.
@@ -183,10 +177,29 @@ function advance(s, ev) {
   if (s.ws && ev.ws !== s.ws) return s
   // Until all three practice windows are known, row scrolls are just them opening.
   if (!s.practice[1] || !s.practice[2] || !s.practice[3]) return s
-  if (finishes(s, ev)) return next(s)
+  if (finishes(s, ev)) {
+    var done = next(s)
+    if (current(s).id === "pick") done.picked = pickedOne(s, ev)
+    return done
+  }
   var t = copy(s)
   if (ev.kind === "map-open") t.hint = ""
   var hint = hintFor(t, ev)
   if (hint !== "") t.hint = hint
   return t
 }
+
+// What the plugin should outline for this step (`hyprctl tapestry-tour-highlight`): each target
+// practice window that is known, labelled with its number, as "ADDR=N;ADDR=N". "" for none.
+function highlights(s) {
+  if (!s) return ""
+  var step = current(s), parts = []
+  for (var i = 0; i < step.target.length; i++) {
+    var n = step.target[i]
+    if (s.practice[n]) parts.push(s.practice[n] + "=" + n)
+  }
+  return parts.join(";")
+}
+
+// The last step: its button ends the tour.
+function isLast(s) { return s.index === STEPS.length - 1 }

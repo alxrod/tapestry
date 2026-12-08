@@ -2,11 +2,13 @@
 #pragma once
 // The Map's state as events for the onboarding tour (shell/welcome): Hyprland's event socket
 // carries them as `tapestry>>KIND,WS[,FIELD...]`, and `hyprctl tapestry-cards` answers with the
-// Map cards' positions. Pure, so tests/plugin_core_tests.cc pins the format the tour parses
-// (shell/welcome/tour.js).
+// Map cards' positions. `hyprctl tapestry-tour-highlight` takes the windows the tour points at,
+// which the plugin outlines in its own render pass. Pure, so tests/plugin_core_tests.cc pins the
+// formats the tour uses (shell/welcome/tour.js, Welcome.qml).
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -60,6 +62,58 @@ inline std::string cardsJson(std::string_view monitor, bool map_open, const std:
                        c.address, c.x, c.y, c.w, c.h, c.selected ? "true" : "false");
   }
   out += "]}";
+  return out;
+}
+
+// A window the tour points at, by address (hex, lower-case, no 0x), and the short label drawn
+// on it (its number, say). The plugin draws it where the window is on each frame: its Map card
+// while the Map is open, else the window itself.
+struct Highlight {
+  std::string address;
+  std::string label;
+  bool operator==(const Highlight&) const = default;
+};
+
+inline constexpr std::size_t kMaxHighlights = 8;
+inline constexpr std::size_t kMaxHighlightLabel = 32;
+
+// `hyprctl tapestry-tour-highlight ADDR=LABEL;ADDR=LABEL...`: the whole set, replacing the last
+// one; nothing (or `clear`) clears it. An address may carry 0x and capitals; a label is up to 32
+// bytes of printable text and may be empty. Anything else refuses the whole command (nullopt),
+// leaving the set as it was.
+inline std::optional<std::vector<Highlight>> parseHighlights(std::string_view arg) {
+  const auto trim = [](std::string_view v) {
+    while (!v.empty() && (v.front() == ' ' || v.front() == '\t')) v.remove_prefix(1);
+    while (!v.empty() && (v.back() == ' ' || v.back() == '\t' || v.back() == '\n')) v.remove_suffix(1);
+    return v;
+  };
+  arg = trim(arg);
+  std::vector<Highlight> out;
+  if (arg.empty() || arg == "clear") return out;
+  while (!arg.empty()) {
+    const auto end = arg.find(';');
+    const auto entry = trim(arg.substr(0, end));
+    arg = end == std::string_view::npos ? std::string_view{} : arg.substr(end + 1);
+    if (entry.empty()) continue;
+    const auto eq = entry.find('=');
+    if (eq == std::string_view::npos) return std::nullopt;
+    auto addr = trim(entry.substr(0, eq));
+    const auto label = trim(entry.substr(eq + 1));
+    if (addr.starts_with("0x") || addr.starts_with("0X")) addr.remove_prefix(2);
+    if (addr.empty() || addr.size() > 16 || label.size() > kMaxHighlightLabel) return std::nullopt;
+    Highlight h;
+    for (const char c : addr) {
+      if (c >= '0' && c <= '9') h.address += c;
+      else if (c >= 'a' && c <= 'f') h.address += c;
+      else if (c >= 'A' && c <= 'F') h.address += static_cast<char>(c - 'A' + 'a');
+      else return std::nullopt;
+    }
+    for (const char c : label)
+      if (static_cast<unsigned char>(c) < 0x20 || c == 0x7f) return std::nullopt;
+    h.label = std::string(label);
+    out.push_back(std::move(h));
+    if (out.size() > kMaxHighlights) return std::nullopt;
+  }
   return out;
 }
 

@@ -3654,6 +3654,22 @@ void TestTourEvents() {
         R"({"monitor":"eDP-1","map_open":true,"cards":[)"
         R"({"address":"a1","x":10,"y":20,"w":300,"h":200,"selected":true},)"
         R"({"address":"b2","x":0,"y":0,"w":1,"h":1,"selected":false}]})");
+
+  // The tour's highlights: the whole set each time, refused whole when any entry is bad.
+  auto h = parseHighlights("0xAB12=1; cd=Drag the top ;");
+  const Highlight first{"ab12", "1"}, second{"cd", "Drag the top"};
+  CHECK(h && h->size() == 2 && (*h)[0] == first && (*h)[1] == second);
+  CHECK(parseHighlights("") && parseHighlights("")->empty());
+  CHECK(parseHighlights(" clear ") && parseHighlights("clear")->empty());
+  CHECK(parseHighlights("ab=") && (*parseHighlights("ab="))[0].label.empty());
+  CHECK(!parseHighlights("ab"));
+  CHECK(!parseHighlights("xyz=1"));
+  CHECK(!parseHighlights("=1"));
+  CHECK(!parseHighlights("ab=1;zz=2"));
+  CHECK(!parseHighlights("ab=" + std::string(33, 'x')));
+  CHECK(!parseHighlights("ab=a\x01b"));
+  CHECK(!parseHighlights("1=a;2=a;3=a;4=a;5=a;6=a;7=a;8=a;9=a"));
+  CHECK(parseHighlights("1=a;2=a;3=a;4=a;5=a;6=a;7=a;8=a"));
 }
 
 void TestRowMaxSize() {

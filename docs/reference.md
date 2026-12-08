@@ -1326,23 +1326,43 @@ after 60 seconds. A deskpilot plugin of another build already loaded may answer 
 ## Welcome window
 
 The `tapestry.welcome` shell plugin (`shell/welcome/`) shows a setup checklist, the wear detection
-switch, passkey-push pairing, and a guided tour of the Map and Working mode on three practice
+switch, passkey-push pairing, and a guided tour of the Map and focus mode on three practice
 windows. `tapestry enable` installs it with the Omarchy menu entry Tapestry > Help; `tapestry
 refresh`, which the post-update hook runs, adds both for a user who enabled tapestry before they
 existed, once the Omarchy shell is running to enable the plugin. The plugin has a service (it
 watches Hyprland's events) and a panel (the window, the practice windows and a full-monitor coach
 overlay). The step logic is `tour.js`, tested under node by `tests/welcome_tour_test.mjs`.
 
-**When it opens.** `tapestry welcome --auto` decides, and it is quiet when it doesn't open. The
-first time (no `~/.local/state/tapestry/welcome-seen`) it opens on any tapestry, after `SUPER+L`
-or `tapestry default tapestry` makes one, and writes `welcome-seen`. After that it opens only
-when the focused workspace is an empty tapestry, and only while
-`~/.local/state/tapestry/welcome-off` doesn't exist. The plugin's watcher runs `--auto` when the
-focused workspace becomes empty, and `--auto` checks that it's a tapestry; closing the welcome
-window or a practice window doesn't count. `tapestry welcome` opens it whatever the flags say, and
-so does Omarchy menu > Tapestry > Help. `tapestry welcome off` and `tapestry welcome on` write and
+**When it opens.** `tapestry welcome --auto` and `--login` decide, and they are quiet when it
+doesn't open. At login, the plugin's watcher runs `tapestry welcome --login` as the shell starts
+(and again every 2 s, up to 10 tries, while the shell can't open its panel yet): it opens on a
+tapestry, with windows or none, once per Hyprland session, and leaves
+`$XDG_RUNTIME_DIR/omarchy-canvas/welcome-login-<HYPRLAND_INSTANCE_SIGNATURE>` so a shell restart
+or plugin reload in the same session opens nothing. The first time (no
+`~/.local/state/tapestry/welcome-seen`) `--auto` opens it on any tapestry, after `SUPER+L` or
+`tapestry default tapestry` makes one, and writes `welcome-seen`. After that it opens only when
+the focused workspace is an empty tapestry. Except that first time, neither opens it while
+`~/.local/state/tapestry/welcome-off` exists. The watcher runs `--auto` when the focused workspace
+becomes empty, and `--auto` checks that it's a tapestry; closing the welcome window or a practice
+window doesn't count, and the watcher's first look at each monitor (which a login is) counts for
+nothing, which is why `--login` exists. `tapestry welcome` opens it whatever the flags say, and so
+does Omarchy menu > Tapestry > Help. `tapestry welcome off` and `tapestry welcome on` write and
 remove `welcome-off`, which is the window's "Don't show again" checkbox. An open window is left
 alone.
+
+**Its size.** The window asks for at most half the screen each way (inside the glasses' safe area
+there), and never less than 420 x 360. A tapestry's row keeps any window to the maximum size it
+asks for (its own, or a `max_size` window rule), centered in its place, so alone on a tapestry it
+is a compact window in the middle rather than the whole view.
+
+**The tour.** It opens three practice windows and the Map (`hyprctl tapestry-map open`), then:
+pan and scroll the Map; drag a window by its top; click any one window to work on it in focus
+mode; open the Map again and click a different one; take several at once with a box from the
+empty ground or Shift-clicks; in focus mode, `SUPER+F` (full screen, the focused column filling
+the view) and `SUPER+J` (stacking), the standard dwindle key bindings for Omarchy; swipe three
+fingers sideways to move between windows; and the omnibar, `SUPER+SPACE`, where Ask agent opens
+the agent's window in focus mode. Finish tour closes the practice windows. Without the Map it
+starts at `SUPER+F`.
 
 **The checklist.** `tapestry onboarding --json` prints `{"rows": [...]}`, in display order, and is
 the only source of row state and fix commands; the window renders it and runs a fix's `argv`
@@ -1362,12 +1382,20 @@ tour never polls: `tapestry>>map-open,WS`; `tapestry>>map-close,WS,HOW,ADDR...`,
 set; `tapestry>>map-pan,WS` at the end of a pan gesture, and at most twice a second while a mouse
 wheel turns (a wheel has no end); `tapestry>>card-moved,WS,ADDR` at the release of a card drag
 that changed its bounds; and `tapestry>>row-scroll,WS` when a row swipe settles, and when keyboard
-focus (`SUPER+arrows`) scrolls the row to the focused window. WS is the workspace id and
-addresses are hex without `0x`, as in Hyprland's own events. `hyprctl tapestry-cards` (no `-j`;
-it always answers JSON) answers `{"monitor","map_open","cards":[...]}` for the focused monitor,
-each card `{"address","x","y","w","h","selected"}` in monitor-local logical coordinates; the list
-is empty when the Map is closed. The coach overlay reads it after each event, and again 450 ms
-later once the Map's motion has settled.
+focus (`SUPER+arrows`) scrolls the row to the focused window; `tapestry>>row-full-width,WS` and
+`tapestry>>row-stack,WS` when `SUPER+F` or `SUPER+J` acts on a tapestry's row. WS is the workspace
+id and addresses are hex without `0x`, as in Hyprland's own events. `hyprctl tapestry-cards` (no
+`-j`; it always answers JSON) answers `{"monitor","map_open","cards":[...]}` for the focused
+monitor, each card `{"address","x","y","w","h","selected"}` in monitor-local logical coordinates;
+the list is empty when the Map is closed.
+
+**The tour's highlights.** The plugin draws the outline and number on each practice window a step
+points at, in its own render pass after the windows: on the window's Map card while the Map shows,
+else on the window where it is drawn that frame (mid-animation, mid-swipe), so they never lag. The
+coach only says which: `hyprctl tapestry-tour-highlight ADDR=LABEL;ADDR=LABEL` sets the whole set
+(up to 8, labels up to 32 bytes), `hyprctl tapestry-tour-highlight clear` clears it; it answers
+`ok`, or `refused` for a malformed set, which changes nothing. The outline is in the active border's
+colours, the label on a pill in its first colour.
 
 ### Focus borrowing
 

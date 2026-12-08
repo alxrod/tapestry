@@ -66,7 +66,7 @@ Item {
     root.practice = ({})
     root.tourMonitor = Hyprland.focusedMonitor ? Hyprland.focusedMonitor.name : ""
     root.tourWorkspace = Hyprland.focusedWorkspace ? Number(Hyprland.focusedWorkspace.id) : 0
-    coach.rects = ({})
+    root.mapOpened = false
     root.tour = TourLogic.start({}, checklist.mapAvailable, root.tourWorkspace)
     root.practiceKeys = ["1", "2", "3"]
   }
@@ -74,7 +74,6 @@ Item {
     root.tour = null
     root.practiceKeys = []
     root.practice = ({})
-    coach.rects = ({})
   }
   function endTour() {
     root.stopTour()
@@ -101,13 +100,25 @@ Item {
     var t = JSON.parse(JSON.stringify(root.tour))
     t.practice = p
     root.tour = t
+    // The tour starts in the Map: open it once all three practice windows are up.
+    if (p["1"] && p["2"] && p["3"] && !root.mapOpened && TourLogic.current(t).map) {
+      root.mapOpened = true
+      openMap.restart()
+    }
+  }
+
+  // Set once the tour has opened the Map for its first step.
+  property bool mapOpened: false
+  // A moment for the new windows to take their places first.
+  Timer {
+    id: openMap
+    interval: 400
+    onTriggered: if (root.touring) Quickshell.execDetached(["hyprctl", "tapestry-map", "open"])
   }
 
   function feed(ev) {
     if (!root.tour) return
     root.tour = TourLogic.advance(root.tour, ev)
-    coach.locate()
-    settle.restart()
   }
 
   // A practice window closed by hand mid-tour: open a new one in its place. Later, not inside
@@ -135,9 +146,6 @@ Item {
     }
   }
 
-  // Positions move while the Map animates: look again once it has settled.
-  Timer { id: settle; interval: 450; onTriggered: if (root.touring) coach.locate() }
-
   // The tour moves on plugin events only (tapestry>>...). Focus events don't count: the pointer
   // passing over a window fires them too.
   Connections {
@@ -150,16 +158,10 @@ Item {
       } else if (name === "openwindow") {
         var f = data.split(",")
         root.notePractice(f[0], f.slice(3).join(","))
-        coach.locate()
-        settle.restart()
       } else if (name === "windowtitlev2") {
         // In case a title arrives only after the window opened.
         var w = data.split(",")
         root.notePractice(w[0], w.slice(1).join(","))
-        coach.locate()
-      } else if (name === "closewindow" || name === "movewindowv2" || name === "workspacev2") {
-        coach.locate()
-        settle.restart()
       }
     }
   }
@@ -178,15 +180,16 @@ Item {
     id: coach
     shown: root.touring
     step: root.tour ? TourLogic.current(root.tour) : null
+    last: root.tour ? TourLogic.isLast(root.tour) : false
+    highlight: TourLogic.highlights(root.tour)
     hint: root.tour ? root.tour.hint : ""
     practice: root.practice
     monitorName: root.tourMonitor
     workspace: root.tourWorkspace
     onNext: {
       if (!root.tour) return
-      if (TourLogic.current(root.tour).id === "done") { root.endTour(); return }
+      if (TourLogic.isLast(root.tour)) { root.endTour(); return }
       root.tour = TourLogic.next(root.tour)
-      coach.locate()
     }
     onExit: root.endTour()
   }
@@ -240,7 +243,7 @@ Item {
         }
         Text {
           Layout.fillWidth: true
-          text: "Every window on this workspace lives on one canvas. The Map (SUPER+E) shows them all; pick some and they come back as a row you scroll sideways."
+          text: "Every window on this workspace lives on one canvas. The Map (SUPER+E) shows them all; pick the ones to work on and they come back in focus mode, a row you scroll sideways."
           color: Commons.Color.muted
           font.family: Style.font.family
           font.pixelSize: Style.font.body

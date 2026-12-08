@@ -1066,7 +1066,7 @@ if [[ -s $SIM_STATE ]]; then
   [[ $until == - ]] || ((now < until)) || end
 fi
 case "$1" in
-  plugin) echo '[{"name":"tapestry"}]' ;;
+  plugin) echo "[{\"name\":\"tapestry\"${SIM_VERSION:+,\"version\":\"$SIM_VERSION\"}}]" ;;
   monitors) echo '[{"name":"eDP-1","focused":false},{"name":"HDMI-A-1","focused":true}]' ;;
   tapestry-xreal-simulate)
     [[ -z ${SIM_OLD:-} ]] || { echo "unknown request"; exit 0; }
@@ -1204,6 +1204,8 @@ check "  the laptop's screen, bar and theme (parked)" '[[ $(<"$screen_file") == 
 check "  glasses-simulate says off the head" '[[ $(sim glasses-simulate) == "SIMULATED on HDMI-A-1, off the head (until tapestry glasses-simulate off or logout)" ]]'
 sim status >"$tmp/sim-status"
 check "  tapestry status says off the head" 'grep -qx "glasses:   SIMULATED on HDMI-A-1, off the head (until tapestry glasses-simulate off or logout)" "$tmp/sim-status"'
+SIM_VERSION=0.1.4 sim status >"$tmp/sim-status"
+check "  also from a plugin that reports its version" 'grep -q "^loaded:    0.1.4\|^loaded:    yes (0.1.4)" "$tmp/sim-status" && grep -qx "glasses:   SIMULATED on HDMI-A-1, off the head (until tapestry glasses-simulate off or logout)" "$tmp/sim-status"'
 sim_rc glasses-simulate unworn
 check "  unworn again: already off" '[[ $rc == 0 && $out == "The simulated glasses are already off the head." ]]'
 sim_rc glasses-simulate worn

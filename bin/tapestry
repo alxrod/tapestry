@@ -954,7 +954,8 @@ cmd_status() {
   else
     echo "theme:     ${theme:-unknown}"
   fi
-  if [[ $loaded == yes ]]; then
+  # Loaded, current or not ("yes (0.1.4)" once the plugin reports its version).
+  if [[ $loaded != no ]]; then
     local glasses
     glasses=$(glasses_described "$(hyprctl tapestry-xreal-simulate status 2>/dev/null)")
     [[ -z $glasses ]] || echo "glasses:   $glasses"

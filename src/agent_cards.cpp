@@ -58,6 +58,10 @@ std::string MapSession::agentPlaceCard(const PHLWINDOW& w, double x, double y) {
   auto* st = ws_id ? manager_.findState(*ws_id) : nullptr;
   const WindowId wid = stableWindowId(w);
   if (!st || !st->isHiddenWindow(wid)) return "not a Map-only window on a tapestry";
+  // At the size its window has now: a window that arrived Map-only got its card at the size it had
+  // as it arrived, before it took the agent's size, and the Map's next size sync would grow it and
+  // shift the cards around it.
+  publishNativeSizes(*ws_id, *st, nowMs());
   if (!st->placeCard(wid, x, y, nowMs())) return "couldn't place it";
   if (st->mapOpen()) {
     if (const auto ws = findNumberedWorkspace(*ws_id); ws && ws->m_monitor.lock())

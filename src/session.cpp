@@ -486,6 +486,8 @@ void MapSession::publishNativeSizes(WorkspaceId ws_id, WorkspaceCanvasState& sta
     ++published.configuration;
     published.sizes = std::move(sizes);
     published.scale = scale;
+    // Cards an agent placed go back where it put them (WorkspaceCanvasState::reapplyPlacements).
+    state.reapplyPlacements(now);
     // canvas-core re-fits cards to new sizes with its own collision repair, which can nudge the
     // working set out of its tiled arrangement: lay it out again while the Map shows it.
     if (state.mapOpen()) arrangeWorkingSet(ws_id, state, now, /*force=*/true);

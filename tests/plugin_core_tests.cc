@@ -503,6 +503,20 @@ void TestAgentPlacesMapOnlyCards() {
   CHECK(card_of(3003) == before[3003]);
   CHECK(std::abs(card_of(3004).x - working.right() - holodesk::canvas::kNewWindowWidth) < 1e-6);
 
+  // Card sizes change under placed cards (a size sync, a new card scale) and canvas-core's repair
+  // shifts them: reapplying puts each back where the agent asked, or the nearest free spot.
+  auto grown = ws.engine().layout();
+  for (auto& card : grown.cards) {
+    if (holodesk::canvas::Top(card) == 3003) {
+      card.bounds.width = 1400;
+      card.bounds.x -= 700;  // where a repair might have pushed it
+    }
+  }
+  CHECK(ws.engine().ObserveLayout(grown, 115, holodesk::canvas::MotionReason::kTile));
+  CHECK(ws.reapplyPlacements(116));
+  CHECK(card_of(3003).x == before[3003].x && card_of(3003).y == before[3003].y && card_of(3003).width == 1400);
+  CHECK(!ws.reapplyPlacements(117));  // already there: nothing moves
+
   // A placed window that closes is forgotten.
   ws.removeWindow(3001, 120);
   CHECK(!ws.isPlaced(3001));

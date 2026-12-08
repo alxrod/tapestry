@@ -594,16 +594,36 @@ class WorkspaceCanvasState {
     if (!map_open_) engine_.Deactivate(now);
     const auto* placed = holodesk::canvas::WindowCard(engine_.layout(), id);
     if (!placed) return std::nullopt;
-    placed_[id] = placed->bounds;
+    placed_[id] = Placement{{x, y}, placed->bounds};
     return placed->bounds;
   }
 
-  // Whether an agent placed `id`'s card, and where (its bounds then).
+  // Whether an agent placed `id`'s card, and where it went (its bounds then).
   bool isPlaced(WindowId id) const noexcept { return placed_.contains(id); }
   std::optional<holodesk::canvas::Bounds> placedBounds(WindowId id) const {
     const auto it = placed_.find(id);
     if (it == placed_.end()) return std::nullopt;
-    return it->second;
+    return it->second.bounds;
+  }
+
+  // Card sizes changed under placed cards (the plugin published windows' sizes, or a new card
+  // scale with the glasses): canvas-core re-fits them with its own collision repair, which moves
+  // cards. Each placed Map-only card goes back to where the agent asked for it, or the free spot
+  // nearest that (placeCard), left to right. True when any moved.
+  bool reapplyPlacements(double now) {
+    std::vector<std::pair<WindowId, holodesk::canvas::Point>> wanted;
+    for (const auto& [id, p] : placed_) {
+      if (hidden_.contains(id)) wanted.emplace_back(id, p.want);
+    }
+    std::ranges::sort(wanted, {}, [](const auto& e) { return e.second.x; });
+    bool moved = false;
+    for (const auto& [id, want] : wanted) {
+      const auto* card = holodesk::canvas::WindowCard(engine_.layout(), id);
+      if (!card || (card->bounds.x == want.x && card->bounds.y == want.y)) continue;
+      const auto before = card->bounds;
+      if (const auto now_at = placeCard(id, want.x, want.y, now); now_at && !(*now_at == before)) moved = true;
+    }
+    return moved;
   }
 
   // The user dragged card `card` in the Map: its windows are no longer where an agent placed them.
@@ -829,7 +849,11 @@ class WorkspaceCanvasState {
   std::set<WindowId> active_;
   std::set<WindowId> hidden_;
   // Cards an agent placed, and where (placeCard).
-  std::map<WindowId, holodesk::canvas::Bounds> placed_;
+  struct Placement {
+    holodesk::canvas::Point want;    // the top-left the agent asked for
+    holodesk::canvas::Bounds bounds;  // where the card went
+  };
+  std::map<WindowId, Placement> placed_;
   std::vector<WindowId> picked_;
   bool map_open_ = false;
 };

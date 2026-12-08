@@ -1054,9 +1054,11 @@ default-web-browser`), the browser `omarchy-launch-browser` would hand the page 
 `omarchy-launch-browser` itself (Omarchy's `omarchy-browser.desktop`), which focuses the browser
 after; else the first of `chromium`, `google-chrome-stable` and `firefox` on `PATH`, run with
 `--new-window URL`, or with `--app` as a Chromium app window (`--app=URL`; refused for a browser
-that isn't Chromium). Anything else runs as a command. The process is started stopped, under
-`systemd-run --user --scope` when the user's service manager answers (so it outlives the agent's
-terminal; else `setsid`), and before it runs each process that will own the window is marked with
+that isn't Chromium). Anything else runs as a command. The process is started stopped and fully
+detached, so it outlives the agent's command even when the agent's runner kills that command's
+process group or session as it ends (Codex does): as a transient user service (`systemd-run --user
+--collect`, `ExitType=cgroup`, passed the caller's display and session variables; the pid marked
+is its `MainPID`) when the user's service manager answers, else under `setsid -f`. Before it runs each process that will own the window is marked with
 `claim-pid PID HOME force`: the started one, and for a browser its running main processes (those of
 its name whose parent isn't one too), since a running browser hands the new window to its main
 process. The plugin then opens the window Map-only on the home, claimed and ringed, whatever the

@@ -3302,19 +3302,53 @@ agent_browser_pids() {
 }
 
 # Starts CMD... detached from this process, with its pid in OPEN_PID, stopped until resumed
-# (agent_open marks the pid first, so its window can't open before the mark). Under systemd-run's
-# scope (when the user's service manager answers), which execs in place, it lives on when the
-# terminal that ran this closes.
+# (agent_open marks the pid first, so its window can't open before the mark). Detached for real:
+# an agent's command runner (Codex's, for one) kills the command's whole process group or session
+# when the command ends, which took down a browser started in a systemd-run scope (a scope runs the
+# command in place, in the caller's group). So it runs as a transient user service when the user's
+# service manager answers: a child of the manager, in its own session, kept up until its last
+# process exits (ExitType=cgroup, so a launcher that forks the app and exits doesn't stop it), with
+# the caller's display and session variables. OPEN_PID is the service's MainPID, the very process
+# that becomes the app. Else (or when the service won't start) under `setsid -f`: a new session
+# and group, its pid passed back through a file.
 agent_spawn() {
-  local runner=() i
+  local i unit pidfile sh var env=()
+  OPEN_PID=""
+  sh=$(command -v sh) || sh=/bin/sh
   if command -v systemd-run >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
-    runner=(systemd-run --user --scope --quiet --collect --)
-  elif command -v setsid >/dev/null 2>&1; then
-    runner=(setsid)
+    unit=tapestry-open-$$-$RANDOM$RANDOM
+    for var in PATH WAYLAND_DISPLAY DISPLAY XAUTHORITY XDG_RUNTIME_DIR XDG_SESSION_TYPE \
+      XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP HYPRLAND_INSTANCE_SIGNATURE DBUS_SESSION_BUS_ADDRESS; do
+      [[ -z ${!var:-} ]] || env+=("--setenv=$var")
+    done
+    # shellcheck disable=SC2016 # $$ is the child's own pid
+    if systemd-run --user --quiet --collect --unit="$unit" --property=ExitType=cgroup ${env[@]+"${env[@]}"} \
+      -- "$sh" -c 'kill -STOP $$; exec "$@"' sh "$@" </dev/null >/dev/null 2>&1; then
+      for ((i = 0; i < 40; i++)); do
+        OPEN_PID=$(systemctl --user show --property=MainPID --value "$unit.service" 2>/dev/null) || OPEN_PID=""
+        [[ ! $OPEN_PID =~ ^0*$ ]] && break
+        OPEN_PID=""
+        sleep 0.05
+      done
+    fi
   fi
-  # shellcheck disable=SC2016 # $$ is the child's own pid
-  sh -c 'kill -STOP $$; exec "$@"' sh ${runner[@]+"${runner[@]}"} "$@" </dev/null >/dev/null 2>&1 &
-  OPEN_PID=$!
+  if [[ -z $OPEN_PID ]] && command -v setsid >/dev/null 2>&1; then
+    pidfile=$(mktemp "${TMPDIR:-/tmp}/tapestry-open.XXXXXX")
+    # shellcheck disable=SC2016 # $$ is the child's own pid; $0 is the pid file
+    setsid -f "$sh" -c 'echo $$ >"$0"; kill -STOP $$; exec "$@"' "$pidfile" "$@" </dev/null >/dev/null 2>&1
+    for ((i = 0; i < 40; i++)); do
+      read -r OPEN_PID 2>/dev/null <"$pidfile" || OPEN_PID=""
+      [[ -z $OPEN_PID ]] || break
+      sleep 0.05
+    done
+    rm -f "$pidfile"
+  fi
+  if [[ -z $OPEN_PID ]]; then
+    # Neither: a plain background child, which the caller's group kill can take down.
+    # shellcheck disable=SC2016 # $$ is the child's own pid
+    "$sh" -c 'kill -STOP $$; exec "$@"' sh "$@" </dev/null >/dev/null 2>&1 &
+    OPEN_PID=$!
+  fi
   # Stopped (T) before it is marked; one that never shows it is marked anyway.
   for ((i = 0; i < 40; i++)); do
     [[ $(ps -o stat= -p "$OPEN_PID" 2>/dev/null) != T* ]] || return 0

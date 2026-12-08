@@ -1,0 +1,38 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Agent page</title>
+<style>
+  body { font: 18px sans-serif; margin: 16px; }
+  textarea { font: 22px monospace; width: 900px; height: 500px; }
+  #stats { font: 15px monospace; white-space: pre; }
+</style>
+</head>
+<body>
+<div id="stats"></div>
+<button id="b" style="font-size:22px;width:300px;height:80px">agent button</button><br>
+<textarea id="t" autofocus autocomplete="off"></textarea>
+<script>
+const t = document.getElementById('t');
+const S = { input: 0, keydown: 0, blur: 0, focus: 0, clicks: 0 };
+const queue = [];
+const RUNTIME = navigator.userAgent.includes('Electron') ? 'electron' : 'chrome';
+function log(type, extra) { queue.push(Object.assign({ src: 'agent', runtime: RUNTIME, type, t: Date.now(), pt: performance.now() }, extra || {})); }
+setInterval(() => {
+  if (!queue.length) return;
+  const batch = queue.splice(0);
+  fetch('/log', { method: 'POST', body: JSON.stringify(batch) }).catch(() => queue.unshift(...batch));
+}, 250);
+t.addEventListener('keydown', e => { S.keydown++; });
+t.addEventListener('input', e => { S.input++; log('input', { data: e.data, len: t.value.length }); });
+t.addEventListener('blur', () => { S.blur++; log('blur'); });
+t.addEventListener('focus', () => { S.focus++; log('focus'); });
+document.getElementById('b').addEventListener('click', () => { S.clicks++; log('click', { n: S.clicks }); t.focus(); });
+// Chrome restores a textarea's text on reload; each run starts empty.
+window.addEventListener('load', () => { t.value = ''; t.focus(); });
+setInterval(() => { S.len = t.value.length; document.getElementById('stats').textContent = JSON.stringify(S); }, 100);
+setInterval(() => log('state', { value: t.value, stats: Object.assign({}, S) }), 1000);
+</script>
+</body>
+</html>

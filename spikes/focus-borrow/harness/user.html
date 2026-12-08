@@ -1,0 +1,152 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>User page</title>
+<style>
+  body { font: 18px sans-serif; margin: 16px; background: #fff; color: #111; }
+  #stats { font: 15px monospace; white-space: pre; background: #f4f4f4; padding: 8px; height: 230px; overflow: hidden; }
+  textarea, .editable { font: 30px/1.35 sans-serif; width: 1100px; height: 330px; border: 2px solid #888; padding: 8px; box-sizing: border-box; }
+  .editable { overflow: auto; white-space: pre-wrap; }
+  pre.code { font: 26px/1.35 monospace; background: #1e1e1e; color: #ddd; width: 1100px; height: 330px; margin: 0; padding: 8px 8px 8px 56px;
+             box-sizing: border-box; position: relative; outline: none; caret-color: #ffcc00; }
+  /* A code editor paints its own selection and dims it when the editor loses focus, as CodeMirror does with .cm-focused. */
+  pre.code::selection, pre.code *::selection { background: #264f78; }
+  pre.code:not(:focus)::selection, pre.code:not(:focus) *::selection { background: #3a3d41; }
+  #hover { display: inline-block; width: 320px; height: 90px; background: #ddd; margin-top: 10px; text-align: center; line-height: 90px; }
+  #hover:hover { background: #7c4; }
+  select { font: 26px sans-serif; }
+  #typing { color: #b00; font-weight: bold; }
+</style>
+</head>
+<body>
+<div id="stats"></div>
+<div id="area"></div>
+<div id="hover">hover target</div> <span id="typing"></span>
+<button id="copyrich" style="font-size:22px;margin-left:20px">copy text + html + png</button>
+<script>
+const CASE = new URLSearchParams(location.search).get('case') || 'textarea';
+const PARA = 'The quick brown fox jumps over the lazy dog while the agent works next door.\nSecond line of the user notes, with a caret parked in the middle of a word.\nThird line.';
+const area = document.getElementById('area');
+let el;
+if (CASE === 'textarea' || CASE === 'selected') {
+  el = document.createElement('textarea');
+  el.value = PARA;
+  area.appendChild(el);
+} else if (CASE === 'contenteditable') {
+  el = document.createElement('div');
+  el.className = 'editable';
+  el.contentEditable = 'true';
+  el.textContent = PARA;
+  area.appendChild(el);
+} else if (CASE === 'code') {
+  el = document.createElement('pre');
+  el.className = 'code';
+  el.contentEditable = 'true';
+  el.spellcheck = false;
+  el.textContent = 'function borrow(focus) {\n  const quick = focus.snapshot();\n  return quick.restore();\n}';
+  area.appendChild(el);
+} else if (CASE === 'select') {
+  el = document.createElement('select');
+  for (const o of ['apple', 'banana', 'cherry', 'damson', 'elderberry', 'fig', 'grape']) {
+    const opt = document.createElement('option'); opt.textContent = o; el.appendChild(opt);
+  }
+  area.appendChild(el);
+}
+
+const S = { case: CASE, keydown: 0, input: 0, blur: 0, focus: 0, winblur: 0, winfocus: 0, autosave: 0, validate: 0,
+            typingStoppedByBlur: 0, hoverLeave: 0, hoverEnter: 0, selMismatch: 0, selChecks: 0, change: 0, visibility: 0 };
+const queue = [];
+function log(type, extra) { queue.push(Object.assign({ src: 'user', case: CASE, type, t: Date.now(), pt: performance.now() }, extra || {})); }
+setInterval(() => {
+  if (!queue.length) return;
+  const batch = queue.splice(0);
+  fetch('/log', { method: 'POST', body: JSON.stringify(batch) }).catch(() => queue.unshift(...batch));
+}, 250);
+
+function value() { return el.value !== undefined && CASE !== 'select' ? el.value : (CASE === 'select' ? el.value : el.textContent); }
+function selection() {
+  if (el.selectionStart !== undefined && CASE !== 'select') return [el.selectionStart, el.selectionEnd, el.selectionDirection];
+  const s = getSelection();
+  if (!s.rangeCount) return null;
+  const r = s.getRangeAt(0);
+  const pre = document.createRange(); pre.selectNodeContents(el); pre.setEnd(r.startContainer, r.startOffset);
+  const start = pre.toString().length;
+  return [start, start + r.toString().length, s.anchorOffset <= s.focusOffset ? 'forward' : 'backward'];
+}
+
+let typingTimer = null, selAtBlur = null;
+el.addEventListener('keydown', e => { S.keydown++; log('keydown', { key: e.key }); });
+el.addEventListener('input', e => {
+  S.input++;
+  log('input', { data: e.data, len: value().length });
+  document.getElementById('typing').textContent = 'typing…';
+  clearTimeout(typingTimer);
+  typingTimer = setTimeout(() => { typingTimer = null; document.getElementById('typing').textContent = ''; }, 3000);
+});
+el.addEventListener('change', () => { S.change++; log('change', { value: value() }); });
+el.addEventListener('blur', () => {
+  S.blur++;
+  selAtBlur = selection();
+  // Side effects a page commonly runs on blur.
+  S.autosave++;
+  S.validate++;  // onblur validation ran
+  if (typingTimer) { clearTimeout(typingTimer); typingTimer = null; S.typingStoppedByBlur++; document.getElementById('typing').textContent = ''; }
+  log('blur', { sel: selAtBlur });
+});
+el.addEventListener('focus', () => {
+  S.focus++;
+  // Checked in the focus event itself, before any key the user presses next can move the caret.
+  const now = selection();
+  if (selAtBlur) {
+    S.selChecks++;
+    if (JSON.stringify(now) !== JSON.stringify(selAtBlur)) { S.selMismatch++; log('selmismatch', { before: selAtBlur, after: now }); }
+  }
+  log('focus', { sel: now });
+});
+window.addEventListener('blur', () => { S.winblur++; log('winblur'); });
+window.addEventListener('focus', () => { S.winfocus++; log('winfocus'); });
+document.addEventListener('visibilitychange', () => { S.visibility++; log('visibility', { state: document.visibilityState }); });
+const hover = document.getElementById('hover');
+hover.addEventListener('mouseenter', () => { S.hoverEnter++; log('mouseenter'); });
+hover.addEventListener('mouseleave', () => { S.hoverLeave++; log('mouseleave'); });
+
+function park() {
+  el.focus();
+  if (CASE === 'textarea') { const i = PARA.indexOf('quick') + 2; el.setSelectionRange(i, i); }
+  else if (CASE === 'selected') { el.setSelectionRange(0, PARA.indexOf('\n', PARA.indexOf('\n') + 1)); }
+  else if (CASE === 'contenteditable' || CASE === 'code') {
+    const t = el.firstChild, i = t.textContent.indexOf('quick') + 2, r = document.createRange();
+    if (CASE === 'code') { r.setStart(t, t.textContent.indexOf('const')); r.setEnd(t, t.textContent.indexOf('snapshot') + 8); }
+    else { r.setStart(t, i); r.setEnd(t, i); }
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+  }
+  log('parked', { sel: selection() });
+}
+window.addEventListener('load', () => setTimeout(park, 300));
+// A multi-type clipboard owned by this app (Chrome): plain text, HTML and a PNG drawn here.
+document.getElementById('copyrich').addEventListener('click', async () => {
+  const c = document.createElement('canvas'); c.width = 64; c.height = 48;
+  const g = c.getContext('2d'); g.fillStyle = '#c33'; g.fillRect(0, 0, 64, 48); g.fillStyle = '#fff'; g.fillText('user', 12, 28);
+  const png = await new Promise(r => c.toBlob(r, 'image/png'));
+  try {
+    await navigator.clipboard.write([new ClipboardItem({
+      'text/plain': new Blob(['USER-RICH-COPY plain'], { type: 'text/plain' }),
+      'text/html': new Blob(['<b>USER-RICH-COPY</b> html'], { type: 'text/html' }),
+      'image/png': png })]);
+    log('copyrich', { ok: true });
+  } catch (e) { log('copyrich', { ok: false, err: String(e) }); }
+  el.focus();
+});
+setInterval(() => {
+  S.hasFocus = document.hasFocus();
+  S.active = document.activeElement === el;
+  S.hovered = hover.matches(':hover');
+  S.sel = JSON.stringify(selection());
+  S.len = value().length;
+  document.getElementById('stats').textContent = JSON.stringify(S, null, 1).replace(/[{}"]/g, '');
+}, 100);
+setInterval(() => log('state', { value: value(), sel: selection(), stats: Object.assign({}, S), hasFocus: document.hasFocus() }), 1000);
+</script>
+</body>
+</html>

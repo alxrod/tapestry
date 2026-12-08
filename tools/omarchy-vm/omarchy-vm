@@ -25,6 +25,8 @@
 #   omarchy-vm play <name> [FILE]                    run a script of key/type/mouse/sleep lines
 #   omarchy-vm shot <name> [OUT.png]
 #   omarchy-vm record <name> start | stop [--out DIR]   stop saves the mp4 and its receipt here
+#   omarchy-vm capacity <name> open N [--real] | agent | itinerary | hidden-fps N | measure | close
+#                                                    the demo-load probe (docs/omarchy-vm.md, Capacity)
 #   omarchy-vm down <name>                           delete the workspace (terminates the machine)
 #   omarchy-vm list
 #   omarchy-vm host <name> [command...]              a shell on the workspace machine itself
@@ -784,6 +786,10 @@ case $cmd in
   key | type | mouse)
     (($# >= 2)) || usage
     name=$1; shift; valid_name "$name"; session; hostc "$name" "$cmd" "$@" ;;
+  capacity)
+    (($# >= 2)) || usage
+    name=$1; shift; valid_name "$name"; session
+    COPYFILE_DISABLE=1 tar --no-xattrs -czf - -C "$here/capacity" . | hostc "$name" probe "$@" ;;
   play)
     name=${1:-}; [[ -n $name ]] || usage; valid_name "$name"; session
     if [[ -n ${2:-} ]]; then hostc "$name" play <"$2"; else hostc "$name" play; fi ;;

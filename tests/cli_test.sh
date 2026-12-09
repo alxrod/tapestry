@@ -2358,6 +2358,23 @@ check "  arrived Map-only: not stowed" '! grep -q "tapestry-agent stow" "$log"'
 BROWSER_SHOWN=1 BROWSER_WINDOW_PID=1000 open_rc -- https://example.com/shown
 check "  a window that arrived in the working set all the same goes back to the Map" \
   '[[ $rc == 0 && $out == 0xc0 ]] && grep -qx "hyprctl -- tapestry-agent stow 0xc0" "$log" && before "tapestry-agent hold 0xc0" "tapestry-agent stow 0xc0"'
+BROWSER_WINDOW_PID=1000 open_rc --working -- https://example.com/result
+check "  --working: brought into the working set (as present), not stowed" \
+  '[[ $rc == 0 && $out == 0xc0 ]] && grep -q "^hyprctl -- tapestry-agent present 0xc0" "$log" && ! grep -q "tapestry-agent stow" "$log"'
+BROWSER_WINDOW_PID=1000 open_rc --map -- https://example.com/scratch
+check "  --map: the default, said out loud" '[[ $rc == 0 && $out == 0xc0 ]] && ! grep -q "tapestry-agent present\|tapestry-agent stow" "$log"'
+open_rc --working --group bars -- https://example.com/x
+check "  --working with --group: refused, nothing opened" '[[ $rc == 1 && $err == *"--group places a window in a Map group"* ]] && ! grep -q "claim-pid" "$log"'
+open_rc --map --working -- https://example.com/x
+check "  --map with --working: usage" '[[ $rc == 1 ]] && ! grep -q "claim-pid" "$log"'
+open_rc --group Bars -- https://example.com/x
+check "  a group is a short lowercase name" '[[ $rc == 1 && $err == *"--group Bars: a group is a short lowercase name"* ]] && ! grep -q "claim-pid" "$log"'
+OMARCHY_CANVAS_ARRANGE="$root/libexec/tapestry-arrange" \
+  CARDS_REPLY='[{"address":"0xc0","state":"map","claimed":true,"placed":false,"x":50000,"y":0,"w":1268.5,"h":968.3}]' \
+  BROWSER_WINDOW_PID=1000 open_rc --group bars -- https://example.com/bar
+check "  --group: the new window joins that Map group, placed in the Map" \
+  '[[ $rc == 0 && $out == 0xc0 ]] && grep -q "^hyprctl -- tapestry-agent place 0xc0 " "$log" && grep -qx 0xc0 "$fix"/run/tapestry/agent-clusters/3-*/bars && ! grep -q "tapestry-agent present" "$log"'
+rm -rf "$fix/run/tapestry/agent-clusters"
 BROWSER_WINDOW_PID=1000 open_rc https://example.com/trains
 check "  without --: the same" '[[ $rc == 0 && $out == 0xc0 ]] && grep -q "\[--new-window\] \[https://example.com/trains\]" "$log"'
 mv "$proc/1000" "$tmp/proc-1000" && mv "$proc/1001" "$tmp/proc-1001"
@@ -3142,6 +3159,46 @@ opt --group flights --replace "$first" --window 0xb005
 check "  --replace: it takes the old option's line and slot, and the old window is closed" \
   '[[ $rc == 0 && $out == 0xb005 && $(sed -n 1p "$clusters/flights") == 0xb005 && $(card_at 0xb005) == "$first_at" && $(opens) == 0 ]] &&
     grep -qF "hyprctl -- dispatch hl.dsp.window.close({ window = \"address:$first\" })" "$log"'
+
+# place --map [--group G] / --working [--beside ADDR], and close: windows of the home between map
+# mode, the Map's groups and the working set.
+pl() { TAPESTRY_AGENT_WORKSPACE=3 agent_rc place "$@"; }
+win 0xc101 map true
+: >"$log"
+pl 0xc101 --map --group shows
+check "agent place --map --group: a Map window joins the group, placed in the Map, nothing opened" \
+  '[[ $rc == 0 && $out == 0xc101 && $(opens) == 0 ]] && grep -qx 0xc101 "$clusters/shows" && grep -q "^fake agent place 0xc101 " "$log" && ! grep -q "stow\|present" "$log"'
+pl 0xc101 --map --group museums
+check "  into another group: out of the first" '[[ $rc == 0 ]] && grep -qx 0xc101 "$clusters/museums" && ! grep -qx 0xc101 "$clusters/shows"'
+for n in 1 2 3 4 5; do win "0xc2$n" map true; pl "0xc2$n" --map --group big; done
+check "  a group holds any number: a 5th window lays the groups out again, apart" \
+  '[[ $rc == 0 && $(grep -c . "$clusters/big") == 5 && $(jq ".clusters.big.max" "$clusters/.layout.json") == 5 ]] && layout_ok'
+win 0xc110 working true
+jq 'map(if .address == "0xc110" then .hidden = false else . end)' "$fix/clients.json" >"$fix/clients.new" && mv "$fix/clients.new" "$fix/clients.json"
+: >"$log"
+pl 0xc110 --map
+check "  --map: a window in the working set goes to the Map (stow)" '[[ $rc == 0 && $out == 0xc110 ]] && grep -qx "hyprctl -- tapestry-agent stow 0xc110" "$log"'
+: >"$log"
+pl 0xc101 --working
+check "agent place --working: into the working set (as present)" '[[ $rc == 0 && $out == 0xc101 ]] && grep -q "^hyprctl -- tapestry-agent present 0xc101" "$log"'
+pl 0xc101 --working --group shows
+check "  --working with --group: refused" '[[ $rc == 1 && $err == *"--group places a window in a Map group"* ]]'
+pl 0xc101 --map --beside 0xc110
+check "  --map with --beside: refused" '[[ $rc == 1 && $err == *"--beside places a window in the working set"* ]]'
+pl 0xc101 --map 10 20
+check "  a mode with X Y: usage" '[[ $rc == 1 ]]'
+pl 0xc101
+check "  neither a mode nor X Y: usage" '[[ $rc == 1 ]]'
+pl 0xbeef --map
+check "  a window that isn't there: refused" '[[ $rc == 1 && $err == *"no window 0xbeef"* ]]'
+: >"$log"
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc close 0xc101 0xC110
+check "agent close: each window closed, its address printed" \
+  '[[ $rc == 0 && $out == $'"'"'0xc101\n0xc110'"'"' ]] && grep -qF "hyprctl -- dispatch hl.dsp.window.close({ window = \"address:0xc101\" })" "$log" && grep -qF "address:0xc110" "$log"'
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc close 0xbeef
+check "  a window that isn't on the home: refused, nothing closed" '[[ $rc == 1 && $err == *"no window 0xbeef"* ]]'
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc close
+check "  nothing to close: usage" '[[ $rc == 1 ]]'
 clients >"$fix/clients.json"
 unset OMARCHY_CANVAS_AGENT_CLI OMARCHY_CANVAS_ARRANGE FAKE_AGENT FAKE_WINDOW
 

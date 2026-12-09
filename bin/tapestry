@@ -65,22 +65,28 @@
 #   tapestry agent window [--json]
 #                            The agent's own terminal window, the one its home was found
 #                            through (exit 4: none, as when TAPESTRY_AGENT_WORKSPACE names it)
-#   tapestry agent open [--app] [--json] [--] URL | CMD [ARGS...]
+#   tapestry agent open [--map | --working] [--group G] [--app] [--json] [--] URL | CMD [ARGS...]
 #                            Open a page in a new window of the default browser (--app: a
-#                            Chromium app window), or run CMD, as the agent's: Map-only on the
-#                            home, ringed, the user's focus left alone. Prints the window's
-#                            address; exit 4 when no window came within 15 seconds
+#                            Chromium app window), or run CMD, as the agent's: in map mode (the
+#                            default: Map-only on the home; --group G: in the Map group G) or with
+#                            --working in the working set, ringed, the user's focus left alone.
+#                            Prints the window's address; exit 4 when no window came within 15 s
 #   tapestry agent cards [--json]
 #                            The home's Map cards, open or closed: ADDR STATE X Y W H TITLE (Map
 #                            world units; --json: every field)
+#   tapestry agent place ADDR --map [--group G] | place ADDR --working [--beside ADDR]
+#                            Move a window of the home to map mode (--group G: into the Map group
+#                            G, laid out with the group's other windows) or into the working set
+#                            right of your terminal (or --beside's window); prints its address
 #   tapestry agent place ADDR X Y [--json]
 #                            Put a Map-only card's top-left at X Y, or the nearest free spot;
 #                            prints where it went
 #   tapestry agent present ADDR... [--beside ADDR] [--focus]
-#                            Bring Map-only windows into the working set as columns right of
-#                            your terminal (or --beside's window), in order; focus stays put
+#                            place --working for each, in order (--focus: focus the first)
 #   tapestry agent stow ADDR...
-#                            Send them back to the Map: to their placed spot, if any
+#                            place --map for each: back to the Map, to its placed spot, if any
+#   tapestry agent close ADDR...
+#                            Close windows of the home
 #   tapestry agent click ADDR X Y [--button left|right|middle]
 #   tapestry agent type ADDR TEXT | type ADDR --key COMBO
 #                            Click, type or press keys in a window through deskpilot, leaving your
@@ -97,7 +103,7 @@
 #                            the working set; prints its address. At most 3 flights or trains, 4 of the rest
 #                            (--max N); --replace swaps one out; --rearrange lays all out again
 #   tapestry agent arrange [--json]
-#                            Lay every cluster of the agent's options out again around the working set
+#                            Lay the agent's Map groups out again around the working set
 #
 # Nothing under /usr/share/omarchy is touched. enable writes one stub file that Omarchy already
 # loads (~/.local/state/omarchy/toggles/hypr/) and one row in the user's own menu extension file.
@@ -3422,11 +3428,13 @@ agent_open_lock() {
 # page loads. The plugin's mark lapses 30 s after it is set, so a long wait renews the started
 # process's mark every 20 s. A mark that went unused lapses on its own after 30 seconds.
 agent_open() {
-  local app="" json=""
+  local app="" json="" mode="" group=""
   while (($#)); do
     case $1 in
       --app) app=1 ;;
       --json) json=1 ;;
+      --map | --working) [[ -z $mode ]] || usage 1; mode=${1#--} ;;
+      --group) (($# >= 2)) || usage 1; group=$2; shift ;;
       --) shift; break ;;
       -*) usage 1 ;;
       *) break ;;
@@ -3434,6 +3442,8 @@ agent_open() {
     shift
   done
   (($#)) || usage 1
+  [[ -z $group || $mode != working ]] || agent_fail 1 "--group places a window in a Map group, so it goes with --map, not --working"
+  [[ -z $group ]] || agent_group_name_ok "$group"
   local cmd=() pids=() pid url="" cold=""
   if (($# == 1)) && [[ $1 =~ ^[A-Za-z][A-Za-z0-9+.-]*:// ]]; then url=$1; fi
   if [[ -n $url ]]; then
@@ -3506,12 +3516,17 @@ agent_open() {
   # Held, not only claimed: an option page stays ringed and drawing in the Map however long the
   # user takes to look at it, until it closes or is released.
   agent_plugin hold "$addr" || exit 1
-  # Every window opened here arrives Map-only; one that came into the working set all the same
-  # goes back to the Map.
-  if jq -e --arg a "$addr" 'any(.[]; .address == $a and .hidden == false)' >/dev/null 2>&1 <<<"$(hyprctl clients -j 2>/dev/null)"; then
+  # Every window opened here arrives Map-only; in map mode, one that came into the working set all
+  # the same goes back to the Map. --working then brings it into the working set (as `present`).
+  AGENT_CLIENTS=$(hyprctl clients -j 2>/dev/null) || AGENT_CLIENTS="[]"
+  if [[ $mode == working ]]; then
+    agent_present "$addr" >/dev/null
+  elif jq -e --arg a "$addr" 'any(.[]; .address == $a and .hidden == false)' >/dev/null 2>&1 <<<"$AGENT_CLIENTS"; then
     agent_plugin_json stow "$addr" >/dev/null || exit 1
   fi
   exec 8>&-
+  # The group's own lock and placing don't need the open's turn.
+  [[ -z $group ]] || agent_group_add "$addr" "$group"
   if [[ -z $json ]]; then
     echo "$addr"
     return
@@ -3564,16 +3579,38 @@ agent_cards() {
 # `agent place ADDR X Y [--json]`: a Map-only window's card on the home, its top-left to world X Y
 # (Map units, `cards`), or the free spot nearest it. Prints where it went: `X Y`, or with --json the
 # card. A window elsewhere, or in the working set, is refused (exit 1).
+# `agent place ADDR --map [--group G] | --working [--beside ADDR] | X Y [--json]`: --map takes a
+# window of the home out of the working set (if it is there) to map mode, and with --group into
+# that Map group (agent_group_add); --working brings it into the working set (agent_present). Both
+# print the address (--json: its card). X Y puts a Map-only card's top-left there.
 agent_place() {
-  local json=""
-  if (($# == 4)) && [[ $4 == --json ]]; then
-    json=1
-  elif (($# != 3)); then
-    usage 1
+  (($# >= 2)) || usage 1
+  local target=$1 mode="" group="" beside="" json="" nums=() num='^-?[0-9]+(\.[0-9]+)?$'
+  shift
+  while (($#)); do
+    case $1 in
+      --map | --working) [[ -z $mode ]] || usage 1; mode=${1#--} ;;
+      --group | --beside)
+        (($# >= 2)) || usage 1
+        if [[ $1 == --group ]]; then group=$2; else beside=$2; fi
+        shift
+        ;;
+      --json) json=1 ;;
+      *) [[ $1 =~ $num ]] || { [[ $1 == -* ]] && usage 1; agent_fail 1 "X and Y are Map world units (numbers), not $1"; }; nums+=("$1") ;;
+    esac
+    shift
+  done
+  if [[ -n $mode ]]; then
+    ((${#nums[@]} == 0)) || usage 1
+    [[ -z $group || $mode == map ]] || agent_fail 1 "--group places a window in a Map group, so it goes with --map, not --working"
+    [[ -z $beside || $mode == working ]] || agent_fail 1 "--beside places a window in the working set, so it goes with --working, not --map"
+    agent_place_mode "$target" "$mode" "$group" "$beside" "$json"
+    return
   fi
-  local x=$2 y=$3 num='^-?[0-9]+(\.[0-9]+)?$'
-  [[ $x =~ $num && $y =~ $num ]] || agent_fail 1 "X and Y are Map world units (numbers), not $x $y"
-  agent_window_address "$1"
+  [[ -z $group && -z $beside ]] || usage 1
+  ((${#nums[@]} == 2)) || usage 1
+  local x=${nums[0]} y=${nums[1]}
+  agent_window_address "$target"
   local ws
   ws=$(jq -r --arg a "$AGENT_TARGET_ADDR" 'first(.[] | select(.address == $a and .mapped) | .workspace.id) // empty' <<<"$AGENT_CLIENTS")
   [[ -n $ws ]] || agent_fail 1 "no window $AGENT_TARGET_ADDR"
@@ -3585,6 +3622,37 @@ agent_place() {
   else
     jq -r '"\(.x) \(.y)"' <<<"$card"
   fi
+}
+
+# agent_place_mode ADDR map|working GROUP BESIDE JSON: `place --map` / `place --working`.
+agent_place_mode() {
+  local target=$1 mode=$2 group=$3 beside=$4 json=$5 addr
+  [[ -z $group ]] || agent_group_name_ok "$group"
+  agent_home_windows "$target"
+  addr=${AGENT_ADDRS[0]}
+  if [[ $mode == working ]]; then
+    agent_present "$addr" ${beside:+--beside "$beside"} >/dev/null
+  else
+    if jq -e --arg a "$addr" 'any(.[]; .address == $a and .hidden == false)' >/dev/null 2>&1 <<<"$AGENT_CLIENTS"; then
+      agent_plugin_json stow "$addr" >/dev/null || exit 1
+    fi
+    [[ -z $group ]] || agent_group_add "$addr" "$group"
+  fi
+  if [[ -n $json ]]; then agent_card "$addr"; else echo "$addr"; fi
+}
+
+# `agent close ADDR...`: closes windows of the home (Hyprland's close, as the window's own close
+# button does: an app may ask first). Prints each address.
+agent_close() {
+  (($#)) || usage 1
+  local arg addr reply
+  for arg; do [[ $arg != -* ]] || usage 1; done
+  agent_home_windows "$@"
+  for addr in "${AGENT_ADDRS[@]}"; do
+    reply=$(hyprctl -- dispatch "hl.dsp.window.close({ window = \"address:$addr\" })" 2>&1) || true
+    [[ $reply == ok ]] || agent_fail 1 "couldn't close $addr: ${reply:-no answer}"
+    echo "$addr"
+  done
 }
 
 # The windows of ADDR... (as hyprctl prints them, in AGENT_ADDRS), each a mapped window on the home,
@@ -3754,6 +3822,46 @@ agent_clusters_layout() {
     agent_fail 1 "couldn't lay out the clusters ($AGENT_ARRANGE failed)"
   jq '.layout' <<<"$answer" >"$AGENT_SESSION_DIR/.layout.json.new" && mv "$AGENT_SESSION_DIR/.layout.json.new" "$AGENT_SESSION_DIR/.layout.json"
   AGENT_PLACES=$(jq -r '.places[] | "\(.[0]) \(.[1]) \(.[2]) \(.[3])"' <<<"$answer")
+}
+
+# A Map group's name: a short lowercase key (flights, bars, hotels), or exit 1.
+agent_group_name_ok() {
+  [[ $1 =~ ^[a-z][a-z0-9-]*$ ]] || agent_fail 1 "--group $1: a group is a short lowercase name, such as flights, bars or hotels"
+}
+
+# agent_group_add ADDR GROUP: ADDR, a Map-only window of the home, joins GROUP: recorded in the
+# group's file (and taken out of any other group of this session), the groups laid out with
+# tapestry-arrange and the cards placed (`agent place ADDR X Y`). A group holds any number of
+# windows: one that outgrows the size its cluster was laid out for lays every group out again.
+# Placing only moves cards in the Map.
+agent_group_add() {
+  local addr=$1 group=$2 f
+  [[ -x $AGENT_ARRANGE ]] || agent_fail 1 "$AGENT_ARRANGE is missing: reinstall omarchy-tapestry"
+  agent_clusters_open
+  agent_cards_read
+  agent_clusters_prune
+  for f in "$AGENT_SESSION_DIR"/*; do
+    [[ -f $f ]] || continue
+    grep -vxF "$addr" "$f" >"$f.new" || true
+    mv "$f.new" "$f"
+    [[ -s $f ]] || rm -f "$f"
+  done
+  echo "$addr" >>"$AGENT_SESSION_DIR/$group"
+  local count cap maxes='{}'
+  count=$(grep -c . "$AGENT_SESSION_DIR/$group")
+  cap=$(jq -r --arg g "$group" '.clusters[$g].max // empty' "$AGENT_SESSION_DIR/.layout.json" 2>/dev/null || true)
+  cap=${cap:-$(agent_default_max "$group")}
+  ((count <= cap)) || maxes=$(jq -n --arg g "$group" --argjson m "$count" '{($g): $m}')
+  agent_clusters_layout add "$addr" "$maxes" "$AGENT_CARDS"
+  local a x y g failed=""
+  while read -r a x y g; do
+    [[ -n $a ]] || continue
+    agent_option_place "$a" "$x" "$y" && continue
+    echo "tapestry: couldn't move $a ($g) to $x $y in the Map" >&2
+    failed=1
+  done <<<"$AGENT_PLACES"
+  [[ -z $failed ]] || exit 1
+  agent_clusters_refit
 }
 
 # agent_option_place ADDR X Y: `agent place`, its answer (where the card went) unused: `cards`
@@ -3986,7 +4094,7 @@ cmd_agent() {
   # The Hyprland check comes first, then the home's, before the arguments: a sandboxed agent always
   # learns it is one.
   case $verb in
-    home | window | open | cards | place | present | stow | option | arrange | claim | release | click | type | hypruse)
+    home | window | open | cards | place | present | stow | close | option | arrange | claim | release | click | type | hypruse)
       agent_require_hyprland
       # First-run check: skills missing from an agent's folder emptied since enable (Claude Code
       # removed and installed again, say) are linked again, quietly, as refresh would. Before the
@@ -4033,6 +4141,7 @@ cmd_agent() {
     place) agent_place "$@" ;;
     present) agent_present "$@" ;;
     stow) agent_stow "$@" ;;
+    close) agent_close "$@" ;;
     click) agent_click "$@" ;;
     type) agent_type "$@" ;;
     hypruse) agent_hypruse "$@" ;;

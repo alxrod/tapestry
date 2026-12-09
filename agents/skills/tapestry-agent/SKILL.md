@@ -11,7 +11,9 @@ description: >
   as cards in the Map), and your clicks and typing go through
   `tapestry agent click|type` into the target window without taking the
   user's pointer or keyboard. Finish with `tapestry agent detach` if you
-  attached.
+  attached. To find, compare or plan anything (a trip, dinner, bars, flights),
+  also load tapestry-present. Covers booking and checkout too ("book me",
+  "reserve"): driven in the page up to the final confirm, never past it.
 license: MIT
 compatibility: Omarchy 4.6 or newer (Hyprland 0.57) with omarchy-tapestry installed (the tapestry command on PATH), and hypruse for looking and launching.
 allowed-tools: Bash(tapestry agent:*)
@@ -25,6 +27,20 @@ their way: windows you use are **Map-only** (hidden from their working set,
 shown as cards in the Map with your ring on them), and your input goes
 straight into the target window. Their pointer, focus and keyboard never
 move.
+
+**One `tapestry agent` command at a time.** Run each one and wait for its
+result before the next: never in parallel tool calls, a background job or a
+batch script. Opens run at once can hand back the wrong window.
+
+**Finding options or planning** (a trip, a dinner, bars, flights to pick
+from): load the `tapestry-present` skill and follow it as well: options open
+one at a time with `tapestry agent option`, and the result is a page you
+write and present.
+
+**Finish the task, not just the pages.** Don't end your turn having only
+opened pages: finish each part (the options, the itinerary, each booking up
+to its final confirm, step 6), or say concretely what blocked it after you
+tried another way.
 
 ## 1. Find your home
 
@@ -135,8 +151,8 @@ tapestry agent open -- APP [ARGS...]                # an app's new window, the s
 Each call opens a new window, Map-only in your home with your ring, and the
 user's focus stays where it is. Exit 4 means no window came within 15
 seconds (45 when the browser wasn't running yet and had to start cold): look
-with `desktop` before trying again. To open several pages, run
-it once per page. Don't open a page in a window you already have unless the
+with `desktop` before trying again. To open several pages, run it once per
+page, one after another, each after the last has printed its address. Don't open a page in a window you already have unless the
 task needs that window. When you have a link that already carries the search
 (a Google Flights `?q=` search, a booking page with the date and party size),
 open it rather than typing into the site's own search form.
@@ -252,6 +268,27 @@ their cursor. Verify each action with `ui` or a fresh screenshot.
   your text instead (`method:paste`), check that it landed with `ui` or a
   fresh screenshot of the field: a paste can fail without an error. Never
   change that config yourself.
+
+### Booking and checkout ("book me", "reserve")
+
+Drive it through in the page with `click` and `type`, checking each step
+with a fresh screenshot: pick the date, time and party size, select the
+fare or table, accept an upsell's default choice. Go on to the last review
+or cart screen, then **stop**:
+
+- Never press the final button: confirm, purchase, book, reserve, "Reserve
+  Now", "Continue to checkout", "Place order".
+- Never sign in, and never enter payment or personal details. If a step
+  needs them, stop there.
+- Leave that window open, `present` it (step 3), and tell the user which
+  button finishes it. Say it is ready to confirm, never that it is booked.
+
+**A site that blocks or fails** (Access Denied, a captcha, "something went
+wrong", a booking page that won't load): don't stop. Book the same thing
+on another site, such as another restaurant booking platform or the
+airline's own site instead of an aggregator's booking step, and carry on.
+A slow page isn't a failure: wait and look again (time slots can take 20
+seconds to appear) rather than reloading.
 
 ## 7. Never
 

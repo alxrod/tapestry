@@ -2277,8 +2277,8 @@ check "  extra arguments: usage" '[[ $rc == 1 ]]'
 # agent open: a browser running as process 1000 (its renderer 1001 a child of it), the default by
 # xdg-settings. The fake chromium logs its arguments and opens a window (BROWSER_WINDOW_PID: whose,
 # "self" by default: the started one's; BROWSER_WINDOW_WS: where, 3; NO_WINDOW: none;
-# BROWSER_DELAY: after that many seconds, alive meanwhile, as a cold browser) as the running browser
-# would. systemd-run starts it as a transient service (in the background here; systemctl answers its
+# BROWSER_DELAY: after that many seconds, alive meanwhile, as a cold browser; BROWSER_ADDR=auto: a
+# new address per window, 0xd and the count of windows) as the running browser would. systemd-run starts it as a transient service (in the background here; systemctl answers its
 # MainPID), or fails with SYSTEMD_RUN_FAIL; setsid -f starts it in the background too.
 mkproc 1000 50 chromium
 mkproc 1001 1000 chromium
@@ -2319,8 +2319,10 @@ sleep "${BROWSER_DELAY:-0}"
 [[ -z ${NO_WINDOW:-} ]] || exit 0
 pid=${BROWSER_WINDOW_PID:-self}
 [[ $pid != self ]] || pid=$$
-jq --argjson pid "$pid" --argjson ws "${BROWSER_WINDOW_WS:-3}" \
-  '. + [{"address":"0xc0","mapped":true,"hidden":true,"at":[0,0],"size":[800,600],"workspace":{"id":$ws,"name":"\($ws)"},"class":"chromium","title":"Example","pid":$pid,"xwayland":false,"focusHistoryID":-1}]' \
+addr=0xc0
+[[ ${BROWSER_ADDR:-} != auto ]] || addr=0xd$(jq length "$AGENT_FIX/clients.json")
+jq --argjson pid "$pid" --argjson ws "${BROWSER_WINDOW_WS:-3}" --arg addr "$addr" \
+  '. + [{"address":$addr,"mapped":true,"hidden":true,"at":[0,0],"size":[800,600],"workspace":{"id":$ws,"name":"\($ws)"},"class":"chromium","title":"Example","pid":$pid,"xwayland":false,"focusHistoryID":-1}]' \
   "$AGENT_FIX/clients.json" >"$AGENT_FIX/clients.new" && mv "$AGENT_FIX/clients.new" "$AGENT_FIX/clients.json"
 EOF2
 }
@@ -2411,6 +2413,27 @@ open_rc --bogus https://example.com
 check "  an unknown flag: usage" '[[ $rc == 1 ]]'
 AGENT_REPLY=no BROWSER_WINDOW_PID=1000 open_rc -- https://example.com/x
 check "  a refused mark fails" '[[ $rc == 1 && $err == *"tapestry-agent claim-pid"* ]]'
+# Four opens at once, as an agent's parallel tool calls, of a running browser whose windows all come
+# from its main process 1000 and take a moment to map: each its own window.
+clients >"$fix/clients.json"
+: >"$log"
+par=()
+for i in 1 2 3 4; do
+  BROWSER_WINDOW_PID=1000 BROWSER_ADDR=auto BROWSER_DELAY=0.3 OMARCHY_CANVAS_AGENT_PID=603 \
+    agent open -- "https://example.com/option$i" >"$tmp/par-$i" 2>"$tmp/par-$i.err" &
+  par+=($!)
+done
+par_rc=0
+for i in "${par[@]}"; do wait "$i" || par_rc=1; done
+check "agent open run several at once: one at a time, each printing its own window" \
+  '((par_rc == 0)) && [[ $(cat "$tmp"/par-[1-4] | grep -c "^0xd") == 4 && $(cat "$tmp"/par-[1-4] | sort -u | wc -l) == 4 ]]'
+check "  each window held, once" '[[ $(grep -c "tapestry-agent hold 0xd" "$log") == 4 && $(grep "tapestry-agent hold 0xd" "$log" | sort -u | wc -l) == 4 ]]'
+exec 7>>"$fix/run/tapestry-agent-open-$UID.lock"
+flock 7
+OMARCHY_CANVAS_OPEN_LOCK_WAIT=1 BROWSER_WINDOW_PID=1000 open_rc -- https://example.com/x
+exec 7>&-
+check "  another open holding the lock past the wait: exit 4, nothing started" \
+  '[[ $rc == 4 && -z $out && $err == *"another tapestry agent open held"* ]] && ! grep -q "^chromium pid\|claim-pid" "$log"'
 clients >"$fix/clients.json"
 
 # agent cards and place: the plugin's JSON, for the home.

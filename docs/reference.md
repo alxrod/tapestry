@@ -1074,8 +1074,11 @@ start waits longer, up to
 before (a first launch can take 16 s to map a window), or a started process still alive with no
 window at 15 s. Any new window of a marked process counts, even while its title is still
 "Untitled" or about:blank; the started process's mark is renewed every 20 s while it waits. The
-error says how long it waited and whether the start was cold. A mark nothing used lapses after
-30 s.
+error says how long it waited and whether the start was cold. Opens run one at a time for the user (a
+`flock` on `$XDG_RUNTIME_DIR/tapestry-agent-open-$UID.lock`, held from the snapshot of the windows
+before the launch until the new window is held; a turn waits up to 120 s, then exit 4), so opens an
+agent starts at once each get their own window rather than all taking the first one that maps. A
+mark nothing used lapses after 30 s.
 
 `cards` lists the home's Map cards (`hyprctl tapestry-agent cards HOME`, above): one row each,
 `ADDR STATE X Y W H TITLE`, or with `--json` the plugin's array. `place ADDR X Y` places a

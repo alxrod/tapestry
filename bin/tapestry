@@ -3312,29 +3312,36 @@ agent_browser_pids() {
     }'
 }
 
-# Starts CMD... detached from this process, with its pid in OPEN_PID, stopped until resumed
-# (agent_open marks the pid first, so its window can't open before the mark). Detached for real:
-# an agent's command runner (Codex's, for one) kills the command's whole process group or session
-# when the command ends, which took down a browser started in a systemd-run scope (a scope runs the
-# command in place, in the caller's group). So it runs as a transient user service when the user's
-# service manager answers: a child of the manager, in its own session, kept up until its last
-# process exits (ExitType=cgroup, so a launcher that forks the app and exits doesn't stop it), with
-# the caller's display and session variables. OPEN_PID is the service's MainPID, the very process
-# that becomes the app. Else (or when the service won't start) under `setsid -f`: a new session
-# and group, its pid passed back through a file.
+# Starts CMD... detached from this process, with its pid in OPEN_PID, held until agent_release
+# (agent_open marks the pid first, so its window can't open before the mark). It is held by a gate
+# file, OPEN_GATE: the process waits for it to appear (30 s at most, then gives up without running
+# CMD), deletes it and execs CMD. Not by stopping itself with SIGSTOP: under the user's service
+# manager that stop doesn't hold (systemd resumes it at once), so a browser's launcher ran before
+# its main process was marked and handed it the page right away, and the window opened unmarked,
+# in the user's working set. Detached for real: an agent's command runner (Codex's, for one) kills
+# the command's whole process group or session when the command ends, which took down a browser
+# started in a systemd-run scope (a scope runs the command in place, in the caller's group). So it
+# runs as a transient user service when the user's service manager answers: a child of the
+# manager, in its own session, kept up until its last process exits (ExitType=cgroup, so a
+# launcher that forks the app and exits doesn't stop it), with the caller's display and session
+# variables. OPEN_PID is the service's MainPID, the very process that becomes the app. Else (or
+# when the service won't start) under `setsid -f`: a new session and group, its pid passed back
+# through a file.
 agent_spawn() {
-  local i unit pidfile sh var env=()
+  local i unit pidfile sh var env=() gate
   OPEN_PID=""
   sh=$(command -v sh) || sh=/bin/sh
+  OPEN_GATE=$(mktemp -u "${XDG_RUNTIME_DIR:-/tmp}/tapestry-open-gate.XXXXXX")
+  # shellcheck disable=SC2016 # expanded by the started sh; $0 is the gate file
+  gate='i=0; while [ ! -e "$0" ]; do [ "$i" -lt 600 ] || exit 1; i=$((i + 1)); sleep 0.05; done; rm -f "$0"; exec "$@"'
   if command -v systemd-run >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
     unit=tapestry-open-$$-$RANDOM$RANDOM
     for var in PATH WAYLAND_DISPLAY DISPLAY XAUTHORITY XDG_RUNTIME_DIR XDG_SESSION_TYPE \
       XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP HYPRLAND_INSTANCE_SIGNATURE DBUS_SESSION_BUS_ADDRESS; do
       [[ -z ${!var:-} ]] || env+=("--setenv=$var")
     done
-    # shellcheck disable=SC2016 # $$ is the child's own pid
     if systemd-run --user --quiet --collect --unit="$unit" --property=ExitType=cgroup ${env[@]+"${env[@]}"} \
-      -- "$sh" -c 'kill -STOP $$; exec "$@"' sh "$@" </dev/null >/dev/null 2>&1; then
+      -- "$sh" -c "$gate" "$OPEN_GATE" "$@" </dev/null >/dev/null 2>&1; then
       for ((i = 0; i < 40; i++)); do
         OPEN_PID=$(systemctl --user show --property=MainPID --value "$unit.service" 2>/dev/null) || OPEN_PID=""
         [[ ! $OPEN_PID =~ ^0*$ ]] && break
@@ -3345,8 +3352,8 @@ agent_spawn() {
   fi
   if [[ -z $OPEN_PID ]] && command -v setsid >/dev/null 2>&1; then
     pidfile=$(mktemp "${TMPDIR:-/tmp}/tapestry-open.XXXXXX")
-    # shellcheck disable=SC2016 # $$ is the child's own pid; $0 is the pid file
-    setsid -f "$sh" -c 'echo $$ >"$0"; kill -STOP $$; exec "$@"' "$pidfile" "$@" </dev/null >/dev/null 2>&1
+    # shellcheck disable=SC2016 # $$ is the child's own pid; $1 is the pid file
+    setsid -f "$sh" -c 'echo $$ >"$1"; shift; exec "$@"' sh "$pidfile" "$sh" -c "$gate" "$OPEN_GATE" "$@" </dev/null >/dev/null 2>&1
     for ((i = 0; i < 40; i++)); do
       read -r OPEN_PID 2>/dev/null <"$pidfile" || OPEN_PID=""
       [[ -z $OPEN_PID ]] || break
@@ -3356,15 +3363,19 @@ agent_spawn() {
   fi
   if [[ -z $OPEN_PID ]]; then
     # Neither: a plain background child, which the caller's group kill can take down.
-    # shellcheck disable=SC2016 # $$ is the child's own pid
-    "$sh" -c 'kill -STOP $$; exec "$@"' sh "$@" </dev/null >/dev/null 2>&1 &
+    "$sh" -c "$gate" "$OPEN_GATE" "$@" </dev/null >/dev/null 2>&1 &
     OPEN_PID=$!
   fi
-  # Stopped (T) before it is marked; one that never shows it is marked anyway.
-  for ((i = 0; i < 40; i++)); do
-    [[ $(ps -o stat= -p "$OPEN_PID" 2>/dev/null) != T* ]] || return 0
-    sleep 0.05
-  done
+}
+
+# Lets the process agent_spawn started run CMD (or, with "kill", ends it without running CMD).
+agent_release() {
+  if [[ ${1:-} == kill ]]; then
+    kill "$OPEN_PID" 2>/dev/null || true
+    rm -f "$OPEN_GATE"
+    return
+  fi
+  : >"$OPEN_GATE"
 }
 
 # Whether PID is OPEN_PID or one of its descendants (a launcher that forks the app).
@@ -3445,13 +3456,17 @@ agent_open() {
   # Fresh, under the lock: an open that went before this one may have mapped its window since.
   if now=$(hyprctl clients -j 2>/dev/null); then AGENT_CLIENTS=$now; fi
   before=$(jq -c '[.[].address]' <<<"$AGENT_CLIENTS")
+  # The running browser's main processes are marked before anything starts, the started process
+  # before it is let go (agent_release): its window can't open unmarked.
+  for pid in ${pids[@]+"${pids[@]}"}; do agent_plugin claim-pid "$pid" "$AGENT_HOME" force || exit 1; done
   # Not inherited by the app: a browser holding the lock would stall every later open.
   agent_spawn "${cmd[@]}" 8>&-
+  if ! agent_plugin claim-pid "$OPEN_PID" "$AGENT_HOME" force; then
+    agent_release kill
+    exit 1
+  fi
   pids+=("$OPEN_PID")
-  local ok=1
-  for pid in "${pids[@]}"; do agent_plugin claim-pid "$pid" "$AGENT_HOME" force || ok=""; done
-  kill -CONT "$OPEN_PID" 2>/dev/null || true
-  [[ -n $ok ]] || exit 1
+  agent_release
 
   local start=$SECONDS addr="" row candidates wait=$AGENT_OPEN_WAIT_SECONDS marked=$SECONDS
   local cold_wait=$((AGENT_OPEN_COLD_WAIT_SECONDS > wait ? AGENT_OPEN_COLD_WAIT_SECONDS : wait))
@@ -3491,6 +3506,11 @@ agent_open() {
   # Held, not only claimed: an option page stays ringed and drawing in the Map however long the
   # user takes to look at it, until it closes or is released.
   agent_plugin hold "$addr" || exit 1
+  # Every window opened here arrives Map-only; one that came into the working set all the same
+  # goes back to the Map.
+  if jq -e --arg a "$addr" 'any(.[]; .address == $a and .hidden == false)' >/dev/null 2>&1 <<<"$(hyprctl clients -j 2>/dev/null)"; then
+    agent_plugin_json stow "$addr" >/dev/null || exit 1
+  fi
   exec 8>&-
   if [[ -z $json ]]; then
     echo "$addr"

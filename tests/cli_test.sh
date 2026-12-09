@@ -2278,7 +2278,8 @@ check "  extra arguments: usage" '[[ $rc == 1 ]]'
 # xdg-settings. The fake chromium logs its arguments and opens a window (BROWSER_WINDOW_PID: whose,
 # "self" by default: the started one's; BROWSER_WINDOW_WS: where, 3; NO_WINDOW: none;
 # BROWSER_DELAY: after that many seconds, alive meanwhile, as a cold browser; BROWSER_ADDR=auto: a
-# new address per window, 0xd and the count of windows) as the running browser would. systemd-run starts it as a transient service (in the background here; systemctl answers its
+# new address per window, 0xd and the count of windows; BROWSER_SHOWN: in the working set, not
+# hidden, as a window that opened unmarked) as the running browser would. systemd-run starts it as a transient service (in the background here; systemctl answers its
 # MainPID), or fails with SYSTEMD_RUN_FAIL; setsid -f starts it in the background too.
 mkproc 1000 50 chromium
 mkproc 1001 1000 chromium
@@ -2301,7 +2302,11 @@ unit=""
 while [[ $1 != -- ]]; do [[ $1 != --unit=* ]] || unit=${1#--unit=}; shift; done
 shift
 "$@" </dev/null >/dev/null 2>&1 &
-echo $! >"$AGENT_FIX/unit-$unit.service"
+pid=$!
+echo $pid >"$AGENT_FIX/unit-$unit.service"
+# As the user's service manager does: a service's process that stops itself is resumed at once, so
+# SIGSTOP can't hold it.
+( for _ in 1 2 3 4 5 6 7 8; do kill -CONT "$pid" 2>/dev/null; sleep 0.05; done ) </dev/null >/dev/null 2>&1 &
 EOF2
 cat >"$abin/setsid" <<'EOF2'
 #!/usr/bin/env bash
@@ -2322,7 +2327,7 @@ pid=${BROWSER_WINDOW_PID:-self}
 addr=0xc0
 [[ ${BROWSER_ADDR:-} != auto ]] || addr=0xd$(jq length "$AGENT_FIX/clients.json")
 jq --argjson pid "$pid" --argjson ws "${BROWSER_WINDOW_WS:-3}" --arg addr "$addr" \
-  '. + [{"address":$addr,"mapped":true,"hidden":true,"at":[0,0],"size":[800,600],"workspace":{"id":$ws,"name":"\($ws)"},"class":"chromium","title":"Example","pid":$pid,"xwayland":false,"focusHistoryID":-1}]' \
+  '. + [{"address":$addr,"mapped":true,"hidden":(env.BROWSER_SHOWN == null),"at":[0,0],"size":[800,600],"workspace":{"id":$ws,"name":"\($ws)"},"class":"chromium","title":"Example","pid":$pid,"xwayland":false,"focusHistoryID":-1}]' \
   "$AGENT_FIX/clients.json" >"$AGENT_FIX/clients.new" && mv "$AGENT_FIX/clients.new" "$AGENT_FIX/clients.json"
 EOF2
 }
@@ -2345,8 +2350,14 @@ check "  its main process marked with force for the home, before the browser is 
 check "  the renderer (a child of the browser) isn't marked" '! grep -q "claim-pid 1001" "$log"'
 started=$(sed -n 's/^chromium pid=\([0-9]*\) .*/\1/p' "$log")
 check "  the started process marked too: a transient user service's MainPID, not a scope in the caller's group" \
-  'grep -qx "hyprctl -- tapestry-agent claim-pid $started 3 force" "$log" && grep -q "^systemd-run --user --quiet --collect --unit=tapestry-open-[0-9]*-[0-9]* --property=ExitType=cgroup .*--setenv=PATH .*-- [^ ]*sh -c .* sh chromium --new-window https://example.com/flights$" "$log" && ! grep -q -- "--scope" "$log" && ! grep -q "^setsid" "$log"'
+  'grep -qx "hyprctl -- tapestry-agent claim-pid $started 3 force" "$log" && grep -q "^systemd-run --user --quiet --collect --unit=tapestry-open-[0-9]*-[0-9]* --property=ExitType=cgroup .*--setenv=PATH .*-- [^ ]*sh -c .* [^ ]*/tapestry-open-gate\.[^ ]* chromium --new-window https://example.com/flights$" "$log" && ! grep -q -- "--scope" "$log" && ! grep -q "^setsid" "$log"'
+check "  the started process runs only once it is marked, though its service manager resumes a stop" \
+  'before "claim-pid $started 3 force" "chromium pid=$started"'
 check "  held (no idle limit), never moved: it opened at home" 'grep -qx "hyprctl -- tapestry-agent hold 0xc0" "$log" && ! grep -q dispatch "$log"'
+check "  arrived Map-only: not stowed" '! grep -q "tapestry-agent stow" "$log"'
+BROWSER_SHOWN=1 BROWSER_WINDOW_PID=1000 open_rc -- https://example.com/shown
+check "  a window that arrived in the working set all the same goes back to the Map" \
+  '[[ $rc == 0 && $out == 0xc0 ]] && grep -qx "hyprctl -- tapestry-agent stow 0xc0" "$log" && before "tapestry-agent hold 0xc0" "tapestry-agent stow 0xc0"'
 BROWSER_WINDOW_PID=1000 open_rc https://example.com/trains
 check "  without --: the same" '[[ $rc == 0 && $out == 0xc0 ]] && grep -q "\[--new-window\] \[https://example.com/trains\]" "$log"'
 mv "$proc/1000" "$tmp/proc-1000" && mv "$proc/1001" "$tmp/proc-1001"

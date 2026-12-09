@@ -1059,17 +1059,20 @@ default-web-browser`), the browser `omarchy-launch-browser` would hand the page 
 `omarchy-launch-browser` itself (Omarchy's `omarchy-browser.desktop`), which focuses the browser
 after; else the first of `chromium`, `google-chrome-stable` and `firefox` on `PATH`, run with
 `--new-window URL`, or with `--app` as a Chromium app window (`--app=URL`; refused for a browser
-that isn't Chromium). Anything else runs as a command. The process is started stopped and fully
-detached, so it outlives the agent's command even when the agent's runner kills that command's
+that isn't Chromium). Anything else runs as a command. The process is started held (it waits for a gate file
+the CLI creates once the marks below are in; a SIGSTOP wouldn't hold under the user's service
+manager, which resumes it) and fully detached, so it outlives the agent's command even when the agent's runner kills that command's
 process group or session as it ends (Codex does): as a transient user service (`systemd-run --user
 --collect`, `ExitType=cgroup`, passed the caller's display and session variables; the pid marked
-is its `MainPID`) when the user's service manager answers, else under `setsid -f`. Before it runs each process that will own the window is marked with
-`claim-pid PID HOME force`: the started one, and for a browser its running main processes (those of
+is its `MainPID`) when the user's service manager answers, else under `setsid -f`. Before it
+runs each process that will own the window is marked with `claim-pid PID HOME force`: for a
+browser its running main processes first, before anything starts, then the started one (those of
 its name whose parent isn't one too), since a running browser hands the new window to its main
 process. The plugin then opens the window Map-only on the home, claimed and ringed, whatever the
 user is focused on. The first new window of a marked process, or of one the started process
 started, is the one: moved home silently (as `claim --home`) if it landed elsewhere, and held
-(`hold`), so it stays ringed and drawing in the Map until it closes or is released. With `--json`
+(`hold`), so it stays ringed and drawing in the Map until it closes or is released. A window that
+arrived in the working set all the same is moved back to the Map (as `stow`). With `--json`
 it prints the window's card, as `cards --json` does. No window within 15 seconds: exit 4. A cold
 start waits longer, up to
 `TAPESTRY_AGENT_OPEN_COLD_WAIT_SECONDS` (45 by default): a browser with no main process running

@@ -80,8 +80,11 @@ pages, no note windows): position is the grouping.
 
 | group | at most |
 |---|---|
-| `flights`, `trains` | 3 |
-| `restaurants`, `bars`, another kind (`hotels`: a short lowercase key) | 4 |
+| `flights` | 3 flights |
+| `trains` | 3 trains |
+| `restaurants` | 4 restaurants |
+| `bars` | 4 bars |
+| another kind (`hotels`: a short lowercase key) | 4 |
 
 When a better candidate turns up for a full group, **swap, don't add**:
 `tapestry agent option --group bars --replace ADDR URL` (or `--window NEW`),

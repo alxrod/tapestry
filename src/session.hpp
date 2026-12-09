@@ -135,6 +135,9 @@ class MapSession {
   // RENDER_POST_WINDOWS outlines where they are on each frame (tour::parseHighlights). False,
   // changing nothing, when refused.
   bool setTourHighlights(std::string_view arg);
+  // `hyprctl tapestry-map arrive TITLE`: the next window with exactly this title, within a few
+  // seconds, opens Map-only on its tapestry (tour::Arrivals). False when refused.
+  bool expectMapOnly(std::string title);
   void applyWorkingSetDiff(WorkspaceId ws_id, PHLMONITOR mon, const WorkingSetDiff& diff);
   void leaveMapWithOnly(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanvasState& st, WindowId wid,
                         tour::Leave how);
@@ -168,6 +171,7 @@ class MapSession {
   // The tour's highlights, and per monitor the boxes they were drawn at last, so a highlight that
   // moves (or goes) is damaged where it was as well as where it is.
   std::vector<tour::Highlight> tour_highlights_;
+  tour::Arrivals arrivals_;
   std::map<Monitor::CMonitor*, std::vector<holodesk::canvas::Bounds>> tour_drawn_;
   // Where a highlighted window is on `mon` this frame (monitor-local logical px): its Map card
   // while the Map (or the Map as it closes) shows there, else the window itself on the

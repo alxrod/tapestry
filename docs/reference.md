@@ -1350,19 +1350,24 @@ does Omarchy menu > Tapestry > Help. `tapestry welcome off` and `tapestry welcom
 remove `welcome-off`, which is the window's "Don't show again" checkbox. An open window is left
 alone.
 
-**Its size.** The window asks for at most half the screen each way (inside the glasses' safe area
-there), and never less than 420 x 360. A tapestry's row keeps any window to the maximum size it
-asks for (its own, or a `max_size` window rule), centered in its place, so alone on a tapestry it
-is a compact window in the middle rather than the whole view.
+**Its size.** The window asks for at most half the screen's width (inside the glasses' safe area
+there) and as much height as the whole checklist needs, so it doesn't scroll, up to the screen's
+height inside the safe area; never less than 420 x 360. Its content is padded more at the top and
+sides than at the bottom. A tapestry's row keeps any window to the maximum size it asks for (its
+own, or a `max_size` window rule), centered in its place, so alone on a tapestry it is a compact
+window in the middle rather than the whole view.
 
-**The tour.** It opens three practice windows and the Map (`hyprctl tapestry-map open`), then:
+**The tour.** Take the tour opens the Map (`hyprctl tapestry-map open`) and then three practice
+windows straight into it as cards: before opening them it asks the plugin for each by title with
+`hyprctl tapestry-map arrive 'Tapestry practice N'`, so they never tile in focus mode first. Then:
 pan and scroll the Map; drag a window by its top; click any one window to work on it in focus
 mode; open the Map again and click a different one; take several at once with a box from the
 empty ground or Shift-clicks; in focus mode, `SUPER+F` (full screen, the focused column filling
-the view) and `SUPER+J` (stacking), the standard dwindle key bindings for Omarchy; swipe three
-fingers sideways to move between windows; and the omnibar, `SUPER+SPACE`, where Ask agent opens
-the agent's window in focus mode. Finish tour closes the practice windows. Without the Map it
-starts at `SUPER+F`.
+the view) and `SUPER+J` (stacking), the standard dwindle key bindings for Omarchy; and swipe three
+fingers sideways to move between windows. Finish tour closes the practice windows and brings the
+welcome window back in focus mode (`tapestry welcome --focus`, which focuses it: a Map-only window
+focused by the user comes back into the working set). Without the Map the windows tile and it
+starts at `SUPER+F`. The omnibar is left out of the tour.
 
 **The checklist.** `tapestry onboarding --json` prints `{"rows": [...]}`, in display order, and is
 the only source of row state and fix commands; the window renders it and runs a fix's `argv`
@@ -1395,7 +1400,15 @@ else on the window where it is drawn that frame (mid-animation, mid-swipe), so t
 coach only says which: `hyprctl tapestry-tour-highlight ADDR=LABEL;ADDR=LABEL` sets the whole set
 (up to 8, labels up to 32 bytes), `hyprctl tapestry-tour-highlight clear` clears it; it answers
 `ok`, or `refused` for a malformed set, which changes nothing. The outline is in the active border's
-colours, the label on a pill in its first colour.
+colours, the label on a pill in its first colour, in the box's top-left corner but kept inside what
+is in view (the screen less the glasses' safe area), so a card partly off screen keeps its number.
+
+**Windows that arrive in the Map.** `hyprctl tapestry-map arrive TITLE` asks for the next window
+with exactly that title to open Map-only on its tapestry, as an agent's window does: it never tiles
+first, and while the Map is open it only adds its card (any other window opening then leaves the
+Map with only it, as an app launched from the Map). One window per request; a request no window
+uses lapses after 10 s, and at most 16 wait. It answers `ok`, or `ignored` for an empty title or a
+full queue.
 
 ### Focus borrowing
 

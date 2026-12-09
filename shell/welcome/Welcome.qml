@@ -66,9 +66,42 @@ Item {
     root.practice = ({})
     root.tourMonitor = Hyprland.focusedMonitor ? Hyprland.focusedMonitor.name : ""
     root.tourWorkspace = Hyprland.focusedWorkspace ? Number(Hyprland.focusedWorkspace.id) : 0
-    root.mapOpened = false
     root.tour = TourLogic.start({}, checklist.mapAvailable, root.tourWorkspace)
-    root.practiceKeys = ["1", "2", "3"]
+    // The tour starts in the Map, and the practice windows appear in it as cards: the Map opens
+    // first, and the plugin is asked to bring each practice window straight to it (Map-only), so
+    // none shows in focus mode first. Without the Map they simply tile.
+    if (checklist.mapAvailable) root.arrive(["1", "2", "3"], true)
+    else root.practiceKeys = ["1", "2", "3"]
+  }
+
+  // Ask the plugin for these practice windows to open Map-only (`hyprctl tapestry-map arrive`),
+  // opening the Map first when `openMap`, then open them.
+  property var arriving: []
+  function arrive(keys, openMap) {
+    var cmd = ""
+    for (var i = 0; i < keys.length; i++)
+      cmd += "hyprctl tapestry-map arrive 'Tapestry practice " + parseInt(String(keys[i]).split("#")[0]) + "' >/dev/null; "
+    if (openMap) cmd += "hyprctl tapestry-map open >/dev/null; "
+    root.arriving = keys
+    arriver.command = ["sh", "-c", cmd]
+    arriver.running = true
+  }
+  Process {
+    id: arriver
+    onExited: {
+      if (!root.touring) return
+      // Each key not shown yet is added (a replacement keeps the others' keys as they are).
+      var keys = root.practiceKeys.slice()
+      for (var i = 0; i < root.arriving.length; i++) {
+        var k = root.arriving[i]
+        var n = String(k).split("#")[0]
+        var at = -1
+        for (var j = 0; j < keys.length; j++) if (String(keys[j]).split("#")[0] === n) at = j
+        if (at === -1) keys.push(k); else keys[at] = k
+      }
+      root.arriving = []
+      root.practiceKeys = keys
+    }
   }
   function stopTour() {
     root.tour = null
@@ -100,20 +133,6 @@ Item {
     var t = JSON.parse(JSON.stringify(root.tour))
     t.practice = p
     root.tour = t
-    // The tour starts in the Map: open it once all three practice windows are up.
-    if (p["1"] && p["2"] && p["3"] && !root.mapOpened && TourLogic.current(t).map) {
-      root.mapOpened = true
-      openMap.restart()
-    }
-  }
-
-  // Set once the tour has opened the Map for its first step.
-  property bool mapOpened: false
-  // A moment for the new windows to take their places first.
-  Timer {
-    id: openMap
-    interval: 400
-    onTriggered: if (root.touring) Quickshell.execDetached(["hyprctl", "tapestry-map", "open"])
   }
 
   function feed(ev) {
@@ -129,9 +148,18 @@ Item {
       if (typeof root === "undefined" || !root || !root.alive || !root.touring) return
       var i = root.practiceKeys.indexOf(key)
       if (i === -1) return
-      var keys = root.practiceKeys.slice()
       root.replaced += 1
-      keys[i] = key.split("#")[0] + "#" + root.replaced
+      var fresh = key.split("#")[0] + "#" + root.replaced
+      // In a Map step the replacement arrives in the Map as a card too.
+      if (TourLogic.current(root.tour).map && !root.tour.skipMap) {
+        var left = root.practiceKeys.slice()
+        left.splice(i, 1)
+        root.practiceKeys = left
+        root.arrive([fresh], false)
+        return
+      }
+      var keys = root.practiceKeys.slice()
+      keys[i] = fresh
       root.practiceKeys = keys
     })
   }

@@ -1099,6 +1099,10 @@ void MapSession::postTourEvent(std::string_view kind, WorkspaceId ws, std::vecto
   hc::postEvent("tapestry", tour::eventData(kind, static_cast<std::int64_t>(ws), extra));
 }
 
+bool MapSession::expectMapOnly(std::string title) {
+  return arrivals_.add(std::move(title), nowMs());
+}
+
 bool MapSession::setTourHighlights(std::string_view arg) {
   auto parsed = tour::parseHighlights(arg);
   if (!parsed) return false;
@@ -1330,6 +1334,17 @@ void MapSession::damageNativeSurfaceInMap(PHLMONITOR mon, PHLWINDOW w,
 // the agent's on a Hyprland without agent support (kAgentSupported); there a window only tiles.
 void MapSession::onWindowOpenEarly(PHLWINDOW w) {
   if (!w || hc::overrideRedirect(w)) return;
+  // A window asked for by title (the onboarding tour's practice windows) goes straight to the Map
+  // on its tapestry, as an agent's does, so it never shows tiled first. Elsewhere it opens as usual.
+  if (!arrivals_.empty() && arrivals_.take(hc::title(w), nowMs())) {
+    tileAtOpen(w);
+    const auto target = w->layoutTarget();
+    if (auto* algo = canvasAlgorithmFor(w->m_workspace); algo && target && !target->floating()) {
+      LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: {} arrives Map-only, as asked", hc::title(w));
+      algo->markArriveHidden(target);
+    }
+    return;
+  }
   if constexpr (!kAgentSupported) {
     tileAtOpen(w);
     return;
@@ -1508,8 +1523,9 @@ void MapSession::onWindowOpen(PHLWINDOW w) {
   if (st.mapOpen()) {
     // An app launched from the Map is where the user is going: show it, on its own, not
     // joined to the windows that were picked before the Map opened. An agent's window, hidden or
-    // not, only adds its card; the Map stays open.
-    if (auto mon = w->m_monitor.lock(); !agent && mon && activeNumberedWorkspaceId(mon) == ws_id) {
+    // not, and any window that arrived Map-only (the tour's practice windows), only adds its card;
+    // the Map stays open.
+    if (auto mon = w->m_monitor.lock(); !agent && !map_only && mon && activeNumberedWorkspaceId(mon) == ws_id) {
       if (auto* algo = canvasAlgorithmFor(mon->m_activeWorkspace)) algo->setFrozen(false);
       leaveMapWithOnly(mon, *ws_id, st, wid, tour::Leave::kLaunch);
       refreshMonitor(mon);
@@ -1943,7 +1959,12 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
     if (tour_highlights_.empty() || !event.context) return;
     auto& ctx = event.context->get();
     if (ctx.m_mode != Render::RENDER_MODE_NORMAL) return;
-    for (const auto& [box, label] : tourHighlightsOn(mon)) renderTourHighlight(ctx, mon, box, label);
+    // The labels keep to what is in view: the screen, less the glasses' safe area there.
+    const auto screen = mon->logicalBox();
+    const auto safe = xrealSafeArea(mon);
+    const tour::Rect visible{safe.left, safe.top, screen.w - safe.left - safe.right,
+                             screen.h - safe.top - safe.bottom};
+    for (const auto& [box, label] : tourHighlightsOn(mon)) renderTourHighlight(ctx, mon, box, label, visible);
     return;
   }
 

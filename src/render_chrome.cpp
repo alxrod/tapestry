@@ -738,7 +738,8 @@ void renderIslandStrip(Render::CRenderContext& ctx, PHLMONITOR mon, const Monito
 }
 
 void renderTourHighlight(Render::CRenderContext& ctx, PHLMONITOR mon,
-                         const holodesk::canvas::Bounds& box_local, const std::string& label) {
+                         const holodesk::canvas::Bounds& box_local, const std::string& label,
+                         const tour::Rect& visible) {
   if (!mon || !g_pHyprRenderer || box_local.width <= 0.0 || box_local.height <= 0.0) return;
   static auto PACTIVEBORDER = CConfigValue<Config::IComplexConfigValue>("general:col.active_border");
   const auto* grad = static_cast<const Config::CGradientValueData*>(PACTIVEBORDER.ptr());
@@ -775,8 +776,11 @@ void renderTourHighlight(Render::CRenderContext& ctx, PHLMONITOR mon,
                             quantizeTextMaxWidthPx(max_w - 2 * kPad, scale));
   if (!tex) return;
   const double text_w = tex->m_size.x / scale;
-  const holodesk::canvas::Bounds pill{box_local.x + kInset, box_local.y + kInset,
-                                      std::min(max_w, std::max(kPillH, text_w + 2 * kPad)), kPillH};
+  // In the card's corner, but never off screen (or into the glasses' fade) when the card is.
+  const auto place = tour::pillPlace({box_local.x, box_local.y, box_local.width, box_local.height},
+                                     std::min(max_w, std::max(kPillH, text_w + 2 * kPad)), kPillH, kInset, visible);
+  if (!place) return;
+  const holodesk::canvas::Bounds pill{place->x, place->y, place->w, place->h};
   CHyprColor solid = fill;
   solid.a = 1.0;
   emitRect(ctx, pill, clip_px, scale, solid,

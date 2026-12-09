@@ -3672,6 +3672,40 @@ void TestTourEvents() {
   CHECK(parseHighlights("1=a;2=a;3=a;4=a;5=a;6=a;7=a;8=a"));
 }
 
+void TestTourPillAndArrivals() {
+  using namespace omarchy::canvas::tour;
+  const Rect screen{0, 0, 1920, 1200};
+  // In view: the box's top-left corner, inset.
+  auto p = pillPlace({100, 200, 400, 300}, 40, 40, 12, screen);
+  CHECK(p && *p == (Rect{112, 212, 40, 40}));
+  // A card partly off the left edge keeps its pill on screen, inside what shows of the card.
+  p = pillPlace({-373, 348, 645, 413}, 40, 40, 12, screen);
+  CHECK(p && p->x == 12 && p->y == 360);
+  // Off the top too.
+  p = pillPlace({500, -100, 400, 300}, 40, 40, 12, screen);
+  CHECK(p && p->x == 512 && p->y == 12);
+  // Inside the glasses' safe area, not just the screen.
+  p = pillPlace({-50, 300, 400, 300}, 40, 40, 12, {81, 53, 3072 - 162, 864 - 106});
+  CHECK(p && p->x == 93 && p->y == 312);
+  // A sliver in view: the pill stays at the near edge rather than past the far one.
+  p = pillPlace({-390, 300, 400, 300}, 40, 40, 12, screen);
+  CHECK(p && p->x == 12);
+  // Wholly off screen: no pill.
+  CHECK(!pillPlace({-500, 300, 400, 300}, 40, 40, 12, screen));
+  CHECK(!pillPlace({100, 1300, 400, 300}, 40, 40, 12, screen));
+
+  Arrivals a;
+  CHECK(a.empty() && !a.add("", 0));
+  CHECK(a.add("Tapestry practice 1", 0) && a.add("Tapestry practice 2", 0));
+  CHECK(!a.take("Tapestry practice 3", 100));
+  CHECK(a.take("Tapestry practice 1", 100));
+  CHECK(!a.take("Tapestry practice 1", 200));  // one window per request
+  CHECK(!a.take("Tapestry practice 2", kArrivalTtlMs + 1));  // lapsed
+  CHECK(a.empty());
+  for (int i = 0; i < 16; ++i) CHECK(a.add("t", 0));
+  CHECK(!a.add("t", 0));
+}
+
 void TestRowMaxSize() {
   using omarchy::canvas::row::withinMaxSize;
   // Half the screen at most: centered in a whole-view column.
@@ -3689,6 +3723,7 @@ void TestRowMaxSize() {
 
 int main() {
   TestRowMaxSize();
+  TestTourPillAndArrivals();
   TestAgentCommandParsing();
   TestAgentClaims();
   TestAgentWindowsOpen();

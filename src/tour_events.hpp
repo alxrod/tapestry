@@ -5,6 +5,7 @@
 // Map cards' positions. `hyprctl tapestry-tour-highlight` takes the windows the tour points at,
 // which the plugin outlines in its own render pass. Pure, so tests/plugin_core_tests.cc pins the
 // formats the tour uses (shell/welcome/tour.js, Welcome.qml).
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -116,5 +117,61 @@ inline std::optional<std::vector<Highlight>> parseHighlights(std::string_view ar
   }
   return out;
 }
+
+// A box in monitor-local logical px.
+struct Rect {
+  double x = 0, y = 0, w = 0, h = 0;
+  bool operator==(const Rect&) const = default;
+};
+
+// Where a highlight's label pill goes: `inset` inside the box's top-left corner, but kept inside the
+// part of the box that is in view (`visible`: the screen less the glasses' safe area), so a Map
+// card partly off screen keeps its number where it can be seen. Nothing when no part of the box is
+// in view.
+inline std::optional<Rect> pillPlace(Rect box, double pill_w, double pill_h, double inset, Rect visible) {
+  const double left = std::max(box.x, visible.x), top = std::max(box.y, visible.y);
+  const double right = std::min(box.x + box.w, visible.x + visible.w);
+  const double bottom = std::min(box.y + box.h, visible.y + visible.h);
+  if (right <= left || bottom <= top) return std::nullopt;
+  const double x = std::max(left + inset, std::min(box.x + inset, right - inset - pill_w));
+  const double y = std::max(top + inset, std::min(box.y + inset, bottom - inset - pill_h));
+  return Rect{x, y, pill_w, pill_h};
+}
+
+// Windows asked to open Map-only by their exact title (`hyprctl tapestry-map arrive TITLE`): the
+// tour's practice windows appear as cards in the open Map, never tiled in focus mode first. Each
+// request is for one window, and lapses after kArrivalTtlMs if none comes.
+inline constexpr double kArrivalTtlMs = 10000.0;
+inline constexpr std::size_t kMaxArrivals = 16;
+
+class Arrivals {
+ public:
+  // False when refused: no title, or too many waiting.
+  bool add(std::string title, double now_ms) {
+    prune(now_ms);
+    if (title.empty() || entries_.size() >= kMaxArrivals) return false;
+    entries_.push_back({std::move(title), now_ms + kArrivalTtlMs});
+    return true;
+  }
+  // Whether a window with this title was asked for (and uses the request up).
+  bool take(std::string_view title, double now_ms) {
+    prune(now_ms);
+    const auto it = std::ranges::find_if(entries_, [&](const Entry& e) { return e.title == title; });
+    if (it == entries_.end()) return false;
+    entries_.erase(it);
+    return true;
+  }
+  bool empty() const noexcept { return entries_.empty(); }
+
+ private:
+  struct Entry {
+    std::string title;
+    double until = 0;
+  };
+  void prune(double now_ms) {
+    std::erase_if(entries_, [&](const Entry& e) { return e.until <= now_ms; });
+  }
+  std::vector<Entry> entries_;
+};
 
 }  // namespace omarchy::canvas::tour

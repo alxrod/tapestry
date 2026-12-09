@@ -19,8 +19,8 @@ function parseTapestry(data) {
   return ev
 }
 
-// The tour starts in the Map (Welcome.qml opens it once the practice windows are up) and ends in
-// focus mode. map: needs the Map. target: practice windows the plugin outlines, each with its
+// The tour starts in the Map (Welcome.qml opens it, then the practice windows straight into it as
+// cards) and ends in focus mode. map: needs the Map. target: practice windows the plugin outlines, each with its
 // number. button: a step finished by a button, not a gesture; the last one ends the tour.
 var STEPS = [
   { id: "pan", map: true, button: "", target: [1, 2, 3],

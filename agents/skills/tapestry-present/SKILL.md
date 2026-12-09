@@ -47,7 +47,8 @@ tapestry agent option --group GROUP URL    # prints the window's address
 Each option is its own window: the candidate's own page, never a search
 results page that lists several. Open it the moment you have settled on
 it, not in a batch at the end: the user watches the Map fill in while you
-work. `option` opens the page Map-only, claims it, and places it in its
+work. One `option` at a time: wait for each to print its address before the
+next, never in parallel tool calls or a loop in the background. `option` opens the page Map-only, claims it, and places it in its
 group's cluster. Clusters carry no labels and no titles; don't add any
 (no title pages, no note windows): position is the grouping.
 
@@ -103,7 +104,10 @@ It needs a Chromium-family default browser: when `open` refuses `--app`
 (exit 1, stderr says the browser isn't Chromium), run it again without
 `--app`. It opens Map-only, claimed, like the option windows.
 
-## 4. Present the page when the research is done
+## 4. Present the page when the work is done
+
+When the options are open, the page is written and each booking is staged
+(step 5), present the page:
 
 ```bash
 tapestry agent window                                    # your own terminal's address
@@ -111,7 +115,9 @@ tapestry agent present PAGE_ADDR --beside TERMINAL_ADDR
 ```
 
 `present` moves the page into the user's working set, as a column right of
-your terminal, without moving their focus. When `window` finds no terminal
+your terminal, without moving their focus. Staged booking windows can go
+beside it when that helps:
+`tapestry agent present PAGE_ADDR BOOKING_ADDR --beside TERMINAL_ADDR`. When `window` finds no terminal
 (exit 4: your session has none), leave the page in the Map and tell the
 user it is there. Never pass `--focus`. The option windows stay
 in the Map. `tapestry agent stow PAGE_ADDR` takes the page back to the Map
@@ -121,16 +127,18 @@ if the user asks.
 
 When the user asks you to book, or the plan says to, do it in the option's
 window (or a booking page you `tapestry agent open`) through
-`tapestry agent click|type`, as `tapestry-agent` describes.
+`tapestry agent click|type`, following `tapestry-agent`'s booking steps:
+drive it to the last review or cart screen, switch sites when one blocks
+you, and stop before the final button.
 
 - **Always stop at the final confirm step.** Never press the final
   confirm, book, pay, reserve or place-order button. Never complete a real
   booking, purchase or reservation.
-- Never type a password, card number or other payment detail. If a step
-  needs a login or payment, stop there.
-- Then update the page: mark the option ready to confirm, link the confirm
-  page, and say what is left for the user to do.
-- Tell the user it is ready for them to confirm.
+- Never sign in or type a password, card number, payment or personal
+  detail. If a step needs one, stop there.
+- Then update the page: list each staged booking, linked to its booking page,
+  what it holds (date, time, party, fare) and the button that finishes it.
+- Tell the user which booking is ready to confirm and which button to press.
 
 **Wording.** You only reached the confirm page, so never say "booked",
 "reserved" or "confirmed", in your reply or on the page.

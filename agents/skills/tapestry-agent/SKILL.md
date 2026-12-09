@@ -11,9 +11,13 @@ description: >
   as cards in the Map), and your clicks and typing go through
   `tapestry agent click|type` into the target window without taking the
   user's pointer or keyboard. Finish with `tapestry agent detach` if you
-  attached. To find, compare or plan anything (a trip, dinner, bars, flights),
-  also load tapestry-present. Covers booking and checkout too ("book me",
-  "reserve"): driven in the page up to the final confirm, never past it.
+  attached. Research with web search and fetch tools; open a browser window
+  only when you need a real browser. Your windows are Map-only scratch; the
+  one thing you put in the user's working set is the finished result, at the
+  end. To find, compare
+  or plan anything (a trip, dinner, bars, flights), also load
+  tapestry-present. Covers booking and checkout too ("book me", "reserve"):
+  driven in the page up to the final confirm, never past it.
 license: MIT
 compatibility: Omarchy 4.6 or newer (Hyprland 0.57) with omarchy-tapestry installed (the tapestry command on PATH), and hypruse for looking and launching.
 allowed-tools: Bash(tapestry agent:*)
@@ -32,10 +36,24 @@ move.
 result before the next: never in parallel tool calls, a background job or a
 batch script. Opens run at once can hand back the wrong window.
 
+**What goes where.** Nothing enters the user's working set while you work.
+
+| what | how | where |
+|---|---|---|
+| research | web search, fetch and your other non-computer-use tools | no window |
+| a working window, only when computer use is warranted (below) | `tapestry agent open` | Map-only scratch, never presented; closed when done |
+| an option you have decided to include (tapestry-present) | `tapestry agent option --group G URL` when you decide, or `--window ADDR` for one already open as a working window (a staged booking) | Map-only, in its group's cluster |
+| the finished product (the itinerary or report page) | `tapestry agent present PAGE_ADDR`, alone, last | the user's working set |
+
+**When computer use is warranted.** Look things up with web search and
+fetch first. Open a browser window (`tapestry agent open`, then `click`,
+`type` and screenshots) only when you truly need a real browser: a site
+that needs one or blocks plain fetching, or a booking to drive to its stop
+screen. Those windows are your scratch: Map-only, never presented, never
+options; close each when you are done with it.
+
 **Finding options or planning** (a trip, a dinner, bars, flights to pick
-from): load the `tapestry-present` skill and follow it as well: options open
-one at a time with `tapestry agent option`, and the result is a page you
-write and present.
+from): load the `tapestry-present` skill and follow it as well.
 
 **Finish the task, not just the pages.** Don't end your turn having only
 opened pages: finish each part (the options, the itinerary, each booking up
@@ -163,11 +181,11 @@ Every page is a browser window, and a machine short of memory kills the
 whole browser at once: every page you opened, a staged booking with it.
 Keep about **8 open at once at most**.
 
-- A list of links (in project notes, a prompt, a page) is a menu to choose
-  from, not a list to open: open only the pages you will use.
-- Anything that is an option for the user goes through
-  `tapestry agent option` (tapestry-present), which caps each group, never
-  through `open`.
+- Research with web search and fetch, not by opening pages; a list of links
+  (in project notes, a prompt, a page) is reference, not a list to open.
+- Only an option you have decided to include goes into the Map's clusters,
+  through `tapestry agent option` (tapestry-present), which caps each group;
+  never open a page to explore it.
 - Before opening more, close pages you have ruled out, and ones that are
   blocked or errored: `tapestry agent type ADDR --key ctrl+w`. Never close a
   staged booking or the itinerary page.
@@ -200,16 +218,17 @@ other, groups well apart; the user sees the groups, not labels.
 ### Showing the user a result
 
 ```bash
-tapestry agent present ADDR                # into the user's working set, right of your terminal if shown
-tapestry agent present A B --beside ADDR   # several, in order, right of another window
-tapestry agent stow ADDR                   # back to the Map (to where you placed it, if you did)
+tapestry agent present ADDR    # into the user's working set, right of your terminal if shown
+tapestry agent stow ADDR       # back to the Map (to where you placed it, if you did)
 ```
 
 `present` adds a column beside your terminal (with no terminal of yours, as
 when `tapestry agent window` exits 4, where the user's next window would go:
-it works without one) and leaves the rest of the user's working set alone; their focus stays where it is (`--focus` only when the
-user asked to be taken there). Present only what you are handing over, such
-as a finished itinerary or report, never pages you are still working in.
+it works without one) and leaves the rest of the user's working set alone;
+their focus stays where it is (`--focus` only when the user asked to be
+taken there). Present one thing, once, at the end: the finished product (an
+itinerary or report page), alone. Never scratch pages, options or staged
+bookings: those stay in the Map, where the user can look at them.
 
 ## 4. The app already has a window: use it where it is
 
@@ -297,10 +316,13 @@ or cart screen, then **stop**:
 - Never sign in, and never enter payment or personal details. If a step
   needs them, stop there.
 - At that stop screen (the review, the cart, or a sign-in wall right
-  before confirming), leave the window open and present it beside your
-  result page: `tapestry agent present PAGE_ADDR BOOKING_ADDR`. Don't leave
-  it in the Map. Tell the user which button finishes it. Say it is ready to
-  confirm, never that it is booked.
+  before confirming), leave the window open. With a result page
+  (tapestry-present), make the decided booking that group's option as it is:
+  `tapestry agent option --group G --window ADDR`; it stays in the Map, and
+  the page says which button finishes it. When the booking is the whole
+  task, it is the finished product: present it, alone, at the end.
+- Tell the user which button finishes it and where its window is. Say it
+  is ready to confirm, never that it is booked.
 
 **A flight whose aggregator step fails** (the booking handoff or a fare's
 "select" errors): go to the airline's own site with a deep link that

@@ -28,6 +28,9 @@
 #                            (--if-needed: quietly, only then; the post-update hook runs it).
 #                            Exits 3 while the session still runs an older plugin: log out
 #   tapestry rebuild         The same as update (its old name)
+#   tapestry feedback [bug|feature]  Open the popup that reports a Tapestry bug or requests a
+#                            feature (Tapestry > Report a bug in the Omarchy menu, or the bar's
+#                            button); reports made offline are sent later
 #   tapestry wear [on|off]   XREAL wear detection (off by default): the laptop takes over while
 #                            the glasses are off the head; prints the setting when given none
 #   tapestry dev CHECKOUT    Run tapestry.lua, the tapestry commands, the shell plugins and
@@ -138,6 +141,18 @@ GLASSES_TIME_SRC=${OMARCHY_CANVAS_GLASSES_TIME:-/usr/share/omarchy-tapestry/glas
 # passkey-push's pairing panel, copied in by `passkey-push pair`; refresh keeps that copy current.
 PASSKEY_PLUGIN_SRC=${OMARCHY_CANVAS_PASSKEY_PLUGIN:-/usr/share/passkey-push/plugin}
 GLASSES_TIME_DIR="$HOME/.config/omarchy/plugins/tapestry.glasses-time"
+# Tapestry's feedback popup (a panel) and the service that sends reports saved while offline:
+# one plugin, enabled by enable. Not a bar widget, so it never touches the bar. Its helper,
+# tapestry-feedback.py, is the only part that reads logs or uses the network.
+FEEDBACK_SRC=${OMARCHY_CANVAS_FEEDBACK:-/usr/share/omarchy-tapestry/feedback}
+FEEDBACK_ID=tapestry.feedback
+FEEDBACK_FILES=(Panel.qml Card.qml Service.qml tapestry-feedback.py i18n/en.json)
+# The bar's button that opens it: a plugin of its own, because enabling a bar widget places it and
+# its place is its on/off switch. enable places it the first time only, so a button the user took
+# off stays off; the menu rows and the retries never depend on it.
+FEEDBACK_BAR_SRC=${OMARCHY_CANVAS_FEEDBACK_BAR:-/usr/share/omarchy-tapestry/feedback-bar}
+FEEDBACK_BAR_ID=tapestry.feedback-bar
+FEEDBACK_BAR_FILES=(BarWidget.qml i18n/en.json)
 # The skills that teach coding agents Tapestry (tapestry-agent: `tapestry agent`), each a folder
 # of SKILLS_SRC (agents/skills/NAME in a checkout), linked (not copied: a package upgrade updates
 # them in place) into the skills folder of each agent, by enable and refresh. A new skill is one
@@ -163,6 +178,8 @@ AGENT_UNSUPPORTED="agent computer use needs Omarchy 4.6 or newer (Hyprland 0.57)
 HYPRLAND_PC=${OMARCHY_CANVAS_HYPRLAND_PC:-/usr/share/pkgconfig/hyprland.pc}
 STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
 STUB="$STATE_HOME/omarchy/toggles/hypr/tapestry.lua"
+# Written once enable has put the feedback button on the bar (see FEEDBACK_BAR_ID).
+FEEDBACK_BAR_PLACED="$STATE_HOME/tapestry/feedback-bar-placed"
 # Run by `omarchy update` after system packages (before AUR updates): refreshes the copied shell
 # plugins, and installs a newer release or the plugin built for a Hyprland that changed under it.
 UPDATE_HOOK="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/hooks/post-update.d/60-tapestry"
@@ -186,7 +203,8 @@ MENU_FILE="$HOME/.config/omarchy/extensions/omarchy-menu.jsonc"
 # Rows are found again by their ids, so a row from an older version is replaced, not repeated.
 # The Tapestry submenu's own row by its key and colon: "tapestry" alone is a common string.
 MENU_IDS=('"appearance.workspace-layout.tapestry"' '"trigger.toggle.xreal-wear-on"' '"trigger.toggle.xreal-wear-off"'
-  '"tapestry":' '"tapestry.glasses-theme-dark"' '"tapestry.glasses-theme-light"')
+  '"tapestry":' '"tapestry.glasses-theme-dark"' '"tapestry.glasses-theme-light"'
+  '"tapestry.report-bug"' '"tapestry.request-feature"')
 # Literal text written into the menu file; nothing here should expand.
 # shellcheck disable=SC2016
 MENU_MARK='  // tapestry: added by `tapestry enable`, removed by `tapestry disable`'
@@ -196,7 +214,9 @@ MENU_ROWS='  "appearance.workspace-layout.tapestry": {"icon":"󰹑","label":"Tap
   "trigger.toggle.xreal-wear-off": {"icon":"󰊪","label":"Wear Detection Off","description":"XREAL glasses: stay on whether worn or not","when":"[[ -x /usr/bin/tapestry && -f ~/.local/state/tapestry/wear-switch-on ]]","action":"tapestry wear off"},
   "tapestry": {"icon":"󰹑","label":"Tapestry","when":"[[ -x /usr/bin/tapestry ]]"},
   "tapestry.glasses-theme-dark": {"icon":"󰔎","label":"Dark Glasses Theme","description":"XREAL glasses: Vantablack, white text on black, instead of the light Lupine","when":"[[ -x /usr/bin/tapestry && ! -f ~/.local/state/tapestry/glasses-theme-dark ]]","action":"tapestry glasses-theme dark"},
-  "tapestry.glasses-theme-light": {"icon":"󰔎","label":"Light Glasses Theme","description":"XREAL glasses: the light Lupine instead of the dark Vantablack","when":"[[ -x /usr/bin/tapestry && -f ~/.local/state/tapestry/glasses-theme-dark ]]","action":"tapestry glasses-theme light"},'
+  "tapestry.glasses-theme-light": {"icon":"󰔎","label":"Light Glasses Theme","description":"XREAL glasses: the light Lupine instead of the dark Vantablack","when":"[[ -x /usr/bin/tapestry && -f ~/.local/state/tapestry/glasses-theme-dark ]]","action":"tapestry glasses-theme light"},
+  "tapestry.report-bug": {"icon":"","label":"Report a Bug","description":"Send Tapestry a bug report, with its logs if you choose","when":"[[ -x /usr/bin/tapestry ]]","action":"tapestry feedback bug"},
+  "tapestry.request-feature": {"icon":"","label":"Request a Feature","description":"Ask for something new in Tapestry","when":"[[ -x /usr/bin/tapestry ]]","action":"tapestry feedback feature"},'
 MODES_DIR="$STATE_HOME/omarchy/workspace-layouts"
 # The theme follows the screen: while the XREAL glasses show, one theme picked for them, the same
 # whatever the user's own; while the laptop shows (the glasses unplugged, or off the head), the
@@ -531,6 +551,48 @@ glasses_time_add() {
   cp -f "$src/i18n/en.json" "$GLASSES_TIME_DIR/i18n/"
 }
 
+# The feedback popup and its retry service, enabled every time (it touches nothing on the bar), and
+# the bar's button, placed until that once worked (FEEDBACK_BAR_PLACED): after that a button the
+# user took off the bar stays off through later enables, until disable starts it over.
+# `feedback_add popup` adds the popup alone (`tapestry feedback` from a menu row an upgrade added
+# before enable ran again).
+feedback_add() {
+  omarchy-shell -q shell rescanPlugins >/dev/null 2>&1 || true
+  clone_add "$(plugin_src "$FEEDBACK_SRC" shell/feedback)" "$FEEDBACK_ID" "${FEEDBACK_FILES[@]}"
+  [[ ${1:-} != popup && ! -f $FEEDBACK_BAR_PLACED ]] || return 0
+  local src failed=${CLONES_FAILED:-}
+  src=$(plugin_src "$FEEDBACK_BAR_SRC" shell/feedback-bar)
+  [[ -f $src/manifest.json ]] || return 0
+  CLONES_FAILED=
+  clone_add "$src" "$FEEDBACK_BAR_ID" "${FEEDBACK_BAR_FILES[@]}"
+  if [[ -z $CLONES_FAILED ]]; then
+    mkdir -p "$(dirname "$FEEDBACK_BAR_PLACED")"
+    : >"$FEEDBACK_BAR_PLACED"
+  fi
+  CLONES_FAILED=${CLONES_FAILED:-$failed}
+}
+
+# Opens the feedback popup, preset to a bug or a feature request. The Omarchy menu's Tapestry >
+# Report a bug and Request a feature run this; the bar's button summons the popup itself.
+cmd_feedback() {
+  local kind=${1:-} payload='{}'
+  case $kind in
+    bug | feature) payload="{\"type\":\"$kind\"}" ;;
+    "") ;;
+    *) usage 1 ;;
+  esac
+  [[ $# -le 1 ]] || usage 1
+  if [[ ! -f $HOME/.config/omarchy/plugins/$FEEDBACK_ID/manifest.json ]]; then
+    feedback_add popup
+  fi
+  local answer
+  answer=$(omarchy-shell shell summon "$FEEDBACK_ID" "$payload" 2>/dev/null || true)
+  if [[ $answer != ok ]]; then
+    echo "tapestry: couldn't open the feedback popup (the Omarchy shell answered: ${answer:-nothing}); run 'tapestry enable' once the shell is running" >&2
+    exit 1
+  fi
+}
+
 # A bar already gathered for the glasses gets its island ends now, not at the next plug.
 bar_gathered() {
   [[ -f $SHELL_JSON ]] && jq -e '[.bar.layout // {} | .[]? | arrays | .[] | objects | select(has("canvasGlasses"))] | length > 0' "$SHELL_JSON" >/dev/null 2>&1
@@ -568,6 +630,8 @@ refresh_copies() {
     "$(plugin_src "$OMNIBAR_SRC" shell/omnibar)|$OMNIBAR_ID|${OMNIBAR_FILES[*]}" \
     "$(plugin_src "$ISLAND_SRC" shell/island)|tapestry.island|Island.qml" \
     "$(plugin_src "$GLASSES_TIME_SRC" shell/glasses-time)|tapestry.glasses-time|GlassesTime.qml i18n/en.json" \
+    "$(plugin_src "$FEEDBACK_SRC" shell/feedback)|$FEEDBACK_ID|${FEEDBACK_FILES[*]}" \
+    "$(plugin_src "$FEEDBACK_BAR_SRC" shell/feedback-bar)|$FEEDBACK_BAR_ID|${FEEDBACK_BAR_FILES[*]}" \
     "$(plugin_src "$PASSKEY_PLUGIN_SRC" passkey-push/plugin)|alex.passkey-push|Card.qml Pairing.qml Panel.qml"; do
     IFS='|' read -r src id file <<<"$spec"
     dir="$HOME/.config/omarchy/plugins/$id"
@@ -976,6 +1040,7 @@ cmd_enable() {
   clone_add "$(plugin_src "$OMNIBAR_SRC" shell/omnibar)" "$OMNIBAR_ID" "${OMNIBAR_FILES[@]}"
   island_add
   glasses_time_add
+  feedback_add
   skill_sync --say
   # The island's ends for a bar gathered for the glasses; the layout only. Which screen shows, and
   # so the theme, is the plugin's to say (it runs `bar` after every load): a bar still gathered
@@ -1029,6 +1094,9 @@ cmd_disable() {
   clone_remove "$NOTIFICATIONS_ID"
   clone_remove "$DOCK_ID"
   clone_remove "$OMNIBAR_ID"
+  clone_remove "$FEEDBACK_BAR_ID"
+  clone_remove "$FEEDBACK_ID"
+  rm -f "$FEEDBACK_BAR_PLACED"
   skill_unlink
   chrome_a11y_undo
   menu_remove
@@ -4033,6 +4101,7 @@ case ${1:-} in
   bar) shift; cmd_bar "$@" ;;
   theme-changed) shift; cmd_theme_changed "$@" ;;
   wear) shift; cmd_wear "$@" ;;
+  feedback) shift; cmd_feedback "$@" ;;
   glasses-theme) shift; cmd_glasses_theme "$@" ;;
   dev) shift; cmd_dev "$@" ;;
   agent) shift; cmd_agent "$@" ;;

@@ -12,6 +12,8 @@ post_upgrade() {
   echo "tapestry: Hyprland keeps the old plugin; reloading Hyprland doesn't replace it."
   echo "tapestry: 'tapestry status' shows which plugin version the session runs."
   echo "tapestry: ==================================================================="
+  # Upgrades refresh the shell plugins a user has, and never add one: enable does.
+  echo "tapestry: run 'tapestry enable' once to add Tapestry > Report a bug and its bar button."
 }
 
 pre_remove() {

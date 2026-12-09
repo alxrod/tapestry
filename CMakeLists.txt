@@ -35,6 +35,9 @@ if(BUILD_TESTING)
       COMMAND "${Python3_EXECUTABLE}" -B -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/xreal_ultrawide_test.py")
     add_test(NAME omarchy_canvas_xreal_wear
       COMMAND "${Python3_EXECUTABLE}" -B -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/xreal_wear_test.py")
+    # The feedback reporter's helper, against a loopback mock of its server.
+    add_test(NAME tapestry_feedback
+      COMMAND "${Python3_EXECUTABLE}" -B -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/tapestry_feedback_test.py")
   endif()
 endif()
 
@@ -153,6 +156,14 @@ if(OMARCHY_CANVAS_BUILD_PLUGIN)
           shell/omnibar/BarWidget.qml shell/omnibar/glow-bridge.py
           DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-tapestry/omnibar")
   install(FILES shell/omnibar/i18n/en.json DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-tapestry/omnibar/i18n")
+  # The feedback popup with its retry service and helper, and the bar's button for it.
+  install(FILES shell/feedback/manifest.json shell/feedback/Panel.qml shell/feedback/Card.qml
+          shell/feedback/Service.qml shell/feedback/tapestry-feedback.py
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-tapestry/feedback")
+  install(FILES shell/feedback/i18n/en.json DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-tapestry/feedback/i18n")
+  install(FILES shell/feedback-bar/manifest.json shell/feedback-bar/BarWidget.qml
+          DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-tapestry/feedback-bar")
+  install(FILES shell/feedback-bar/i18n/en.json DESTINATION "${CMAKE_INSTALL_DATADIR}/omarchy-tapestry/feedback-bar/i18n")
   # The coding agents' skills (tapestry-agent: `tapestry agent`); `tapestry enable` links each into
   # their skills folders. A new skill goes here, in bin/tapestry's SKILLS and in
   # ci/linux-check-container.sh's package contents.

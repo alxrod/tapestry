@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "tapestry.feedback",
+  "name": "Feedback (Tapestry)",
+  "version": "1.0.0",
+  "author": "Tapestry",
+  "license": "MIT",
+  "description": "Report a bug or request a feature for Tapestry, and send reports saved while offline",
+  "kinds": ["panel", "service"],
+  "keepLoaded": true,
+  "entryPoints": { "panel": "Panel.qml", "service": "Service.qml" }
+}

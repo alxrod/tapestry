@@ -1010,13 +1010,18 @@ tapestry agent home                          # the tapestry workspace the agent 
 tapestry agent attach [--workspace N] [--name NAME]  # give a session started elsewhere a home
 tapestry agent detach                        # release its claimed windows and forget its home
 tapestry agent window [--json]               # the agent's own terminal window, the home's
-tapestry agent open [--app] [--json] [--] URL | CMD [ARGS...]
-                                             # a new browser window (or app) as the agent's, Map-only
+tapestry agent open [--map | --working] [--group G] [--app] [--json] [--] URL | CMD [ARGS...]
+                                             # a new browser window (or app) as the agent's: map mode
+                                             # (the default; --group G: in Map group G) or working
 tapestry agent cards [--json]                # the home's Map cards: ADDR STATE X Y W H TITLE
+tapestry agent place ADDR --map [--group G]  # to map mode (and into Map group G)
+tapestry agent place ADDR --working [--beside ADDR]
+                                             # into the working set, right of the agent's terminal
 tapestry agent place ADDR X Y [--json]       # a Map-only card's top-left in Map world units
 tapestry agent present ADDR... [--beside ADDR] [--focus]
-                                             # into the working set, right of the agent's terminal
-tapestry agent stow ADDR...                  # back to the Map
+                                             # place --working, for each
+tapestry agent stow ADDR...                  # place --map, for each: back to the Map
+tapestry agent close ADDR...                 # close windows of the home
 tapestry agent claim ADDR [NAME]             # ring a window as the agent's
 tapestry agent claim --home ADDR [NAME]      # ...and move it to the agent's home, silently
 tapestry agent claim --pid PID               # ...or the next window that process opens, there
@@ -1118,9 +1123,23 @@ isn't), not the agent's terminal and in no cluster yet (this session's or anothe
 saying which. It is held, as a window `open` opens, and recorded, laid out, placed and printed like
 a URL's; the group's most and `--replace` work the same. A URL or `--app` with it is refused.
 
-**Where windows go.** `open` and `option` always leave a window Map-only (a card in the Map,
-outside the working set), and `place`, `arrange` and the cluster layout only move cards in the
-Map. Only `present` brings a window into the working set.
+**Where windows go.** `open` and `option` leave a window Map-only (a card in the Map, outside the
+working set) unless `open --working` asks for the working set, and `place X Y`, `place --map`,
+`arrange` and the group layout only move cards in the Map. Only `place --working` (and its
+`present`, and `open --working`) brings a window into the working set.
+
+**Map mode, working mode, groups.** `open` opens in map mode by default (`--map` says so): the
+window arrives Map-only, and one that came into the working set all the same is moved back to the
+Map. `--working` brings it into the working set as `present` does. `--group G` (with map mode
+only; with `--working` it is refused before anything opens) puts it in the Map group G.
+`place ADDR --map [--group G]` takes a window of the home out of the working set if it is there
+(as `stow`) and, with `--group`, into group G, out of any other group of the session;
+`place ADDR --working [--beside ADDR]` brings it into the working set (as `present`). Both print
+the address, `--json` its card. A group is a short lowercase name and holds any number of
+windows: it is laid out and placed like `option`'s clusters below, and one that outgrows the size
+its cluster was laid out for lays every group out again. `close ADDR...` closes windows of the home
+with Hyprland's close (an app may ask first, as with its own close button) and prints each
+address.
 
 The clusters carry no labels: position is the grouping. They sit side by side along the Map's band
 (2905 world units tall, which takes two rows of new windows and not three): flights then trains to

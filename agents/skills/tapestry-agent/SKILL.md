@@ -157,6 +157,21 @@ task needs that window. When you have a link that already carries the search
 (a Google Flights `?q=` search, a booking page with the date and party size),
 open it rather than typing into the site's own search form.
 
+### Keep browser windows few
+
+Every page is a browser window, and a machine short of memory kills the
+whole browser at once: every page you opened, a staged booking with it.
+Keep about **8 open at once at most**.
+
+- A list of links (in project notes, a prompt, a page) is a menu to choose
+  from, not a list to open: open only the pages you will use.
+- Anything that is an option for the user goes through
+  `tapestry agent option` (tapestry-present), which caps each group, never
+  through `open`.
+- Before opening more, close pages you have ruled out, and ones that are
+  blocked or errored: `tapestry agent type ADDR --key ctrl+w`. Never close a
+  staged booking or the itinerary page.
+
 `tapestry agent window` prints your own terminal window's address (`--json`:
 `{"address","class","workspace","pid"}`); exit 4 when you have none (your
 home came from `TAPESTRY_AGENT_WORKSPACE` or `attach`).

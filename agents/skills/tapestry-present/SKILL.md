@@ -48,7 +48,11 @@ Each option is its own window: the candidate's own page, never a search
 results page that lists several. Open it the moment you have settled on
 it, not in a batch at the end: the user watches the Map fill in while you
 work. One `option` at a time: wait for each to print its address before the
-next, never in parallel tool calls or a loop in the background. `option` opens the page Map-only, claims it, and places it in its
+next, never in parallel tool calls or a loop in the background. Keep
+browser windows few (about 8 at once, as `tapestry-agent` says under "Keep
+browser windows few"): links in the user's notes are a menu, not a list to
+open, and a page you have ruled out or that failed gets closed before you
+open more. `option` opens the page Map-only, claims it, and places it in its
 group's cluster. Clusters carry no labels and no titles; don't add any
 (no title pages, no note windows): position is the grouping.
 

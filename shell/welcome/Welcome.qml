@@ -127,7 +127,9 @@ Item {
 
   // The user closed the window: hide the panel, once.
   function windowGone() {
-    if (root.closingFromHost || root.hideSent) return
+    // During the tour the window is only out of the way (see its visible): the panel, the coach
+    // and the practice windows stay.
+    if (root.closingFromHost || root.hideSent || root.touring) return
     if (!root.shell || typeof root.shell.hide !== "function") return
     root.hideSent = true
     root.shell.hide(root.pluginId())
@@ -236,17 +238,16 @@ Item {
 
   FloatingWindow {
     id: window
-    // Mapped once the checklist's first read has landed (or after a short wait if it doesn't):
-    // its height follows the page, and a tapestry sizes a tiled window from the maximum it asks
-    // for as it maps, so a window shown before the rows came would ask for a short page.
-    visible: root.opened && (checklist.loaded || root.loadWaited)
+    // Shown while the welcome panel is open, except during the tour (Take the tour dismisses it;
+    // the tour's end brings it back, mapped anew, so in focus mode), and only once the checklist's
+    // first read has landed, or after a short wait if it doesn't (TourLogic.windowShown).
+    visible: TourLogic.windowShown(root.opened, root.touring, checklist.loaded, root.loadWaited)
     title: "Welcome to Tapestry"
     color: Commons.Color.background
-    // At most half the screen wide (inside the glasses' safe area there), so on a tapestry, whose
-    // row would give a window alone the whole view, it stays a compact window centered in its
-    // place (the plugin's row keeps a window to its maximum size). As tall as the whole checklist
-    // needs, so it never scrolls, up to the screen's height inside the safe area less a margin;
-    // only a screen too short for it scrolls. Never so small that it stops being readable.
+    // About two thirds of the screen wide, asked for as its minimum width too, so a tapestry's row
+    // gives its column that much even beside another window (the neighbour keeps its width and
+    // the row scrolls); and the screen's height less a margin, so the whole checklist shows. Both
+    // inside the glasses' safe area there (TourLogic.windowSize).
     readonly property var safe: {
       var a = root.safeAreas[window.screen ? String(window.screen.name) : ""]
       return a || ({ left: 0, top: 0, right: 0, bottom: 0 })
@@ -254,17 +255,15 @@ Item {
     readonly property int padTop: Style.spacing.xxl * 2
     readonly property int padSide: Style.spacing.xxl * 2
     readonly property int padBottom: Style.spacing.xxl
-    // TourLogic.windowSize: half the width, the page's height up to the screen's (tests/
-    // welcome_tour_test.mjs). Before the screen is known, the page's own size.
     readonly property var size: window.screen
-      ? TourLogic.windowSize(window.screen.width, window.screen.height, window.safe, page.implicitHeight,
-                             window.padTop, window.padBottom, Style.spacing.lg)
-      : ({ width: 600, height: Math.ceil(page.implicitHeight) + window.padTop + window.padBottom })
-    readonly property int maxW: window.size.width
-    readonly property int maxH: window.size.height
-    maximumSize: Qt.size(window.maxW, window.maxH)
-    implicitWidth: Math.min(600, window.maxW)
-    implicitHeight: window.maxH
+      ? TourLogic.windowSize(window.screen.width, window.screen.height, window.safe, Style.spacing.lg)
+      : ({ width: 832, height: 760 })
+    // The minimum height stays low: a window whose minimum and maximum are the same size is one
+    // Hyprland floats.
+    minimumSize: Qt.size(window.size.width, 360)
+    maximumSize: Qt.size(window.size.width, window.size.height)
+    implicitWidth: window.size.width
+    implicitHeight: window.size.height
 
     onVisibleChanged: if (!visible) root.windowGone()
     onClosed: root.windowGone()

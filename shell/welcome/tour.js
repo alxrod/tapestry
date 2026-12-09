@@ -204,16 +204,28 @@ function highlights(s) {
 // The last step: its button ends the tour.
 function isLast(s) { return s.index === STEPS.length - 1 }
 
-// The welcome window's maximum size (Welcome.qml) on a screen of sw x sh logical px with the
-// glasses' safe area `safe` ({left, top, right, bottom}; all 0 elsewhere), for a page pageH tall
-// plus its padding: at most half the width inside the safe area, and as tall as the page needs, up
-// to the height inside the safe area less `margin`, so the whole checklist shows without scrolling
-// wherever it fits. Never under 420 x 360.
-function windowSize(sw, sh, safe, pageH, padTop, padBottom, margin) {
+// The welcome window's size (Welcome.qml) on a screen of sw x sh logical px with the glasses' safe
+// area `safe` ({left, top, right, bottom}; all 0 elsewhere): about two thirds of the width inside
+// the safe area (kWelcomeShare), which it asks for as its minimum width so a tapestry's row gives
+// its column that much even beside another window; and the height inside the safe area less
+// `margin` at each end, up to kWelcomeMaxHeight on a tall screen, so the whole checklist shows
+// without scrolling on a laptop (1280x800 logical: 832 x 776, of which the row gives what it has).
+// It depends on the screen only, not on how tall the page measures while it loads. Never under
+// 420 x 360.
+var kWelcomeShare = 0.65
+var kWelcomeMaxHeight = 900
+function windowSize(sw, sh, safe, margin) {
   var s = safe || {}
   var l = Number(s.left) || 0, r = Number(s.right) || 0, t = Number(s.top) || 0, b = Number(s.bottom) || 0
-  var w = Math.max(420, Math.round((sw - l - r) / 2))
-  var usable = sh - t - b - 2 * margin
-  var h = Math.max(360, Math.min(usable, Math.ceil(pageH) + padTop + padBottom))
+  var usableW = sw - l - r
+  var w = Math.max(420, Math.min(usableW, Math.round(usableW * kWelcomeShare)))
+  var h = Math.max(360, Math.min(kWelcomeMaxHeight, sh - t - b - 2 * margin))
   return { width: w, height: h }
+}
+
+// Whether the welcome window shows: while its panel is open, never during the tour (Take the tour
+// dismisses it; it comes back when the tour ends), and only once the checklist's first read has
+// landed or the wait for it is over.
+function windowShown(opened, touring, loaded, waited) {
+  return !!opened && !touring && (!!loaded || !!waited)
 }

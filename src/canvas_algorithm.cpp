@@ -137,7 +137,18 @@ PHLWORKSPACE CCanvasAlgorithm::rowWorkspace() const {
 }
 
 std::vector<double> CCanvasAlgorithm::rowWidths(double view_w) const {
-  return row::columnWidths(rowSizing(), rowScreenWidths(rowWorkspace(), view_w));
+  // A column is never narrower than its windows' minimum width (row::atLeastMinWidths).
+  std::vector<double> mins;
+  mins.reserve(m_columns.size());
+  for (const auto& col : m_columns) {
+    double most = 0;
+    for (const auto& ref : col.windows)
+      if (const auto t = ref.lock())
+        if (const auto min = t->minSize()) most = std::max(most, min->x);
+    mins.push_back(most);
+  }
+  return row::atLeastMinWidths(row::columnWidths(rowSizing(), rowScreenWidths(rowWorkspace(), view_w)), mins,
+                               view_w);
 }
 
 std::vector<row::ColumnSizing> CCanvasAlgorithm::rowSizing() const {

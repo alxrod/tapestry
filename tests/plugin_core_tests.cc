@@ -3706,6 +3706,22 @@ void TestTourPillAndArrivals() {
   CHECK(!a.add("t", 0));
 }
 
+void TestRowMinWidths() {
+  using omarchy::canvas::row::atLeastMinWidths;
+  // The laptop's two-window split (640 each on 1280): the welcome window asks for 832.
+  std::vector<double> mins{0, 832};
+  auto w = atLeastMinWidths({640, 640}, mins, 1280);
+  CHECK(w.size() == 2 && near(w[0], 640) && near(w[1], 832));
+  // Never wider than the view.
+  mins = {2000};
+  w = atLeastMinWidths({1280}, mins, 1280);
+  CHECK(near(w[0], 1280));
+  // A minimum below the column's width, none, or a missing entry changes nothing.
+  mins = {300, -1};
+  w = atLeastMinWidths({640, 640, 640}, mins, 1280);
+  CHECK(near(w[0], 640) && near(w[1], 640) && near(w[2], 640));
+}
+
 void TestRowMaxSizeWatch() {
   omarchy::canvas::row::MaxSizeWatch<int> watch;
   CHECK(!watch.changed(1, 640, 400));   // first sighting: what the row used
@@ -3736,6 +3752,7 @@ void TestRowMaxSize() {
 int main() {
   TestRowMaxSize();
   TestRowMaxSizeWatch();
+  TestRowMinWidths();
   TestTourPillAndArrivals();
   TestAgentCommandParsing();
   TestAgentClaims();

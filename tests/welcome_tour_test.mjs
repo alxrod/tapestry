@@ -164,20 +164,29 @@ check("highlights: only the windows known so far", T.highlights(partial) === "b=
 check("highlights: none in a step that points at nothing", T.highlights(inStep("fullscreen")) === "")
 check("highlights: none without a tour", T.highlights(null) === "")
 
-// The welcome window's size: half the width, as tall as the page up to the screen's height.
+// The welcome window's size: about two thirds of the width, the screen's height less a margin.
 const none = { left: 0, top: 0, right: 0, bottom: 0 }
-let z = T.windowSize(1280, 800, none, 640, 48, 24, 12)
-check("size: a laptop at 1.5x (1280x800 logical): the whole page, padding included", z.width === 640 && z.height === 712)
-z = T.windowSize(1280, 800, none, 900, 48, 24, 12)
-check("size: a page taller than the screen stops at the screen less a margin", z.height === 776)
-z = T.windowSize(1920, 1200, none, 640, 48, 24, 12)
-check("size: taller than the old half-screen cap when the page needs it", z.width === 960 && z.height === 712 && z.height > 600)
-z = T.windowSize(3072, 864, { left: 81, top: 53, right: 81, bottom: 53 }, 900, 48, 24, 12)
-check("size: inside the glasses' safe area", z.width === 1455 && z.height === 864 - 106 - 24)
-z = T.windowSize(800, 500, none, 100, 48, 24, 12)
+let z = T.windowSize(1280, 800, none, 12)
+check("size: a laptop at 1.5x (1280x800 logical): 832 wide, 776 tall (the row gives it what it has, ~750)",
+  z.width === 832 && z.height === 776)
+check("size: wider than half the screen, and taller than the 610 it got before",
+  z.width > 640 && z.height > 610)
+z = T.windowSize(1920, 1200, none, 12)
+check("size: a tall screen stops at 900", z.width === 1248 && z.height === 900)
+z = T.windowSize(3072, 864, { left: 81, top: 53, right: 81, bottom: 53 }, 12)
+check("size: inside the glasses' safe area", z.width === Math.round((3072 - 162) * 0.65) && z.height === 864 - 106 - 24)
+z = T.windowSize(500, 300, none, 12)
 check("size: never under 420 x 360", z.width === 420 && z.height === 360)
-z = T.windowSize(1280, 800, null, 640.4, 48, 24, 12)
-check("size: no safe area known, and a fractional page", z.height === 713)
+z = T.windowSize(1280, 800, null, 12)
+check("size: no safe area known", z.width === 832 && z.height === 776)
+
+// The welcome window shows while its panel is open, never during the tour, and once loaded.
+check("shown: open and loaded", T.windowShown(true, false, true, false))
+check("shown: open, the read still out, after the wait", T.windowShown(true, false, false, true))
+check("shown: not before the read lands or the wait ends", !T.windowShown(true, false, false, false))
+check("shown: Take the tour dismisses it", !T.windowShown(true, true, true, true))
+check("shown: the tour over, it comes back", T.windowShown(true, false, true, false))
+check("shown: never while the panel is closed", !T.windowShown(false, false, true, true))
 
 console.log(fail ? "welcome tour checks FAILED" : "welcome tour checks passed")
 process.exit(fail)

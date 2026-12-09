@@ -71,6 +71,16 @@ inline Place withinMaxSize(Place p, double max_w, double max_h) {
   return {p.x + (p.w - w) / 2.0, p.y + (p.h - h) / 2.0, w, h};
 }
 
+// Each column at least as wide as the widest minimum width its windows ask for (0 or less: none),
+// never wider than the view: a window that says it needs more room (the welcome window asks for
+// about two thirds of the screen) gets a wider column, and the row scrolls if they no longer fit.
+inline std::vector<double> atLeastMinWidths(std::vector<double> widths, std::span<const double> mins,
+                                            double view_w) {
+  for (std::size_t i = 0; i < widths.size() && i < mins.size(); ++i)
+    if (std::isfinite(mins[i]) && mins[i] > widths[i]) widths[i] = std::min(mins[i], view_w);
+  return widths;
+}
+
 // The maximum size each window in a row asked for last: a window that asks for a new one (the
 // welcome window, once its checklist has loaded) is laid out again, as Hyprland doesn't relayout a
 // tiled window for it. The first sighting is what the row already used.

@@ -1350,12 +1350,16 @@ does Omarchy menu > Tapestry > Help. `tapestry welcome off` and `tapestry welcom
 remove `welcome-off`, which is the window's "Don't show again" checkbox. An open window is left
 alone.
 
-**Its size.** The window asks for at most half the screen's width (inside the glasses' safe area
-there) and as much height as the whole checklist needs, so it doesn't scroll, up to the screen's
-height inside the safe area; never less than 420 x 360. Its content is padded more at the top and
-sides than at the bottom. A tapestry's row keeps any window to the maximum size it asks for (its
-own, or a `max_size` window rule), centered in its place, so alone on a tapestry it is a compact
-window in the middle rather than the whole view.
+**Its size.** About two thirds of the screen's width inside the glasses' safe area (832 of a
+1280-wide laptop at 1.5x), which it asks for as its minimum width as well as its maximum; and the
+screen's height inside the safe area less a margin, up to 900. A tapestry's row keeps every column
+at least as wide as the minimum width its windows ask for (up to the view), so the welcome window's
+column is that wide even beside another window, whose column keeps its width while the row scrolls;
+and it keeps a window to the maximum size it asks for (its own, or a `max_size` window rule),
+centered in its place. The size depends on the screen only, not on the page, so the checklist and
+its footer show without scrolling on a laptop. Its content is padded more at the top and sides
+than at the bottom. It maps only once the checklist has been read (or after 4 s), and Take the
+tour hides it until the tour ends.
 
 **The tour.** Take the tour opens the Map (`hyprctl tapestry-map open`) and then three practice
 windows straight into it as cards: before opening them it asks the plugin for each by title with
@@ -1367,7 +1371,8 @@ the view) and `SUPER+J` (stacking), the standard dwindle key bindings for Omarch
 fingers sideways to move between windows. Finish tour closes the practice windows and brings the
 welcome window back in focus mode (`tapestry welcome --focus`, which focuses it: a Map-only window
 focused by the user comes back into the working set). Without the Map the windows tile and it
-starts at `SUPER+F`. The omnibar is left out of the tour.
+starts at `SUPER+F`. The omnibar is left out of the tour. The welcome window is out of the way
+for the whole tour, and maps again (into focus mode) when it ends, by Finish or Exit tour.
 
 **The checklist.** `tapestry onboarding --json` prints `{"rows": [...]}`, in display order, and is
 the only source of row state and fix commands; the window renders it and runs a fix's `argv`

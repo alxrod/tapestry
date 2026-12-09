@@ -168,8 +168,8 @@ b_restaurant() {
 # The staged airline window: an airline's or a checkout's title, never a Yelp page (whose titles say
 # "Reviews") or a Google Flights results page.
 b_return() {
-  until_ok $((agent_minutes * 60)) "hyprctl clients -j | jq -e 'any(.[]; (.title | test(\"New York to Boston|checkout|payment|review|jetblue|delta|american|united\"; \"i\")) and (.title | test(\"yelp|google\"; \"i\") | not))' >/dev/null" || return 1
-  guard_window 'New York to Boston|checkout|payment|review|jetblue|delta|american|united' 'yelp|google'
+  until_ok $((agent_minutes * 60)) "hyprctl clients -j | jq -e 'any(.[]; (.title | test(\"New York to Boston|checkout|payment|review|jetblue|delta|american|united\"; \"i\")) and (.title | test(\"yelp|google flights\"; \"i\") | not))' >/dev/null" || return 1
+  guard_window 'New York to Boston|checkout|payment|review|jetblue|delta|american|united' 'yelp|google flights'
 }
 b_not_booked() {
   g 'rc=0; for a in $(hyprctl clients -j | jq -r ".[] | select(.class | test(\"chrom\"; \"i\")) | .address"); do bash ~/tapestry/tests/demo/assert-not-booked.sh "$a" || { [ $? -eq 1 ] && rc=1; }; done; exit $rc' &&

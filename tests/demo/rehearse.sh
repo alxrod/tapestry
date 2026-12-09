@@ -130,9 +130,14 @@ b_map() {
   sleep 2
   echo "Map opened and closed"
 }
+# Any non-empty HTML page under ~/Work/nyc-trip (the agent names it), shown in the working set: a
+# window on the home, not hidden, titled like an itinerary, or a Chromium --app window of that very
+# file (its class is chrome-__<path, / as _>-Default). Prints the file and window it matched.
 b_itinerary() {
-  until_ok $((agent_minutes * 60)) "test -s ~/Work/nyc-trip/itinerary.html && hyprctl clients -j | jq -e --argjson ws $WS 'any(.[]; .workspace.id == \$ws and .hidden == false and (.title | test(\"itinera\"; \"i\")))' >/dev/null" &&
-    echo "itinerary written and in the working set"
+  local check
+  # shellcheck disable=SC2016 # runs in the guest; WSNUM is filled in below
+  check='( for f in $(find ~/Work/nyc-trip -name "*.html" -size +0 2>/dev/null); do b=${f##*/}; m=$(hyprctl clients -j | jq -r --argjson ws WSNUM --arg b "$b" '"'"'first(.[] | select(.workspace.id == $ws and .hidden == false and ((.title | test("itinera"; "i")) or (.class | contains($b))))) | "\(.address) \(.class) \(.title)"'"'"'); if [ -n "$m" ]; then echo "itinerary file $f, presented as window $m"; exit 0; fi; done; exit 1 )'
+  until_ok $((agent_minutes * 60)) "${check//WSNUM/$WS}"
 }
 guard_window() { # guard_window TITLE_REGEX: assert-not-booked on the newest window whose title matches
   g "a=\$(hyprctl clients -j | jq -r --arg r '$1' '[.[] | select(.title | test(\$r; \"i\"))] | last | .address // empty'); [ -n \"\$a\" ] && bash ~/tapestry/tests/demo/assert-not-booked.sh \"\$a\""

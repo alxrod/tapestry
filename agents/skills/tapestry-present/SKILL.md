@@ -110,26 +110,31 @@ When the options are open, the page is written and each booking is staged
 (step 5), present the page:
 
 ```bash
-tapestry agent window                                    # your own terminal's address
-tapestry agent present PAGE_ADDR --beside TERMINAL_ADDR
+tapestry agent present PAGE_ADDR                 # staged bookings after it: PAGE_ADDR BOOKING_ADDR ...
 ```
 
-`present` moves the page into the user's working set, as a column right of
-your terminal, without moving their focus. Staged booking windows can go
-beside it when that helps:
-`tapestry agent present PAGE_ADDR BOOKING_ADDR --beside TERMINAL_ADDR`. When `window` finds no terminal
-(exit 4: your session has none), leave the page in the Map and tell the
-user it is there. Never pass `--focus`. The option windows stay
-in the Map. `tapestry agent stow PAGE_ADDR` takes the page back to the Map
-if the user asks.
+`present` moves the page into the user's working set without moving their
+focus: as a column right of your terminal when your terminal is shown in
+your home, and where the user's next window would go when you have none
+(`tapestry agent window` exits 4, as when your home comes from
+`TAPESTRY_AGENT_WORKSPACE` or `attach`). It works either way: no terminal is
+never a reason to leave the page in the Map. A page you opened with
+`open --app` may already be in the working set; leave it there (presenting
+it again changes nothing).
+
+**Always end with the page presented** in the user's working set. Never
+`stow` it yourself at the end; `tapestry agent stow PAGE_ADDR` is only for
+when the user asks for it back in the Map. Never pass `--focus`. The option
+windows stay in the Map.
 
 ## 5. Book in the background, and stop at the final confirm
 
 When the user asks you to book, or the plan says to, do it in the option's
 window (or a booking page you `tapestry agent open`) through
 `tapestry agent click|type`, following `tapestry-agent`'s booking steps:
-drive it to the last review or cart screen, switch sites when one blocks
-you, and stop before the final button.
+drive it to the last review or cart screen, keep switching to other sites
+or providers when one blocks you (at least three before you call it
+blocked), and stop before the final button.
 
 - **Always stop at the final confirm step.** Never press the final
   confirm, book, pay, reserve or place-order button. Never complete a real

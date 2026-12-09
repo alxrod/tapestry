@@ -185,13 +185,14 @@ other, groups well apart; the user sees the groups, not labels.
 ### Showing the user a result
 
 ```bash
-tapestry agent present ADDR                # into the user's working set, right of your terminal
+tapestry agent present ADDR                # into the user's working set, right of your terminal if shown
 tapestry agent present A B --beside ADDR   # several, in order, right of another window
 tapestry agent stow ADDR                   # back to the Map (to where you placed it, if you did)
 ```
 
-`present` adds a column beside your terminal and leaves the rest of the user's
-working set alone; their focus stays where it is (`--focus` only when the
+`present` adds a column beside your terminal (with no terminal of yours, as
+when `tapestry agent window` exits 4, where the user's next window would go:
+it works without one) and leaves the rest of the user's working set alone; their focus stays where it is (`--focus` only when the
 user asked to be taken there). Present only what you are handing over, such
 as a finished itinerary or report, never pages you are still working in.
 
@@ -284,9 +285,19 @@ or cart screen, then **stop**:
   button finishes it. Say it is ready to confirm, never that it is booked.
 
 **A site that blocks or fails** (Access Denied, a captcha, "something went
-wrong", a booking page that won't load): don't stop. Book the same thing
-on another site, such as another restaurant booking platform or the
-airline's own site instead of an aggregator's booking step, and carry on.
+wrong", a booking handoff that errors, a page that won't load): don't stop.
+Work through the alternatives until one reaches its review or cart screen,
+and try **at least three** before you report it blocked:
+
+- a flight: each other airline that flies the route (nonstop first), on its
+  own site or a deep link carrying the date, rather than an aggregator's
+  booking step;
+- a table: the same restaurant on another booking platform or its own site,
+  then comparable restaurants nearby at the same time and party size;
+- anything else: the same thing from another seller, then a close
+  substitute.
+
+When you report one blocked, name each site you tried and what stopped it.
 A slow page isn't a failure: wait and look again (time slots can take 20
 seconds to appear) rather than reloading.
 

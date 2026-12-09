@@ -1,6 +1,6 @@
 -- tapestry: how things look while XREAL glasses are plugged in.
 --
--- Working mode tiles the windows you picked in the Map as the row described here, on the glasses
+-- Focus mode tiles the windows you picked in the Map as the row described here, on the glasses
 -- and on the laptop alike (`laptop`). Normal workspaces (dwindle, scrolling, floating) and the
 -- Map itself are never changed by this file. The bar's widgets gather beside the clock (the last
 -- setting).
@@ -43,7 +43,7 @@
 -- enough to bring its leftmost or rightmost window to the center.
 
 return {
-  -- Lay Working mode out as the row. Off: dwindle, on the glasses and the laptop.
+  -- Lay focus mode out as the row. Off: dwindle, on the glasses and the laptop.
   enabled = true,
 
   -- The row on the laptop too, at the laptop's widths below. Off: dwindle on the laptop.

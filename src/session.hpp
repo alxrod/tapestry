@@ -6,6 +6,8 @@
 #include "agent.hpp"
 #include "dot_ground.hpp"
 #include "edge_markers.hpp"
+#include "tour_events.hpp"
+#include "working_row.hpp"
 #include "working_set.hpp"
 
 #include "hypr_compat.hpp"
@@ -27,6 +29,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace omarchy::canvas {
@@ -69,6 +72,9 @@ class MapSession {
   bool keepsTiled(const PHLWINDOW& w) const noexcept;
   // A window's first commit, before it maps (runtime.cpp's commitWindow hook).
   void onInitialCommit(PHLWINDOW w);
+  // Any later commit (runtime.cpp's commitWindow hook): a tiled window in a tapestry's row whose
+  // maximum size changed is laid out again, so the row keeps it to the new one.
+  void onWindowCommit(PHLWINDOW w);
   bool isHiddenByCanvas(PHLWINDOW w) const noexcept;
 
   // Map controls (called by dispatch.cpp / input.cpp).
@@ -121,8 +127,24 @@ class MapSession {
   // which sends each one to Working mode.
   bool anyMapPick() const noexcept;
   void commitMapPicks();
+  // The onboarding tour's events on Hyprland's event socket (tour_events.hpp): tapestry>>KIND,WS,...
+  void postTourEvent(std::string_view kind, WorkspaceId ws, std::vector<std::string> extra = {});
+  // A pan of the Map on this monitor ended (or, for a wheel, happened).
+  void postMapPan(PHLMONITOR mon);
+  // A Map card's drag ended with the card somewhere new.
+  void postCardMoved(PHLMONITOR mon, WindowId window);
+  // `hyprctl tapestry-cards`: the focused monitor's Map cards.
+  std::string cardsJson();
+  // `hyprctl tapestry-tour-highlight`: the windows the onboarding tour points at, which
+  // RENDER_POST_WINDOWS outlines where they are on each frame (tour::parseHighlights). False,
+  // changing nothing, when refused.
+  bool setTourHighlights(std::string_view arg);
+  // `hyprctl tapestry-map arrive TITLE`: the next window with exactly this title, within a few
+  // seconds, opens Map-only on its tapestry (tour::Arrivals). False when refused.
+  bool expectMapOnly(std::string title);
   void applyWorkingSetDiff(WorkspaceId ws_id, PHLMONITOR mon, const WorkingSetDiff& diff);
-  void leaveMapWithOnly(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanvasState& st, WindowId wid);
+  void leaveMapWithOnly(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanvasState& st, WindowId wid,
+                        tour::Leave how);
   void damageMapViewport(PHLMONITOR mon);
   void damageNativeSurfaceInMap(PHLMONITOR mon, PHLWINDOW w, SP<Desktop::View::CWLSurface> hl,
                                 SP<CWLSurfaceResource> surface);
@@ -146,6 +168,27 @@ class MapSession {
 
  private:
   void onWindowOpenEarly(PHLWINDOW w);
+  // Posts map-close with how it was left and the working set it left with.
+  void postMapLeft(WorkspaceId ws, const WorkspaceCanvasState& st, tour::Leave how);
+  // True while commitMapPicks runs, so the Map's leave says it was a Shift pick.
+  bool committing_picks_ = false;
+  // The tour's highlights, and per monitor the boxes they were drawn at last, so a highlight that
+  // moves (or goes) is damaged where it was as well as where it is.
+  std::vector<tour::Highlight> tour_highlights_;
+  tour::Arrivals arrivals_;
+  // Windows that matched an arrival, between onWindowOpenEarly and onWindowOpen.
+  std::vector<PHLWINDOWREF> arrived_;
+  // The maximum size each tiled row window asked for last (onWindowCommit).
+  row::MaxSizeWatch<WindowId> max_sizes_;
+  std::map<Monitor::CMonitor*, std::vector<holodesk::canvas::Bounds>> tour_drawn_;
+  // Where a highlighted window is on `mon` this frame (monitor-local logical px): its Map card
+  // while the Map (or the Map as it closes) shows there, else the window itself on the
+  // monitor's workspace. Nothing when it isn't shown there.
+  std::optional<holodesk::canvas::Bounds> tourHighlightBox(PHLMONITOR mon, WindowId id, const PHLWINDOW& w);
+  // The highlights on `mon` this frame, each with its label.
+  std::vector<std::pair<holodesk::canvas::Bounds, std::string>> tourHighlightsOn(PHLMONITOR mon);
+  void damageTourHighlights(PHLMONITOR mon);
+
   void onWindowOpen(PHLWINDOW w);
   void onWindowClose(PHLWINDOW w);
   void onWindowMoveToWorkspace(PHLWINDOW w, PHLWORKSPACE ws);

@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <map>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -52,6 +53,54 @@ struct Settings {
   bool follow_focus = true;
   // The row on other screens than the glasses (the laptop) too.
   bool laptop = true;
+};
+
+// A window's place in the row, no larger than its maximum size and centered in it: as Hyprland's
+// pseudotiling does, so a window that says how large it can be (the welcome window keeps to half
+// the screen) isn't stretched over its whole column. A maximum of 0 (or none, or not finite) on a
+// side is no limit there.
+struct Place {
+  double x = 0, y = 0, w = 0, h = 0;
+};
+inline Place withinMaxSize(Place p, double max_w, double max_h) {
+  const auto limit = [](double have, double most) {
+    return std::isfinite(most) && most >= 1.0 && most < have ? most : have;
+  };
+  const double w = limit(p.w, max_w);
+  const double h = limit(p.h, max_h);
+  return {p.x + (p.w - w) / 2.0, p.y + (p.h - h) / 2.0, w, h};
+}
+
+// Each column at least as wide as the widest minimum width its windows ask for (0 or less: none),
+// never wider than the view: a window that says it needs more room (the welcome window asks for
+// about two thirds of the screen) gets a wider column, and the row scrolls if they no longer fit.
+inline std::vector<double> atLeastMinWidths(std::vector<double> widths, std::span<const double> mins,
+                                            double view_w) {
+  for (std::size_t i = 0; i < widths.size() && i < mins.size(); ++i)
+    if (std::isfinite(mins[i]) && mins[i] > widths[i]) widths[i] = std::min(mins[i], view_w);
+  return widths;
+}
+
+// The maximum size each window in a row asked for last: a window that asks for a new one (the
+// welcome window, once its checklist has loaded) is laid out again, as Hyprland doesn't relayout a
+// tiled window for it. The first sighting is what the row already used.
+template <class Id>
+class MaxSizeWatch {
+ public:
+  // True when `id`'s maximum (0 or less: none) differs from the last one seen.
+  bool changed(Id id, double w, double h) {
+    const auto [it, first] = seen_.try_emplace(id, Size{w, h});
+    if (first || (it->second.w == w && it->second.h == h)) return false;
+    it->second = {w, h};
+    return true;
+  }
+  void forget(Id id) { seen_.erase(id); }
+
+ private:
+  struct Size {
+    double w = 0, h = 0;
+  };
+  std::map<Id, Size> seen_;
 };
 
 // A width set by hand can go narrower than the defaults, but not away.

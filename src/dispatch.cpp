@@ -141,6 +141,27 @@ void installDispatch(HANDLE handle) {
 
   g_s1_cmds.push_back(HyprlandAPI::registerHyprCtlCommand(
       handle, IPC::Socket1::SCommand{
+                  "tapestry-cards",
+                  IPC::Socket1::COMMAND_MATCH_EXACT,
+                  [](const IPC::Socket1::SRequest&) -> IPC::Socket1::SResponse {
+                    return g_session.cardsJson();
+                  },
+              }));
+
+  // tapestry-tour-highlight ADDR=LABEL;... | clear: the windows the onboarding tour points at.
+  g_s1_cmds.push_back(HyprlandAPI::registerHyprCtlCommand(
+      handle, IPC::Socket1::SCommand{
+                  "tapestry-tour-highlight",
+                  IPC::Socket1::COMMAND_MATCH_PREFIX,
+                  [](const IPC::Socket1::SRequest& req) -> IPC::Socket1::SResponse {
+                    std::string_view arg = req.command;
+                    if (arg.starts_with("tapestry-tour-highlight")) arg.remove_prefix(23);
+                    return g_session.setTourHighlights(arg) ? "ok" : "refused";
+                  },
+              }));
+
+  g_s1_cmds.push_back(HyprlandAPI::registerHyprCtlCommand(
+      handle, IPC::Socket1::SCommand{
                   "tapestry-debug",
                   IPC::Socket1::COMMAND_MATCH_EXACT,
                   [](const IPC::Socket1::SRequest&) -> IPC::Socket1::SResponse {
@@ -165,6 +186,8 @@ void installDispatch(HANDLE handle) {
                       ok = g_session.closeMap();
                     else if (cmd.starts_with("app "))  // app ID... (the omnibar; bringAppWindow)
                       ok = g_session.bringAppWindow(appIdWords(std::string_view(cmd).substr(4)));
+                    else if (cmd.starts_with("arrive "))  // TITLE: opens Map-only (the tour)
+                      ok = g_session.expectMapOnly(trim(std::string_view(cmd).substr(7)));
                     return ok ? "ok" : "ignored";
                   },
               }));

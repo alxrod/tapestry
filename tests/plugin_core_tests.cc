@@ -16,6 +16,7 @@
 #include "island.hpp"
 #include "json_escape.hpp"
 #include "map_only_park.hpp"
+#include "tour_events.hpp"
 #include "working_row.hpp"
 #include "working_set.hpp"
 #include "xreal_edge_fade.hpp"
@@ -27,6 +28,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <set>
@@ -310,7 +312,7 @@ void TestMapOpensOnWorkingSet() {
 }
 
 // The omnibar launching an app that is open in the Map: its window of that app focused last,
-// its card centred, then Working mode with only it.
+// its card centred, then focus mode with only it.
 void TestRelaunchBringsTheAppsWindow() {
   using omarchy::canvas::appIdNamed;
   using omarchy::canvas::appIdWords;
@@ -625,7 +627,7 @@ void TestWorkingSetLifecycle() {
   }
   CHECK(card_1002 != nullptr);
   if (!card_1002) return;
-  // Where the card sits across the Map, as a share of its width, for Working mode on the glasses.
+  // Where the card sits across the Map, as a share of its width, for focus mode on the glasses.
   const double card_center_x = (card_1002->bounds.x + card_1002->bounds.width / 2) / 1920;
   const Point p{card_1002->hits.title.x + 20, card_1002->hits.title.y + 15};
   CHECK(ws1->engine().PointerDown(p, 1, 1, 110));
@@ -823,7 +825,7 @@ void TestShiftPickTilesApartCards() {
     }
   }
 
-  // One window picked: it goes to Working mode on its own.
+  // One window picked: it goes to focus mode on its own.
   ws->setMapOpen(true);
   CHECK(ws->togglePick(middle));
   CHECK(ws->commitPick(200));
@@ -1091,7 +1093,7 @@ void TestMapCardsFollowWindows() {
   CHECK(engine.RefitNativeCards());
   CHECK(same(card(1).width, 901 * 1.3));
 
-  // Changed again, then Working mode tiles T3 wider: the Map takes the new size.
+  // Changed again, then focus mode tiles T3 wider: the Map takes the new size.
   draft = engine.layout();
   for (auto& c : draft.cards)
     if (Top(c) == 1) c.bounds.width = 1500;
@@ -3637,7 +3639,121 @@ void TestAgentDialogOnTile() {
   CHECK(near(at.x, 0) && near(at.y, 38));
 }
 
+void TestTourEvents() {
+  using namespace omarchy::canvas::tour;
+  CHECK(eventData("map-open", 3) == "map-open,3");
+  CHECK(eventData("map-close", 2, {"shift-pick", "a1", "b2"}) == "map-close,2,shift-pick,a1,b2");
+  CHECK(address(0x55d0beefULL) == "55d0beef");
+  CHECK(leaveName(Leave::kPick) == "pick");
+  CHECK(leaveName(Leave::kShiftPick) == "shift-pick");
+  CHECK(leaveName(Leave::kMarquee) == "marquee");
+  CHECK(leaveName(Leave::kDismiss) == "dismiss");
+  CHECK(leaveName(Leave::kLaunch) == "launch");
+  CHECK(cardsJson("eDP-1", false, {}) == R"({"monitor":"eDP-1","map_open":false,"cards":[]})");
+  CHECK(cardsJson("eDP-1", true, {{"a1", 10.4, 20, 300, 200, true}, {"b2", 0, 0, 1, 1, false}}) ==
+        R"({"monitor":"eDP-1","map_open":true,"cards":[)"
+        R"({"address":"a1","x":10,"y":20,"w":300,"h":200,"selected":true},)"
+        R"({"address":"b2","x":0,"y":0,"w":1,"h":1,"selected":false}]})");
+
+  // The tour's highlights: the whole set each time, refused whole when any entry is bad.
+  auto h = parseHighlights("0xAB12=1; cd=Drag the top ;");
+  const Highlight first{"ab12", "1"}, second{"cd", "Drag the top"};
+  CHECK(h && h->size() == 2 && (*h)[0] == first && (*h)[1] == second);
+  CHECK(parseHighlights("") && parseHighlights("")->empty());
+  CHECK(parseHighlights(" clear ") && parseHighlights("clear")->empty());
+  CHECK(parseHighlights("ab=") && (*parseHighlights("ab="))[0].label.empty());
+  CHECK(!parseHighlights("ab"));
+  CHECK(!parseHighlights("xyz=1"));
+  CHECK(!parseHighlights("=1"));
+  CHECK(!parseHighlights("ab=1;zz=2"));
+  CHECK(!parseHighlights("ab=" + std::string(33, 'x')));
+  CHECK(!parseHighlights("ab=a\x01b"));
+  CHECK(!parseHighlights("1=a;2=a;3=a;4=a;5=a;6=a;7=a;8=a;9=a"));
+  CHECK(parseHighlights("1=a;2=a;3=a;4=a;5=a;6=a;7=a;8=a"));
+}
+
+void TestTourPillAndArrivals() {
+  using namespace omarchy::canvas::tour;
+  const Rect screen{0, 0, 1920, 1200};
+  // In view: the box's top-left corner, inset.
+  auto p = pillPlace({100, 200, 400, 300}, 40, 40, 12, screen);
+  CHECK(p && *p == (Rect{112, 212, 40, 40}));
+  // A card partly off the left edge keeps its pill on screen, inside what shows of the card.
+  p = pillPlace({-373, 348, 645, 413}, 40, 40, 12, screen);
+  CHECK(p && p->x == 12 && p->y == 360);
+  // Off the top too.
+  p = pillPlace({500, -100, 400, 300}, 40, 40, 12, screen);
+  CHECK(p && p->x == 512 && p->y == 12);
+  // Inside the glasses' safe area, not just the screen.
+  p = pillPlace({-50, 300, 400, 300}, 40, 40, 12, {81, 53, 3072 - 162, 864 - 106});
+  CHECK(p && p->x == 93 && p->y == 312);
+  // A sliver in view: the pill stays at the near edge rather than past the far one.
+  p = pillPlace({-390, 300, 400, 300}, 40, 40, 12, screen);
+  CHECK(p && p->x == 12);
+  // Wholly off screen: no pill.
+  CHECK(!pillPlace({-500, 300, 400, 300}, 40, 40, 12, screen));
+  CHECK(!pillPlace({100, 1300, 400, 300}, 40, 40, 12, screen));
+
+  Arrivals a;
+  CHECK(a.empty() && !a.add("", 0));
+  CHECK(a.add("Tapestry practice 1", 0) && a.add("Tapestry practice 2", 0));
+  CHECK(!a.take("Tapestry practice 3", 100));
+  CHECK(a.take("Tapestry practice 1", 100));
+  CHECK(!a.take("Tapestry practice 1", 200));  // one window per request
+  CHECK(!a.take("Tapestry practice 2", kArrivalTtlMs + 1));  // lapsed
+  CHECK(a.empty());
+  for (int i = 0; i < 16; ++i) CHECK(a.add("t", 0));
+  CHECK(!a.add("t", 0));
+}
+
+void TestRowMinWidths() {
+  using omarchy::canvas::row::atLeastMinWidths;
+  // The laptop's two-window split (640 each on 1280): the welcome window asks for 832.
+  std::vector<double> mins{0, 832};
+  auto w = atLeastMinWidths({640, 640}, mins, 1280);
+  CHECK(w.size() == 2 && near(w[0], 640) && near(w[1], 832));
+  // Never wider than the view.
+  mins = {2000};
+  w = atLeastMinWidths({1280}, mins, 1280);
+  CHECK(near(w[0], 1280));
+  // A minimum below the column's width, none, or a missing entry changes nothing.
+  mins = {300, -1};
+  w = atLeastMinWidths({640, 640, 640}, mins, 1280);
+  CHECK(near(w[0], 640) && near(w[1], 640) && near(w[2], 640));
+}
+
+void TestRowMaxSizeWatch() {
+  omarchy::canvas::row::MaxSizeWatch<int> watch;
+  CHECK(!watch.changed(1, 640, 400));   // first sighting: what the row used
+  CHECK(!watch.changed(1, 640, 400));   // the same again
+  CHECK(watch.changed(1, 640, 720));    // the checklist loaded: taller
+  CHECK(!watch.changed(1, 640, 720));
+  CHECK(watch.changed(1, 0, 0));        // no maximum any more
+  CHECK(!watch.changed(2, 0, 0));       // another window, first sighting
+  watch.forget(1);
+  CHECK(!watch.changed(1, 640, 400));   // a window gone and back starts afresh
+}
+
+void TestRowMaxSize() {
+  using omarchy::canvas::row::withinMaxSize;
+  // Half the screen at most: centered in a whole-view column.
+  auto p = withinMaxSize({0, 40, 1600, 960}, 800, 480);
+  CHECK(near(p.x, 400) && near(p.y, 280) && near(p.w, 800) && near(p.h, 480));
+  // No limit (0, or infinite), or one larger than the place: unchanged.
+  p = withinMaxSize({10, 20, 300, 200}, 0, 0);
+  CHECK(near(p.x, 10) && near(p.y, 20) && near(p.w, 300) && near(p.h, 200));
+  p = withinMaxSize({10, 20, 300, 200}, std::numeric_limits<double>::infinity(), 900);
+  CHECK(near(p.w, 300) && near(p.h, 200));
+  // One side only.
+  p = withinMaxSize({0, 0, 1000, 800}, 0, 400);
+  CHECK(near(p.x, 0) && near(p.w, 1000) && near(p.y, 200) && near(p.h, 400));
+}
+
 int main() {
+  TestRowMaxSize();
+  TestRowMaxSizeWatch();
+  TestRowMinWidths();
+  TestTourPillAndArrivals();
   TestAgentCommandParsing();
   TestAgentClaims();
   TestAgentWindowsOpen();
@@ -3706,6 +3822,7 @@ int main() {
   TestMapOnlyCardBounds();
   TestMapOnlyCardsLandBesideTheWorkingSet();
   TestWorkingSetLifecycle();
+  TestTourEvents();
   TestElfBuildIdParser();
   TestMapDragKeepsTheGap();
   TestMapMarqueeFromContentPicksAnyOverlap();

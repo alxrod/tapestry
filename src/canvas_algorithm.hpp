@@ -183,6 +183,8 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
   // On lifting the fingers: settle on the next stop (row::snapStops: on the glasses a window
   // centered or halfway between two, on the laptop windows against its edges), if the settings say so.
   void settleRow();
+  // The row's scroll offset: where the layout places it, not how far an animation has got.
+  double rowOffset() const noexcept { return m_offset; }
   // For `hyprctl tapestry-status`: windows per column and the scroll offset.
   std::string rowStatusJson() const;
 
@@ -382,6 +384,8 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
   std::optional<Vector2D> rowPredictSize();
   void rowSwap(const SP<Layout::ITarget>& a, const SP<Layout::ITarget>& b);
   void rowMoveInDirection(const SP<Layout::ITarget>& t, Math::eDirection dir);
+  // `box` no larger than a window's maximum size, centered in it (row::withinMaxSize).
+  static CBox withinMaxSize(CBox box, const std::optional<Vector2D>& max);
   void rowToggleSplit(size_t column, size_t index);
   void rowArrange(const TargetArrangement& tree, std::optional<double> center_at);
   void enterRow();

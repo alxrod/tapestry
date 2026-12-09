@@ -120,7 +120,7 @@ hl.config({
   },
 })
 
--- Working mode on XREAL glasses tiles as a scrolling row; its settings are in
+-- Focus mode on XREAL glasses tiles as a scrolling row; its settings are in
 -- ~/.config/hypr/tapestry-glasses.lua (defaults: /usr/share/omarchy-tapestry/tapestry-glasses.lua). It is
 -- loaded with require, so Hyprland reloads the config when the file is saved. Without the file,
 -- or for a setting it leaves out, the plugin's defaults apply.

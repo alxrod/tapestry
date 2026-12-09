@@ -4,6 +4,7 @@
 
 #include "island.hpp"
 #include "session.hpp"
+#include "tour_events.hpp"
 
 #include "hypr_compat.hpp"
 #include <hyprland/src/desktop/view/window/Window.hpp>
@@ -46,6 +47,14 @@ void renderEdgeMarkers(Render::CRenderContext& ctx, PHLMONITOR mon, const Monito
 // round ends in the ground's color.
 void renderIslandStrip(Render::CRenderContext& ctx, PHLMONITOR mon, const MonitorMapFrame& phase,
                        const island::Cut& cut, const CanvasTheme& theme, float alpha);
+
+// One of the onboarding tour's highlights: an outline around `box_local` (a window or its Map
+// card, monitor-local logical px) in the active border's colours, and `label` on a pill in its
+// top-left corner, kept inside `visible` (tour::pillPlace). Drawn on every frame from where the
+// window is then, so it never lags.
+void renderTourHighlight(Render::CRenderContext& ctx, PHLMONITOR mon,
+                         const holodesk::canvas::Bounds& box_local, const std::string& label,
+                         const tour::Rect& visible);
 
 void resetChromeCaches() noexcept;
 

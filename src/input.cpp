@@ -71,6 +71,10 @@ constexpr uint32_t heldBit(int btn) noexcept { return 1u << btn; }
 // A left press that picked a card with Shift: its release is the pick's too, not the engine's.
 bool g_pick_press = false;
 
+// When the Map wheel last said the Map panned: a wheel has no end, so the tour hears of it at
+// most twice a second.
+double g_last_wheel_pan_ms = -1e9;
+
 // Shift, and no other modifier: Shift-clicks pick windows to take to Working mode together.
 bool shiftOnly() noexcept {
   if (!g_pInputManager) return false;
@@ -281,11 +285,26 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
     g_held_buttons |= heldBit(btn);
     st->engine().PointerDown(local, btn, clicks, now);
   } else {
-    // A card the user drags is theirs to place from then on, not where an agent put it.
+    // The gesture this release ends: a card the user drags is theirs to place from then on, not
+    // where an agent put it; and the onboarding tour's events.
     const auto& g = st->engine().gesture();
-    const auto dragged = g.kind == holodesk::canvas::GestureKind::kMapMove && g.moved ? g.card : 0;
+    const auto ended_kind = g.kind;
+    const bool ended_moved = g.moved;
+    const WindowId ended_window = g.window;
+    const auto ended_card = g.card;
     st->engine().PointerUp(local, btn, now);
-    if (dragged) st->userMovedCard(dragged);
+    if (ended_kind == holodesk::canvas::GestureKind::kMapMove && ended_moved && ended_card)
+      st->userMovedCard(ended_card);
+    if (ended_kind == holodesk::canvas::GestureKind::kMapPan && ended_moved)
+      g_session.postMapPan(mon);
+    if (ended_kind == holodesk::canvas::GestureKind::kMapMove && ended_moved) {
+      WindowId moved = ended_window;
+      if (!moved) {
+        if (const auto* card = holodesk::canvas::FindCard(st->engine().layout(), ended_card))
+          moved = holodesk::canvas::Top(*card);
+      }
+      if (moved) g_session.postCardMoved(mon, moved);
+    }
   }
 
   g_session.onMapInputMutated(mon, *st, now);
@@ -318,6 +337,11 @@ void onMouseAxis(IPointer::SAxisEvent event, Event::SCallbackInfo& info) {
   st->engine().Wheel(dx, dy, now, holodesk::canvas::WheelSource::kNotched);
 
   g_session.onMapInputMutated(mon, *st, now);
+  // A wheel has no end: say the Map panned at most twice a second.
+  if (now - g_last_wheel_pan_ms > 500.0) {
+    g_last_wheel_pan_ms = now;
+    g_session.postMapPan(mon);
+  }
   info.cancelled = true;
 }
 
@@ -413,6 +437,7 @@ void onSwipeEnd(IPointer::SSwipeEndEvent event, Event::SCallbackInfo& info) {
   const double now = g_session.nowMs();
   st->engine().ScrollLifted(now);
   g_session.onMapInputMutated(mon, *st, now);
+  if (g_swipe_kind == MapSwipe::kPan) g_session.postMapPan(mon);
 }
 
 void onKeyboardKey(IKeyboard::SKeyEvent event, Event::SCallbackInfo& info) {

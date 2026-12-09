@@ -17,6 +17,8 @@ topic=pk-faketopic0000000000000000
 mkdir -p "$XDG_CONFIG_HOME/passkey-push"
 export NTFY_TOPIC=$topic NTFY_SERVER=http://127.0.0.1:$port PASSKEY_PUSH_PAIR_TIMEOUT=3
 phone() { echo "$1" >"$state/phone"; }
+# Which apps the phone tapped a test notification of (tapestry's welcome window reads it).
+connected=$XDG_CONFIG_HOME/passkey-push/connected
 
 # Events mode: drive it like the panel does, over a coprocess --------------------------------
 start_events() {
@@ -41,6 +43,7 @@ stop_events() {
 : >"$work/events.log"
 phone tap
 start_events
+check "not connected before a tap" missing "$connected"
 check "events: ready first" eq "$(next_state)" ready
 check "events: ready carries the topic and server" \
   has "{\"state\":\"ready\",\"topic\":\"$topic\",\"server\":\"$NTFY_SERVER\",\"bark\":\"\"}" "$work/events.log"
@@ -48,6 +51,7 @@ send
 check "events: sending" eq "$(next_state)" sending
 check "events: waiting once sent" eq "$(next_state)" waiting
 check "events: a tap connects" eq "$(next_state)" connected
+check "events: the tap marks ntfy connected" eq "$(cat "$connected")" ntfy
 check "the notification went to the topic" has "\"topic\": \"$topic\"" "$state/published"
 check "its tap target is a one-off reply topic" has "\"click\": \"$NTFY_SERVER/pk-pair-" "$state/published"
 
@@ -64,6 +68,7 @@ send
 check "events: sending again" eq "$(next_state)" sending
 check "events: waiting again" eq "$(next_state)" waiting
 check "events: connected after sending again" eq "$(next_state)" connected
+check "events: marked connected once" eq "$(cat "$connected")" ntfy
 stop_events
 check "events: exits when stdin closes" eq "$(kill -0 "$events_pid" 2>/dev/null && echo running || echo gone)" gone
 
@@ -104,16 +109,20 @@ check "the panel's side (--events) never touches the services, even when ntfy co
 
 # Terminal flow: pair sets up first, then walks through it ----------------------------------------------------------------------------
 phone tap
+rm -f "$connected"
 "$script" pair --terminal <<<$'2\n\n' >"$work/term.out" 2>&1
 check "terminal: a tap connects" eq "$?" 0
+check "terminal: the tap marks ntfy connected" eq "$(cat "$connected")" ntfy
 check "terminal: offers Bark and ntfy" has "1. Bark" "$work/term.out"
 check "terminal: says connected" has "Connected." "$work/term.out"
 check "terminal: shows the topic" has "$topic" "$work/term.out"
 check "terminal: saved the topic it was given" has_line "NTFY_TOPIC=$topic" "$XDG_CONFIG_HOME/passkey-push/env"
 check "terminal: restarted the watcher once set up" has "systemctl --user restart passkey-push.service" "$FAKE_CALLS"
 phone none
+rm -f "$connected"
 printf '2\n\n\n' | "$script" pair --terminal >"$work/term.out" 2>&1
 check "terminal: no tap gives the checklist" has "No tap arrived" "$work/term.out"
+check "terminal: no tap, not connected" missing "$connected"
 NTFY_SERVER=http://127.0.0.1:$dead "$script" pair --terminal <<<$'2\n\n' >"$work/term.out" 2>&1
 check "terminal (unreachable): fails" eq "$?" 1
 check "terminal (unreachable): says so" has "Couldn't reach" "$work/term.out"

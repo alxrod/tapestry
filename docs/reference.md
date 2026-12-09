@@ -26,18 +26,18 @@ checks. Contributors and agents working on the code: see [AGENTS.md](../AGENTS.m
   to take one back out; a Shift marquee adds what it touches): the picked cards get the border,
   the rest dim, and letting go of Shift leaves the Map with just those, laid out the way their
   cards sit. Esc with Shift still held drops the pick.
-  An app launched from the omnibar while the Map is open comes up on its own in Working mode. If
+  An app launched from the omnibar while the Map is open comes up on its own in focus mode. If
   the app already has a window on this workspace, the omnibar doesn't launch it again: the Map
   glides to the card of the app's window you used last, then leaves the Map with just that
   window. This applies to apps that open a new window for each launch, such as a terminal or a
   browser, as well (`hyprctl tapestry-map app ID...`, with the window classes the app can have).
-- **Working mode**: the windows you select in Map are laid out as a row of columns that scrolls
+- **Focus mode**: the windows you select in Map are laid out as a row of columns that scrolls
   sideways with three fingers (below); the rest stay on the workspace, hidden, until you pick them
   in Map again. Three fingers up opens the Map; three fingers down do nothing on a
   tapestry (elsewhere they keep Omarchy's meaning: the Omarchy menu, switching workspace). With
-  `laptop = false` in `tapestry-glasses.lua`, the laptop tiles Working mode with dwindle instead.
+  `laptop = false` in `tapestry-glasses.lua`, the laptop tiles focus mode with dwindle instead.
 - **Rounded corners**: every window on a tapestry has rounded corners (12 px), in
-  Working mode and as a card in the Map, while the rest of Omarchy stays square. Set
+  focus mode and as a card in the Map, while the rest of Omarchy stays square. Set
   `hl.config({ plugin = { tapestry = { rounding = 16 } } })` for another radius, 0 for square;
   a window rule's own rounding wins.
 - **No floating windows**: on a tapestry every app window is a card in the canvas. One that a
@@ -59,11 +59,16 @@ checks. Contributors and agents working on the code: see [AGENTS.md](../AGENTS.m
   whose results can be ranked by a Jev server; anywhere else it opens Omarchy's own menu,
   unchanged. `enable` installs `tapestry.omnibar`, which replaces the built-in menu and
   holds both; `disable` gives Omarchy's back. See `shell/omnibar/CLAUDE.md`.
+- **Welcome window**: a setup checklist (each missing step with its own fix button, the wear
+  detection switch, connecting a phone for passkeys) and a guided tour of the Map and focus mode
+  on three practice windows. It opens the first time you're on a tapestry, at each login onto a
+  tapestry, and on an empty one, until you tick "Don't show again", and always from Omarchy menu >
+  Tapestry > Help or `tapestry welcome`. See [Welcome window](#welcome-window).
 
 - **XREAL glasses**: plugging in XREAL glasses makes them the only display. The laptop panel turns
   off, and One, One Pro and 1S glasses switch to their 32:9 ultrawide mode (3840x1080 at 125%).
   Unplug them and the panel comes back.
-- **Working mode on the glasses**: the same row, at the same window widths, so plugging the
+- **Focus mode on the glasses**: the same row, at the same window widths, so plugging the
   glasses in or out leaves every window as wide as it was.
 
 ## Requirements
@@ -93,7 +98,7 @@ its ten hooks, and only what needs them is off:
 | Agent dialogs parented late | `setNewParent` | A dialog whose app names its parent only just after it opens (folio's file chooser, Omarchy's default) doesn't become the agent's by that parent: it stays where it opened, over the user's windows, with their keyboard. A chooser parented before it opens (gtk's) is still the agent's. |
 | No floating windows on a tapestry | `changeFloatingMode`, `setNewParent`, `commitWindow` | Windows float on a tapestry as on any other workspace: a window rule's float and the float toggle work as Omarchy sets them. |
 
-Everything else works: the `tapestry` layout, `SUPER+L`, Working mode as a row, XREAL glasses,
+Everything else works: the `tapestry` layout, `SUPER+L`, focus mode as a row, XREAL glasses,
 the dock and the notifications. At load the plugin shows one notification naming what's off, and
 `tapestry status` prints it too:
 
@@ -301,7 +306,10 @@ ntfy topic, enables the `cable-uhid-bridge` and `passkey-push` user services, an
 Restart Chromium afterwards. With Omarchy, it also copies the "Connect your phone" panel into
 `~/.config/omarchy/plugins/alex.passkey-push` and enables it, and adds a Passkeys row to the
 Omarchy menu. It then connects a phone, in that panel or in the terminal
-(`pair --terminal`). To share one phone subscription between laptops, pair the others with
+(`pair --terminal`). Once the phone taps the test notification, `~/.config/passkey-push/connected`
+lists the app it came through (`ntfy` or `bark`); a new ntfy topic takes `ntfy` off the list, and
+`unpair` removes the file, with `--keep-settings` too, since the watcher is off. The welcome
+window's passkey row reads it. To share one phone subscription between laptops, pair the others with
 `NTFY_TOPIC=<the first laptop's topic> passkey-push pair`. Remove the package only after
 `passkey-push unpair` for each user.
 
@@ -509,9 +517,9 @@ hl.config({ plugin = { tapestry = {
 `tapestry xreal` reads the glasses' current mode without changing anything. The switch logs
 to `journalctl --user -t tapestry-xreal`.
 
-### Working mode as a row
+### Focus mode as a row
 
-A tapestry's Working mode lays out the windows you picked in the Map as a row of columns,
+A tapestry's focus mode lays out the windows you picked in the Map as a row of columns,
 on the glasses and on the laptop alike (`laptop = false` gives the laptop dwindle back). Normal
 workspaces (dwindle, scrolling, floating) and the Map are unchanged.
 
@@ -618,7 +626,7 @@ For an app that doesn't tag itself, a window rule that adds the tag works the sa
   the work area, maximized), centered. It is never stretched wider or taller than its shape, and
   it is still a fullscreen window: keys, focus and the bar behave as usual. The rest of the
   monitor (or work area) shows the Map's dotted ground, not the wallpaper, on any workspace.
-- **Working mode on the glasses**: the window's column is as wide as its shape needs at the row's
+- **Focus mode on the glasses**: the window's column is as wide as its shape needs at the row's
   full height.
 - **The Map**: cards are drawn at their window's size, so the card keeps the shape too.
 
@@ -692,7 +700,7 @@ under `agent_claims`, with each one's age and time since its last action.
   closer to one than the Map's gap (which shows as at least 24 px on screen), and inside the band.
   It replies the card as `cards` prints it, or `not a Map-only window on a tapestry` for a window
   in the working set or elsewhere. A Map open there shows the card move. A placed card keeps its
-  place: opening the Map from Working mode closes up bare ground wider than a new window
+  place: opening the Map from focus mode closes up bare ground wider than a new window
   (below), but leaves placed cards and the ground either side of them where they are, so an
   agent's clusters stay apart; the cards between them still close up. Dragging the card in the Map
   makes it the user's again (`placed` false).
@@ -919,7 +927,7 @@ yes for it:
 - the glasses theme you chose (Lupine, or Vantablack), with your own theme kept as the laptop's;
 - the black dotted ground, and the Map's dots on it;
 - the edge fade (`xreal_edge_fade`);
-- Working mode as a row, at the glasses' window widths.
+- Focus mode as a row, at the glasses' window widths.
 
 `off` ends it as an unplug does: the bar and your theme come back through `tapestry bar laptop`.
 
@@ -932,7 +940,7 @@ simulation they refuse and say so; with real glasses in, their sensor decides. W
 - the monitor goes black and stays black, cursor included, but stays on: real glasses turn their
   output off here and the panel takes over, and there is no second screen to take over;
 - it stands in for the laptop's panel: the laptop's bar and your own theme (`tapestry bar laptop
-  parked`, as when real glasses park), and no island, edge fade or Working mode row;
+  parked`, as when real glasses park), and no island, edge fade or focus mode row;
 - the workspace it showed is carried across and shown again, as on a park.
 
 `worn` puts them back: glasses again, shown, on the same workspace, with the island bar and the
@@ -1315,6 +1323,97 @@ Arch repository. `tapestry agent hypruse` runs the one on `PATH`, else uv's
 and `type` refuse with uv's error if the install fails, and give up on an action still pending
 after 60 seconds. A deskpilot plugin of another build already loaded may answer `usage:`:
 `tapestry agent` says so, and `$(uv tool dir --bin)/deskpilot plugin load` replaces it.
+## Welcome window
+
+The `tapestry.welcome` shell plugin (`shell/welcome/`) shows a setup checklist, the wear detection
+switch, passkey-push pairing, and a guided tour of the Map and focus mode on three practice
+windows. `tapestry enable` installs it with the Omarchy menu entry Tapestry > Help; `tapestry
+refresh`, which the post-update hook runs, adds both for a user who enabled tapestry before they
+existed, once the Omarchy shell is running to enable the plugin. The plugin has a service (it
+watches Hyprland's events) and a panel (the window, the practice windows and a full-monitor coach
+overlay). The step logic is `tour.js`, tested under node by `tests/welcome_tour_test.mjs`.
+
+**When it opens.** `tapestry welcome --auto` and `--login` decide, and they are quiet when it
+doesn't open. At login, the plugin's watcher runs `tapestry welcome --login` as the shell starts
+(and again every 2 s, up to 10 tries, while the shell can't open its panel yet): it opens on a
+tapestry, with windows or none, once per Hyprland session, and leaves
+`$XDG_RUNTIME_DIR/omarchy-canvas/welcome-login-<HYPRLAND_INSTANCE_SIGNATURE>` so a shell restart
+or plugin reload in the same session opens nothing. The first time (no
+`~/.local/state/tapestry/welcome-seen`) `--auto` opens it on any tapestry, after `SUPER+L` or
+`tapestry default tapestry` makes one, and writes `welcome-seen`. After that it opens only when
+the focused workspace is an empty tapestry. Except that first time, neither opens it while
+`~/.local/state/tapestry/welcome-off` exists. The watcher runs `--auto` when the focused workspace
+becomes empty, and `--auto` checks that it's a tapestry; closing the welcome window or a practice
+window doesn't count, and the watcher's first look at each monitor (which a login is) counts for
+nothing, which is why `--login` exists. `tapestry welcome` opens it whatever the flags say, and so
+does Omarchy menu > Tapestry > Help. `tapestry welcome off` and `tapestry welcome on` write and
+remove `welcome-off`, which is the window's "Don't show again" checkbox. An open window is left
+alone.
+
+**Its size.** About two thirds of the screen's width inside the glasses' safe area (832 of a
+1280-wide laptop at 1.5x), which it asks for as its minimum width as well as its maximum; and the
+screen's height inside the safe area less a margin, up to 900. A tapestry's row keeps every column
+at least as wide as the minimum width its windows ask for (up to the view), so the welcome window's
+column is that wide even beside another window, whose column keeps its width while the row scrolls;
+and it keeps a window to the maximum size it asks for (its own, or a `max_size` window rule),
+centered in its place. The size depends on the screen only, not on the page, so the checklist and
+its footer show without scrolling on a laptop. Its content is padded more at the top and sides
+than at the bottom. It maps only once the checklist has been read (or after 4 s), and Take the
+tour hides it until the tour ends.
+
+**The tour.** Take the tour opens the Map (`hyprctl tapestry-map open`) and then three practice
+windows straight into it as cards: before opening them it asks the plugin for each by title with
+`hyprctl tapestry-map arrive 'Tapestry practice N'`, so they never tile in focus mode first. Then:
+pan and scroll the Map; drag a window by its top; click any one window to work on it in focus
+mode; open the Map again and click a different one; take several at once with a box from the
+empty ground or Shift-clicks; in focus mode, `SUPER+F` (full screen, the focused column filling
+the view) and `SUPER+J` (stacking), the standard dwindle key bindings for Omarchy; and swipe three
+fingers sideways to move between windows. Finish tour closes the practice windows and brings the
+welcome window back in focus mode (`tapestry welcome --focus`, which focuses it: a Map-only window
+focused by the user comes back into the working set). Without the Map the windows tile and it
+starts at `SUPER+F`. The omnibar is left out of the tour. The welcome window is out of the way
+for the whole tour, and maps again (into focus mode) when it ends, by Finish or Exit tour.
+
+**The checklist.** `tapestry onboarding --json` prints `{"rows": [...]}`, in display order, and is
+the only source of row state and fix commands; the window renders it and runs a fix's `argv`
+(`detached` when the command may restart the shell or open a terminal), then asks again. A row has
+a `state` (`done`, `todo`, `optional` or `unavailable`), a `detail`, and a `fix` when one exists.
+The wear detection row is a setting: it has a `toggle` with the `tapestry wear on` and
+`tapestry wear off` commands in place of a state. The top level also carries `show_when_empty`,
+the checkbox's state, and `tapestry_here`, whether the focused workspace is a tapestry (decided as
+`welcome --auto` decides it): Take the tour waits for one, and the window asks again when the
+focused workspace changes. Existing users get the plugin through `tapestry refresh`;
+`tapestry enable --reopen-welcome` is what the Turn on button runs, and it reopens the window
+afterwards.
+
+**The tour's events.** The plugin posts the Map's state changes to Hyprland's event socket, so the
+tour never polls: `tapestry>>map-open,WS`; `tapestry>>map-close,WS,HOW,ADDR...`, where HOW is
+`pick`, `shift-pick`, `marquee`, `dismiss` or `launch` and the addresses are the resulting working
+set; `tapestry>>map-pan,WS` at the end of a pan gesture, and at most twice a second while a mouse
+wheel turns (a wheel has no end); `tapestry>>card-moved,WS,ADDR` at the release of a card drag
+that changed its bounds; and `tapestry>>row-scroll,WS` when a row swipe settles, and when keyboard
+focus (`SUPER+arrows`) scrolls the row to the focused window; `tapestry>>row-full-width,WS` and
+`tapestry>>row-stack,WS` when `SUPER+F` or `SUPER+J` acts on a tapestry's row. WS is the workspace
+id and addresses are hex without `0x`, as in Hyprland's own events. `hyprctl tapestry-cards` (no
+`-j`; it always answers JSON) answers `{"monitor","map_open","cards":[...]}` for the focused
+monitor, each card `{"address","x","y","w","h","selected"}` in monitor-local logical coordinates;
+the list is empty when the Map is closed.
+
+**The tour's highlights.** The plugin draws the outline and number on each practice window a step
+points at, in its own render pass after the windows: on the window's Map card while the Map shows,
+else on the window where it is drawn that frame (mid-animation, mid-swipe), so they never lag. The
+coach only says which: `hyprctl tapestry-tour-highlight ADDR=LABEL;ADDR=LABEL` sets the whole set
+(up to 8, labels up to 32 bytes), `hyprctl tapestry-tour-highlight clear` clears it; it answers
+`ok`, or `refused` for a malformed set, which changes nothing. The outline is in the active border's
+colours, the label on a pill in its first colour, in the box's top-left corner but kept inside what
+is in view (the screen less the glasses' safe area), so a card partly off screen keeps its number.
+
+**Windows that arrive in the Map.** `hyprctl tapestry-map arrive TITLE` asks for the next window
+with exactly that title to open Map-only on its tapestry, as an agent's window does: it never tiles
+first, and while the Map is open it only adds its card (any other window opening then leaves the
+Map with only it, as an app launched from the Map). One window per request; a request no window
+uses lapses after 10 s, and at most 16 wait. It answers `ok`, or `ignored` for an empty title or a
+full queue.
 
 ### Focus borrowing
 
@@ -1378,7 +1477,8 @@ A newline is text in a paste or commit, not a Return key.
 | `shell/notifications/` | The notifications shell plugin: Omarchy's own, top-center in glasses mode |
 | `shell/dock/` | The dock shell plugin: Omarchy's own, never shown on a tapestry |
 | `shell/omnibar/` | The menu shell plugin: the omnibar on tapestries, Omarchy's own menu elsewhere; also its Jev server (`server/`, not packaged) and plan |
-| `config/tapestry-glasses.lua` | Defaults for Working mode on XREAL glasses, copied to `~/.config/hypr/` |
+| `shell/welcome/` | The welcome window shell plugin: setup checklist, practice windows and the guided tour (`tour.js`) |
+| `config/tapestry-glasses.lua` | Defaults for focus mode on XREAL glasses, copied to `~/.config/hypr/` |
 | `bin/` | `tapestry` and the four-way `tapestry-layout-toggle` |
 | `libexec/` | `xreal-ultrawide`, the one-shot that switches XREAL glasses to ultrawide; `tapestry-arrange`, where an agent's Map group windows go in the Map |
 | `agents/skills/` | The `tapestry-agent` and `tapestry-present` skills for coding agents, installed to `/usr/share/omarchy-tapestry/skills/` and linked by `tapestry enable` (see [Agents](#agents)) |
@@ -1392,7 +1492,7 @@ A newline is text in a paste or commit, not a Return key.
 
 ```sh
 tools/omarchy-vm/omarchy-vm gate   # the preferred merge gate: the container checks natively on a warm x86 cloud machine (docs/omarchy-vm.md)
-ci/check.sh           # the fallback: host CTest + CLI tests, then per channel (stable, rc) in a linux/amd64 container (emulated on Apple Silicon): compile, CTest, symbol check, Lua, makepkg
+ci/check.sh           # the fallback: host CTest + CLI tests (the tour test needs node), then per channel (stable, rc) in a linux/amd64 container (emulated on Apple Silicon): compile, CTest, symbol check, Lua, makepkg
 ci/check.sh --host    # host only
 bash tests/passkey_push/run.sh   # passkey-push, sealed (Linux; the container runs it too)
 bash tests/install_test.sh       # install.sh and tapestry update, sealed: fake pacman, sudo and makepkg, release on loopback (Linux)

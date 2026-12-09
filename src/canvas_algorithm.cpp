@@ -4,6 +4,7 @@
 #include "aspect_lock.hpp"
 #include "glasses_row.hpp"
 #include "hypr_compat.hpp"
+#include "session.hpp"
 
 #include <hyprland/src/layout/algorithm/Algorithm.hpp>
 #include <hyprland/src/layout/space/Space.hpp>
@@ -136,7 +137,18 @@ PHLWORKSPACE CCanvasAlgorithm::rowWorkspace() const {
 }
 
 std::vector<double> CCanvasAlgorithm::rowWidths(double view_w) const {
-  return row::columnWidths(rowSizing(), rowScreenWidths(rowWorkspace(), view_w));
+  // A column is never narrower than its windows' minimum width (row::atLeastMinWidths).
+  std::vector<double> mins;
+  mins.reserve(m_columns.size());
+  for (const auto& col : m_columns) {
+    double most = 0;
+    for (const auto& ref : col.windows)
+      if (const auto t = ref.lock())
+        if (const auto min = t->minSize()) most = std::max(most, min->x);
+    mins.push_back(most);
+  }
+  return row::atLeastMinWidths(row::columnWidths(rowSizing(), rowScreenWidths(rowWorkspace(), view_w)), mins,
+                               view_w);
 }
 
 std::vector<row::ColumnSizing> CCanvasAlgorithm::rowSizing() const {
@@ -394,6 +406,12 @@ void CCanvasAlgorithm::rowRemove(const SP<Layout::ITarget>& target) {
   if (col.windows.empty()) m_columns.erase(m_columns.begin() + static_cast<long>(at->column));
 }
 
+CBox CCanvasAlgorithm::withinMaxSize(CBox box, const std::optional<Vector2D>& max) {
+  if (!max) return box;
+  const auto p = row::withinMaxSize({box.x, box.y, box.w, box.h}, max->x, max->y);
+  return CBox{p.x, p.y, p.w, p.h};
+}
+
 void CCanvasAlgorithm::rowRecalculate() {
   rowPrune();
   const auto area = rowArea();
@@ -425,7 +443,7 @@ void CCanvasAlgorithm::rowRecalculate() {
     for (size_t i = 0; i < col.windows.size(); ++i) {
       const auto t = col.windows[i].lock();
       if (!t) continue;
-      t->setPositionGlobal(CBox{lefts[c], y, widths[c], heights[i]});
+      t->setPositionGlobal(withinMaxSize(CBox{lefts[c], y, widths[c], heights[i]}, t->maxSize()));
       if (m_warp) t->warpPositionSize();
       y += heights[i];
     }
@@ -490,6 +508,12 @@ SP<Layout::ITarget> CCanvasAlgorithm::rowNextCandidate(const SP<Layout::ITarget>
 // the default width), `full-width` (SUPER+F's toggle) and `togglesplit` (SUPER+J: stack the focused
 // window with its neighbor, or put stacked ones side by side). Dwindle's other messages have nothing
 // to act on in the row.
+// SUPER+F and SUPER+J in the row, for the onboarding tour's steps (tour_events.hpp).
+static void postRowTourEvent(const PHLWORKSPACE& ws, std::string_view kind) {
+  if (!ws) return;
+  if (const auto id = hc::numberedID(ws)) g_session.postTourEvent(kind, *id);
+}
+
 Config::ErrorResult CCanvasAlgorithm::rowLayoutMsg(std::string_view sv) {
   const auto area = rowArea();
   if (!area) return {};
@@ -512,6 +536,7 @@ Config::ErrorResult CCanvasAlgorithm::rowLayoutMsg(std::string_view sv) {
     return {};
   } else if (sv == "togglesplit" && at) {
     rowToggleSplit(at->column, at->index);
+    postRowTourEvent(rowWorkspace(), "row-stack");
     return {};
   } else {
     return {};
@@ -546,6 +571,8 @@ bool CCanvasAlgorithm::toggleFullWidth() {
   m_offset = row::revealOffset(rowWidths(area->w), at->column, m_offset, area->w);
   m_lastFocused = focusedTarget();
   rowRecalculate();
+  // Here, not in rowLayoutMsg: SUPER+F reaches this through hl.plugin.tapestry.full_width().
+  postRowTourEvent(rowWorkspace(), "row-full-width");
   return true;
 }
 

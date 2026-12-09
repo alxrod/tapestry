@@ -936,6 +936,7 @@ bool MapSession::openMap(PHLMONITOR mon) {
   if (g_pInputManager && State::monitorState() &&
       State::monitorState()->query().vec(g_pInputManager->getMouseCoordsInternal()).run() == mon)
     takeMapCursor();
+  postTourEvent("map-open", ws_id);
   return true;
 }
 
@@ -953,7 +954,7 @@ bool MapSession::closeMap(PHLMONITOR mon) {
     const auto ws_id = activeNumberedWorkspaceId(mon);
     const auto pick = ws_id ? st->nearestHiddenWindow(st->last_closed_centre) : std::nullopt;
     if (!pick) return false;
-    leaveMapWithOnly(mon, *ws_id, *st, *pick);
+    leaveMapWithOnly(mon, *ws_id, *st, *pick, tour::Leave::kDismiss);
     return true;
   }
 
@@ -993,6 +994,7 @@ bool MapSession::closeMap(PHLMONITOR mon) {
   // The window under the pointer gets pointer focus again, and with it its own cursor.
   if (!anyMapOpen()) releaseMapCursor();
   if (g_pInputManager) g_pInputManager->simulateMouseMovement();
+  if (const auto ws_id = activeNumberedWorkspaceId(mon)) postMapLeft(*ws_id, *st, tour::Leave::kDismiss);
   return true;
 }
 
@@ -1057,8 +1059,15 @@ void MapSession::onMapInputMutated(PHLMONITOR mon, WorkspaceCanvasState& state, 
       // Picking only the window that was fullscreen returns to it fullscreen; any other
       // pick is a new arrangement.
       restoreFullscreen(*ws_id, diff.selected);
+      if (was_open && !state.mapOpen()) {
+        postMapLeft(*ws_id, state, committing_picks_           ? tour::Leave::kShiftPick
+                                   : diff.selected.size() == 1 ? tour::Leave::kPick
+                                                               : tour::Leave::kMarquee);
+      }
       return;
     }
+    // The Map closed with nothing picked: a dismiss, for the tour (the branch above returned).
+    if (was_open && !state.mapOpen()) postMapLeft(*ws_id, state, tour::Leave::kDismiss);
   }
   damageMapViewport(mon);
   mon->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_ANIMATION);
@@ -1079,9 +1088,134 @@ void MapSession::commitMapPicks() {
     if (!st || !st->picking()) continue;
     const double now = nowMs();
     // A pick that can't share the screen leaves the Map open with nothing picked.
+    committing_picks_ = true;
     st->commitPick(now);
     onMapInputMutated(mon, *st, now);
+    committing_picks_ = false;
   }
+}
+
+void MapSession::postTourEvent(std::string_view kind, WorkspaceId ws, std::vector<std::string> extra) {
+  hc::postEvent("tapestry", tour::eventData(kind, static_cast<std::int64_t>(ws), extra));
+}
+
+void MapSession::onWindowCommit(PHLWINDOW w) {
+  if (!w || windows_by_id_.empty()) return;
+  const WindowId wid = stableWindowId(w);
+  if (!windows_by_id_.contains(wid) || !hc::mapped(w)) return;
+  auto* algo = canvasAlgorithmForWindow(w);
+  const auto target = w->layoutTarget();
+  if (!algo || !algo->rowMode() || !target || target->floating() || isHiddenByCanvas(w)) return;
+  const Vector2D max = target->maxSize().value_or(Vector2D{});
+  if (!max_sizes_.changed(wid, max.x, max.y)) return;
+  LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: {} asks for a new maximum size; laying out its row again",
+      hc::title(w));
+  algo->recalculate();
+}
+
+bool MapSession::expectMapOnly(std::string title) {
+  return arrivals_.add(std::move(title), nowMs());
+}
+
+bool MapSession::setTourHighlights(std::string_view arg) {
+  auto parsed = tour::parseHighlights(arg);
+  if (!parsed) return false;
+  tour_highlights_ = std::move(*parsed);
+  // Draw (or clear) them now, not at the next frame something else asks for.
+  if (State::monitorState())
+    for (const auto& mon : State::monitorState()->monitors())
+      if (mon) {
+        damageTourHighlights(mon);
+        mon->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_ANIMATION);
+      }
+  return true;
+}
+
+std::optional<holodesk::canvas::Bounds> MapSession::tourHighlightBox(PHLMONITOR mon, WindowId id,
+                                                                     const PHLWINDOW& w) {
+  if (!mon || !w || !hc::mapped(w)) return std::nullopt;
+  const auto frame = frames_.find(mon.get());
+  if (isMapOpenOn(mon) || close_holds_.contains(mon.get())) {
+    // The card as this frame presents it (RENDER_PRE projected it).
+    if (frame == frames_.end() || !frame->second.valid) return std::nullopt;
+    for (const auto& card : frame->second.presentation.cards)
+      if (card.window == id && !card.retiring) return card.bounds;
+    return std::nullopt;
+  }
+  if (w->m_workspace != mon->m_activeWorkspace || isHiddenByCanvas(w) || w->isHidden()) return std::nullopt;
+  // The window where it is drawn this frame: mid-animation, mid-swipe, wherever.
+  const auto pos = w->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT) - mon->m_position;
+  const auto size = w->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+  if (size.x <= 0 || size.y <= 0) return std::nullopt;
+  return holodesk::canvas::Bounds{pos.x, pos.y, size.x, size.y};
+}
+
+std::vector<std::pair<holodesk::canvas::Bounds, std::string>> MapSession::tourHighlightsOn(PHLMONITOR mon) {
+  std::vector<std::pair<holodesk::canvas::Bounds, std::string>> out;
+  if (tour_highlights_.empty() || !mon) return out;
+  for (const auto& [id, ref] : windows_by_id_) {
+    const auto w = ref.lock();
+    if (!w) continue;
+    const auto addr = tour::address(reinterpret_cast<std::uintptr_t>(w.get()));
+    for (const auto& h : tour_highlights_) {
+      if (h.address != addr) continue;
+      if (const auto box = tourHighlightBox(mon, id, w)) out.emplace_back(*box, h.label);
+    }
+  }
+  return out;
+}
+
+// Damage, before the frame renders, each highlight where it was drawn last and where it is now,
+// with room for the outline and its label: a moved highlight leaves nothing behind.
+void MapSession::damageTourHighlights(PHLMONITOR mon) {
+  if (!mon || !g_pHyprRenderer) return;
+  auto& drawn = tour_drawn_[mon.get()];
+  std::vector<holodesk::canvas::Bounds> now;
+  for (const auto& [box, label] : tourHighlightsOn(mon)) now.push_back(box);
+  if (now.empty() && drawn.empty()) return;
+  if (now == drawn) return;
+  constexpr double kMargin = 12.0;
+  for (const auto* list : {&drawn, &now})
+    for (const auto& b : *list)
+      g_pHyprRenderer->damageBox(CBox{mon->m_position.x + b.x - kMargin, mon->m_position.y + b.y - kMargin,
+                                      b.width + 2 * kMargin, b.height + 2 * kMargin});
+  drawn = std::move(now);
+}
+
+void MapSession::postMapLeft(WorkspaceId ws, const WorkspaceCanvasState& st, tour::Leave how) {
+  std::vector<std::string> extra{std::string(tour::leaveName(how))};
+  for (WindowId wid : st.activeWindows()) {
+    if (auto w = findWindowById(wid)) extra.push_back(tour::address(reinterpret_cast<std::uintptr_t>(w.get())));
+  }
+  postTourEvent("map-close", ws, std::move(extra));
+}
+
+void MapSession::postMapPan(PHLMONITOR mon) {
+  if (const auto ws = activeNumberedWorkspaceId(mon)) postTourEvent("map-pan", *ws);
+}
+
+void MapSession::postCardMoved(PHLMONITOR mon, WindowId window) {
+  const auto ws = activeNumberedWorkspaceId(mon);
+  const auto w = findWindowById(window);
+  if (!ws || !w) return;
+  postTourEvent("card-moved", *ws, {tour::address(reinterpret_cast<std::uintptr_t>(w.get()))});
+}
+
+std::string MapSession::cardsJson() {
+  const auto mon = focusedMonitor();
+  if (!mon) return tour::cardsJson("", false, {});
+  auto* st = activeMapStateForMonitor(mon);
+  if (!st || !st->mapOpen()) return tour::cardsJson(mon->m_name, false, {});
+  const auto view = st->engine().Project(nowMs());
+  std::vector<tour::CardRect> cards;
+  for (const auto& card : view.cards) {
+    if (card.retiring || !card.window) continue;
+    const auto w = findWindowById(card.window);
+    if (!w) continue;
+    cards.push_back({tour::address(reinterpret_cast<std::uintptr_t>(w.get())), card.bounds.x,
+                     card.bounds.y, card.bounds.width, card.bounds.height, card.selected});
+  }
+  return tour::cardsJson(mon->m_name, true, cards);
 }
 
 void MapSession::politeCloseWindow(PHLWINDOW w) {
@@ -1214,6 +1348,25 @@ void MapSession::damageNativeSurfaceInMap(PHLMONITOR mon, PHLWINDOW w,
 // the agent's on a Hyprland without agent support (kAgentSupported); there a window only tiles.
 void MapSession::onWindowOpenEarly(PHLWINDOW w) {
   if (!w || hc::overrideRedirect(w)) return;
+  // A window asked for by title (the onboarding tour's practice windows) goes straight to the Map
+  // on its tapestry, as an agent's does, so it never shows tiled first. Elsewhere it opens as usual.
+  if (!arrivals_.empty() && arrivals_.take(hc::title(w), nowMs())) {
+    // Nor does it take focus as it maps, as an agent's window doesn't: Hyprland focuses a new
+    // window, and a Map-only window focused that way would come into the working set and close
+    // the Map (onWindowActive), the very move the tour avoids. onWindowOpen sets this again, and
+    // onWindowClose takes it back.
+    hc::setNoInitialFocus(w, true);
+    std::erase_if(agent_no_initial_focus_, [&](const PHLWINDOWREF& ref) { return !ref.lock() || ref.lock() == w; });
+    agent_no_initial_focus_.emplace_back(w);
+    arrived_.emplace_back(w);
+    tileAtOpen(w);
+    const auto target = w->layoutTarget();
+    if (auto* algo = canvasAlgorithmFor(w->m_workspace); algo && target && !target->floating()) {
+      LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: {} arrives Map-only, as asked", hc::title(w));
+      algo->markArriveHidden(target);
+    }
+    return;
+  }
   if constexpr (!kAgentSupported) {
     tileAtOpen(w);
     return;
@@ -1355,6 +1508,10 @@ void MapSession::onWindowOpen(PHLWINDOW w) {
     if (opened == w) agent = o;
     return !opened || opened == w;
   });
+  // A window that arrived Map-only on request (onWindowOpenEarly) takes no focus either.
+  const bool arrived = std::ranges::any_of(arrived_, [&](const PHLWINDOWREF& ref) { return ref.lock() == w; });
+  std::erase_if(arrived_, [&](const PHLWINDOWREF& ref) { return !ref.lock() || ref.lock() == w; });
+  if (arrived) hc::setNoInitialFocus(w, true);
   if (agent) {
     hc::setNoInitialFocus(w, true);
     if (agent->created) hc::workspaceReady(agent->created);
@@ -1392,10 +1549,11 @@ void MapSession::onWindowOpen(PHLWINDOW w) {
   if (st.mapOpen()) {
     // An app launched from the Map is where the user is going: show it, on its own, not
     // joined to the windows that were picked before the Map opened. An agent's window, hidden or
-    // not, only adds its card; the Map stays open.
-    if (auto mon = w->m_monitor.lock(); !agent && mon && activeNumberedWorkspaceId(mon) == ws_id) {
+    // not, and any window that arrived Map-only (the tour's practice windows), only adds its card;
+    // the Map stays open.
+    if (auto mon = w->m_monitor.lock(); !agent && !map_only && mon && activeNumberedWorkspaceId(mon) == ws_id) {
       if (auto* algo = canvasAlgorithmFor(mon->m_activeWorkspace)) algo->setFrozen(false);
-      leaveMapWithOnly(mon, *ws_id, st, wid);
+      leaveMapWithOnly(mon, *ws_id, st, wid, tour::Leave::kLaunch);
       refreshMonitor(mon);
     } else if (mon) {
       damageMapViewport(mon);
@@ -1466,7 +1624,7 @@ void MapSession::onToplevelParentSet(PHLWINDOW w) {
 
 // Leave the Map with `wid` as the whole working set, like double-clicking its card.
 void MapSession::leaveMapWithOnly(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanvasState& st,
-                                  WindowId wid) {
+                                  WindowId wid, tour::Leave how) {
   map_dialog_focus_.erase(ws_id);  // focus goes to `wid`
   beginCloseHold(mon, ws_id);
   frames_.erase(mon.get());
@@ -1474,6 +1632,7 @@ void MapSession::leaveMapWithOnly(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCa
   if (diff.arrangement) st.markArranged(*diff.arrangement);
   applyWorkingSetDiff(ws_id, mon, diff);
   restoreFullscreen(ws_id, diff.selected);
+  if (!st.mapOpen()) postMapLeft(ws_id, st, how);
 }
 
 bool MapSession::bringAppWindow(std::span<const std::string> app_ids, PHLMONITOR mon) {
@@ -1537,12 +1696,13 @@ void MapSession::finishBring() {
   const auto w = findWindowById(bring->window);
   if (!st || !st->mapOpen() || !st->ownsWindow(bring->window) || !w || !hc::mapped(w)) return;
   if (auto* algo = canvasAlgorithmFor(mon->m_activeWorkspace)) algo->setFrozen(false);
-  leaveMapWithOnly(mon, bring->workspace, *st, bring->window);
+  leaveMapWithOnly(mon, bring->workspace, *st, bring->window, tour::Leave::kLaunch);
   refreshMonitor(mon);
 }
 
 void MapSession::onWindowClose(PHLWINDOW w) {
   if (!w) return;
+  max_sizes_.forget(stableWindowId(w));
   // Hyprland keeps a window object across an unmap and maps it again (a long-lived portal that
   // shows one chooser window each time), and never clears its no-initial-focus flag: take
   // back the one tapestry set, so the next map decides afresh.
@@ -1820,8 +1980,25 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
   auto mon = event.monitor;
   if (!mon) return;
 
+  if (event.stage == RENDER_POST_WINDOWS) {
+    // The tour's highlights, over the windows (or the Map's cards) and under the shell's layers,
+    // where they are this frame.
+    if (tour_highlights_.empty() || !event.context) return;
+    auto& ctx = event.context->get();
+    if (ctx.m_mode != Render::RENDER_MODE_NORMAL) return;
+    // The labels keep to what is in view: the screen, less the glasses' safe area there.
+    const auto screen = mon->logicalBox();
+    const auto safe = xrealSafeArea(mon);
+    const tour::Rect visible{safe.left, safe.top, screen.w - safe.left - safe.right,
+                             screen.h - safe.top - safe.bottom};
+    for (const auto& [box, label] : tourHighlightsOn(mon)) renderTourHighlight(ctx, mon, box, label, visible);
+    return;
+  }
+
   if (event.stage == RENDER_PRE) {
     pruneNonCanvasWorkspaces();
+    // Before beginRender() takes this frame's damage: the tour's highlights where they moved.
+    if (!tour_highlights_.empty() || tour_drawn_.contains(mon.get())) damageTourHighlights(mon);
     // Whatever path showed or hid a dialog's window (a focus, the stack's next card, a layout
     // change), the dialog follows it by this frame; and whatever hid a claimed window, it stays
     // awake.

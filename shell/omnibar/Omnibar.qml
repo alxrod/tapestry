@@ -377,7 +377,7 @@ Stock.Menu {
   // the omnibar's gtk-launch can't let it do (its token carries no input serial): Hyprland only
   // marks the window urgent, and in the Map nothing seems to happen. So an app row asks tapestry
   // first (`hyprctl tapestry-map app ID...`): with the Map open and a window of the app on this
-  // tapestry, tapestry centres the card of the one focused last and goes to Working mode with it,
+  // tapestry, tapestry centres the card of the one focused last and goes to focus mode with it,
   // and the app isn't launched. Any other answer launches it as usual. Apps that open a window per
   // launch (a terminal, a browser) bring their window back too while the Map is open.
   function activateRow(i, at) {

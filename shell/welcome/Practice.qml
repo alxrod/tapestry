@@ -27,11 +27,15 @@ FloatingWindow {
   onClosed: win.report()
   onVisibleChanged: if (!visible) win.report()
 
+  // Padded on every side and wrapped, so no line touches or clips at the window's edges, in focus
+  // mode or as a small Map card.
   Column {
     anchors.centerIn: parent
+    width: parent.width - Style.spacing.xxl * 4
     spacing: Style.spacing.xxl
     Text {
-      anchors.horizontalCenter: parent.horizontalCenter
+      width: parent.width
+      horizontalAlignment: Text.AlignHCenter
       text: String(win.number)
       color: Commons.Color.accent
       font.family: Style.font.family
@@ -39,14 +43,18 @@ FloatingWindow {
       font.bold: true
     }
     Text {
-      anchors.horizontalCenter: parent.horizontalCenter
+      width: parent.width
+      horizontalAlignment: Text.AlignHCenter
+      wrapMode: Text.Wrap
       text: "Practice window " + win.number
       color: Commons.Color.foreground
       font.family: Style.font.family
       font.pixelSize: Style.font.heading
     }
     Text {
-      anchors.horizontalCenter: parent.horizontalCenter
+      width: parent.width
+      horizontalAlignment: Text.AlignHCenter
+      wrapMode: Text.Wrap
       text: "The tour's card at the bottom of the screen says what to do."
       color: Commons.Color.muted
       font.family: Style.font.family

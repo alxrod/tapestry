@@ -235,23 +235,28 @@ Item {
     visible: root.opened
     title: "Welcome to Tapestry"
     color: Commons.Color.background
-    // At most half the screen each way (inside the glasses' safe area there), so on a tapestry,
-    // whose row would give a window alone the whole view, it stays a compact window centered in
-    // its place (the plugin's row keeps a window to its maximum size). Never so small that the
-    // checklist stops being readable; it scrolls when it doesn't fit.
+    // At most half the screen wide (inside the glasses' safe area there), so on a tapestry, whose
+    // row would give a window alone the whole view, it stays a compact window centered in its
+    // place (the plugin's row keeps a window to its maximum size). As tall as the whole checklist
+    // needs, so it never scrolls, up to the screen's height inside the safe area less a margin;
+    // only a screen too short for it scrolls. Never so small that it stops being readable.
     readonly property var safe: {
       var a = root.safeAreas[window.screen ? String(window.screen.name) : ""]
       return a || ({ left: 0, top: 0, right: 0, bottom: 0 })
     }
+    readonly property int padTop: Style.spacing.xxl * 2
+    readonly property int padSide: Style.spacing.xxl * 2
+    readonly property int padBottom: Style.spacing.xxl
     readonly property int maxW: window.screen
       ? Math.max(420, Math.round((window.screen.width - (Number(window.safe.left) || 0) - (Number(window.safe.right) || 0)) / 2))
       : 560
-    readonly property int maxH: window.screen
-      ? Math.max(360, Math.round((window.screen.height - (Number(window.safe.top) || 0) - (Number(window.safe.bottom) || 0)) / 2))
-      : 640
+    readonly property int usableH: window.screen
+      ? window.screen.height - (Number(window.safe.top) || 0) - (Number(window.safe.bottom) || 0) - Style.spacing.xxl * 4
+      : 900
+    readonly property int maxH: Math.max(360, Math.min(window.usableH, Math.ceil(page.implicitHeight) + window.padTop + window.padBottom))
     maximumSize: Qt.size(window.maxW, window.maxH)
-    implicitWidth: Math.min(560, window.maxW)
-    implicitHeight: Math.min(640, window.maxH)
+    implicitWidth: Math.min(600, window.maxW)
+    implicitHeight: window.maxH
 
     onVisibleChanged: if (!visible) root.windowGone()
     onClosed: root.windowGone()
@@ -259,7 +264,10 @@ Item {
     Flickable {
       id: flick
       anchors.fill: parent
-      anchors.margins: Style.spacing.xxl
+      anchors.topMargin: window.padTop
+      anchors.leftMargin: window.padSide
+      anchors.rightMargin: window.padSide
+      anchors.bottomMargin: window.padBottom
       contentWidth: width
       contentHeight: page.implicitHeight
       clip: true

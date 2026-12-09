@@ -111,6 +111,14 @@ Item {
   function endTour() {
     root.stopTour()
     checklist.reload()
+    // The tour's picks left this window Map-only: once the practice windows are gone, bring it back
+    // into focus mode (`tapestry welcome --focus` focuses it, which does that).
+    refocus.restart()
+  }
+  Timer {
+    id: refocus
+    interval: 400
+    onTriggered: if (root.opened) Quickshell.execDetached(["tapestry", "welcome", "--focus"])
   }
 
   // The user closed the window: hide the panel, once.

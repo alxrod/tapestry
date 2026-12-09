@@ -84,7 +84,8 @@ echo tokyo-night >"$theme_name"
 log="$tmp/calls.log"
 : >"$log"
 
-# hyprctl: workspace 3 is active; eval succeeds and is logged. version prints $HYPR_VERSION_JSON
+# hyprctl: workspace 3 is active; eval and dispatch succeed and are logged; clients prints
+# $HYPR_CLIENTS (none when unset). version prints $HYPR_VERSION_JSON
 # (nothing when unset: a version that can't be read). plugin list prints $HYPR_PLUGINS, or with
 # $HYPR_PLUGINS_FILE that file's list, which `plugin unload` empties (unless $HYPR_UNLOAD_REFUSED).
 cat >"$stubs/hyprctl" <<'EOF'
@@ -94,7 +95,8 @@ case "$1" in
   version) [[ -z ${HYPR_VERSION_JSON:-} ]] || echo "$HYPR_VERSION_JSON" ;;
   activeworkspace) if [[ -n ${HYPR_ACTIVE:-} ]]; then echo "$HYPR_ACTIVE"; else echo '{"id":3,"tiledLayout":"dwindle"}'; fi ;;
   workspaces) if [[ -n ${HYPR_WORKSPACES:-} ]]; then echo "$HYPR_WORKSPACES"; else echo '[{"id":3,"windows":2,"tiledLayout":"dwindle"},{"id":5,"windows":0,"tiledLayout":"dwindle"}]'; fi ;;
-  clients) echo '[]' ;;
+  clients) echo "${HYPR_CLIENTS:-[]}" ;;
+  dispatch) echo ok ;;
   getoption) echo '{"str":"dwindle"}' ;;
   plugin)
     if [[ -n ${HYPR_PLUGINS_FILE:-} ]]; then
@@ -1506,6 +1508,13 @@ check "welcome opens it anyway" '[[ $(summons) == 3 ]]'
 "$cli" welcome on
 check "welcome on clears Don't show again" '[[ ! -e $welcome_off ]]'
 check "welcome fails without the shell" '! SHELL_DOWN=1 "$cli" welcome 2>/dev/null'
+# --focus: the tour's Finish brings the welcome window back into focus mode by focusing it.
+: >"$log"
+HYPR_CLIENTS='[{"address":"0xaa","title":"Tapestry practice 1"},{"address":"0xbb","title":"Welcome to Tapestry"}]' "$cli" welcome --focus && focus_rc=0 || focus_rc=$?
+check "welcome --focus focuses the welcome window, by its title" '[[ $focus_rc == 0 ]] && grep -qxF "hyprctl dispatch hl.dsp.focus({ window = \"address:0xbb\" })" "$log"'
+: >"$log"
+HYPR_CLIENTS='[{"address":"0xaa","title":"Tapestry practice 1"}]' "$cli" welcome --focus && focus_rc=0 || focus_rc=$?
+check "  fails, focusing nothing, when it isn't open" '[[ $focus_rc == 1 ]] && ! grep -q "hyprctl dispatch" "$log"'
 # --login: as the shell starts, once per Hyprland session, on a tapestry with windows or none.
 login() { XDG_RUNTIME_DIR="$tmp/run" HYPRLAND_INSTANCE_SIGNATURE="${SIG:-one}" "$cli" welcome --login; }
 mkdir -p "$tmp/run"

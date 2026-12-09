@@ -34,6 +34,8 @@
 #   tapestry welcome --login  Open it once per Hyprland session on a tapestry, windows or not,
 #                            unless "Don't show again" is set (the welcome plugin runs this as
 #                            the shell starts)
+#   tapestry welcome --focus  Bring the open welcome window back into focus mode (the tour's
+#                            Finish runs this)
 #   tapestry welcome on|off  "Don't show again": off sets it, on clears it
 #   tapestry onboarding --json   The setup checklist the welcome window shows
 #   tapestry update          Install the latest release, or the plugin for a changed Hyprland
@@ -144,6 +146,8 @@ OMNIBAR_FILES=(MenuSwitch.qml Omnibar.qml BarWidget.qml glow-bridge.py i18n/en.j
 # tapestry becoming empty and whose panel is the window. Copied like the dock.
 WELCOME_SRC=${OMARCHY_CANVAS_WELCOME:-/usr/share/omarchy-tapestry/welcome}
 WELCOME_ID=tapestry.welcome
+# Its window's title (Welcome.qml), by which --focus finds it.
+WELCOME_TITLE="Welcome to Tapestry"
 WELCOME_FILES=(Watcher.qml Welcome.qml Checklist.qml Coach.qml Practice.qml tour.js)
 ISLAND_SRC=${OMARCHY_CANVAS_ISLAND:-/usr/share/omarchy-tapestry/island}
 ISLAND_DIR="$HOME/.config/omarchy/plugins/tapestry.island"
@@ -4189,6 +4193,17 @@ cmd_welcome() {
       welcome_open || exit 1
       mkdir -p "$(dirname "$mark")"
       : >"$mark"
+      ;;
+    --focus)
+      # The tour's Finish: the welcome window back in focus mode. The tour's picks left it
+      # Map-only, and a window focused by the user's own action comes back into the working set
+      # (tapestry's onWindowActive). Hyprland's Lua dispatcher, which 0.56 and 0.57 both take
+      # from hyprctl.
+      local addr
+      addr=$(hyprctl clients -j 2>/dev/null |
+        jq -r --arg t "$WELCOME_TITLE" 'first(.[] | select(.title == $t) | .address) // empty' 2>/dev/null) || addr=""
+      [[ -n $addr ]] || exit 1
+      [[ $(hyprctl dispatch "hl.dsp.focus({ window = \"address:$addr\" })" 2>/dev/null) == ok ]] || exit 1
       ;;
     on) rm -f "$WELCOME_OFF" ;;
     off) mkdir -p "$(dirname "$WELCOME_OFF")" && : >"$WELCOME_OFF" ;;

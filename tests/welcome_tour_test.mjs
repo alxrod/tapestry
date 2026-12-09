@@ -30,9 +30,11 @@ check("addr strips 0x and lower-cases", T.addr("0xABc") === "abc")
 
 const practice = { 1: "0xa", 2: "b", 3: "c" }
 // The tour in its order: Map steps first (pan, move, pick, pick another, several), then focus mode
-// (full screen, stacking, swiping) and the omnibar, whose button ends it.
+// (full screen, stacking, swiping), then a last step whose button ends it. No omnibar step: the owner
+// left the omnibar out of the onboarding.
 check("the steps, in order", T.STEPS.map((x) => x.id).join(" ")
-  === "pan move pick pick-other multi fullscreen stack swipe omnibar")
+  === "pan move pick pick-other multi fullscreen stack swipe done")
+check("the tour never mentions the omnibar", T.STEPS.every((x) => !/omnibar|SUPER\+SPACE/i.test(x.text + x.alt)))
 check("every step has a button string", T.STEPS.every((x) => typeof x.button === "string"))
 check("every Map step comes before every focus mode step",
   T.STEPS.slice(T.STEPS.findIndex((x) => !x.map)).every((x) => !x.map))
@@ -81,11 +83,11 @@ check("SUPER+J", id(s) === "swipe")
 s = T.advance(s, ev("map-close,3,dismiss"))
 check("a dismiss while swiping says nothing", id(s) === "swipe" && s.hint === "")
 s = T.advance(s, ev("row-scroll,3"))
-check("a swipe in focus mode", id(s) === "omnibar" && T.isLast(s) && T.current(s).button === "Finish tour")
-check("the omnibar step: type to an agent, its window opens in focus mode",
-  /SUPER\+SPACE/.test(T.current(s).text) && /agent/.test(T.current(s).text) && /focus mode/.test(T.current(s).text))
+check("a swipe in focus mode", id(s) === "done" && T.isLast(s) && T.current(s).button === "Finish tour")
+check("the last step says Finish brings the welcome window back in focus mode",
+  /Finish tour/.test(T.current(s).text) && /welcome window back in focus mode/.test(T.current(s).text))
 s = T.advance(s, ev("row-scroll,3"))
-check("the last step waits for its button", id(s) === "omnibar")
+check("the last step waits for its button", id(s) === "done")
 
 // Focus changes (the mouse passing over windows) never drive the tour or touch its hint.
 let k = T.start(practice, true)
@@ -131,7 +133,7 @@ e = T.advance(e, ev("row-scroll,3"))
 check("no practice windows yet: ignored", id(e) === "swipe")
 e.practice = { 1: "a", 2: "b", 3: "c" }
 e = T.advance(e, ev("row-scroll,3"))
-check("all three known: counts", id(e) === "omnibar")
+check("all three known: counts", id(e) === "done")
 
 // Naming what a pick took.
 h = T.advance(inStep("multi"), ev("map-close,3,shift-pick,a,zz"))
@@ -149,11 +151,11 @@ check("without the Map: starts with full screen", id(m) === "fullscreen")
 m = T.next(T.next(m))
 check("without the Map: scrolling", id(m) === "swipe")
 m = T.advance(m, ev("row-scroll,3"))
-check("without the Map: then the omnibar", id(m) === "omnibar")
+check("without the Map: then the last step", id(m) === "done")
 
 // Skip moves on like a finished step, and never past the last.
 check("skip is next", id(T.next(T.start(practice, true))) === "move")
-check("skip on the last stays there", id(T.next(inStep("omnibar"))) === "omnibar")
+check("skip on the last stays there", id(T.next(inStep("done"))) === "done")
 
 // What the plugin outlines: the step's known practice windows, each with its number.
 check("highlights: the three practice windows", T.highlights(T.start(practice, true)) === "a=1;b=2;c=3")

@@ -47,9 +47,9 @@ var STEPS = [
   { id: "swipe", map: false, button: "", target: [1, 2, 3],
     text: "Swipe three fingers side to side to move between the windows in focus mode.",
     alt: "Or press SUPER+arrow keys." },
-  { id: "omnibar", map: false, button: "Finish tour", target: [],
-    text: "Last, the omnibar: press SUPER+SPACE and type straight to an agent, then press Enter on Ask agent. The agent's window opens for you in focus mode. That's the tour.",
-    alt: "Finishing closes the practice windows." }
+  { id: "done", map: false, button: "Finish tour", target: [],
+    text: "That's the tour: pick windows in the Map, work on them in focus mode. Finish tour closes the practice windows and brings this welcome window back in focus mode.",
+    alt: "SUPER+E opens the Map any time." }
 ]
 
 function copy(s) { return JSON.parse(JSON.stringify(s)) }

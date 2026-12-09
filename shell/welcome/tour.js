@@ -203,3 +203,17 @@ function highlights(s) {
 
 // The last step: its button ends the tour.
 function isLast(s) { return s.index === STEPS.length - 1 }
+
+// The welcome window's maximum size (Welcome.qml) on a screen of sw x sh logical px with the
+// glasses' safe area `safe` ({left, top, right, bottom}; all 0 elsewhere), for a page pageH tall
+// plus its padding: at most half the width inside the safe area, and as tall as the page needs, up
+// to the height inside the safe area less `margin`, so the whole checklist shows without scrolling
+// wherever it fits. Never under 420 x 360.
+function windowSize(sw, sh, safe, pageH, padTop, padBottom, margin) {
+  var s = safe || {}
+  var l = Number(s.left) || 0, r = Number(s.right) || 0, t = Number(s.top) || 0, b = Number(s.bottom) || 0
+  var w = Math.max(420, Math.round((sw - l - r) / 2))
+  var usable = sh - t - b - 2 * margin
+  var h = Math.max(360, Math.min(usable, Math.ceil(pageH) + padTop + padBottom))
+  return { width: w, height: h }
+}

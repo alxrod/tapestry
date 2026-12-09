@@ -7,6 +7,7 @@
 #include "dot_ground.hpp"
 #include "edge_markers.hpp"
 #include "tour_events.hpp"
+#include "working_row.hpp"
 #include "working_set.hpp"
 
 #include "hypr_compat.hpp"
@@ -71,6 +72,9 @@ class MapSession {
   bool keepsTiled(const PHLWINDOW& w) const noexcept;
   // A window's first commit, before it maps (runtime.cpp's commitWindow hook).
   void onInitialCommit(PHLWINDOW w);
+  // Any later commit (runtime.cpp's commitWindow hook): a tiled window in a tapestry's row whose
+  // maximum size changed is laid out again, so the row keeps it to the new one.
+  void onWindowCommit(PHLWINDOW w);
   bool isHiddenByCanvas(PHLWINDOW w) const noexcept;
 
   // Map controls (called by dispatch.cpp / input.cpp).
@@ -174,6 +178,8 @@ class MapSession {
   tour::Arrivals arrivals_;
   // Windows that matched an arrival, between onWindowOpenEarly and onWindowOpen.
   std::vector<PHLWINDOWREF> arrived_;
+  // The maximum size each tiled row window asked for last (onWindowCommit).
+  row::MaxSizeWatch<WindowId> max_sizes_;
   std::map<Monitor::CMonitor*, std::vector<holodesk::canvas::Bounds>> tour_drawn_;
   // Where a highlighted window is on `mon` this frame (monitor-local logical px): its Map card
   // while the Map (or the Map as it closes) shows there, else the window itself on the

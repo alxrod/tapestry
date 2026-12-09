@@ -213,18 +213,23 @@ void hookChangeFloatingMode(Layout::CLayoutManager* self, SP<Layout::ITarget> ta
   reinterpret_cast<ChangeFloatingModeFn>(g_changeFloatingModeHook->m_original)(self, target);
 }
 
-// Every commit of every window comes through here, so only a first commit (before the window
-// maps, when Hyprland sends the size it asks the client for) goes any further.
+// Every commit of every window comes through here: a first commit (before the window maps, when
+// Hyprland sends the size it asks the client for) goes to onInitialCommit, any later one to
+// onWindowCommit, which returns at once unless the window is on a tapestry.
 #if OMARCHY_CANVAS_HYPRLAND_MINOR >= 57
 void hookCommitWindow(Desktop::View::CWindow* self, bool initialCommit) noexcept {
   reinterpret_cast<CommitWindowFn>(g_commitWindowHook->m_original)(self, initialCommit);
-  if (initialCommit && self) g_session.onInitialCommit(self->m_self.lock());
+  if (!self) return;
+  if (initialCommit) g_session.onInitialCommit(self->m_self.lock());
+  else g_session.onWindowCommit(self->m_self.lock());
 }
 #else
 void hookCommitWindow(Desktop::View::CWindow* self) noexcept {
   const bool initial = self && !self->m_isX11 && self->m_xdgSurface && self->m_xdgSurface->m_initialCommit;
   reinterpret_cast<CommitWindowFn>(g_commitWindowHook->m_original)(self);
+  if (!self) return;
   if (initial) g_session.onInitialCommit(self->m_self.lock());
+  else g_session.onWindowCommit(self->m_self.lock());
 }
 #endif
 

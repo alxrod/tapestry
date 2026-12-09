@@ -15,7 +15,7 @@ import qs.Ui
 // rows are read again a little later.
 ColumnLayout {
   id: list
-  spacing: Style.spacing.lg
+  spacing: Math.round((Style.spacing.xs + Style.spacing.lg) / 2)
 
   property var rows: []
   property bool showWhenEmpty: true
@@ -28,6 +28,9 @@ ColumnLayout {
   property var busyRows: ({})       // row id -> true while its fix runs
   property var errors: ({})
   property bool readAgain: false
+  // The first read has landed (rows or an error): the window waits for it, so it is sized for the
+  // whole checklist from its first frame.
+  property bool loaded: false
 
   // A read already running may have started before the change being looked for: read once more
   // when it ends.
@@ -93,6 +96,7 @@ ColumnLayout {
           list.rows = [{ id: "error", label: "Couldn't read the checklist", state: "unavailable",
                          detail: "tapestry onboarding --json: " + String(err) }]
         }
+        list.loaded = true
       }
     }
   }

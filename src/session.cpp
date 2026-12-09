@@ -1099,6 +1099,20 @@ void MapSession::postTourEvent(std::string_view kind, WorkspaceId ws, std::vecto
   hc::postEvent("tapestry", tour::eventData(kind, static_cast<std::int64_t>(ws), extra));
 }
 
+void MapSession::onWindowCommit(PHLWINDOW w) {
+  if (!w || windows_by_id_.empty()) return;
+  const WindowId wid = stableWindowId(w);
+  if (!windows_by_id_.contains(wid) || !hc::mapped(w)) return;
+  auto* algo = canvasAlgorithmForWindow(w);
+  const auto target = w->layoutTarget();
+  if (!algo || !algo->rowMode() || !target || target->floating() || isHiddenByCanvas(w)) return;
+  const Vector2D max = target->maxSize().value_or(Vector2D{});
+  if (!max_sizes_.changed(wid, max.x, max.y)) return;
+  LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: {} asks for a new maximum size; laying out its row again",
+      hc::title(w));
+  algo->recalculate();
+}
+
 bool MapSession::expectMapOnly(std::string title) {
   return arrivals_.add(std::move(title), nowMs());
 }
@@ -1688,6 +1702,7 @@ void MapSession::finishBring() {
 
 void MapSession::onWindowClose(PHLWINDOW w) {
   if (!w) return;
+  max_sizes_.forget(stableWindowId(w));
   // Hyprland keeps a window object across an unmap and maps it again (a long-lived portal that
   // shows one chooser window each time), and never clears its no-initial-focus flag: take
   // back the one tapestry set, so the next map decides afresh.

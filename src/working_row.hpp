@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <map>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -69,6 +70,28 @@ inline Place withinMaxSize(Place p, double max_w, double max_h) {
   const double h = limit(p.h, max_h);
   return {p.x + (p.w - w) / 2.0, p.y + (p.h - h) / 2.0, w, h};
 }
+
+// The maximum size each window in a row asked for last: a window that asks for a new one (the
+// welcome window, once its checklist has loaded) is laid out again, as Hyprland doesn't relayout a
+// tiled window for it. The first sighting is what the row already used.
+template <class Id>
+class MaxSizeWatch {
+ public:
+  // True when `id`'s maximum (0 or less: none) differs from the last one seen.
+  bool changed(Id id, double w, double h) {
+    const auto [it, first] = seen_.try_emplace(id, Size{w, h});
+    if (first || (it->second.w == w && it->second.h == h)) return false;
+    it->second = {w, h};
+    return true;
+  }
+  void forget(Id id) { seen_.erase(id); }
+
+ private:
+  struct Size {
+    double w = 0, h = 0;
+  };
+  std::map<Id, Size> seen_;
+};
 
 // A width set by hand can go narrower than the defaults, but not away.
 inline constexpr double kMinWidth = 0.05;

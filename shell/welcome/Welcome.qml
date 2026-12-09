@@ -54,7 +54,11 @@ Item {
     root.hideSent = false
     root.opened = true
     checklist.reload()
+    if (!checklist.loaded) loadWait.restart()
   }
+  // Shown anyway if the checklist's first read takes longer than this.
+  property bool loadWaited: false
+  Timer { id: loadWait; interval: 4000; onTriggered: root.loadWaited = true }
   function close() {
     root.closingFromHost = true
     root.stopTour()
@@ -232,7 +236,10 @@ Item {
 
   FloatingWindow {
     id: window
-    visible: root.opened
+    // Mapped once the checklist's first read has landed (or after a short wait if it doesn't):
+    // its height follows the page, and a tapestry sizes a tiled window from the maximum it asks
+    // for as it maps, so a window shown before the rows came would ask for a short page.
+    visible: root.opened && (checklist.loaded || root.loadWaited)
     title: "Welcome to Tapestry"
     color: Commons.Color.background
     // At most half the screen wide (inside the glasses' safe area there), so on a tapestry, whose
@@ -247,13 +254,14 @@ Item {
     readonly property int padTop: Style.spacing.xxl * 2
     readonly property int padSide: Style.spacing.xxl * 2
     readonly property int padBottom: Style.spacing.xxl
-    readonly property int maxW: window.screen
-      ? Math.max(420, Math.round((window.screen.width - (Number(window.safe.left) || 0) - (Number(window.safe.right) || 0)) / 2))
-      : 560
-    readonly property int usableH: window.screen
-      ? window.screen.height - (Number(window.safe.top) || 0) - (Number(window.safe.bottom) || 0) - Style.spacing.xxl * 4
-      : 900
-    readonly property int maxH: Math.max(360, Math.min(window.usableH, Math.ceil(page.implicitHeight) + window.padTop + window.padBottom))
+    // TourLogic.windowSize: half the width, the page's height up to the screen's (tests/
+    // welcome_tour_test.mjs). Before the screen is known, the page's own size.
+    readonly property var size: window.screen
+      ? TourLogic.windowSize(window.screen.width, window.screen.height, window.safe, page.implicitHeight,
+                             window.padTop, window.padBottom, Style.spacing.lg)
+      : ({ width: 600, height: Math.ceil(page.implicitHeight) + window.padTop + window.padBottom })
+    readonly property int maxW: window.size.width
+    readonly property int maxH: window.size.height
     maximumSize: Qt.size(window.maxW, window.maxH)
     implicitWidth: Math.min(600, window.maxW)
     implicitHeight: window.maxH
@@ -275,7 +283,7 @@ Item {
       ColumnLayout {
         id: page
         width: flick.width
-        spacing: Style.spacing.xxl
+        spacing: Style.spacing.xl
 
         Text {
           Layout.fillWidth: true

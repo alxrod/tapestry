@@ -3706,6 +3706,18 @@ void TestTourPillAndArrivals() {
   CHECK(!a.add("t", 0));
 }
 
+void TestRowMaxSizeWatch() {
+  omarchy::canvas::row::MaxSizeWatch<int> watch;
+  CHECK(!watch.changed(1, 640, 400));   // first sighting: what the row used
+  CHECK(!watch.changed(1, 640, 400));   // the same again
+  CHECK(watch.changed(1, 640, 720));    // the checklist loaded: taller
+  CHECK(!watch.changed(1, 640, 720));
+  CHECK(watch.changed(1, 0, 0));        // no maximum any more
+  CHECK(!watch.changed(2, 0, 0));       // another window, first sighting
+  watch.forget(1);
+  CHECK(!watch.changed(1, 640, 400));   // a window gone and back starts afresh
+}
+
 void TestRowMaxSize() {
   using omarchy::canvas::row::withinMaxSize;
   // Half the screen at most: centered in a whole-view column.
@@ -3723,6 +3735,7 @@ void TestRowMaxSize() {
 
 int main() {
   TestRowMaxSize();
+  TestRowMaxSizeWatch();
   TestTourPillAndArrivals();
   TestAgentCommandParsing();
   TestAgentClaims();

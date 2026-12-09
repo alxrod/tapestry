@@ -90,9 +90,11 @@
 #                            launch or click_ui with --background, so one approval of
 #                            `tapestry agent` covers it; exits 6 where hypruse finds no result
 #   tapestry agent option --group GROUP [--max N] [--replace ADDR] [--rearrange] [--app] URL
-#                            Open URL as one of the agent's options (flights, trains, restaurants,
-#                            bars, or another lowercase key) and place it in that group's cluster in
-#                            the Map; prints its address. At most 3 flights or trains, 4 of the rest
+#   tapestry agent option --group GROUP [--max N] [--replace ADDR] [--rearrange] --window ADDR
+#                            Open URL (or take the Map-only window ADDR you already have) as one of
+#                            the agent's options (flights, trains, restaurants, bars, or another
+#                            lowercase key) and place it in that group's cluster in the Map, never
+#                            the working set; prints its address. At most 3 flights or trains, 4 of the rest
 #                            (--max N); --replace swaps one out; --rearrange lays all out again
 #   tapestry agent arrange [--json]
 #                            Lay every cluster of the agent's options out again around the working set
@@ -3678,7 +3680,12 @@ agent_addr() { # agent_addr ADDR: ADDR as hyprctl writes it (0x, lower case), or
 # options opened at once each get their own slot.
 agent_clusters_open() {
   local win
-  win=$("$AGENT_SELF" agent window 2>/dev/null) && win=$(agent_addr "$win") || win=${AGENT_NAME:-none}
+  AGENT_SESSION_TERMINAL=""
+  if win=$("$AGENT_SELF" agent window 2>/dev/null) && win=$(agent_addr "$win"); then
+    AGENT_SESSION_TERMINAL=$win
+  else
+    win=${AGENT_NAME:-none}
+  fi
   AGENT_SESSION_DIR=$AGENT_CLUSTERS/$AGENT_HOME-$win
   mkdir -p "$AGENT_SESSION_DIR" 2>/dev/null || agent_fail 1 "couldn't make $AGENT_SESSION_DIR"
   if command -v flock >/dev/null 2>&1; then
@@ -3735,14 +3742,19 @@ agent_option_place() {
   "$AGENT_SELF" agent place "$1" "$2" "$3" >/dev/null
 }
 
-# `agent option --group GROUP [--max N] [--replace ADDR] [--rearrange] [--app] URL`
+# `agent option --group GROUP [--max N] [--replace ADDR] [--rearrange] [--app] URL`, or
+# `... --window ADDR` instead of the URL: a window the agent already has (a booking it drove to its
+# review screen, which opening the page again would lose) joins the cluster as it is. It must be a
+# Map-only window of the home claimed as this agent's, neither the agent's terminal nor already in
+# a cluster; it is held, like a window `open` opens. Placing only moves a card in the Map: nothing
+# here brings a window into the working set (only `present` does).
 agent_option() {
-  local group="" max="" replace="" rearrange="" app=() url="" have=0
+  local group="" max="" replace="" rearrange="" app=() url="" have=0 window=""
   while (($#)); do
     case $1 in
-      --group | --max | --replace)
+      --group | --max | --replace | --window)
         (($# >= 2)) || usage 1
-        case $1 in --group) group=$2 ;; --max) max=$2 ;; --replace) replace=$2 ;; esac
+        case $1 in --group) group=$2 ;; --max) max=$2 ;; --replace) replace=$2 ;; --window) window=$2 ;; esac
         shift 2
         ;;
       --rearrange) rearrange=1; shift ;;
@@ -3755,7 +3767,14 @@ agent_option() {
       *) ((!have)) || usage 1; url=$1; have=1; shift ;;
     esac
   done
-  [[ -n $group && -n $url ]] || usage 1
+  [[ -n $group ]] || usage 1
+  if [[ -n $window ]]; then
+    [[ -z $url && ${#app[@]} == 0 ]] || agent_fail 1 "--window ADDR takes a window you already have, not a URL (nor --app) as well"
+    local given_window=$window
+    window=$(agent_addr "$given_window") || agent_fail 1 "--window $given_window isn't a window address (hyprctl clients: 0x...)"
+  else
+    [[ -n $url ]] || usage 1
+  fi
   [[ $group =~ ^[a-z][a-z0-9-]*$ ]] ||
     agent_fail 1 "--group $group: a group is flights, trains, restaurants, bars, or another lowercase key such as hotels"
   [[ -z $max || $max =~ ^[1-9][0-9]?$ ]] || agent_fail 1 "--max $max: a number from 1 to 99"
@@ -3779,11 +3798,17 @@ agent_option() {
   fi
 
   local addr rc=0
-  # Without the session's lock (fd 9): the app open starts could inherit it (open's setsid
-  # fallback) and hold it as long as it runs, so the next option would wait for the browser to quit.
-  addr=$("$AGENT_SELF" agent open "${app[@]}" -- "$url" 9>&-) || rc=$?
-  ((rc == 0)) || exit "$rc"
-  addr=$(agent_addr "$(tail -n 1 <<<"$addr")") || agent_fail 1 "agent open didn't print a window address"
+  if [[ -n $window ]]; then
+    agent_option_window_ok "$window"
+    agent_plugin hold "$window" || exit 1
+    addr=$window
+  else
+    # Without the session's lock (fd 9): the app open starts could inherit it (open's setsid
+    # fallback) and hold it as long as it runs, so the next option would wait for the browser to quit.
+    addr=$("$AGENT_SELF" agent open ${app[@]+"${app[@]}"} -- "$url" 9>&-) || rc=$?
+    ((rc == 0)) || exit "$rc"
+    addr=$(agent_addr "$(tail -n 1 <<<"$addr")") || agent_fail 1 "agent open didn't print a window address"
+  fi
   if [[ -n $replace ]]; then
     sed -i "s/^$replace\$/$addr/" "$file"
     hyprctl -- dispatch "hl.dsp.window.close({ window = \"address:$replace\" })" >/dev/null 2>&1 ||
@@ -3808,7 +3833,7 @@ agent_option() {
     if [[ $a == "$addr" ]]; then
       local at
       at=$(jq -r --arg a "$a" 'first(.[] | select(.address == $a) | "\(.x) \(.y)") // "unknown"' <<<"$AGENT_CARDS")
-      echo "tapestry: opened $a, but couldn't place it at $x $y in the $group cluster: it is at $at" >&2
+      echo "tapestry: ${window:+clustered}${window:-opened} $a, but couldn't place it at $x $y in the $group cluster: it is at $at" >&2
     else
       echo "tapestry: couldn't move $a ($g) to $x $y" >&2
     fi
@@ -3816,6 +3841,33 @@ agent_option() {
   done <<<"$AGENT_PLACES"
   [[ -z $failed ]] || exit 1
   agent_clusters_refit
+}
+
+# Exit 1 unless ADDR can join a cluster as an option (`option --window`): a mapped window of the
+# home (agent_home_windows), Map-only in AGENT_CARDS, claimed as this agent's (a claim named for
+# another agent isn't), not the agent's own terminal, and in no cluster yet (this session's or
+# another's).
+agent_option_window_ok() {
+  local addr=$1 card
+  agent_home_windows "$addr"
+  [[ $addr != "${AGENT_WINDOW:-}" && $addr != "${AGENT_SESSION_TERMINAL:-}" ]] ||
+    agent_fail 1 "$addr is your own terminal, not an option"
+  card=$(jq -c --arg a "$addr" 'first(.[] | select(.address == $a)) // empty' <<<"$AGENT_CARDS")
+  [[ -n $card ]] || agent_fail 1 "$addr isn't one of your home's cards (agent cards doesn't list it)"
+  [[ $(jq -r .state <<<"$card") == map ]] ||
+    agent_fail 1 "$addr is in the user's working set, not Map-only: only your own Map-only windows become options"
+  jq -e '.claimed == true' >/dev/null <<<"$card" ||
+    agent_fail 1 "$addr isn't yours: only a window you opened or claimed becomes an option"
+  jq -e --arg n "${AGENT_NAME:-}" '.agent == null or .agent == $n' >/dev/null <<<"$card" ||
+    agent_fail 1 "$addr is claimed by another agent ($(jq -r .agent <<<"$card")), not you"
+  local f
+  for f in "$AGENT_CLUSTERS"/*/*; do
+    [[ -f $f && ${f##*/} != .* ]] || continue
+    if grep -qxF "$addr" "$f"; then
+      [[ ${f%/*} == "$AGENT_SESSION_DIR" ]] && agent_fail 1 "$addr is already one of your ${f##*/} options"
+      agent_fail 1 "$addr is already an option of another agent session"
+    fi
+  done
 }
 
 # `place` sizes a card to its window as it is now, which can be bigger than the card `cards` gave

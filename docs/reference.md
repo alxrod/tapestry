@@ -1027,6 +1027,8 @@ tapestry agent type ADDR --key COMBO         # ctrl+shift+t, Return, alt+F4 (des
 tapestry agent hypruse VERB [ARGS...]        # hypruse's verbs that leave your pointer and focus alone
 tapestry agent option --group GROUP [--max N] [--replace ADDR] [--rearrange] [--app] URL
                                              # open URL as an option, in its group's cluster in the Map
+tapestry agent option --group GROUP [--max N] [--replace ADDR] [--rearrange] --window ADDR
+                                             # the same for a Map-only window the agent already has
 tapestry agent arrange [--json]              # lay every cluster out again
 ```
 
@@ -1105,6 +1107,17 @@ group's options for the new page, which takes its slot, and closes the old windo
 `agent open` passes its exit code on (4: no window within 15 seconds; 1: refused, as `--app` is
 for a browser that isn't Chromium), and nothing is recorded; a `place` that fails leaves the
 window open, prints its address, says where it is and exits 1.
+
+`--window ADDR` instead of the URL makes a window the agent already has an option as it is (a
+booking driven to its review screen, which opening the page again would lose): it must be a
+mapped window of the home, Map-only, claimed as this agent's (a claim named for another agent
+isn't), not the agent's terminal and in no cluster yet (this session's or another's); else exit 1
+saying which. It is held, as a window `open` opens, and recorded, laid out, placed and printed like
+a URL's; the group's most and `--replace` work the same. A URL or `--app` with it is refused.
+
+**Where windows go.** `open` and `option` always leave a window Map-only (a card in the Map,
+outside the working set), and `place`, `arrange` and the cluster layout only move cards in the
+Map. Only `present` brings a window into the working set.
 
 The clusters carry no labels: position is the grouping. They sit side by side along the Map's band
 (2905 world units tall, which takes two rows of new windows and not three): flights then trains to

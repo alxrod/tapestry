@@ -3078,6 +3078,60 @@ OMARCHY_CANVAS_AGENT_PID=810 agent_rc attach --workspace 3 --name planner
 FAKE_WINDOW="" OMARCHY_CANVAS_AGENT_PID=810 agent_rc option --group bars https://www.yelp.com/biz/attached
 check "  an attached session's: under HOME-NAME, the name attach gave it" '[[ $rc == 0 && $(<"$fix/run/tapestry/agent-clusters/3-planner/bars") == "$out" ]]'
 OMARCHY_CANVAS_AGENT_PID=810 agent_rc detach
+
+# option --window: a window the agent already has (a booking driven to its review screen) joins a
+# cluster as it is. win ADDR STATE CLAIMED [AGENT]: a window of the home, in hyprctl's clients and,
+# with a STATE, as a card in the fake Map.
+win() {
+  jq --arg a "$1" '. + [{address: $a, mapped: true, hidden: true, at: [0, 0], size: [800, 600], workspace: {id: 3, name: "3"},
+    class: "chromium", title: "Review", pid: 4321, xwayland: false, focusHistoryID: -1}]' "$fix/clients.json" >"$fix/clients.new" &&
+    mv "$fix/clients.new" "$fix/clients.json"
+  [[ -n ${2:-} ]] || return 0
+  jq --arg a "$1" --arg s "$2" --argjson c "$3" --arg n "${4:-}" '. + [{address: $a, state: $s, claimed: $c,
+    agent: (if $n == "" then null else $n end), placed: false, x: 50000, y: 0, w: 1268.5, h: 968.3}]' \
+    "$optfix/cards.json" >"$optfix/cards.new" && mv "$optfix/cards.new" "$optfix/cards.json"
+}
+clients >"$fix/clients.json"
+win 0xb001 map true
+: >"$log"
+opt --group shows --window 0xB001
+check "agent option --window: the window it already has joins the cluster, opening nothing, its address unchanged" \
+  '[[ $rc == 0 && $out == 0xb001 && -z $err && $(opens) == 0 && $(<"$clusters/shows") == 0xb001 ]]'
+check "  held like an opened page, and placed in the Map, never presented" \
+  'grep -qx "hyprctl -- tapestry-agent hold 0xb001" "$log" && grep -q "^fake agent place 0xb001 " "$log" && [[ $(card_at 0xb001) != "50000 0" ]] &&
+    ! grep -q "present\|stow" "$log" && [[ $(jq -r ".[] | select(.address == \"0xb001\") | .state" "$optfix/cards.json") == map ]]'
+: >"$log"
+opt --group shows --window 0xb001
+check "  a window already in a cluster: refused" '[[ $rc == 1 && $err == *"0xb001 is already one of your shows options"* ]] && ! grep -q "place\|hold" "$log"'
+opt --group shows --window 0xb001 https://example.com/x
+check "  with a URL as well: refused" '[[ $rc == 1 && $err == *"takes a window you already have, not a URL"* && $(opens) == 0 ]]'
+opt --group shows --app --window 0xb001
+check "  with --app: the same" '[[ $rc == 1 && $err == *"not a URL (nor --app)"* ]]'
+win 0xb002 working true
+opt --group shows --window 0xb002
+check "  a window in the user's working set: refused" '[[ $rc == 1 && $err == *"0xb002 is in the user'"'"'s working set, not Map-only"* ]]'
+opt --group shows --window 0xbeef
+check "  an unknown window: refused" '[[ $rc == 1 && $err == *"no window 0xbeef"* ]]'
+win 0xb003 map false
+opt --group shows --window 0xb003
+check "  a window that isn't the agent's: refused" '[[ $rc == 1 && $err == *"0xb003 isn'"'"'t yours"* ]]'
+win 0xb004 map true someone-else
+opt --group shows --window 0xb004
+check "  a window claimed by another agent: refused" '[[ $rc == 1 && $err == *"claimed by another agent (someone-else)"* ]]'
+win 0x5612ab
+opt --group shows --window 0x5612ab
+check "  the agent's own terminal: refused" '[[ $rc == 1 && $err == *"0x5612ab is your own terminal"* ]]'
+win 0xb005 map true
+opt --group flights --window 0xb005
+check "  a full group: refused, recording nothing" '[[ $rc == 1 && $err == *"flights already has 4 options"* ]] && ! grep -qx 0xb005 "$clusters/flights"'
+first=$(sed -n 1p "$clusters/flights")
+first_at=$(card_at "$first")
+: >"$log"
+opt --group flights --replace "$first" --window 0xb005
+check "  --replace: it takes the old option's line and slot, and the old window is closed" \
+  '[[ $rc == 0 && $out == 0xb005 && $(sed -n 1p "$clusters/flights") == 0xb005 && $(card_at 0xb005) == "$first_at" && $(opens) == 0 ]] &&
+    grep -qF "hyprctl -- dispatch hl.dsp.window.close({ window = \"address:$first\" })" "$log"'
+clients >"$fix/clients.json"
 unset OMARCHY_CANVAS_AGENT_CLI OMARCHY_CANVAS_ARRANGE FAKE_AGENT FAKE_WINDOW
 
 # tapestry-arrange alone, over every count from none to the most in each of the four groups, added

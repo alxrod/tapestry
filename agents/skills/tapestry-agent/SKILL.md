@@ -41,16 +41,17 @@ batch script. Opens run at once can hand back the wrong window.
 | what | how | where |
 |---|---|---|
 | research | web search, fetch and your other non-computer-use tools | no window |
-| a working window, only when computer use is warranted (below) | `tapestry agent open` | Map-only scratch, never presented; closed when done |
-| an option you have decided to include (tapestry-present) | `tapestry agent option --group G URL` when you decide, or `--window ADDR` for one already open as a working window (a staged booking) | Map-only, in its group's cluster |
-| the finished product (the itinerary or report page) | `tapestry agent present PAGE_ADDR`, alone, last | the user's working set |
+| a working window, only when computer use is warranted (below) | `tapestry agent open -- URL` | map mode, never in the working set; `tapestry agent close ADDR` when done |
+| an option you have decided to include (tapestry-present) | `tapestry agent open --group G -- URL` when you decide, or `tapestry agent place ADDR --map --group G` for one already open (a staged booking) | map mode, in its Map group |
+| the finished product (the itinerary or report page) | `tapestry agent place PAGE_ADDR --working`, alone, last | the user's working set |
 
 **When computer use is warranted.** Look things up with web search and
 fetch first. Open a browser window (`tapestry agent open`, then `click`,
 `type` and screenshots) only when you truly need a real browser: a site
 that needs one or blocks plain fetching, or a booking to drive to its stop
-screen. Those windows are your scratch: Map-only, never presented, never
-options; close each when you are done with it.
+screen. Those windows are your scratch: map mode, never in the working set,
+never options; close each when you are done with it
+(`tapestry agent close ADDR`).
 
 **Finding options or planning** (a trip, a dinner, bars, flights to pick
 from): load the `tapestry-present` skill and follow it as well.
@@ -166,8 +167,9 @@ tapestry agent open --json -- https://example.com   # {"address","class","title"
 tapestry agent open -- APP [ARGS...]                # an app's new window, the same way
 ```
 
-Each call opens a new window, Map-only in your home with your ring, and the
-user's focus stays where it is. Exit 4 means no window came within 15
+Each call opens a new window in map mode (Map-only in your home, with your
+ring; `--group G` puts it in the Map group G), and the user's focus stays
+where it is. Exit 4 means no window came within 15
 seconds (45 when the browser wasn't running yet and had to start cold): look
 with `desktop` before trying again. To open several pages, run it once per
 page, one after another, each after the last has printed its address. Don't open a page in a window you already have unless the
@@ -183,11 +185,10 @@ Keep about **8 open at once at most**.
 
 - Research with web search and fetch, not by opening pages; a list of links
   (in project notes, a prompt, a page) is reference, not a list to open.
-- Only an option you have decided to include goes into the Map's clusters,
-  through `tapestry agent option` (tapestry-present), which caps each group;
-  never open a page to explore it.
+- Only an option you have decided to include goes into a Map group
+  (tapestry-present); never open a page to explore it.
 - Before opening more, close pages you have ruled out, and ones that are
-  blocked or errored: `tapestry agent type ADDR --key ctrl+w`. Never close a
+  blocked or errored: `tapestry agent close ADDR`. Never close a
   staged booking or the itinerary page.
 
 `tapestry agent window` prints your own terminal window's address (`--json`:
@@ -215,20 +216,24 @@ you put them, also when the Map opens, closes, or the glasses come or go,
 until the user drags them. Group related windows by placing them near each
 other, groups well apart; the user sees the groups, not labels.
 
-### Showing the user a result
+### Map mode, working mode, groups
 
 ```bash
-tapestry agent present ADDR    # into the user's working set, right of your terminal if shown
-tapestry agent stow ADDR       # back to the Map (to where you placed it, if you did)
+tapestry agent place ADDR --working          # into the user's working set, right of your terminal if shown
+tapestry agent place ADDR --map              # back to map mode (to where you placed it, if you did)
+tapestry agent place ADDR --map --group G    # into the Map group G (laid out with the group's other windows)
+tapestry agent close ADDR                    # close it
 ```
 
-`present` adds a column beside your terminal (with no terminal of yours, as
+A group is a short lowercase name (`flights`, `bars`, `hotels`); the user
+sees groups as unlabelled clusters in the Map. `place --working` adds a
+column beside your terminal (with no terminal of yours, as
 when `tapestry agent window` exits 4, where the user's next window would go:
 it works without one) and leaves the rest of the user's working set alone;
-their focus stays where it is (`--focus` only when the user asked to be
-taken there). Present one thing, once, at the end: the finished product (an
-itinerary or report page), alone. Never scratch pages, options or staged
-bookings: those stay in the Map, where the user can look at them.
+their focus stays where it is. Put one thing in working mode, once, at the
+end: the finished product (an itinerary or report page), alone. Never
+scratch pages, options or staged bookings: those stay in the Map, where the
+user can look at them.
 
 ## 4. The app already has a window: use it where it is
 
@@ -317,10 +322,10 @@ or cart screen, then **stop**:
   needs them, stop there.
 - At that stop screen (the review, the cart, or a sign-in wall right
   before confirming), leave the window open. With a result page
-  (tapestry-present), make the decided booking that group's option as it is:
-  `tapestry agent option --group G --window ADDR`; it stays in the Map, and
-  the page says which button finishes it. When the booking is the whole
-  task, it is the finished product: present it, alone, at the end.
+  (tapestry-present), put the decided booking in its group as it is:
+  `tapestry agent place ADDR --map --group G`; it stays in the Map, and the
+  page says which button finishes it. When the booking is the whole task, it
+  is the finished product: `place ADDR --working`, alone, at the end.
 - Tell the user which button finishes it and where its window is. Say it
   is ready to confirm, never that it is booked.
 

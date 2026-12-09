@@ -1030,11 +1030,7 @@ tapestry agent click ADDR X Y [--button left|right|middle]
 tapestry agent type ADDR TEXT                # each character on your own keymap
 tapestry agent type ADDR --key COMBO         # ctrl+shift+t, Return, alt+F4 (deskpilot's chords)
 tapestry agent hypruse VERB [ARGS...]        # hypruse's verbs that leave your pointer and focus alone
-tapestry agent option --group GROUP [--max N] [--replace ADDR] [--rearrange] [--app] URL
-                                             # open URL as an option, in its group's cluster in the Map
-tapestry agent option --group GROUP [--max N] [--replace ADDR] [--rearrange] --window ADDR
-                                             # the same for a Map-only window the agent already has
-tapestry agent arrange [--json]              # lay every cluster out again
+tapestry agent arrange [--json]              # lay the agent's Map groups out again
 ```
 
 `hypruse` runs `hypruse VERB ARGS...` (from `PATH`, else uv's) and passes its output and exit code
@@ -1105,26 +1101,8 @@ window`) while it is shown on the home, else none (where a window picked back fr
 windows back to the Map (`hyprctl tapestry-agent stow`). Both print each address, and refuse a
 window that isn't on the home (exit 1) before asking the plugin.
 
-**Options in the Map.** `option` is how the `tapestry-present` skill shows the user options to
-choose from: it opens `URL` with `tapestry agent open` (`--app`: as an app window), places the
-window with `tapestry agent place` in its group's cluster, and prints the window's address and
-nothing else. A group is `flights`, `trains`, `restaurants`, `bars` or another lowercase key
-(`[a-z][a-z0-9-]*`); a group holds at most 3 options (flights, trains) or 4 (the rest), or
-`--max N`. One more is refused with exit 1 before anything opens: `--replace ADDR` swaps one of the
-group's options for the new page, which takes its slot, and closes the old window. A failing
-`agent open` passes its exit code on (4: no window within 15 seconds; 1: refused, as `--app` is
-for a browser that isn't Chromium), and nothing is recorded; a `place` that fails leaves the
-window open, prints its address, says where it is and exits 1.
-
-`--window ADDR` instead of the URL makes a window the agent already has an option as it is (a
-booking driven to its review screen, which opening the page again would lose): it must be a
-mapped window of the home, Map-only, claimed as this agent's (a claim named for another agent
-isn't), not the agent's terminal and in no cluster yet (this session's or another's); else exit 1
-saying which. It is held, as a window `open` opens, and recorded, laid out, placed and printed like
-a URL's; the group's most and `--replace` work the same. A URL or `--app` with it is refused.
-
-**Where windows go.** `open` and `option` leave a window Map-only (a card in the Map, outside the
-working set) unless `open --working` asks for the working set, and `place X Y`, `place --map`,
+**Where windows go.** `open` leaves a window Map-only (a card in the Map, outside the working set)
+unless `open --working` asks for the working set, and `place X Y`, `place --map`,
 `arrange` and the group layout only move cards in the Map. Only `place --working` (and its
 `present`, and `open --working`) brings a window into the working set.
 
@@ -1136,8 +1114,9 @@ only; with `--working` it is refused before anything opens) puts it in the Map g
 (as `stow`) and, with `--group`, into group G, out of any other group of the session;
 `place ADDR --working [--beside ADDR]` brings it into the working set (as `present`). Both print
 the address, `--json` its card. A group is a short lowercase name and holds any number of
-windows: it is laid out and placed like `option`'s clusters below, and one that outgrows the size
-its cluster was laid out for lays every group out again. `close ADDR...` closes windows of the home
+windows: it is laid out and placed as below, and one that outgrows the size its cluster was laid
+out for lays every group out again. The CLI knows nothing of what a group means (options to choose
+from, for the `tapestry-present` skill): a group is placement only. `close ADDR...` closes windows of the home
 with Hyprland's close (an app may ask first, as with its own close button) and prints each
 address.
 
@@ -1146,16 +1125,16 @@ The clusters carry no labels: position is the grouping. They sit side by side al
 the left of the anchor, restaurants then bars to its right, other groups further out, alternately
 right and left. The anchor is the working set's cards with the agent's other claimed Map cards that
 are in no cluster (its result page); with neither, every card in no cluster. Each cluster is a grid
-two cards wide, 48 apart, sized for its group's most, so an option added later never moves the
-ones before it; clusters are a card width + 96 apart and 192 from the anchor, so a marquee drawn
+two cards wide, 48 apart, sized for the group (3 windows for flights and trains, 4 for any other,
+or its count once it holds more), so a window added later never moves the ones before it; clusters are a card width + 96 apart and 192 from the anchor, so a marquee drawn
 around one takes in no other. The layout is `libexec/tapestry-arrange` (installed to
 `/usr/lib/omarchy-tapestry/`), a pure Python step: cards and clusters in, positions out. `place` sizes
 a card to its window as it is then, so a page that took the agent's window size after it arrived
-can come out bigger than its cluster's cells: `option` and `arrange` check every card of the
+can come out bigger than its cluster's cells: group placement and `arrange` check every card of the
 session's clusters after placing, and lay the clusters out again around the sizes the cards have
 (twice at most), so they keep apart.
-`--rearrange` (and `tapestry agent arrange`, which prints `GROUP ADDR X Y` per card, `--json` a
-list) lays every cluster out again around the anchor as it is now. Membership is kept per agent
+`tapestry agent arrange` (which prints `GROUP ADDR X Y` per card, `--json` a list) lays every
+group out again around the anchor as it is now. Membership is kept per agent
 session in `$XDG_RUNTIME_DIR/tapestry/agent-clusters/HOME-TERM/GROUP` (the home workspace and the
 agent's terminal from `tapestry agent window`; without one, the name `tapestry agent attach` gave
 the session, else `none`), one address per line, with the
@@ -1175,10 +1154,11 @@ there, so Claude Code, Codex and other agents load them:
 
 - `tapestry-agent`, computer use;
 - `tapestry-present`, presenting options: when the user asks for options to look at themselves
-  (compare, find me, plan a trip), it opens each candidate's own page as a window in the Map,
-  grouped in unlabelled clusters by category, writes the result as an HTML page and presents it
-  beside the agent's terminal, and books in the background only up to the final confirm step.
-  It defers to `tapestry-agent` for the basics.
+  (compare, find me, plan a trip), it researches with web search and fetch, opens the page of each
+  option it decides to include in map mode in that option's Map group (`open --group`, or `place
+  --map --group` for a window it already has), writes the result as an HTML page and, at the end,
+  places only that page in the working set; it books in the background only up to the final
+  confirm step. It defers to `tapestry-agent` for the basics.
 
 Every skill Tapestry ships is linked the same way, each on its own; a new one is one more name in
 `SKILLS` (`bin/tapestry`), `TAPESTRY_SKILLS` (`CMakeLists.txt`) and the package contents in
@@ -1400,7 +1380,7 @@ A newline is text in a paste or commit, not a Return key.
 | `shell/omnibar/` | The menu shell plugin: the omnibar on tapestries, Omarchy's own menu elsewhere; also its Jev server (`server/`, not packaged) and plan |
 | `config/tapestry-glasses.lua` | Defaults for Working mode on XREAL glasses, copied to `~/.config/hypr/` |
 | `bin/` | `tapestry` and the four-way `tapestry-layout-toggle` |
-| `libexec/` | `xreal-ultrawide`, the one-shot that switches XREAL glasses to ultrawide; `tapestry-arrange`, where an agent's option windows go in the Map |
+| `libexec/` | `xreal-ultrawide`, the one-shot that switches XREAL glasses to ultrawide; `tapestry-arrange`, where an agent's Map group windows go in the Map |
 | `agents/skills/` | The `tapestry-agent` and `tapestry-present` skills for coding agents, installed to `/usr/share/omarchy-tapestry/skills/` and linked by `tapestry enable` (see [Agents](#agents)) |
 | `passkey-push/` | The `passkey-push` package: the script, its user service, launcher entry, Chromium extension and pairing panel |
 | `packaging/` | The split PKGBUILD (`omarchy-tapestry`, `passkey-push`) and their install scripts |

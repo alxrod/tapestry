@@ -41,12 +41,12 @@ mkdir -p "$trip"
 
 # ---- the CLI contract: every `tapestry agent` call the shim makes, in one place -----------------
 # Shapes from the demo CLI contract (draft of 2026-12-08: window, open, cards, place, present,
-# stow); adjust here when they change. Clusters: when `open` takes --cluster (or a cluster verb
-# lands) the CLI groups them; otherwise the shim lays the clusters out itself with cards/place.
+# stow); adjust here when they change. Clusters: when `open` takes --group (it does since
+# the window primitives) the CLI groups them; otherwise the shim lays them out with cards/place.
 v_home()    { tapestry agent home; }
 v_window()  { tapestry agent window; }                               # prints 0xADDR
 v_open()    { # v_open CLUSTER URL: prints the new Map-only window's 0xADDR
-  if [[ $OPEN_CLUSTER == 1 ]]; then tapestry agent open --cluster "$1" -- "$2"
+  if [[ $OPEN_CLUSTER == 1 ]]; then tapestry agent open --group "$1" -- "$2"
   else tapestry agent open -- "$2"; fi
 }
 v_cards()   { tapestry agent cards --json; }
@@ -61,7 +61,7 @@ v_key()     { tapestry agent type "$1" --key "$2"; }
 VERB_HELP=$( { tapestry agent help 2>&1; tapestry --help 2>&1; } || true)
 has_verb() { grep -qE "tapestry agent $1( |\$)" <<<"$VERB_HELP"; }
 OPEN_CLUSTER=0
-grep -qE 'tapestry agent open.*--cluster' <<<"$VERB_HELP" && OPEN_CLUSTER=1
+grep -qE 'tapestry agent open.*--group' <<<"$VERB_HELP" && OPEN_CLUSTER=1
 # Fallback cluster layout (world units: the Map band is 2905 high; a new card is about 1180x740):
 # one column pair per cluster, left to right, two cards a row.
 CLUSTERS=(flights trains restaurants bars return)

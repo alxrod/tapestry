@@ -3172,6 +3172,10 @@ pl 0xc101 --map --group museums
 check "  into another group: out of the first" '[[ $rc == 0 ]] && grep -qx 0xc101 "$clusters/museums" && ! grep -qx 0xc101 "$clusters/shows"'
 # (The windows the --window refusals above left unplaced go first: they sit on top of each other.)
 jq 'map(select(.address | test("^0xb00[2-4]$") | not))' "$optfix/cards.json" >"$optfix/cards.new" && mv "$optfix/cards.new" "$optfix/cards.json"
+# (The windows of the other sessions above, without a terminal and attached, go first: each session
+# lays its groups out on its own, so theirs sit where this session's bars are.)
+others=$(cat "$fix"/run/tapestry/agent-clusters/3-none/* "$fix"/run/tapestry/agent-clusters/3-planner/* 2>/dev/null | jq -Rsc 'split("\n") | map(select(. != ""))')
+jq --argjson o "$others" 'map(select(.address as $a | $o | index($a) | not))' "$optfix/cards.json" >"$optfix/cards.new" && mv "$optfix/cards.new" "$optfix/cards.json"
 for n in 1 2 3 4 5; do win "0xc2$n" map true; pl "0xc2$n" --map --group big; done
 check "  a group holds any number: a 5th window lays the groups out again, apart" \
   '[[ $rc == 0 && $(grep -c . "$clusters/big") == 5 && $(jq ".clusters.big.max" "$clusters/.layout.json") == 5 ]] && layout_ok'

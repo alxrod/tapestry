@@ -172,6 +172,8 @@ class MapSession {
   // moves (or goes) is damaged where it was as well as where it is.
   std::vector<tour::Highlight> tour_highlights_;
   tour::Arrivals arrivals_;
+  // Windows that matched an arrival, between onWindowOpenEarly and onWindowOpen.
+  std::vector<PHLWINDOWREF> arrived_;
   std::map<Monitor::CMonitor*, std::vector<holodesk::canvas::Bounds>> tour_drawn_;
   // Where a highlighted window is on `mon` this frame (monitor-local logical px): its Map card
   // while the Map (or the Map as it closes) shows there, else the window itself on the

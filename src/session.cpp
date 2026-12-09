@@ -1337,6 +1337,14 @@ void MapSession::onWindowOpenEarly(PHLWINDOW w) {
   // A window asked for by title (the onboarding tour's practice windows) goes straight to the Map
   // on its tapestry, as an agent's does, so it never shows tiled first. Elsewhere it opens as usual.
   if (!arrivals_.empty() && arrivals_.take(hc::title(w), nowMs())) {
+    // Nor does it take focus as it maps, as an agent's window doesn't: Hyprland focuses a new
+    // window, and a Map-only window focused that way would come into the working set and close
+    // the Map (onWindowActive), the very move the tour avoids. onWindowOpen sets this again, and
+    // onWindowClose takes it back.
+    hc::setNoInitialFocus(w, true);
+    std::erase_if(agent_no_initial_focus_, [&](const PHLWINDOWREF& ref) { return !ref.lock() || ref.lock() == w; });
+    agent_no_initial_focus_.emplace_back(w);
+    arrived_.emplace_back(w);
     tileAtOpen(w);
     const auto target = w->layoutTarget();
     if (auto* algo = canvasAlgorithmFor(w->m_workspace); algo && target && !target->floating()) {
@@ -1486,6 +1494,10 @@ void MapSession::onWindowOpen(PHLWINDOW w) {
     if (opened == w) agent = o;
     return !opened || opened == w;
   });
+  // A window that arrived Map-only on request (onWindowOpenEarly) takes no focus either.
+  const bool arrived = std::ranges::any_of(arrived_, [&](const PHLWINDOWREF& ref) { return ref.lock() == w; });
+  std::erase_if(arrived_, [&](const PHLWINDOWREF& ref) { return !ref.lock() || ref.lock() == w; });
+  if (arrived) hc::setNoInitialFocus(w, true);
   if (agent) {
     hc::setNoInitialFocus(w, true);
     if (agent->created) hc::workspaceReady(agent->created);

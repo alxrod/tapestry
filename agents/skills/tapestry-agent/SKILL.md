@@ -296,8 +296,24 @@ or cart screen, then **stop**:
   Now", "Continue to checkout", "Place order".
 - Never sign in, and never enter payment or personal details. If a step
   needs them, stop there.
-- Leave that window open, `present` it (step 3), and tell the user which
-  button finishes it. Say it is ready to confirm, never that it is booked.
+- At that stop screen (the review, the cart, or a sign-in wall right
+  before confirming), leave the window open and present it beside your
+  result page: `tapestry agent present PAGE_ADDR BOOKING_ADDR`. Don't leave
+  it in the Map. Tell the user which button finishes it. Say it is ready to
+  confirm, never that it is booked.
+
+**A flight whose aggregator step fails** (the booking handoff or a fare's
+"select" errors): go to the airline's own site with a deep link that
+carries the route and date, opened with `tapestry agent open`, for example
+
+```
+https://www.jetblue.com/booking/flights?from=NYC&to=BOS&depart=YYYY-MM-DD&isMultiCity=false&noOfRoute=1&lang=en&adults=1&children=0&infants=0&sharedMarket=false&roundTripFaresFlag=false&usePoints=false
+```
+
+(other airlines' sites likewise). Accept the cookie banner, pick the
+cheapest fare, take the upsell's basic choice, and stop at the cart or trip
+summary. You must have tried this before you report a flight couldn't be
+staged.
 
 **A site that blocks or fails** (Access Denied, a captcha, "something went
 wrong", a booking handoff that errors, a page that won't load): don't stop.

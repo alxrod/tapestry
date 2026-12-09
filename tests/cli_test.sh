@@ -3170,6 +3170,8 @@ check "agent place --map --group: a Map window joins the group, placed in the Ma
   '[[ $rc == 0 && $out == 0xc101 && $(opens) == 0 ]] && grep -qx 0xc101 "$clusters/shows" && grep -q "^fake agent place 0xc101 " "$log" && ! grep -q "stow\|present" "$log"'
 pl 0xc101 --map --group museums
 check "  into another group: out of the first" '[[ $rc == 0 ]] && grep -qx 0xc101 "$clusters/museums" && ! grep -qx 0xc101 "$clusters/shows"'
+# (The windows the --window refusals above left unplaced go first: they sit on top of each other.)
+jq 'map(select(.address | test("^0xb00[2-4]$") | not))' "$optfix/cards.json" >"$optfix/cards.new" && mv "$optfix/cards.new" "$optfix/cards.json"
 for n in 1 2 3 4 5; do win "0xc2$n" map true; pl "0xc2$n" --map --group big; done
 check "  a group holds any number: a 5th window lays the groups out again, apart" \
   '[[ $rc == 0 && $(grep -c . "$clusters/big") == 5 && $(jq ".clusters.big.max" "$clusters/.layout.json") == 5 ]] && layout_ok'

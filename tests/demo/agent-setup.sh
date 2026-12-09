@@ -13,7 +13,7 @@
 #    named after one of its entries (DEMO_AGENT_ID, default mcode) runs t3-agent, and
 #    ~/.config/omarchy/defaults/agent names it.
 # 4. ~/Work/nyc-trip trusted, onboarding marked done, for both providers; its AGENTS.md holds
-#    the pinned links and the stop-before-confirm rule.
+#    the pinned links (reference, not a list to open) and the stop-before-confirm rule.
 # 5. The skills folders, then `tapestry refresh`, which links tapestry's skills into them.
 # 6. deskpilot installed at tapestry's pin and its plugin loaded; hypruse (AUR), `hypruse doctor`.
 # 7. Omarchy's idle off (stay-awake), so the screen doesn't lock or screensave mid-recording.
@@ -96,16 +96,17 @@ jq --arg p "$trip" '.hasCompletedOnboarding = true
 say "trusted $trip (codex, claude)"
 
 # 4b. The trip folder's AGENTS.md, which Codex (and Claude Code, as CLAUDE.md) reads at the start
-# of a thread there: the pinned search links from sites.env, opened with `tapestry agent open`
-# rather than typed into each site's own search form, and the stop-before-confirm rule (GUARD.md).
+# of a thread there: the pinned search links from sites.env, as reference links that carry the
+# route, date and party size (the tapestry skills, not these notes, say how to open pages and what
+# to show the user), and the stop-before-confirm rule (GUARD.md).
 # shellcheck source=tests/demo/sites.env
 . "$here/sites.env"
 {
   echo "# New Year's in New York: notes for the agent"
   echo
-  echo "Open these pinned searches as your own windows with \`tapestry agent open -- URL\` (one"
-  echo "window each, Map-only). Don't fill in the sites' own search forms: these links already"
-  echo "carry the route, the date and the party size."
+  echo "These pinned searches are reference links that carry the route, date and party size. Use"
+  echo "one when you need that page rather than filling in a site's own search form; don't open all"
+  echo "of them. How to open pages and what to show the user is in the tapestry skills."
   echo
   for id in "${SITES[@]}"; do
     url_var=SITE_${id}_URL cl_var=SITE_${id}_CLUSTER note_var=SITE_${id}_NOTE

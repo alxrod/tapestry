@@ -1,15 +1,15 @@
 ---
 name: tapestry-present
 description: >
-  Presenting options in the Tapestry Map, on Hyprland (Omarchy with
-  omarchy-tapestry). Load it when the user asks for options they will want to
-  look at themselves: "show me options", "find me", "compare", "plan a trip",
-  flights or trains to pick from, restaurants or bars to choose between. Then
-  each candidate's own page opens as a window in the Map, grouped by category
-  in unlabelled clusters, and the result is an HTML page you write and present
-  beside your terminal. Bookings run in the background and stop at the final
-  confirm step. A plain factual question doesn't qualify. Needs the
-  tapestry-agent skill: load it first.
+  Presenting options and a finished plan in the Tapestry Map, on Hyprland
+  (Omarchy with omarchy-tapestry). Load it when the user asks for options they
+  will want to look at themselves: "show me options", "find me", "compare",
+  "plan a trip", flights or trains to pick from, restaurants or bars to choose
+  between. Research with web search and fetch tools, not browser windows;
+  open an option's page in the Map (grouped in unlabelled clusters) once you
+  have decided to include it; and present one thing in the user's working
+  set, the finished result page, at the end. Bookings stop at the final confirm step. A plain factual question
+  doesn't qualify. Needs the tapestry-agent skill: load it first.
 license: MIT
 compatibility: Omarchy 4.6 or newer (Hyprland 0.57) with omarchy-tapestry installed (the tapestry command on PATH), and the tapestry-agent skill.
 allowed-tools: Bash(tapestry agent:*)
@@ -18,17 +18,31 @@ allowed-tools: Bash(tapestry agent:*)
 # tapestry-present: options the user can see
 
 The user asked for something to choose from. Rather than a list of links,
-open each candidate's real page as a window in their Map, grouped by
-category, and write the result as a page they can keep. Everything stays
-**Map-only** until you present the result: their working set, focus,
-pointer and keyboard never move.
+put the real pages of the options you decide on in their Map, grouped by
+category, and write the result as a page they can keep. Nothing enters the
+user's working set while you work: only the finished result page, at the
+very end. Their focus, pointer and keyboard never move.
 
 **Load `tapestry-agent` first.** It covers `tapestry agent home` (and
 `tapestry agent attach` when `home` exits 4), claiming,
-`tapestry agent click|type`, running outside your sandbox and the exit
-codes; none of that is repeated here. Find your home before anything else;
-if you end up with none (attach finds no tapestry either), this skill
+`tapestry agent click|type`, running outside your sandbox, bookings and the
+exit codes; none of that is repeated here. Find your home before anything
+else; if you end up with none (attach finds no tapestry either), this skill
 doesn't apply, so answer in text.
+
+## What goes where
+
+| what | how | where |
+|---|---|---|
+| research: finding and comparing candidates | web search, fetch and your other non-computer-use tools | no window |
+| a working window, only when you need a real browser (a site that needs one or blocks fetching, a booking to drive) | `tapestry agent open -- URL` | Map-only, never presented, never an option; closed when done |
+| an option you have decided to include | `tapestry agent option --group G URL`, as soon as you decide | Map-only, in its group's cluster |
+| a decided option already open as a working window (a booking at its review screen, a flight at its cart) | `tapestry agent option --group G --window ADDR` | Map-only, in its group's cluster |
+| the finished product (the itinerary page) | `tapestry agent present PAGE_ADDR`, alone, last | the user's working set |
+
+Run every command one at a time, waiting for each. Keep working windows few
+(about 8 at once, as `tapestry-agent` says under "Keep browser windows
+few").
 
 ## 1. Does the request qualify?
 
@@ -38,46 +52,52 @@ doesn't apply, so answer in text.
 | a plain factual question: "how long is the train to New York?", "what time does it open?" | answer in text; open nothing |
 | one known page: "open the Amtrak site" | `tapestry agent open -- URL`; no clusters |
 
-## 2. Open one window per option, as you find it
+## 2. Research with tools, then open each option you decide on
+
+Find and compare candidates with web search, fetch and your other
+non-computer-use tools, not by opening their pages: a page you open is
+something the user sees in their Map. Open a working window
+(`tapestry agent open`) only when you truly need a real browser, such as a
+site that needs one or blocks fetching, or a booking to drive (step 5).
+Working windows stay Map-only, are never presented and never count as
+options; close each when you are done with it
+(`tapestry agent type ADDR --key ctrl+w`), never a staged booking or the
+result page.
+
+Once you have decided to include an option, open its page as one, right
+then, even while you are still working on the rest: the Map fills in as
+you decide, not as you explore.
 
 ```bash
-tapestry agent option --group GROUP URL    # prints the window's address
+tapestry agent option --group bars URL                    # an option you decided on
+tapestry agent option --group restaurants --window ADDR   # one already open as a working window, e.g. a staged booking
 ```
 
-Each option is its own window: the candidate's own page, never a search
-results page that lists several. Open it the moment you have settled on
-it, not in a batch at the end: the user watches the Map fill in while you
-work. One `option` at a time: wait for each to print its address before the
-next, never in parallel tool calls or a loop in the background. Keep
-browser windows few (about 8 at once, as `tapestry-agent` says under "Keep
-browser windows few"): links in the user's notes are a menu, not a list to
-open, and a page you have ruled out or that failed gets closed before you
-open more. `option` opens the page Map-only, claims it, and places it in its
-group's cluster. Clusters carry no labels and no titles; don't add any
-(no title pages, no note windows): position is the grouping.
+Each option is one window showing that one candidate, never a search
+results page that lists several, and never a page you are still deciding
+about. Clusters carry no labels and no titles; don't add any (no title
+pages, no note windows): position is the grouping.
 
-| group | page to open | at most |
-|---|---|---|
-| `flights` | Google Flights: the itinerary page (or one results page) for that one flight option; open a link that already carries the search (`?q=` with route and date) rather than typing into the site's search form | 3 flights |
-| `trains` | Amtrak: the page for that one train option; open a link that already carries the route and date when there is one | 3 trains |
-| `restaurants` | that restaurant's own Yelp page | 4 restaurants |
-| `bars` | that bar's own Yelp page | 4 bars |
-| another kind (`hotels`): a short lowercase key | that option's own page | 4 |
+| group | at most |
+|---|---|
+| `flights` | 3 flights |
+| `trains` | 3 trains |
+| `restaurants` | 4 restaurants |
+| `bars` | 4 bars |
+| another kind (`hotels`: a short lowercase key) | 4 |
 
-Never open more than the maximum. When a better candidate turns up for a
-full group, **swap, don't add**: replace the weakest one.
-
-```bash
-tapestry agent option --group bars --replace ADDR URL   # ADDR: the weaker bar's window
-```
+When a better candidate turns up for a full group, **swap, don't add**:
+`tapestry agent option --group bars --replace ADDR URL` (or `--window NEW`),
+ADDR being the weaker option's window, which closes.
 
 `option` exits 1 when the group is full (stderr says so; swap with
-`--replace`) or the arguments are wrong (the usage text). Exit 4 is either
-no home (as for every verb) or, from `tapestry agent open`, no window for
-the page within 15 seconds: run it once more, then skip that option. It
-prints the address and nothing else on stdout.
-If the clusters have been moved about, `tapestry agent arrange` lays them
-all out again; don't move option windows yourself.
+`--replace`), when `--window`'s window can't be an option (stderr says
+why), or when the arguments are wrong (the usage text). Exit 4 is either no
+home (as for every verb) or, from `tapestry agent open`, no window for the
+page within 15 seconds: run it once more, then skip that option. It prints
+the address and nothing else on stdout. If the clusters have been moved
+about, `tapestry agent arrange` lays them all out again; don't move option
+windows yourself.
 
 ## 3. Write the result as one HTML page
 
@@ -96,8 +116,8 @@ setInterval(() => { if (!document.hasFocus()) { sessionStorage.setItem("y", scro
 </script>
 ```
 
-Link every option it mentions to the page you opened for it. Open the
-page early, so the clusters gather around it:
+Link every option it mentions to its page. Open the page early (it stays
+Map-only until step 4), so the clusters gather around it:
 
 ```bash
 tapestry agent open --app -- file:///home/USER/Documents/tapestry/nyc-new-year.html   # prints its address
@@ -106,39 +126,39 @@ tapestry agent open --app -- file:///home/USER/Documents/tapestry/nyc-new-year.h
 `--app` gives it a window of its own without the browser's tabs and bar.
 It needs a Chromium-family default browser: when `open` refuses `--app`
 (exit 1, stderr says the browser isn't Chromium), run it again without
-`--app`. It opens Map-only, claimed, like the option windows.
+`--app`.
 
-## 4. Present the page when the work is done
+## 4. Present the page, alone, when the work is done
 
-When the options are open, the page is written and each booking is staged
-(step 5), present the page:
+When the options you decided on are in the Map, each booking is staged
+(step 5) and the page is written, present the page, and only the page:
 
 ```bash
-tapestry agent present PAGE_ADDR                 # staged bookings after it: PAGE_ADDR BOOKING_ADDR ...
+tapestry agent present PAGE_ADDR
 ```
 
-`present` moves the page into the user's working set without moving their
-focus: as a column right of your terminal when your terminal is shown in
-your home, and where the user's next window would go when you have none
+`present` moves it into the user's working set without moving their focus:
+as a column right of your terminal when your terminal is shown in your
+home, and where the user's next window would go when you have none
 (`tapestry agent window` exits 4, as when your home comes from
 `TAPESTRY_AGENT_WORKSPACE` or `attach`). It works either way: no terminal is
-never a reason to leave the page in the Map. A page you opened with
-`open --app` may already be in the working set; leave it there (presenting
-it again changes nothing).
+never a reason to leave the page in the Map. If the page is already in the
+working set, leave it there (presenting it again changes nothing).
 
-**Always end with the page presented** in the user's working set. Never
-`stow` it yourself at the end; `tapestry agent stow PAGE_ADDR` is only for
-when the user asks for it back in the Map. Never pass `--focus`. The option
-windows stay in the Map.
+**Always end with the page presented**, and nothing else: staged bookings
+and options stay in the Map, where the user can look at them. Never `stow`
+the page yourself at the end; `tapestry agent stow PAGE_ADDR` is only for
+when the user asks for it back in the Map. Never pass `--focus`.
 
 ## 5. Book in the background, and stop at the final confirm
 
-When the user asks you to book, or the plan says to, do it in the option's
-window (or a booking page you `tapestry agent open`) through
-`tapestry agent click|type`, following `tapestry-agent`'s booking steps:
-drive it to the last review or cart screen, keep switching to other sites
-or providers when one blocks you (at least three before you call it
-blocked), and stop before the final button.
+When the user asks you to book, or the plan says to, do it in a window you
+`tapestry agent open` for it, through `tapestry agent click|type`, following
+`tapestry-agent`'s booking steps: drive it to the last review or cart
+screen, keep switching to other sites or providers when one blocks you (at
+least three before you call it blocked), and stop before the final button.
+Then make that window the option: `tapestry agent option --group G --window
+ADDR` (step 2). It stays in the Map; don't present it.
 
 - **Always stop at the final confirm step.** Never press the final
   confirm, book, pay, reserve or place-order button. Never complete a real
@@ -146,8 +166,10 @@ blocked), and stop before the final button.
 - Never sign in or type a password, card number, payment or personal
   detail. If a step needs one, stop there.
 - Then update the page: list each staged booking, linked to its booking page,
-  what it holds (date, time, party, fare) and the button that finishes it.
-- Tell the user which booking is ready to confirm and which button to press.
+  what it holds (date, time, party, fare), the button that finishes it, and
+  that its window is in the Map.
+- Tell the user which booking is ready to confirm, which button to press,
+  and that its window is in the Map.
 
 **Wording.** You only reached the confirm page, so never say "booked",
 "reserved" or "confirmed", in your reply or on the page.

@@ -55,8 +55,9 @@ signing out first, `codex logout` / `/logout`, also revokes them).
    `omarchy agent prompt TEXT` opens Omarchy's agent terminal running `t3-agent TEXT`;
 4. trusts `~/Work/nyc-trip` for both providers and marks Claude Code's onboarding done, so no
    first-run screens appear, and writes `~/Work/nyc-trip/AGENTS.md` (Codex reads it at the start
-   of a thread there; `CLAUDE.md` links to it): the pinned search links from `sites.env`, to open
-   with `tapestry agent open -- URL` instead of filling in each site's own search form, and the
+   of a thread there; `CLAUDE.md` links to it): the pinned search links from `sites.env`, as
+   reference links carrying the route, date and party size (use one when that page is needed,
+   never open them all; the tapestry skills say how to open pages and what to show), and the
    stop-before-confirm text from `GUARD.md`;
 5. creates `~/.claude/skills`, `~/.codex/skills` and `~/.agents/skills`, then `tapestry refresh`,
    which links tapestry's skills (`tapestry-agent`, and any other under `agents/skills/`) into

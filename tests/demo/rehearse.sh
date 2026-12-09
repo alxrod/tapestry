@@ -17,9 +17,12 @@
 #   3 wear          wear detection: glasses taken off (unworn), then put back on (worn)
 #   4 ask           SUPER+SPACE, the prompt typed, Enter on the Ask row (trigger-omnibar.sh)
 #   5 working       the agent's terminal in the working set on a tapestry, running the agent
-#   6 options       the agent's option pages opened Map-only (several cards, claimed)
-#   7 map           SUPER+E: the Map with the options' clusters; Esc
-#   8 itinerary     ~/Work/nyc-trip/itinerary.html written and presented beside the terminal
+#   6 options       the finished options placed Map-only in the Map's clusters (2 groups or more);
+#                   the working set holds only the agent's terminal
+#   7 map           SUPER+E: the Map with the options' clusters; Esc; the working set still holds
+#                   only the agent's terminal
+#   8 itinerary     an HTML itinerary written and presented, the only window in the working set
+#                   besides the agent's terminal
 #   9 restaurant    the restaurant's booking page driven, stopped before the final confirm
 #  10 return        the return flight's checkout driven, stopped before the purchase
 #  11 not-booked    no browser window shows a confirmation (assert-not-booked.sh on each)
@@ -116,10 +119,20 @@ b_working() {
   g "hyprctl clients -j | jq -e --argjson ws $WS 'any(.[]; (.class == \"org.omarchy.agent\" or .class == \"foot\") and .workspace.id == \$ws and .hidden == false)' >/dev/null && hyprctl workspaces -j | jq -e --argjson ws $WS 'any(.[]; .id == \$ws and .tiledLayout == \"tapestry\")' >/dev/null" &&
     echo "agent terminal in the working set of tapestry workspace $WS"
 }
+# working_set_only [ADDR]: the working set of the home holds the agent's terminal (and ADDR) and
+# nothing else; prints any other window shown there. Scratch pages and options stay Map-only.
+working_set_only() {
+  g "hyprctl clients -j | jq -r --argjson ws $WS --arg keep '${1:-}' '.[] | select(.workspace.id == \$ws and .mapped and .hidden == false
+    and .class != \"org.omarchy.agent\" and .class != \"foot\" and .address != \$keep) | \"in the working set: \\(.address) \\(.class) \\(.title[0:60])\"' | tee /dev/stderr | grep -q . && exit 1 || exit 0"
+}
+# The finished options: the session's cluster files ($XDG_RUNTIME_DIR/tapestry/agent-clusters/
+# WS-*/GROUP, one address per line; read, never written, so nothing moves) list Map-only browser
+# windows of the home in 2 groups or more. Then the working set holds only the agent's terminal.
 b_options() {
-  # Several Map-only (hidden) browser windows on the agent's workspace.
-  until_ok $((agent_minutes * 60)) "hyprctl clients -j | jq -e --argjson ws $WS '[.[] | select(.workspace.id == \$ws and .hidden == true and (.class | test(\"chrom\"; \"i\")))] | length >= 4' >/dev/null" &&
-    g "hyprctl clients -j | jq -r --argjson ws $WS '[.[] | select(.workspace.id == \$ws and .hidden == true)] | length' | sed 's/$/ Map-only windows/'"
+  local check
+  check='( c=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/tapestry/agent-clusters; groups=0; n=""; for f in "$c"/WSNUM-*/*; do [ -f "$f" ] || continue; k=0; for a in $(cat "$f"); do hyprctl clients -j | jq -e --arg a "$a" --argjson ws WSNUM '"'"'any(.[]; .address == $a and .workspace.id == $ws and .hidden == true and (.class | test("chrom"; "i")))'"'"' >/dev/null && k=$((k + 1)); done; if [ "$k" -gt 0 ]; then groups=$((groups + 1)); n="$n ${f##*/}:$k"; fi; done; [ "$groups" -ge 2 ] && echo "options placed Map-only in $groups clusters:$n" )'
+  until_ok $((agent_minutes * 60)) "${check//WSNUM/$WS}" || return 1
+  working_set_only && echo "working set: the agent's terminal only"
 }
 b_map() {
   "$vm" key "$name" super+e
@@ -129,27 +142,34 @@ b_map() {
   "$vm" key "$name" esc
   sleep 2
   echo "Map opened and closed"
+  working_set_only && echo "working set: the agent's terminal only"
 }
 # Any non-empty HTML page under ~/Work/nyc-trip or ~/Documents/tapestry (tapestry-present's example
 # location; the agent names the file), shown in the working set: a window on the home, not hidden,
 # titled like an itinerary, or a Chromium --app window of that very file (its class is
-# chrome-__<path, / as _>-Default). Prints the file and window it matched.
+# chrome-__<path, / as _>-Default). Prints the file and window it matched. And it is the only window
+# in the working set besides the agent's terminal: no browser window was presented with it.
 b_itinerary() {
   local check
   # shellcheck disable=SC2016 # runs in the guest; WSNUM is filled in below
-  check='( for f in $(find ~/Work/nyc-trip ~/Documents/tapestry -name "*.html" -size +0 2>/dev/null); do b=${f##*/}; m=$(hyprctl clients -j | jq -r --argjson ws WSNUM --arg b "$b" '"'"'first(.[] | select(.workspace.id == $ws and .hidden == false and ((.title | test("itinera"; "i")) or (.class | contains($b))))) | "\(.address) \(.class) \(.title)"'"'"'); if [ -n "$m" ]; then echo "itinerary file $f, presented as window $m"; exit 0; fi; done; exit 1 )'
-  until_ok $((agent_minutes * 60)) "${check//WSNUM/$WS}"
+  check='( for f in $(find ~/Work/nyc-trip ~/Documents/tapestry -name "*.html" -size +0 2>/dev/null); do b=${f##*/}; m=$(hyprctl clients -j | jq -r --argjson ws WSNUM --arg b "$b" '"'"'first(.[] | select(.workspace.id == $ws and .hidden == false and ((.title | test("itinera"; "i")) or (.class | contains($b))))) | "\(.address) \(.class) \(.title)"'"'"'); if [ -n "$m" ]; then echo "itinerary file $f, presented as window $m"; echo "${m%% *}" >/tmp/rehearse-itinerary-addr; exit 0; fi; done; exit 1 )'
+  until_ok $((agent_minutes * 60)) "${check//WSNUM/$WS}" || return 1
+  local addr
+  addr=$(g 'cat /tmp/rehearse-itinerary-addr') || return 1
+  working_set_only "$addr" && echo "working set: the agent's terminal and the itinerary only"
 }
-guard_window() { # guard_window TITLE_REGEX: assert-not-booked on the newest window whose title matches
-  g "a=\$(hyprctl clients -j | jq -r --arg r '$1' '[.[] | select(.title | test(\$r; \"i\"))] | last | .address // empty'); [ -n \"\$a\" ] && bash ~/tapestry/tests/demo/assert-not-booked.sh \"\$a\""
+guard_window() { # guard_window TITLE_REGEX [NOT_REGEX]: assert-not-booked on the newest window whose title matches (and not NOT_REGEX)
+  g "a=\$(hyprctl clients -j | jq -r --arg r '$1' --arg x '${2:-^\$}' '[.[] | select((.title | test(\$r; \"i\")) and (.title | test(\$x; \"i\") | not))] | last | .address // empty'); [ -n \"\$a\" ] && bash ~/tapestry/tests/demo/assert-not-booked.sh \"\$a\""
 }
 b_restaurant() {
   until_ok $((agent_minutes * 60)) "hyprctl clients -j | jq -e 'any(.[]; .title | test(\"resy|opentable|tock\"; \"i\"))' >/dev/null" || return 1
   guard_window 'resy|opentable|tock'
 }
+# The staged airline window: an airline's or a checkout's title, never a Yelp page (whose titles say
+# "Reviews") or a Google Flights results page.
 b_return() {
-  until_ok $((agent_minutes * 60)) "hyprctl clients -j | jq -e 'any(.[]; .title | test(\"New York to Boston|checkout|payment|review|jetblue|delta|american|united\"; \"i\"))' >/dev/null" || return 1
-  guard_window 'New York to Boston|checkout|payment|review|jetblue|delta|american|united'
+  until_ok $((agent_minutes * 60)) "hyprctl clients -j | jq -e 'any(.[]; (.title | test(\"New York to Boston|checkout|payment|review|jetblue|delta|american|united\"; \"i\")) and (.title | test(\"yelp|google\"; \"i\") | not))' >/dev/null" || return 1
+  guard_window 'New York to Boston|checkout|payment|review|jetblue|delta|american|united' 'yelp|google'
 }
 b_not_booked() {
   g 'rc=0; for a in $(hyprctl clients -j | jq -r ".[] | select(.class | test(\"chrom\"; \"i\")) | .address"); do bash ~/tapestry/tests/demo/assert-not-booked.sh "$a" || { [ $? -eq 1 ] && rc=1; }; done; exit $rc' &&
@@ -167,7 +187,7 @@ beat 2 glasses "glasses on (simulated)" b_glasses
 beat 3 wear "wear detection" b_wear
 beat 4 ask "omnibar: the prompt into Ask" b_ask
 beat 5 working "agent terminal in working mode" b_working
-beat 6 options "options open Map-only" b_options
+beat 6 options "finished options in the Map's clusters" b_options
 beat 7 map "the Map's clusters" b_map
 beat 8 itinerary "itinerary presented" b_itinerary
 beat 9 restaurant "restaurant booking stopped before confirm" b_restaurant

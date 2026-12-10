@@ -2,6 +2,7 @@
 // Map-only scrolling black dotted ground (9 KB 1-tile GL_REPEAT) + native Omarchy chrome.
 #pragma once
 
+#include "group_chrome.hpp"
 #include "island.hpp"
 #include "session.hpp"
 #include "tour_events.hpp"
@@ -11,6 +12,8 @@
 #include <hyprland/src/output/Monitor.hpp>
 #include <hyprland/src/render/Context.hpp>
 
+#include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -30,6 +33,40 @@ void renderCardChromeOver(Render::CRenderContext& ctx, PHLMONITOR mon,
                           const holodesk::canvas::PresentedCard& card, PHLWINDOW w, bool highlight,
                           const holodesk::canvas::Bounds& draw_box_local,
                           const CanvasTheme& theme);
+
+// How a window group's card is drawn this frame (renderGroupCard).
+struct GroupCardLook {
+  // The workspace whose Map it is on (group ids are per workspace).
+  WorkspaceId workspace = 0;
+  // At full width in the active border's colours, as a window's card is when picked, selected or
+  // in the working set: the group is picked, selected, or holds focus mode's windows.
+  bool highlight = false;
+  // A card dragged over it would join it if let go (WorkspaceCanvasState::dropTarget).
+  bool drop_target = false;
+  // The pointer is over its title bar: its pencil shows.
+  bool hovered = false;
+  // The Map views a group's level (the card is inside a group).
+  bool inside_group = false;
+  // Its title as it is being typed, when it is (MapSession::titleEdit).
+  const TitleEdit* edit = nullptr;
+  // Cards on their way into it (GroupBlend), and the time now.
+  const GroupBlend* blend = nullptr;
+  double now = 0;
+};
+
+// A window group's card: a backdrop, its title bar (title, or "Untitled group" dimmed; the pencil
+// while hovered or typed; the minus), its members' thumbnails laid out as its own Map has them
+// (each window's last committed frame, an agent's ring on a claimed one, a nested group as an
+// outline and its title), and its outline. `st` is the workspace's state, the group's level in it.
+void renderGroupCard(Render::CRenderContext& ctx, PHLMONITOR mon, const holodesk::canvas::PresentedCard& card,
+                     const WorkspaceCanvasState& st, const GroupCardLook& look,
+                     const holodesk::canvas::Bounds& draw_box_local, const CanvasTheme& theme);
+
+// How wide (logical px) a group card's title was drawn last on workspace `ws`'s Map, for the
+// pencil after it to be hit where it is (hitCardControl); none before it is drawn.
+std::optional<double> drawnGroupTitleWidth(WorkspaceId ws, holodesk::canvas::Id card_window);
+// Forget the widths of the group cards `keep` says no to (a Map closed, a group gone).
+void pruneGroupTitleWidths(const std::function<bool(WorkspaceId, holodesk::canvas::Id)>& keep);
 
 void renderMapOverlays(Render::CRenderContext& ctx, PHLMONITOR mon, const MonitorMapFrame& frame,
                        const CanvasTheme& theme);

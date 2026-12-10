@@ -21,6 +21,8 @@ enum class CardControlHit : uint8_t {
   // Take the card out of the window group it is in, or a group's card apart at the top level
   // (WorkspaceCanvasState::minusItem).
   kMinus = 3,
+  // Rename a window group: the pencil right of its title (MapSession::beginTitleEdit).
+  kPencil = 4,
 };
 
 struct CardHeaderLayout {
@@ -29,6 +31,8 @@ struct CardHeaderLayout {
   holodesk::canvas::Bounds close_badge;
   holodesk::canvas::Bounds minus_badge;
   holodesk::canvas::Bounds stack_badge;
+  // A group's card only: the pencil that renames it, just right of the title as drawn.
+  holodesk::canvas::Bounds pencil_badge;
 };
 
 inline constexpr double kOmarchyTitleHeightDip = 30.0;
@@ -36,13 +40,22 @@ inline constexpr double kBadgeSizeDip = 20.0;
 inline constexpr double kStackBadgeWidthDip = 28.0;
 inline constexpr double kBadgePadDip = 5.0;
 inline constexpr double kTitlePadLeftDip = 10.0;
+// From the end of a group's title to its pencil.
+inline constexpr double kPencilGapDip = 4.0;
 
 // The badges on a card's title bar, right to left: a window's close X; a minus, on a window's card
 // inside a window group (`inside_group`: the Map views a group's level) and on every group's card;
 // the stack badge. A group's card has no close X: a group is no window to close, and its minus
 // lifts it out or, at the top level, takes it apart. A badge that doesn't fit is left out.
+//
+// A group's card also has a pencil, which follows its title: `title_w` is how wide the title was
+// drawn (logical px; render_chrome.cpp measures its text texture, drawnGroupTitleWidth), and the
+// pencil sits kPencilGapDip past it. The title's room keeps a pencil's width free at its right, so
+// a long title is cut short before the pencil rather than running under it. Without a width (not
+// drawn yet), the pencil sits at the right end of that room.
 inline CardHeaderLayout computeCardHeaderLayout(const holodesk::canvas::PresentedCard& card,
-                                                bool inside_group = false) noexcept {
+                                                bool inside_group = false,
+                                                std::optional<double> title_w = std::nullopt) noexcept {
   CardHeaderLayout out;
   const auto& bar = card.hits.title;
   out.bar = bar;
@@ -69,19 +82,29 @@ inline CardHeaderLayout computeCardHeaderLayout(const holodesk::canvas::Presente
   }
 
   const double text_x = bar.x + kTitlePadLeftDip;
-  const double text_w = std::max(0.0, right_edge - text_x);
+  double text_w = std::max(0.0, right_edge - text_x);
+  if (group && text_w >= badge_h + kPencilGapDip) {
+    text_w -= badge_h + kPencilGapDip;
+    const double drawn = std::clamp(title_w.value_or(text_w), 0.0, text_w);
+    out.pencil_badge = {text_x + drawn + kPencilGapDip, badge_y, badge_h, badge_h};
+  }
   out.title_text = {text_x, bar.y, text_w, bar.height};
   return out;
 }
 
+// `title_w` as computeCardHeaderLayout's: the pencil is hit where it was drawn.
 inline CardControlHit hitCardControl(const holodesk::canvas::PresentedCard& card,
-                                     holodesk::canvas::Point p, bool inside_group = false) noexcept {
-  const auto layout = computeCardHeaderLayout(card, inside_group);
+                                     holodesk::canvas::Point p, bool inside_group = false,
+                                     std::optional<double> title_w = std::nullopt) noexcept {
+  const auto layout = computeCardHeaderLayout(card, inside_group, title_w);
   if (layout.close_badge.width > 0.0 && layout.close_badge.contains(p)) {
     return CardControlHit::kClose;
   }
   if (layout.minus_badge.width > 0.0 && layout.minus_badge.contains(p)) {
     return CardControlHit::kMinus;
+  }
+  if (layout.pencil_badge.width > 0.0 && layout.pencil_badge.contains(p)) {
+    return CardControlHit::kPencil;
   }
   if (layout.stack_badge.width > 0.0 && layout.stack_badge.contains(p)) {
     return CardControlHit::kNextStack;

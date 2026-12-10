@@ -10,6 +10,7 @@
 #include "dot_ground.hpp"
 #include "edge_markers.hpp"
 #include "floating_policy.hpp"
+#include "group_chrome.hpp"
 #include "focus_reason.hpp"
 #include "glasses_time_log.hpp"
 #include "group_report.hpp"
@@ -5512,7 +5513,218 @@ void TestSwipeClassifier() {
 }
 
 
+// A group's card has a pencil just right of its title as drawn, inside the room the title keeps
+// free for it; a window's card has none. The pencil is hit where it was drawn.
+void TestGroupCardPencil() {
+  PresentedCard card;
+  card.window = groupCardId(5);
+  card.bounds = {100, 100, 320, 240};
+  card.hits.title = {100, 100, 320, 30};
+  const auto unmeasured = computeCardHeaderLayout(card);
+  CHECK(unmeasured.pencil_badge.width > 0);
+  CHECK(unmeasured.title_text.right() <= unmeasured.pencil_badge.x);
+  CHECK(unmeasured.pencil_badge.right() <= unmeasured.minus_badge.x);
+
+  const auto short_title = computeCardHeaderLayout(card, false, 60.0);
+  CHECK(short_title.title_text == unmeasured.title_text);  // the title's room doesn't depend on it
+  CHECK(std::abs(short_title.pencil_badge.x - (short_title.title_text.x + 60.0 + kPencilGapDip)) < 1e-9);
+  const auto long_title = computeCardHeaderLayout(card, false, 5000.0);
+  CHECK(long_title.pencil_badge == unmeasured.pencil_badge);  // cut short at the room's end
+  const auto no_title = computeCardHeaderLayout(card, false, -3.0);
+  CHECK(std::abs(no_title.pencil_badge.x - (no_title.title_text.x + kPencilGapDip)) < 1e-9);
+
+  const Point on_pencil{short_title.pencil_badge.x + 4, short_title.pencil_badge.y + 4};
+  CHECK(hitCardControl(card, on_pencil, false, 60.0) == CardControlHit::kPencil);
+  CHECK(hitCardControl(card, on_pencil, false, 200.0) == CardControlHit::kNone);  // the pencil moved on
+  CHECK(hitCardControl(card, {short_title.minus_badge.x + 4, short_title.minus_badge.y + 4}, false, 60.0) ==
+        CardControlHit::kMinus);
+
+  card.window = 4401;
+  const auto window = computeCardHeaderLayout(card, true, 60.0);
+  CHECK(window.pencil_badge.width == 0);
+  CHECK(hitCardControl(card, on_pencil, true, 60.0) == CardControlHit::kNone);
+
+  // A card too narrow for a pencil has none.
+  card.window = groupCardId(5);
+  card.hits.title = {100, 100, 50, 30};
+  CHECK(computeCardHeaderLayout(card).pencil_badge.width == 0);
+}
+
+// The body the thumbnails go in, and the blend that carries cards into a group's card.
+void TestGroupBodyAndBlend() {
+  PresentedCard card;
+  card.hits.content = {100, 130, 300, 200};
+  const auto body = groupBodyRect(card);
+  CHECK(body == (Bounds{110, 140, 280, 180}));
+  const auto rects = groupThumbRects({{0, 0, 800, 600}, {900, 0, 400, 600}, {1400, 100, 800, 500}}, body);
+  CHECK(rects.size() == 3);
+  for (const auto& r : rects) {
+    CHECK(r.width > 0 && r.height > 0);
+    CHECK(r.x >= body.x - 1e-9 && r.right() <= body.right() + 1e-9);
+    CHECK(r.y >= body.y - 1e-9 && r.bottom() <= body.bottom() + 1e-9);
+  }
+  card.hits.content = {0, 0, 8, 8};  // a tiny card keeps a body
+  CHECK(groupBodyRect(card).width > 0 && groupBodyRect(card).height > 0);
+
+  GroupBlend blend;
+  const Bounds from{0, 0, 400, 300}, to{500, 500, 40, 30};
+  CHECK(blend.at(7, to, 0) == to);  // nothing recorded: already there
+  CHECK(!blend.running(0) && blend.empty());
+  blend.record(7, from, 1000);
+  CHECK(blend.at(7, to, 1000) == from);
+  CHECK(blend.moving(7, 1000) && blend.running(1100) && !blend.moving(8, 1000));
+  const auto mid = blend.at(7, to, 1000 + kGroupBlendMs / 2);
+  CHECK(mid.x > from.x && mid.x < to.x && mid.width < from.width && mid.width > to.width);
+  CHECK(mid.x > (from.x + to.x) / 2);  // eases out: past halfway at half time
+  CHECK(blend.at(7, to, 1000 + kGroupBlendMs) == to);
+  CHECK(!blend.running(1000 + kGroupBlendMs));
+  CHECK(blend.at(7, to, 900) == to);  // a clock that went back draws it where it belongs
+  blend.prune(1100);
+  CHECK(!blend.empty());
+  blend.prune(1000 + kGroupBlendMs);
+  CHECK(blend.empty());
+}
+
+// The typed title scrolls only once the caret would leave its room, and the caret never does.
+void TestTitleCaret() {
+  CHECK(titleScroll(50, 200) == 0);
+  CHECK(titleScroll(0, 0) == kCaretWidthDip);
+  CHECK(std::abs(titleScroll(250, 200) - (50 + kCaretWidthDip)) < 1e-9);
+  const Bounds area{110, 100, 200, 30};
+  const auto at_start = caretRect(area, 0, 0);
+  CHECK(at_start.x == area.x && at_start.width == kCaretWidthDip);
+  CHECK(std::abs(at_start.height - 30 * kCaretHeightShare) < 1e-9);
+  CHECK(at_start.y > area.y && at_start.bottom() < area.bottom());
+  CHECK(caretRect(area, 40, 0).x == 150);
+  const auto scrolled = caretRect(area, 250, titleScroll(250, area.width));
+  CHECK(scrolled.right() <= area.right() + 1e-9 && scrolled.x >= area.x);
+  CHECK(caretRect(area, 900, 0).right() <= area.right() + 1e-9);  // clamped
+  CHECK(caretRect({0, 0, 0, 30}, 10, 0).width == 0);
+}
+
+// Which keys the title takes, and how.
+void TestTitleKeys() {
+  namespace k = keysym;
+  const TitleKeyMods none, ctrl{.ctrl = true}, super{.super = true}, alt{.alt = true};
+  CHECK(titleKeyFor(0x0068, none, true) == TitleKey::kInsert);  // 'h'
+  CHECK(titleKeyFor(0x20ac, none, true) == TitleKey::kInsert);  // a keysym typing a euro sign
+  CHECK(titleKeyFor(k::kReturn, none, true) == TitleKey::kCommit);
+  CHECK(titleKeyFor(k::kKpEnter, none, true) == TitleKey::kCommit);
+  CHECK(titleKeyFor(k::kEscape, none, true) == TitleKey::kRevert);
+  CHECK(titleKeyFor(k::kEscape, ctrl, true) == TitleKey::kRevert);
+  CHECK(titleKeyFor(k::kBackSpace, none, true) == TitleKey::kBackspace);
+  CHECK(titleKeyFor(k::kDelete, none, true) == TitleKey::kDelete);
+  CHECK(titleKeyFor(k::kKpDelete, none, false) == TitleKey::kDelete);
+  CHECK(titleKeyFor(k::kLeft, none, false) == TitleKey::kLeft);
+  CHECK(titleKeyFor(k::kKpRight, none, false) == TitleKey::kRight);
+  CHECK(titleKeyFor(k::kHome, none, false) == TitleKey::kHome);
+  CHECK(titleKeyFor(k::kEnd, ctrl, false) == TitleKey::kEnd);
+  CHECK(titleKeyFor(k::kA, ctrl, true) == TitleKey::kSelectAll);
+  CHECK(titleKeyFor(k::kUpperA, ctrl, true) == TitleKey::kSelectAll);
+  CHECK(titleKeyFor(0x0062, ctrl, true) == TitleKey::kSwallow);  // Ctrl+B: nothing, and not typed
+  CHECK(titleKeyFor(k::kTab, none, true) == TitleKey::kSwallow);  // not the Map's next-stack
+  CHECK(titleKeyFor(k::kUp, none, false) == TitleKey::kSwallow);
+  CHECK(titleKeyFor(0x0065, super, true) == TitleKey::kCommitThenPass);  // SUPER+E climbs
+  CHECK(titleKeyFor(0x0031, alt, true) == TitleKey::kCommitThenPass);
+  CHECK(titleKeyFor(0xffe1, none, false) == TitleKey::kPass);  // Shift_L
+  CHECK(titleKeyFor(0xffeb, super, false) == TitleKey::kPass);  // Super_L
+  CHECK(titleKeyFor(0xfe03, none, false) == TitleKey::kPass);  // AltGr
+  CHECK(titleKeyFor(0x1008ff13, none, false) == TitleKey::kPass);  // a volume key
+  CHECK(titleKeyFor(0xffbe, none, false) == TitleKey::kPass);  // F1
+
+  CHECK(titleKeyRepeats(TitleKey::kInsert) && titleKeyRepeats(TitleKey::kBackspace));
+  CHECK(titleKeyRepeats(TitleKey::kLeft) && titleKeyRepeats(TitleKey::kDelete));
+  CHECK(!titleKeyRepeats(TitleKey::kCommit) && !titleKeyRepeats(TitleKey::kSelectAll));
+  CHECK(!titleKeyRepeats(TitleKey::kHome) && !titleKeyRepeats(TitleKey::kRevert));
+
+  CHECK(titleKeyFor(k::kPageUp, none, false) == TitleKey::kSwallow);
+  CHECK(titleKeyFor(k::kKpPageDown, none, false) == TitleKey::kSwallow);
+  CHECK(titleKeyFor(k::kInsert, none, false) == TitleKey::kSwallow);
+  CHECK(titleKeyFor(k::kMenu, none, false) == TitleKey::kSwallow);
+
+  const auto fallback = keyRepeatTiming(std::nullopt);  // no keyboard to ask
+  CHECK(fallback && fallback->delay_ms == 600 && std::abs(fallback->interval_ms - 40) < 1e-9);
+  const auto set = keyRepeatTiming(KeyboardRepeat{50, 300});
+  CHECK(set && set->delay_ms == 300 && std::abs(set->interval_ms - 20) < 1e-9);
+  CHECK(!keyRepeatTiming(KeyboardRepeat{0, 600}));  // repeat turned off
+  CHECK(!keyRepeatTiming(KeyboardRepeat{-1, 600}));
+  CHECK(keyRepeatTiming(KeyboardRepeat{25, 0})->delay_ms == 0);
+
+  // The title ends once its card is wholly out of view; a card growing in from nothing isn't.
+  const Bounds view{0, 32, 1920, 1048};
+  CHECK(!cardOutOfView({100, 100, 300, 200}, view));
+  CHECK(!cardOutOfView({1800, 100, 300, 200}, view));  // partly in view
+  CHECK(cardOutOfView({1920, 100, 300, 200}, view));
+  CHECK(cardOutOfView({-300, 100, 300, 200}, view));
+  CHECK(cardOutOfView({100, 1080, 300, 200}, view));
+  CHECK(!cardOutOfView({500, 500, 0, 0}, view));
+
+  // Typing through the model the keys drive: a brand-new group's empty title.
+  TitleEdit edit("");
+  edit.insert("Docs");
+  edit.selectAll();
+  edit.insert("R");
+  CHECK(edit.text() == "R" && edit.textBeforeCaret() == "R");
+}
+
+// An off-screen group's edge marker shows its title's first letter.
+void TestGroupMarkerLetter() {
+  CHECK(groupMarkerLetter("") == "U");  // "Untitled group"
+  CHECK(groupMarkerLetter("research") == "R");
+  CHECK(groupMarkerLetter("\xC3\xA9t\xC3\xA9") == "\xC3\xA9");  // é kept whole
+  CHECK(groupMarkerLetter("\xF0\x9F\x93\x9A notes") == "\xF0\x9F\x93\x9A");
+  CHECK(groupMarkerLetter("  x") == "X");
+}
+
+// The title bar under the pointer, for the pencil: only a group's, only its bar, only while idle.
+void TestGroupTitleHover() {
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  for (WindowId w : {4411, 4412, 4413}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
+  const GroupId g = ws.createGroup(kTopLevel, {4411, 4412}, 20);
+  double now = 1000;
+  const auto card = [&](WindowId item) {
+    for (const auto& c : ws.engine().Project(now).cards)
+      if (c.window == item) return c;
+    return PresentedCard{};
+  };
+  const auto group = card(groupCardId(g));
+  const Point bar{group.hits.title.x + 30, group.hits.title.y + group.hits.title.height / 2};
+  CHECK(ws.titleBarAt(bar, now) == 0);  // the Map is closed
+  ws.setMapOpen(true);
+  CHECK(ws.titleBarAt(bar, now) == g);
+  CHECK(ws.trackTitleHover(bar, now) && ws.hoveredTitle() == g);
+  CHECK(!ws.trackTitleHover(bar, now));
+  const Point body{group.hits.content.x + 30, group.hits.content.y + 30};
+  CHECK(ws.titleBarAt(body, now) == 0);
+  const auto window = card(4413);
+  CHECK(ws.titleBarAt({window.hits.title.x + 30, window.hits.title.y + 5}, now) == 0);
+  CHECK(ws.trackTitleHover({window.hits.title.x + 30, window.hits.title.y + 5}, now));
+  CHECK(ws.hoveredTitle() == 0);
+
+  // Inside the group, its own card isn't in the Map viewed.
+  ws.trackTitleHover(bar, now);
+  CHECK(ws.enter(g, now += 16).action == NavAction::kSwitchedLevel);
+  CHECK(ws.hoveredTitle() == 0);
+  ws.setMapOpen(false);
+  CHECK(ws.hoveredTitle() == 0);
+
+  // A claimed member's thumbnail wears a thin ring with no name tab; others none.
+  agent::Claim claim;
+  claim.agent = "codex";
+  const auto ring = outline::forThumbnail(&claim);
+  CHECK(ring && ring->paint == outline::Paint::kWindow && !ring->label);
+  CHECK(ring->width == outline::kThumbnailRingWidth && ring->full);
+  CHECK(!outline::forThumbnail(nullptr));
+}
+
 int main() {
+  TestGroupCardPencil();
+  TestGroupBodyAndBlend();
+  TestTitleCaret();
+  TestTitleKeys();
+  TestGroupMarkerLetter();
+  TestGroupTitleHover();
   TestNativeCardConstraints();
   TestGroupReport();
   TestCardHeaderMinus();

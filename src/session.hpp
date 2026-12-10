@@ -6,6 +6,7 @@
 #include "agent.hpp"
 #include "dot_ground.hpp"
 #include "edge_markers.hpp"
+#include "group_chrome.hpp"
 #include "title_edit.hpp"
 #include "tour_events.hpp"
 #include "working_row.hpp"
@@ -134,7 +135,8 @@ class MapSession {
   void commitMapPicks();
   void commitGroupPicks();
   // The window group whose title is being typed in its card's title bar, on workspace `ws_id`'s
-  // Map: a new group's, named as it is made. Only one at a time; a new one replaces it.
+  // Map: a new group's, named as it is made, or one whose pencil was clicked. Only one at a time:
+  // starting another keeps what was typed in the one before (endTitleEdit).
   void beginTitleEdit(WorkspaceId ws_id, GroupId group);
   struct GroupTitleEdit {
     WorkspaceId workspace = 0;
@@ -142,6 +144,23 @@ class MapSession {
     TitleEdit text;
   };
   const std::optional<GroupTitleEdit>& titleEdit() const noexcept { return title_edit_; }
+  // A title is being typed on the Map open on `mon`, its group's card in the level shown: the
+  // Map's keys go to it (input.cpp).
+  bool titleEditOn(PHLMONITOR mon) const noexcept;
+  // A key for the title being typed (group_chrome.hpp's TitleKey; `text` what it types). Enter,
+  // and a SUPER or Alt chord, keep the title; Esc puts it back as it was. False, changing nothing,
+  // with no title being typed.
+  bool editTitle(TitleKey key, std::string_view text);
+  // The typing ends: `keep` names the group what was typed (trimmed; nothing typed leaves it
+  // untitled), else its title stays as it was.
+  void endTitleEdit(bool keep);
+  // Counts the title edits begun and ended, so a key repeating into one never types into the next
+  // (input.cpp's repeat checks it is unchanged).
+  uint64_t titleEditGeneration() const noexcept { return title_edit_generation_; }
+  // The cards `items` on `mon`'s Map are about to go into a window group (made of them, or joined
+  // by one): each is drawn shrinking from where it is now into its thumbnail on the group's card
+  // over kGroupBlendMs (GroupBlend).
+  void noteGroupBlend(PHLMONITOR mon, std::span<const WindowId> items);
   // The onboarding tour's events on Hyprland's event socket (tour_events.hpp): tapestry>>KIND,WS,...
   void postTourEvent(std::string_view kind, WorkspaceId ws, std::vector<std::string> extra = {});
   // A pan of the Map on this monitor ended (or, for a wheel, happened).
@@ -217,7 +236,17 @@ class MapSession {
   bool committing_picks_ = false;
   // beginTitleEdit's group: until its Map closes or the group goes (dropStaleTitleEdit).
   std::optional<GroupTitleEdit> title_edit_;
+  // A title edit whose group is no longer shown (the Map closed or left its level, the group went)
+  // ends, keeping what was typed, as a click elsewhere would.
   void dropStaleTitleEdit();
+  // Redraws the Map the title being typed is on.
+  void damageTitleEdit();
+  uint64_t title_edit_generation_ = 0;
+  // Per workspace, the cards on their way into a group's card (noteGroupBlend).
+  std::map<WorkspaceId, GroupBlend> group_blends_;
+  // What the group cards' drawing keeps between frames, for Maps that closed and groups that went:
+  // their title widths (render_chrome.cpp) and blends.
+  void pruneGroupChrome();
   // A Map just closed (finishMapClose, leaveMapWith): what the open Map's input kept goes.
   void mapClosed();
   // The tour's highlights, and per monitor the boxes they were drawn at last, so a highlight that

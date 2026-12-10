@@ -4,7 +4,9 @@
 
 #include "input.hpp"
 #include "chrome_layout.hpp"
+#include "group_chrome.hpp"
 #include "map_gestures.hpp"
+#include "render_chrome.hpp"
 #include "session.hpp"
 
 #include "hypr_compat.hpp"
@@ -12,9 +14,12 @@
 #include <hyprland/src/desktop/state/FocusState.hpp>
 #include <hyprland/src/desktop/state/ViewState.hpp>
 #include <hyprland/src/desktop/view/window/Window.hpp>
+#include <hyprland/src/devices/IKeyboard.hpp>
 #include <hyprland/src/event/EventBus.hpp>
 #include <hyprland/src/managers/SeatManager.hpp>
 #include <hyprland/src/managers/SessionLockManager.hpp>
+#include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
+#include <hyprland/src/managers/eventLoop/EventLoopTimer.hpp>
 #include <hyprland/src/managers/input/InputManager.hpp>
 #include <hyprland/src/pointer/PointerManager.hpp>
 #include <hyprland/src/render/Renderer.hpp>
@@ -24,7 +29,10 @@
 #include <linux/input-event-codes.h>
 #include <wayland-server-protocol.h>
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -183,6 +191,11 @@ void onMouseMove(Vector2D pos, Event::SCallbackInfo& info) {
   PHLMONITOR mon;
   if (shouldYieldPointer(pos, mon)) {
     releaseMapCursor();  // Hyprland's handling sets the cursor for what is under it
+    // Off the Map (onto the bar, a dialog): no title bar is under the pointer any more.
+    if (auto* st = mon ? g_session.activeMapStateForMonitor(mon) : nullptr; st && st->hoveredTitle()) {
+      st->clearTitleHover();
+      g_session.damageMapViewport(mon);
+    }
     return;
   }
   takeMapCursor();
@@ -200,6 +213,8 @@ void onMouseMove(Vector2D pos, Event::SCallbackInfo& info) {
   st->engine().PointerMove(local, now);
   // A card dragged by its title bar over a window group's card would join that group if let go.
   st->trackDropTarget(local, now);
+  // Over a window group's title bar its pencil shows (the Map is redrawn on every move anyway).
+  st->trackTitleHover(local, now);
   g_session.onMapInputMutated(mon, *st, now);
   info.cancelled = true;
 }
@@ -223,7 +238,12 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
   if (!g_session.anyMapOpen() || !g_pInputManager) return;
   const Vector2D pos = g_pInputManager->getMouseCoordsInternal();
   PHLMONITOR mon;
-  if (shouldYieldPointer(pos, mon)) return;
+  if (shouldYieldPointer(pos, mon)) {
+    // A press the Map lets through (on the bar, a dialog above the Map, another monitor) is a
+    // press outside the title being typed: it keeps what was typed.
+    if (pressed && g_session.titleEdit()) g_session.endTitleEdit(/*keep=*/true);
+    return;
+  }
 
   auto* st = g_session.activeMapStateForMonitor(mon);
   if (!st || !st->mapOpen()) return;
@@ -246,6 +266,27 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
     g_pick_press = true;
     info.cancelled = true;
     return;
+  }
+
+  // While a group's title is typed, a press on its title bar (but its minus) is taken, so it
+  // neither drags the group nor ends the typing; a press anywhere else keeps what was typed, then
+  // does what it always does.
+  if (pressed && g_session.titleEdit()) {
+    const GroupId editing = g_session.titleEdit()->group;
+    if (btn == 1 && g_session.titleEditOn(mon) && st->titleBarAt(local, now) == editing) {
+      bool on_minus = false;
+      for (const auto& card : st->engine().Project(now).cards)
+        if (card.window == groupCardId(editing))
+          on_minus = hitCardControl(card, local, st->viewedLevel() != kTopLevel,
+                                    drawnGroupTitleWidth(g_session.titleEdit()->workspace, card.window)) ==
+                     CardControlHit::kMinus;
+      if (!on_minus) {
+        g_pick_press = true;
+        info.cancelled = true;
+        return;
+      }
+    }
+    g_session.endTitleEdit(/*keep=*/true);
   }
 
   // Zero-hook cached-entry-pixel mitigation (InputManager.cpp:259): synthesize PointerMove at
@@ -300,7 +341,16 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
       const auto view = st->engine().Project(now);
       for (auto it = view.cards.rbegin(); it != view.cards.rend(); ++it) {
         if (!it->bounds.contains(local) && !it->stack_cue.footprint.contains(local)) continue;
-        const auto hit = hitCardControl(*it, local, st->viewedLevel() != kTopLevel);
+        const auto map_ws = mon->m_activeWorkspace ? hc::numberedID(mon->m_activeWorkspace) : std::nullopt;
+        const auto hit = hitCardControl(*it, local, st->viewedLevel() != kTopLevel,
+                                        map_ws ? drawnGroupTitleWidth(*map_ws, it->window) : std::nullopt);
+        if (hit == CardControlHit::kPencil) {
+          // Rename the group in its title bar; the Map's keys go to it until Enter, Esc or a click.
+          if (map_ws) g_session.beginTitleEdit(*map_ws, groupOfCard(it->window));
+          g_session.onMapInputMutated(mon, *st, now);
+          info.cancelled = true;
+          return;
+        }
         if (hit == CardControlHit::kMinus) {
           // Out of the group it is in, a level up; a group's card at the top comes apart.
           const LevelId viewed = st->viewedLevel();
@@ -363,6 +413,9 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
     // A card dragged by its title bar and let go over a window group's card joins that group.
     if (btn == 1 && ended_kind == holodesk::canvas::GestureKind::kMapMove && ended_moved) {
       const LevelId viewed = st->viewedLevel();
+      // If it joins, the card shrinks into its thumbnail on the group's card from where it was let go.
+      if (const WindowId item = st->draggedItem(); item && st->dropTargetAt(local, now))
+        g_session.noteGroupBlend(mon, std::span<const WindowId>(&item, 1));
       if (st->dropIntoGroup(local, now)) {
         followGroupOp(mon, *st, viewed);
         g_session.onMapInputMutated(mon, *st, now);
@@ -516,7 +569,103 @@ void onSwipeEnd(IPointer::SSwipeEndEvent event, Event::SCallbackInfo& info) {
   if (g_swipe_kind == swipe::Kind::kPan) g_session.postMapPan(mon);
 }
 
+// ---- Typing a window group's title -----------------------------------------------------------
+
+// A held key typing into the title repeats on a timer of tapestry's: Hyprland leaves repeat to
+// clients, and the title is no client's. Only the latest key held repeats, as in a client.
+struct TitleRepeat {
+  uint32_t keycode = 0;  // 0: nothing repeating
+  TitleKey key = TitleKey::kPass;
+  std::string text;
+  double interval_ms = 40;
+  uint64_t edit_generation = 0;  // the title edit it types into (MapSession::titleEditGeneration)
+  SP<CEventLoopTimer> timer;
+};
+TitleRepeat g_title_repeat;
+
+void stopTitleRepeat() {
+  g_title_repeat.keycode = 0;
+  if (g_title_repeat.timer) g_title_repeat.timer->updateTimeout(std::nullopt);
+}
+
+// Whether some keyboard still has `keycode` down. Hyprland sends no release for a key on a
+// keyboard that was disabled or unplugged, or across a VT switch or suspend.
+bool keyStillDown(uint32_t keycode) {
+  if (!g_pInputManager) return false;
+  return std::ranges::any_of(g_pInputManager->m_keyboards,
+                             [&](const SP<IKeyboard>& kb) { return kb && kb->m_enabled && kb->getPressed(keycode); });
+}
+
+void onTitleRepeat(SP<CEventLoopTimer> self) {
+  if (!g_title_repeat.keycode) return;
+  // The key went up unseen, the typing ended or moved to another title (a click, the Map closing,
+  // another group's pencil) or the keyboard went to another monitor while the key was down.
+  const auto focused = Desktop::focusState() ? Desktop::focusState()->monitor() : nullptr;
+  if (!keyStillDown(g_title_repeat.keycode) || g_session.titleEditGeneration() != g_title_repeat.edit_generation ||
+      !g_session.titleEditOn(focused) || !g_session.editTitle(g_title_repeat.key, g_title_repeat.text)) {
+    stopTitleRepeat();
+    return;
+  }
+  self->updateTimeout(std::chrono::milliseconds(std::max<long long>(1, std::llround(g_title_repeat.interval_ms))));
+}
+
+void startTitleRepeat(uint32_t keycode, TitleKey key, std::string text, KeyRepeatTiming timing) {
+  if (!g_pEventLoopManager) return;
+  g_title_repeat.keycode = keycode;
+  g_title_repeat.key = key;
+  g_title_repeat.text = std::move(text);
+  g_title_repeat.interval_ms = timing.interval_ms;
+  g_title_repeat.edit_generation = g_session.titleEditGeneration();
+  const auto delay = std::chrono::milliseconds(std::max<long long>(1, std::llround(timing.delay_ms)));
+  if (g_title_repeat.timer) {
+    g_title_repeat.timer->updateTimeout(delay);
+    return;
+  }
+  g_title_repeat.timer = makeShared<CEventLoopTimer>(
+      delay, [](SP<CEventLoopTimer> self, void*) { onTitleRepeat(self); }, nullptr);
+  g_pEventLoopManager->addTimer(g_title_repeat.timer);
+}
+
+// The keyboard a key event came from: the one that has the key down (each keyboard records its
+// pressed keys before Hyprland hands the event on), else the seat's.
+SP<IKeyboard> keyboardFor(uint32_t keycode) {
+  if (g_pInputManager)
+    for (const auto& kb : g_pInputManager->m_keyboards)
+      if (kb && kb->m_xkbState && kb->getPressed(keycode)) return kb;
+  if (g_pSeatManager)
+    if (const auto kb = g_pSeatManager->m_keyboard.lock(); kb && kb->m_xkbState) return kb;
+  return nullptr;
+}
+
+// What the key typed into the title does. The keysym and text come from the keyboard's own xkb
+// state, which still holds the modifiers from before this key (Hyprland updates it after the
+// event), so Shift, AltGr and Caps Lock type what they would in any window. No compose sequences
+// or input method: plain typing only. With no keyboard state to read, only Esc, Enter and
+// Backspace are known, so Esc still never closes the Map under the title.
+TitleKey readTitleKey(uint32_t keycode, Input::ModifierMask mods, std::string& text, SP<IKeyboard>& kb) {
+  kb = keyboardFor(keycode);
+  uint32_t sym = 0;
+  text.clear();
+  if (kb) {
+    const xkb_keycode_t code = keycode + 8;
+    sym = xkb_state_key_get_one_sym(kb->m_xkbState, code);
+    char buf[64];
+    const int n = xkb_state_key_get_utf8(kb->m_xkbState, code, buf, sizeof(buf));
+    if (n > 0 && static_cast<std::size_t>(n) < sizeof(buf)) text.assign(buf, static_cast<std::size_t>(n));
+  } else {
+    sym = keycode == KEY_ESC ? keysym::kEscape : keycode == KEY_ENTER ? keysym::kReturn
+        : keycode == KEY_BACKSPACE ? keysym::kBackSpace : 0;
+  }
+  const TitleKeyMods held{.ctrl = static_cast<bool>(mods & Input::HL_MODIFIER_CTRL),
+                          .alt = static_cast<bool>(mods & Input::HL_MODIFIER_ALT),
+                          .super = static_cast<bool>(mods & Input::HL_MODIFIER_META)};
+  return titleKeyFor(sym, held, !text.empty());
+}
+
 void onKeyboardKey(IKeyboard::SKeyEvent event, Event::SCallbackInfo& info) {
+  // A key repeating into a group's title stops as it is let go, wherever the release goes.
+  if (event.state == WL_KEYBOARD_KEY_STATE_RELEASED && event.keycode == g_title_repeat.keycode)
+    stopTitleRepeat();
   if (!g_session.anyMapOpen() || !g_pInputManager || !Desktop::focusState()) return;
   // Letting go of Ctrl sends the Ctrl-click pick to Working mode. The release still reaches
   // whatever has the keyboard, so nothing is left thinking Ctrl is down.
@@ -546,6 +695,27 @@ void onKeyboardKey(IKeyboard::SKeyEvent event, Event::SCallbackInfo& info) {
   if (!st || !st->mapOpen()) return;
 
   const Input::ModifierMask mods = g_pInputManager->getModsFromAllKBs();
+
+  // A window group's title being typed on this Map takes the keys: typing, editing, Enter to keep
+  // it, Esc to put it back (and not close the Map). A SUPER or Alt chord keeps it and then does
+  // its usual job; modifiers, media and F keys pass.
+  if (g_session.titleEditOn(mon)) {
+    std::string text;
+    SP<IKeyboard> kb;
+    const TitleKey key = readTitleKey(event.keycode, mods, text, kb);
+    if (key != TitleKey::kPass) {
+      stopTitleRepeat();
+      g_session.editTitle(key, text);
+      if (key != TitleKey::kCommitThenPass) {
+        const auto timing = keyRepeatTiming(kb ? std::optional<KeyboardRepeat>(KeyboardRepeat{kb->m_repeatRate, kb->m_repeatDelay})
+                                               : std::nullopt);
+        if (titleKeyRepeats(key) && timing) startTitleRepeat(event.keycode, key, std::move(text), *timing);
+        info.cancelled = true;
+        return;
+      }
+    }
+  }
+
   const bool no_mods = !mods;
   const bool super_held = static_cast<bool>(mods & Input::HL_MODIFIER_META);
   const bool shift_held = static_cast<bool>(mods & Input::HL_MODIFIER_SHIFT);
@@ -626,6 +796,8 @@ void installMapInput(HANDLE /*handle*/) {
 
 void removeMapInput() {
   g_input_listeners.clear();
+  if (g_title_repeat.timer && g_pEventLoopManager) g_pEventLoopManager->removeTimer(g_title_repeat.timer);
+  g_title_repeat = {};
   g_clicks.reset();
   g_held_buttons = 0;
   g_pick_press = false;

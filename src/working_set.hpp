@@ -1302,6 +1302,34 @@ class WorkspaceCanvasState {
     return levels_.contains(drop_target_) ? drop_target_ : 0;
   }
 
+  // The group whose card's title bar is topmost under `p` (monitor-local) in the Map viewed, while
+  // no gesture is under way: its pencil shows (render_chrome.cpp). 0 for none (a window's card,
+  // a group's body, the bare ground, or a drag).
+  GroupId titleBarAt(holodesk::canvas::Point p, double now) {
+    if (!map_open_ || levels_.size() == 1) return 0;
+    if (engine_.gesture().kind != holodesk::canvas::GestureKind::kIdle) return 0;
+    const auto view = engine_.Project(now);
+    for (auto it = view.cards.rbegin(); it != view.cards.rend(); ++it) {
+      if (it->retiring || !it->window) continue;
+      if (!it->bounds.contains(p) && !it->hits.title.contains(p)) continue;
+      if (!isGroupCard(it->window) || !it->hits.title.contains(p)) return 0;
+      const GroupId g = groupOfCard(it->window);
+      return levels_.contains(g) ? g : 0;
+    }
+    return 0;
+  }
+  // The pointer moved to `p`: remember the title bar under it (hoveredTitle). True when that changed.
+  bool trackTitleHover(holodesk::canvas::Point p, double now) {
+    const GroupId g = titleBarAt(p, now);
+    return std::exchange(hovered_title_, g) != g;
+  }
+  // The group whose title bar the pointer is over, in the Map viewed; 0 for none.
+  GroupId hoveredTitle() const {
+    if (!map_open_ || !hovered_title_ || !levels_.contains(hovered_title_)) return 0;
+    return levelOf(groupCardId(hovered_title_)) == viewed_ ? hovered_title_ : 0;
+  }
+  void clearTitleHover() noexcept { hovered_title_ = 0; }
+
   // The dragged card is let go at `p`. Over a group's card (dropTargetAt) it joins that group: the
   // drag is undone first, so nothing is left half-moved if the join is refused. True when the
   // release was this one's (the engine's gesture is over); otherwise it is the engine's as usual.
@@ -1942,6 +1970,7 @@ class WorkspaceCanvasState {
   PickPurpose pick_purpose_ = PickPurpose::kFocusMode;
   // The group under the card being dragged, as the pointer last moved (dropTarget).
   GroupId drop_target_ = 0;
+  GroupId hovered_title_ = 0;  // trackTitleHover
   bool map_open_ = false;
   // The group tree. levels_ always holds kTopLevel; viewed_ is the level whose Map is in engine_.
   std::map<LevelId, Level> levels_;

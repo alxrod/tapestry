@@ -714,7 +714,14 @@ void MapSession::drawCloseFade(Render::CRenderContext& ctx, PHLMONITOR mon) {
   const auto theme = themeFor(mon);
   for (auto card : frame.presentation.cards) {
     if (st->activeWindows().contains(card.window)) continue;  // Hyprland draws these
-    if (isGroupCard(card.window)) continue;  // a window group's card isn't drawn yet
+    if (isGroupCard(card.window)) {  // a window group's card fades out with the cards around it
+      card.opacity *= *opacity;
+      GroupCardLook look;
+      look.workspace = *ws_id;
+      look.inside_group = st->viewedLevel() != kTopLevel;
+      renderGroupCard(ctx, mon, card, *st, look, frame.draw_box, theme);
+      continue;
+    }
     auto w = findWindowById(card.window);
     if (!w || !hc::mapped(w) || !w->m_workspace || hc::numberedID(w->m_workspace) != *ws_id) continue;
     if (!isHiddenByCanvas(w)) continue;
@@ -1117,6 +1124,7 @@ bool MapSession::performAction(const std::string& action, PHLMONITOR mon) {
 void MapSession::onMapInputMutated(PHLMONITOR mon, WorkspaceCanvasState& state, double now) {
   if (!mon) return;
   dropStaleTitleEdit();  // a group op (a lift, a dissolve) may have taken its group away
+  pruneGroupChrome();
   for (WindowId wid : state.takeCloseEffects()) {
     if (auto w = findWindowById(wid)) politeCloseWindow(w);
   }
@@ -1160,12 +1168,84 @@ void MapSession::leaveMapWith(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanvas
 void MapSession::mapClosed() {
   resetMapPresses();
   dropStaleTitleEdit();
+  pruneGroupChrome();
+}
+
+void MapSession::pruneGroupChrome() {
+  const auto open = [&](WorkspaceId ws) {
+    const auto* st = manager_.findState(ws);
+    return st && st->mapOpen() ? st : nullptr;
+  };
+  std::erase_if(group_blends_, [&](const auto& e) { return !open(e.first); });
+  pruneGroupTitleWidths([&](WorkspaceId ws, holodesk::canvas::Id card) {
+    const auto* st = open(ws);
+    return st && st->hasLevel(groupOfCard(card));
+  });
 }
 
 void MapSession::dropStaleTitleEdit() {
   if (!title_edit_) return;
   const auto* st = manager_.findState(title_edit_->workspace);
-  if (!st || !st->mapOpen() || !st->hasLevel(title_edit_->group)) title_edit_.reset();
+  const GroupId group = title_edit_->group;
+  if (st && st->mapOpen() && st->hasLevel(group) && st->levelOf(groupCardId(group)) == st->viewedLevel()) return;
+  endTitleEdit(/*keep=*/true);
+}
+
+bool MapSession::titleEditOn(PHLMONITOR mon) const noexcept {
+  if (!title_edit_ || !mon || activeNumberedWorkspaceId(mon) != title_edit_->workspace) return false;
+  const auto* st = manager_.findState(title_edit_->workspace);
+  return st && st->mapOpen() && st->hasLevel(title_edit_->group) &&
+         st->levelOf(groupCardId(title_edit_->group)) == st->viewedLevel();
+}
+
+bool MapSession::editTitle(TitleKey key, std::string_view text) {
+  if (!title_edit_) return false;
+  auto& edit = title_edit_->text;
+  switch (key) {
+    case TitleKey::kPass:
+    case TitleKey::kSwallow: return true;
+    case TitleKey::kInsert: edit.insert(text); break;
+    case TitleKey::kBackspace: edit.backspace(); break;
+    case TitleKey::kDelete: edit.del(); break;
+    case TitleKey::kLeft: edit.left(); break;
+    case TitleKey::kRight: edit.right(); break;
+    case TitleKey::kHome: edit.home(); break;
+    case TitleKey::kEnd: edit.end(); break;
+    case TitleKey::kSelectAll: edit.selectAll(); break;
+    case TitleKey::kCommit:
+    case TitleKey::kCommitThenPass: endTitleEdit(/*keep=*/true); return true;
+    case TitleKey::kRevert: endTitleEdit(/*keep=*/false); return true;
+  }
+  damageTitleEdit();
+  return true;
+}
+
+void MapSession::endTitleEdit(bool keep) {
+  if (!title_edit_) return;
+  if (keep)
+    if (auto* st = manager_.findState(title_edit_->workspace))
+      st->renameGroup(title_edit_->group, title_edit_->text.commit());
+  damageTitleEdit();
+  title_edit_.reset();
+  ++title_edit_generation_;
+}
+
+void MapSession::damageTitleEdit() {
+  if (!title_edit_) return;
+  if (const auto ws = findNumberedWorkspace(title_edit_->workspace))
+    if (const auto mon = ws->m_monitor.lock()) {
+      damageMapViewport(mon);
+      mon->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_ANIMATION);
+    }
+}
+
+void MapSession::noteGroupBlend(PHLMONITOR mon, std::span<const WindowId> items) {
+  const auto* frame = cachedFrame(mon);
+  if (!frame || items.empty()) return;
+  auto& blend = group_blends_[frame->workspace_id];
+  const double now = nowMs();
+  for (const auto& card : frame->presentation.cards)
+    if (std::ranges::find(items, card.window) != items.end()) blend.record(card.window, card.hits.content, now);
 }
 
 bool MapSession::anyMapPick(PickPurpose purpose) const noexcept {
@@ -1199,23 +1279,26 @@ void MapSession::commitGroupPicks() {
     const double now = nowMs();
     // Fewer than two cards picked make no group; the pick goes all the same. The group's card
     // has its fixed size from the next frame on (publishNativeSizes follows levelsGeneration).
+    // The cards shrink into it from where they are drawn now.
+    if (st->pickedWindows().size() >= kMinGroupPick) noteGroupBlend(mon, st->pickedWindows());
     if (const GroupId group = st->groupPick(now))
       if (const auto ws_id = activeNumberedWorkspaceId(mon)) beginTitleEdit(*ws_id, group);
     onMapInputMutated(mon, *st, now);
   }
 }
 
-// For now this only remembers the group and redraws its Map: the editor that draws the caret and
-// takes the keys comes with the group cards' title bars.
+// The title is typed right on the group's card, in the Map's own drawing, with the keys the Map
+// already listens to (input.cpp), rather than in a shell overlay: an overlay would have to track the
+// card through pans, level changes and the Map's fades, and take keyboard focus away from the Map
+// that is still open under it, for the sake of one short line of text.
 void MapSession::beginTitleEdit(WorkspaceId ws_id, GroupId group) {
   const auto* st = manager_.findState(ws_id);
   if (!st || !st->hasLevel(group) || group == kTopLevel) return;
+  if (title_edit_ && title_edit_->workspace == ws_id && title_edit_->group == group) return;
+  endTitleEdit(/*keep=*/true);
   title_edit_ = GroupTitleEdit{ws_id, group, TitleEdit(st->groupTitle(group))};
-  if (const auto ws = findNumberedWorkspace(ws_id))
-    if (const auto mon = ws->m_monitor.lock()) {
-      damageMapViewport(mon);
-      mon->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_ANIMATION);
-    }
+  ++title_edit_generation_;
+  damageTitleEdit();
 }
 
 void MapSession::postTourEvent(std::string_view kind, WorkspaceId ws, std::vector<std::string> extra) {
@@ -2223,6 +2306,23 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
     frame.markers = edge_markers::place(
         motion_frame.samples, map_vp,
         edge_markers::insideInsets(map_vp, screen.w, screen.h, safe.left, safe.top, safe.right, safe.bottom));
+    // A window group's marker shows its title's first letter where an app's shows its icon.
+    for (auto& m : frame.markers)
+      if (!m.more && isGroupCard(m.window)) m.label = groupMarkerLetter(st->groupTitle(groupOfCard(m.window)));
+    // The title being typed ends, keeping what was typed, once its card is panned wholly out of
+    // view: nobody types blind into a card they can't see.
+    if (title_edit_ && title_edit_->workspace == *ws_id)
+      for (const auto& card : next_pres.cards)
+        if (card.window == groupCardId(title_edit_->group) && cardOutOfView(card.bounds, draw_box)) {
+          endTitleEdit(/*keep=*/true);
+          break;
+        }
+    // Cards shrinking into a group's card (noteGroupBlend) need a frame each until they are in.
+    bool blending = false;
+    if (const auto blend = group_blends_.find(*ws_id); blend != group_blends_.end()) {
+      blending = blend->second.running(now);
+      if (!blending) group_blends_.erase(blend);
+    }
     frame.camera_x = cam_x;
     frame.camera_y = cam_y;
     // An agent's cursor on a card fades out over the frames after its mark.
@@ -2242,7 +2342,7 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
           });
         });
     frame.needs_next_frame =
-        st->engine().animating(now) || descentProgress(mon, *ws_id).has_value() || agent_cursor;
+        st->engine().animating(now) || descentProgress(mon, *ws_id).has_value() || agent_cursor || blending;
     frame.valid = true;
 
     // Add damage BEFORE beginRender() snapshots m_damage so animating frames never stall!
@@ -2297,6 +2397,30 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
       renderCardChromeOver(ctx, mon, card, w, highlight, it->second.draw_box, theme);
       drawAgentDialogs(ctx, mon, card, w, it->second.draw_box, theme);
     };
+    // A window group's card: its chrome and its members' thumbnails (renderGroupCard). It wears the
+    // highlight a window's card does when picked or selected, or when it holds the windows focus
+    // mode shows (the tiled level is it or inside it) as the working set's cards do.
+    const double frame_now = nowMs();
+    const auto blend_it = group_blends_.find(it->second.workspace_id);
+    const GroupBlend* blend = blend_it == group_blends_.end() ? nullptr : &blend_it->second;
+    const bool editing_here = title_edit_ && title_edit_->workspace == it->second.workspace_id;
+    const auto draw_group = [&](holodesk::canvas::PresentedCard card) {
+      const GroupId group = groupOfCard(card.window);
+      const bool picked = picking && st->isPicked(card.window);
+      if (picking && !picked) card.opacity *= pick_dim;
+      GroupCardLook look;
+      look.workspace = it->second.workspace_id;
+      const bool holds_focus_mode =
+          !st->activeWindows().empty() && st->isAncestorOrSelf(group, st->tiledLevel());
+      look.highlight = picking ? picked : (card.selected || holds_focus_mode);
+      look.drop_target = st->dropTarget() == group;
+      look.hovered = st->hoveredTitle() == group;
+      look.inside_group = st->viewedLevel() != kTopLevel;
+      look.edit = editing_here && title_edit_->group == group && st->mapOpen() ? &title_edit_->text : nullptr;
+      look.blend = blend;
+      look.now = frame_now;
+      renderGroupCard(ctx, mon, card, *st, look, it->second.draw_box, theme);
+    };
     // While the hold shows the Map as it closed, the cards staying behind are already fading.
     const auto fade_out =
         st->mapOpen() ? std::nullopt : closeFadeOpacity(mon, it->second.workspace_id);
@@ -2305,8 +2429,12 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
     std::vector<std::pair<holodesk::canvas::PresentedCard, PHLWINDOW>> landing;
     for (const auto& card : it->second.presentation.cards) {
       if (isGroupCard(card.window)) {
-        // A window group's card: no window to draw. Its outline, title bar and members'
-        // thumbnails aren't drawn yet, so it is bare ground where it sits.
+        // No window of its own: it fades in over the descent and out with the Map like the cards
+        // that stay in the Map.
+        auto shown = card;
+        if (descent) shown.opacity *= fade_in;
+        else if (fade_out) shown.opacity *= *fade_out;
+        draw_group(shown);
         continue;
       }
       auto w = findWindowById(card.window);

@@ -185,25 +185,19 @@ DESKPILOT
 fi
 chmod +x "$UV_BIN/$name"
 UV
-# omarchy-default-agent: prints the chosen agent (~/.config/omarchy/defaults/agent); --installed
-# claude succeeds while $CLAUDE_INSTALLED; --select AGENT logs and chooses it.
+# omarchy-default-agent: prints the chosen agent (~/.config/omarchy/defaults/agent); --select
+# AGENT logs and chooses it (tapestry never should).
 cat >"$stubs/omarchy-default-agent" <<'AGENT'
 #!/usr/bin/env bash
 file="$HOME/.config/omarchy/defaults/agent"
 case ${1:-} in
   "") if [[ -f $file ]]; then cat "$file"; fi ;;
-  --installed) [[ $2 == claude && -n ${CLAUDE_INSTALLED:-} ]] ;;
   --select) echo "omarchy-default-agent $*" >>"$CALLS"; mkdir -p "${file%/*}"; echo "$2" >"$file" ;;
   *) echo "omarchy-default-agent $*" >>"$CALLS"; exit 1 ;;
 esac
 AGENT
-# omarchy-default-dictation: prints $DICTATION; with none chosen, fails as Omarchy's does.
-cat >"$stubs/omarchy-default-dictation" <<'DICTATION'
-#!/usr/bin/env bash
-if [[ -n ${DICTATION:-} ]]; then echo "$DICTATION"; else echo "No dictation backend configured." >&2; exit 1; fi
-DICTATION
-chmod +x "$stubs/omarchy-default-dictation"
-# A default agent chosen, so enable has nothing to say about it outside the tests for it.
+# A default agent chosen (any would do), so enable has nothing to say about it outside the tests
+# for it.
 mkdir -p "$HOME/.config/omarchy/defaults"
 echo claude >"$HOME/.config/omarchy/defaults/agent"
 
@@ -737,15 +731,18 @@ OMARCHY_PLUGIN_FAILS=1 "$cli" enable >/dev/null 2>&1 && enable_rc=0 || enable_rc
 check "enable fails when the shell can't enable its plugins" '[[ $enable_rc == 1 ]]'
 "$cli" disable >/dev/null
 
-# The agent skill: enable links it into Claude Code's skills folder, making ~/.claude/skills when
-# Claude Code isn't installed yet, and into the skills folder of each other agent whose own folder
-# is there; never into another agent's that isn't, and nothing stops enable.
-rm -rf "$HOME/.claude" "$HOME/.codex" "$HOME/.agents"
+# The agent skill: enable links it wherever Omarchy links its own skills, each agent's skills
+# folder made when missing as Omarchy makes them, whichever agent is the default; nothing stops
+# enable, and a folder that can't be made is a note.
+rm -rf "$HOME/.claude" "$HOME/.codex" "$HOME/.agents" "$HOME/.pi" "$HOME/.gemini" "$HOME/.hermes"
 echo 'not a folder' >"$HOME/.codex"
 "$cli" enable >/dev/null 2>"$tmp/skill-err" && skill_rc=0 || skill_rc=$?
-check "enable links the agent skill for Claude Code, and the others only when they are there" \
-  '[[ $skill_rc == 0 && $(readlink "${skill_links[0]}") == "$skill_target" && ! -e $HOME/.agents && $(<"$HOME/.codex") == "not a folder" ]]'
+check "enable links the agent skill into every agent's skills folder Omarchy links into" \
+  '[[ $skill_rc == 0 && $(readlink "${skill_links[0]}") == "$skill_target" && $(readlink "${skill_links[2]}") == "$skill_target" &&
+    $(readlink "$HOME/.pi/agent/skills/tapestry-agent") == "$skill_target" && $(readlink "$HOME/.gemini/config/skills/tapestry-agent") == "$skill_target" &&
+    $(readlink "$HOME/.hermes/skills/tapestry-agent") == "$skill_target" && $(<"$HOME/.codex") == "not a folder" ]]'
 rm -f "$HOME/.codex"
+rm -rf "$HOME/.agents"
 mkdir -p "$HOME/.agents"
 echo 'not a folder' >"$HOME/.agents/skills"
 "$cli" refresh 2>"$tmp/skill-err" && skill_rc=0 || skill_rc=$?
@@ -755,6 +752,15 @@ rm -f "$HOME/.agents/skills"
 mkdir -p "$HOME/.codex"
 "$cli" refresh
 check "  refresh links it for agents installed since" 'links_to "$skill_target"'
+# Nothing depends on which agent is the default, or on there being one.
+rm -f "$HOME/.config/omarchy/defaults/agent"
+rm -rf "$HOME/.claude" "$HOME/.codex"
+"$cli" refresh 2>/dev/null
+check "  with no default agent, the same folders" 'links_to "$skill_target"'
+mkdir -p "$HOME/.hermes/profiles/work"
+"$cli" refresh 2>/dev/null
+check "  and each Hermes profile's, as Omarchy links them" '[[ $(readlink "$HOME/.hermes/profiles/work/skills/tapestry-agent") == "$skill_target" ]]'
+echo claude >"$HOME/.config/omarchy/defaults/agent"
 # A stale link of ours (a checkout's, from dev mode) is replaced; a missing one comes back.
 ln -sfn "$tmp/old checkout/agents/skills/tapestry-agent" "${skill_links[0]}"
 rm "${skill_links[1]}"
@@ -815,19 +821,26 @@ check "  neither readable: linked, as before" 'links_to "$skill_target"'
 mkdir -p "$tmp/skills/tapestry-present"
 echo '# tapestry-present' >"$tmp/skills/tapestry-present/SKILL.md"
 export OMARCHY_CANVAS_SKILL_NAMES="tapestry-agent tapestry-present"
-rm -rf "$HOME/.claude" "$HOME/.codex" "$HOME/.agents"
+rm -rf "$HOME/.claude" "$HOME/.codex" "$HOME/.agents" "$HOME/.hermes/profiles"
+# Where status says a skill is linked: Omarchy's agent folders, in its order.
+all_skill_dirs() {
+  local d home='~' dirs=()
+  for d in .agents .claude .codex .pi/agent .gemini/config .hermes; do dirs+=("$home/$d/skills/$1"); done
+  echo "${dirs[*]}"
+}
 "$cli" enable >/dev/null 2>&1
-check "every skill in the list is linked for Claude Code" \
+check "every skill in the list is linked for every agent" \
   '[[ $(readlink "$HOME/.claude/skills/tapestry-present") == "$tmp/skills/tapestry-present" && $(readlink "${skill_links[0]}") == "$skill_target" ]]'
 "$cli" status >"$tmp/status" 2>&1
 check "  status says where each is linked" \
-  'grep -qx "skill tapestry-agent: linked ~/.claude/skills/tapestry-agent" "$tmp/status" && grep -qx "skill tapestry-present: linked ~/.claude/skills/tapestry-present" "$tmp/status"'
-# ~/.claude gone after enable (Claude Code removed and installed again): status says how to fix
+  'grep -qx "skill tapestry-agent: linked $(all_skill_dirs tapestry-agent)" "$tmp/status" &&
+    grep -qx "skill tapestry-present: linked $(all_skill_dirs tapestry-present)" "$tmp/status"'
+# The default agent's folder gone after enable (removed and installed again): status says how to fix
 # it, and refresh, or the first `tapestry agent`, links them again.
 rm -rf "$HOME/.claude"
 "$cli" status >"$tmp/status" 2>&1
 check "  ~/.claude gone: status says they are missing and to run refresh" \
-  'grep -qx "skill tapestry-present: linked nowhere; MISSING at ~/.claude/skills/tapestry-present (run .tapestry refresh.)" "$tmp/status"'
+  'grep -qx "skill tapestry-present: linked $(all_skill_dirs tapestry-present | sed "s| ~/.claude/skills/tapestry-present||"); MISSING at ~/.claude/skills/tapestry-present (run .tapestry refresh.)" "$tmp/status"'
 "$cli" refresh 2>/dev/null
 check "  refresh links them again" '[[ $(readlink "$HOME/.claude/skills/tapestry-present") == "$tmp/skills/tapestry-present" ]]'
 rm -rf "$HOME/.claude"
@@ -837,6 +850,7 @@ check "  so does the first tapestry agent command" \
   '[[ $(readlink "$HOME/.claude/skills/tapestry-present") == "$tmp/skills/tapestry-present" && $(readlink "${skill_links[0]}") == "$skill_target" ]]'
 # Each skill on its own: the user's own tapestry-present in an agent's folder stays, beside the
 # tapestry-agent link made there, and disable leaves it.
+rm -f "$HOME/.codex/skills/tapestry-present"
 mkdir -p "$HOME/.codex/skills/tapestry-present"
 echo mine >"$HOME/.codex/skills/tapestry-present/SKILL.md"
 "$cli" enable >/dev/null 2>"$tmp/skill-err"
@@ -931,23 +945,20 @@ check "disable takes out only the flag tapestry added, and no switch at the next
   '[[ $(<"$chrome_flags") == --ozone-platform=wayland && $(grep -c force-renderer "$chromium_flags") == 1 && ! -e $HOME/.local/state/tapestry/chrome-a11y ]]'
 rm -f "$chrome_flags" "$chromium_flags"
 
-# Omarchy's default agent: Claude Code when none is chosen and it is installed; one already chosen
-# stays; without Claude Code, the command that installs it.
+# Omarchy's default agent is the user's choice, made in Omarchy: enable never picks one or asks
+# about it, set or not.
 agent_file="$HOME/.config/omarchy/defaults/agent"
 rm -f "$agent_file"
-"$cli" enable >"$tmp/agent-out" 2>"$tmp/agent-err"
-check "enable without Claude Code leaves the default agent unset and says how to set it" \
-  '[[ ! -f $agent_file ]] && grep -qx "tapestry: Omarchy has no default agent: .omarchy default agent claude. installs Claude Code and makes it the default" "$tmp/agent-err"'
-"$cli" status >"$tmp/status" 2>&1
-check "  status says none is chosen" 'grep -qx "default agent: none (.omarchy default agent claude. picks Claude Code)" "$tmp/status"'
 : >"$log"
-CLAUDE_INSTALLED=1 "$cli" enable >"$tmp/agent-out" 2>"$tmp/agent-err"
-check "enable with Claude Code installed and none chosen makes it the default" \
-  '[[ $(<"$agent_file") == claude ]] && grep -qx "omarchy-default-agent --select claude" "$log" && grep -q "Claude Code is now Omarchy.s default agent" "$tmp/agent-out"'
+"$cli" enable >"$tmp/agent-out" 2>"$tmp/agent-err"
+check "enable with no default agent picks none, and says nothing about it" \
+  '[[ ! -f $agent_file ]] && ! grep -q "omarchy-default-agent" "$log" && ! grep -qi "default agent" "$tmp/agent-out" "$tmp/agent-err"'
+"$cli" status >"$tmp/status" 2>&1
+check "  status says none is chosen" 'grep -qx "default agent: none (choose one in Omarchy.s Agents panel, or .omarchy default agent NAME.)" "$tmp/status"'
 echo codex >"$agent_file"
 : >"$log"
-CLAUDE_INSTALLED=1 "$cli" enable >"$tmp/agent-out" 2>"$tmp/agent-err"
-check "  never over an agent already chosen" '[[ $(<"$agent_file") == codex ]] && ! grep -q "omarchy-default-agent" "$log"'
+"$cli" enable >"$tmp/agent-out" 2>"$tmp/agent-err"
+check "  one already chosen stays" '[[ $(<"$agent_file") == codex ]] && ! grep -q "omarchy-default-agent" "$log"'
 "$cli" status >"$tmp/status" 2>&1
 check "  status names it" 'grep -qx "default agent: codex" "$tmp/status"'
 echo claude >"$agent_file"
@@ -1583,31 +1594,40 @@ HYPR_WORKSPACES='[{"id":3,"windows":0,"tiledLayout":"dwindle"}]' HYPR_ACTIVE=$ti
 check "default tapestry opens it the first time on a tapestry" '[[ $(summons) == 1 ]]'
 rm -f "$modes/default.lua" "$modes/3.lua"
 
-# onboarding --json: the checklist rows, in order, and their fixes.
+# onboarding --json: the checklist rows, in order, and their fixes. Only what the user can act on:
+# one row for Tapestry being on and up to date, with the one fix it needs; the steps a user takes;
+# the optional features last; nothing the user can't change.
+has_row() { "$cli" onboarding --json | jq -e --arg id "$1" 'any(.rows[]; .id == $id)' >/dev/null; }
 state_of() { "$cli" onboarding --json | jq -r --arg id "$1" '.rows[] | select(.id == $id) | .state'; }
 fix_of() { "$cli" onboarding --json | jq -c --arg id "$1" '.rows[] | select(.id == $id) | .fix.argv'; }
-check "onboarding: the rows, in order" '[[ $("$cli" onboarding --json | jq -r "[.rows[].id] | join(\" \")") == "enabled hyprland shell map default wear passkey agent dictation skills computer" ]]'
-check "onboarding: not loaded, Turn on" '[[ $(state_of enabled) == todo && $(fix_of enabled) == "[\"tapestry\",\"enable\",\"--reopen-welcome\"]" ]]'
-check "onboarding: Turn on runs detached" '[[ $("$cli" onboarding --json | jq -r ".rows[] | select(.id == \"enabled\") | .fix | \"\\(.label) \\(.detached)\"") == "Turn on true" ]]'
-export HYPR_PLUGINS=$loaded_list
-check "onboarding: loaded, done" '[[ $(state_of enabled) == done ]]'
-unset HYPR_PLUGINS
+fix_label() { "$cli" onboarding --json | jq -r --arg id "$1" '.rows[] | select(.id == $id) | .fix | "\(.label) \(.detached)"'; }
+# The rows that depend on what's installed may be missing; the rest are always there.
+rows_order='^tapestry default( computer)? wear( passkey)?$'
+check "onboarding: the rows, in order" '[[ $("$cli" onboarding --json | jq -r "[.rows[].id] | join(\" \")") =~ $rows_order ]]'
+check "onboarding: wear and passkey are the optional features" \
+  '[[ $("$cli" onboarding --json | jq -r "[.rows[] | select(.section == \"optional\") | .id] | join(\" \")") =~ ^wear( passkey)?$ ]]'
+# Built for this Hyprland, so Update (which comes first) doesn't apply.
 echo "hyprland-build-aaa" >"$OMARCHY_CANVAS_PLUGIN"
 echo aaa >"$FAKE_BUILD_ID"
-check "onboarding: built for this Hyprland" '[[ $(state_of hyprland) == done ]]'
+check "onboarding: not loaded, Turn on" '[[ $(state_of tapestry) == todo && $(fix_of tapestry) == "[\"tapestry\",\"enable\",\"--reopen-welcome\"]" ]]'
+check "onboarding: Turn on runs detached" '[[ $(fix_label tapestry) == "Turn on true" ]]'
+check "onboarding: not loaded, plugin_on false" '[[ $("$cli" onboarding --json | jq -r .plugin_on) == false ]]'
+export HYPR_PLUGINS=$loaded_list
+check "onboarding: loaded, plugin_on true, no Turn on" '[[ $("$cli" onboarding --json | jq -r .plugin_on) == true && $(fix_label tapestry) != "Turn on true" ]]'
 echo bbb >"$FAKE_BUILD_ID"
-check "onboarding: Hyprland changed, Update in a terminal" '[[ $(state_of hyprland) == todo && $(fix_of hyprland) == "[\"omarchy-launch-floating-terminal-with-presentation\",\"tapestry update\"]" ]]'
-check "onboarding: Update runs detached" '[[ $("$cli" onboarding --json | jq -r ".rows[] | select(.id == \"hyprland\") | .fix.detached") == true ]]'
-: >"$FAKE_BUILD_ID"
-check "onboarding: no build ID, unavailable" '[[ $(state_of hyprland) == unavailable ]] && "$cli" onboarding --json | jq -e ".rows[] | select(.id == \"hyprland\") | .detail | test(\"build ID\")" >/dev/null'
-check "onboarding: no plugin installed, says so" 'OMARCHY_CANVAS_PLUGIN="$tmp/missing.so" "$cli" onboarding --json | jq -e ".rows[] | select(.id == \"hyprland\") | .state == \"unavailable\" and .detail == \"The tapestry plugin isn\u0027t installed\"" >/dev/null'
+check "onboarding: Hyprland changed, Update in a terminal" '[[ $(state_of tapestry) == todo && $(fix_of tapestry) == "[\"omarchy-launch-floating-terminal-with-presentation\",\"tapestry update\"]" ]]'
+check "onboarding: Update runs detached" '[[ $(fix_label tapestry) == "Update true" ]]'
 echo aaa >"$FAKE_BUILD_ID"
-: >"$OMARCHY_CANVAS_PLUGIN"
-check "onboarding: shell copies current" '[[ $(state_of shell) == done ]]'
+check "onboarding: built for this Hyprland, no Update" '[[ $(fix_label tapestry) != "Update true" ]]'
+: >"$FAKE_BUILD_ID"
+check "onboarding: no build ID, no Update" '[[ $(fix_label tapestry) != "Update true" ]]'
+echo aaa >"$FAKE_BUILD_ID"
 echo stale >"$welcome_dir/Welcome.qml"
-check "onboarding: a stale copy, Refresh" '[[ $(state_of shell) == todo && $(fix_of shell) == "[\"tapestry\",\"refresh\",\"--restart-shell\"]" ]]'
-check "onboarding: Refresh runs detached" '[[ $("$cli" onboarding --json | jq -r ".rows[] | select(.id == \"shell\") | .fix.detached") == true ]]'
+check "onboarding: a stale copy, Refresh" '[[ $(state_of tapestry) == todo && $(fix_of tapestry) == "[\"tapestry\",\"refresh\",\"--restart-shell\"]" ]]'
+check "onboarding: Refresh runs detached" '[[ $(fix_label tapestry) == "Refresh true" ]]'
 check "onboarding: checking changes nothing" '[[ $(<"$welcome_dir/Welcome.qml") == stale ]]'
+unset HYPR_PLUGINS
+: >"$OMARCHY_CANVAS_PLUGIN"
 "$cli" refresh
 check "refresh brings the welcome copy up to date" 'cmp -s "$welcome_dir/Welcome.qml" "$OMARCHY_CANVAS_WELCOME/Welcome.qml"'
 : >"$log"
@@ -1617,27 +1637,36 @@ check "refresh --restart-shell restarts the shell, then reopens the window" \
 start=$SECONDS
 SHELL_DOWN=1 OMARCHY_CANVAS_WELCOME_TRIES=1 "$cli" refresh --restart-shell 2>/dev/null && restart_rc=0 || restart_rc=$?
 check "refresh --restart-shell fails when the shell doesn't come back" '[[ $restart_rc != 0 ]] && (( SECONDS - start < 3 ))'
-check "onboarding: Map needs the plugin loaded, with no fix of its own" \
-  '"$cli" onboarding --json | jq -e ".rows[] | select(.id == \"map\") | .state == \"unavailable\" and .detail == \"Turn Tapestry on first\" and (has(\"fix\") | not)" >/dev/null'
+map_available() { "$cli" onboarding --json | jq -r .map_available; }
+check "onboarding: no Map row, and none available until the plugin loads" '! has_row map && [[ $(map_available) == false ]]'
 export HYPR_PLUGINS=$loaded_list
-check "onboarding: Map available" '[[ $(state_of map) == done ]]'
+check "onboarding: Map available" '[[ $(map_available) == true ]]'
 mkdir -p "$(dirname "$disabled_file")"
 printf 'reason=no hooks on this CPU\nfeatures=Map, rounded corners\n' >"$disabled_file"
-check "onboarding: Map off on this CPU" '[[ $(state_of map) == unavailable ]] && "$cli" onboarding --json | jq -e ".rows[] | select(.id == \"map\") | .detail | test(\"Map, rounded corners\")" >/dev/null'
+check "onboarding: Map off on this CPU" '[[ $(map_available) == false ]] && ! has_row map'
 rm -f "$disabled_file"
 unset HYPR_PLUGINS
+# The default layout is a switch: on makes tapestry the default, off gives Omarchy's dwindle back.
+default_toggle() { "$cli" onboarding --json | jq -c '.rows[] | select(.id == "default") | .toggle'; }
+agent_row() { "$cli" onboarding --json | jq -c --arg id "$1" '.rows[] | select(.id == $id)'; }
+check "onboarding: the default layout is a switch with tapestry and dwindle" \
+  '[[ $(default_toggle | jq -c "[.on_argv, .off_argv]") == "[[\"tapestry\",\"default\",\"tapestry\"],[\"tapestry\",\"default\",\"dwindle\"]]" ]]'
 if [[ $(omarchy-hyprland-workspace-layout-default) == tapestry ]]; then
-  check "onboarding: tapestry is the default" '[[ $(state_of default) == done ]]'
+  check "onboarding: tapestry is the default, the switch on (done), saying what on does" \
+    '[[ $(default_toggle | jq -r .on) == true && $(state_of default) == done ]] && agent_row default | jq -e "(.label == \"Tapestry is the default layout\") and (.subtitle | startswith(\"Every new workspace\"))" >/dev/null'
 else
-  check "onboarding: tapestry as the default is optional" '[[ $(state_of default) == optional && $(fix_of default) == "[\"tapestry\",\"default\",\"tapestry\"]" ]]'
+  check "onboarding: tapestry isn't the default, the switch off (off), saying what off does" \
+    '[[ $(default_toggle | jq -r .on) == false && $(state_of default) == off ]] && agent_row default | jq -e "(.label == \"Tapestry isn\u0027t the default layout\") and (.subtitle | startswith(\"New workspaces open in\"))" >/dev/null'
 fi
+check "onboarding: every row says what Tapestry does for it" \
+  '"$cli" onboarding --json | jq -e "all(.rows[]; (.subtitle // \"\") != \"\")" >/dev/null'
 wear_toggle() { "$cli" onboarding --json | jq -c '.rows[] | select(.id == "wear") | .toggle'; }
-check "onboarding: wear is a switch, off" '[[ $(wear_toggle) == "{\"on\":false,\"on_argv\":[\"tapestry\",\"wear\",\"on\"],\"off_argv\":[\"tapestry\",\"wear\",\"off\"]}" ]]'
+check "onboarding: wear is a switch, off" '[[ $(wear_toggle) == "{\"on\":false,\"on_argv\":[\"tapestry\",\"wear\",\"on\"],\"off_argv\":[\"tapestry\",\"wear\",\"off\"]}" && $(state_of wear) == off ]]'
 "$cli" wear on >/dev/null
-check "onboarding: wear on" '[[ $(wear_toggle | jq -r .on) == true ]]'
+check "onboarding: wear on" '[[ $(wear_toggle | jq -r .on) == true && $(state_of wear) == done ]]'
 "$cli" wear off >/dev/null
 export OMARCHY_CANVAS_PASSKEY_PUSH=no-such-passkey-push
-check "onboarding: no passkey-push, unavailable" '[[ $(state_of passkey) == unavailable ]]'
+check "onboarding: no passkey-push, no row" '! has_row passkey'
 printf '#!/usr/bin/env bash\necho "passkey-push $*" >>"$CALLS"\n' >"$tmp/passkey-push"
 chmod +x "$tmp/passkey-push"
 export OMARCHY_CANVAS_PASSKEY_PUSH="$tmp/passkey-push"
@@ -1661,21 +1690,21 @@ printf 'o.workspace_mode({ workspace = "3", mode = "floating" })\n' >"$modes/3.l
 check "onboarding: not on a floating workspace Hyprland still reports as tapestry" '[[ $(HYPR_ACTIVE=$busy here) == false ]]'
 rm -f "$modes/3.lua"
 # The rows for a coding agent started from a tapestry (enabled here): Omarchy's default agent,
-# a dictation backend, the agent skills' links, agent computer use's tools.
-agent_row() { "$cli" onboarding --json | jq -c --arg id "$1" '.rows[] | select(.id == $id)'; }
-check "onboarding: a default agent chosen" '[[ $(state_of agent) == done ]] && agent_row agent | jq -e ".detail | test(\"claude\")" >/dev/null'
+# the agent skills' links (in the first row), agent computer use's tools. Dictation has no row.
+check "onboarding: no coding agent row, chosen or not: Omarchy asks that" '! has_row agent'
 mv "$HOME/.config/omarchy/defaults/agent" "$tmp/agent.kept"
-check "onboarding: none chosen, Claude Code installed: Use Claude Code, which sets it" \
-  '[[ $(CLAUDE_INSTALLED=1 state_of agent) == todo && $(CLAUDE_INSTALLED=1 fix_of agent) == "[\"omarchy-default-agent\",\"--select\",\"claude\"]" ]]'
-check "onboarding: none chosen, no Claude Code: Install, detached in a terminal" \
-  '[[ $(state_of agent) == todo && $(agent_row agent | jq -r ".fix | \"\\(.label) \\(.detached) \\(.argv[-1])\"") == "Install true omarchy-default-agent --install claude" ]]'
+check "  none chosen, still no row" '! has_row agent'
 mv "$tmp/agent.kept" "$HOME/.config/omarchy/defaults/agent"
-check "onboarding: no dictation backend, optional" '[[ $(state_of dictation) == optional ]]'
-check "onboarding: a dictation backend" '[[ $(DICTATION=superwhisper state_of dictation) == done ]] && DICTATION=superwhisper agent_row dictation | jq -e ".detail | test(\"superwhisper\")" >/dev/null'
+check "onboarding: no dictation row" '! has_row dictation'
 rm -rf "$HOME/.claude/skills"
-check "onboarding: a skill link missing, Link runs refresh" '[[ $(state_of skills) == todo && $(fix_of skills) == "[\"tapestry\",\"refresh\"]" ]]'
+# Up to date apart from the link: the plugin loaded and built for this Hyprland, the copies current.
+echo "hyprland-build-aaa" >"$OMARCHY_CANVAS_PLUGIN"
+export HYPR_PLUGINS=$loaded_list
+check "onboarding: a skill link missing, Refresh runs refresh" '[[ $(state_of tapestry) == todo && $(fix_of tapestry) == "[\"tapestry\",\"refresh\"]" && $(fix_label tapestry) == "Refresh false" ]]'
 "$cli" refresh 2>/dev/null
-check "onboarding: the skills linked" '[[ $(state_of skills) == done ]]'
+check "onboarding: all of it current, Tapestry is up to date" '[[ $(state_of tapestry) == done ]] && ! has_row skills'
+unset HYPR_PLUGINS
+: >"$OMARCHY_CANVAS_PLUGIN"
 rm -rf "$uv_tools" "$uv_bin" "$HOME/.local/share/deskpilot"
 check "onboarding: computer use not ready, Prepare runs refresh in a terminal" \
   '[[ $(HYPR_VERSION_JSON=$(hypr_version 0.57.2 v0.57.2) state_of computer) == todo && $(fix_of computer | jq -r ".[-1]") == "tapestry refresh" ]]'
@@ -1683,8 +1712,10 @@ check "onboarding: build tools missing, Install names them" \
   '[[ $(OMARCHY_CANVAS_AGENT_NEEDS="uv:uv nonexistent-cc:gcc" fix_of computer | jq -r ".[-1]") == "sudo pacman -S --needed gcc && tapestry refresh" ]]'
 HYPR_VERSION_JSON=$(hypr_version 0.57.2 v0.57.2) "$cli" refresh 2>/dev/null
 check "onboarding: computer use ready" '[[ $(HYPR_VERSION_JSON=$(hypr_version 0.57.2 v0.57.2) state_of computer) == done ]]'
+check "onboarding: computer use says what it is, done or not" \
+  'HYPR_VERSION_JSON=$(hypr_version 0.57.2 v0.57.2) agent_row computer | jq -e ".subtitle | test(\"hypruse\") and test(\"deskpilot\")" >/dev/null'
 hyprland_pc 0.56.2
-check "onboarding: Hyprland 0.56, skills and computer use unavailable" '[[ $(state_of skills) == unavailable && $(state_of computer) == unavailable ]]'
+check "onboarding: Hyprland 0.56, no computer use row" '! has_row computer'
 rm -f "$OMARCHY_CANVAS_HYPRLAND_PC"
 check "onboarding needs --json" '! "$cli" onboarding >/dev/null 2>&1'
 

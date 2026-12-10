@@ -6,18 +6,22 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 
-// The setup checklist: `tapestry onboarding --json`, drawn. Every row that isn't done has its own
-// fix button; the wear row is a switch. A fix runs its argv, then every row is read again. A
-// failed fix shows its last stderr line on its row; pressing again retries. Each row's fix runs
-// on its own, so one that waits holds up only its row (Make default, and the wear switch, wait).
-// A detached fix (Turn on, Update, Refresh, Connect phone) may close or restart the shell this
-// runs in, or open a terminal or a panel that outlives the window, so nothing waits for it: the
-// rows are read again a little later.
+// The setup checklist: `tapestry onboarding --json`, drawn in two sections, Setup and Optional
+// features (the rows with "section": "optional"). It lists only what the user can act on (the CLI
+// leaves out the rest). Every row has a subtitle, what Tapestry does for it; a row that isn't done
+// adds what's missing and its own fix button; the default layout and wear rows are switches. A fix
+// runs its argv, then every row is read again. A failed fix shows its last stderr line on its row;
+// pressing again retries. Each row's fix runs on its own, so one that waits holds up only its row
+// (the switches wait). A detached fix (Turn on, Update, Refresh, Connect phone) may close or
+// restart the shell this runs in, or open a terminal or a panel that outlives the window, so
+// nothing waits for it: the rows are read again a little later.
 ColumnLayout {
   id: list
   spacing: Math.round((Style.spacing.xs + Style.spacing.lg) / 2)
 
   property var rows: []
+  readonly property var setupRows: list.rows.filter(function(r) { return r.section !== "optional" })
+  readonly property var optionalRows: list.rows.filter(function(r) { return r.section === "optional" })
   property bool showWhenEmpty: true
   property bool mapAvailable: true
   // Off until the first read lands, so the tour can't start before the checklist says it can.
@@ -87,10 +91,8 @@ ColumnLayout {
           var rows = j.rows || []
           list.showWhenEmpty = j.show_when_empty !== false
           list.tapestryHere = j.tapestry_here === true
-          for (var i = 0; i < rows.length; i++) {
-            if (rows[i].id === "map") list.mapAvailable = rows[i].state === "done"
-            if (rows[i].id === "enabled") list.pluginOn = rows[i].state === "done"
-          }
+          list.mapAvailable = j.map_available !== false
+          list.pluginOn = j.plugin_on === true
           list.rows = rows
         } catch (err) {
           list.rows = [{ id: "error", label: "Couldn't read the checklist", state: "unavailable",
@@ -137,9 +139,26 @@ ColumnLayout {
   // A detached fix gives no exit to wait for: read again shortly.
   Timer { id: later; interval: 2500; onTriggered: list.reload() }
 
-  Repeater {
-    model: list.rows
-    delegate: RowLayout {
+  component SectionTitle: Text {
+    color: Commons.Color.foreground
+    font.family: Style.font.family
+    font.pixelSize: Style.font.title
+    font.bold: true
+  }
+
+  SectionTitle { text: "Setup" }
+  Repeater { model: list.setupRows; delegate: rowDelegate }
+
+  SectionTitle {
+    visible: list.optionalRows.length > 0
+    Layout.topMargin: Style.spacing.xl
+    text: "Optional features"
+  }
+  Repeater { model: list.optionalRows; delegate: rowDelegate }
+
+  Component {
+    id: rowDelegate
+    RowLayout {
       id: row
       required property var modelData
       readonly property string fixError: list.errors[row.modelData.id] || ""
@@ -150,18 +169,23 @@ ColumnLayout {
       Text {
         Layout.alignment: Qt.AlignTop
         Layout.preferredWidth: Style.font.heading * 1.4
-        text: row.modelData.toggle ? "•"
-            : row.modelData.state === "done" ? "✓"
+        // A switch (the default layout, wear detection) has state done when on and off when off: a
+        // check or a cross.
+        text: row.modelData.state === "done" ? "✓"
+            : row.modelData.state === "off" ? "✗"
+            : row.modelData.toggle ? "•"
             : row.modelData.state === "unavailable" ? "–"
             : row.modelData.state === "optional" ? "○" : "!"
         color: row.modelData.state === "done" ? Commons.Color.accent
-             : row.modelData.state === "todo" ? Commons.Color.warning : Commons.Color.muted
+             : row.modelData.state === "todo" || row.modelData.state === "off" ? Commons.Color.warning
+             : Commons.Color.muted
         font.family: Style.font.family
         font.pixelSize: Style.font.heading
       }
 
       ColumnLayout {
         Layout.fillWidth: true
+        Layout.alignment: Qt.AlignVCenter
         spacing: Style.spacing.xs
         Text {
           Layout.fillWidth: true
@@ -172,9 +196,22 @@ ColumnLayout {
           font.bold: true
           wrapMode: Text.Wrap
         }
+        // A row's subtitle (what it is) shows done or not.
         Text {
           Layout.fillWidth: true
-          text: row.fixError !== "" ? row.fixError : (row.modelData.detail || "")
+          visible: !!row.modelData.subtitle
+          text: row.modelData.subtitle || ""
+          color: Commons.Color.muted
+          font.family: Style.font.family
+          font.pixelSize: Style.font.caption
+          wrapMode: Text.Wrap
+        }
+        // A done row's detail is left out; a failed fix's error always shows.
+        Text {
+          Layout.fillWidth: true
+          visible: text !== ""
+          text: row.fixError !== "" ? row.fixError
+              : row.modelData.state === "done" ? "" : (row.modelData.detail || "")
           color: row.fixError !== "" ? Commons.Color.urgent : Commons.Color.muted
           font.family: Style.font.family
           font.pixelSize: Style.font.caption

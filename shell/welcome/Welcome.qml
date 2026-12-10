@@ -246,7 +246,7 @@ Item {
     color: Commons.Color.background
     // About two thirds of the screen wide, asked for as its minimum width too, so a tapestry's row
     // gives its column that much even beside another window (the neighbour keeps its width and
-    // the row scrolls); and the screen's height less a margin, so the whole checklist shows. Both
+    // the row scrolls); and about two thirds of its height, which leaves room for the bar. Both
     // inside the glasses' safe area there (TourLogic.windowSize).
     readonly property var safe: {
       var a = root.safeAreas[window.screen ? String(window.screen.name) : ""]
@@ -256,8 +256,8 @@ Item {
     readonly property int padSide: Style.spacing.xxl * 2
     readonly property int padBottom: Style.spacing.xxl
     readonly property var size: window.screen
-      ? TourLogic.windowSize(window.screen.width, window.screen.height, window.safe, Style.spacing.lg)
-      : ({ width: 832, height: 760 })
+      ? TourLogic.windowSize(window.screen.width, window.screen.height, window.safe)
+      : ({ width: 832, height: 560 })
     // The minimum height stays low: a window whose minimum and maximum are the same size is one
     // Hyprland floats.
     minimumSize: Qt.size(window.size.width, 360)
@@ -270,11 +270,14 @@ Item {
 
     Flickable {
       id: flick
-      anchors.fill: parent
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.top: parent.top
+      anchors.bottom: footer.top
       anchors.topMargin: window.padTop
       anchors.leftMargin: window.padSide
       anchors.rightMargin: window.padSide
-      anchors.bottomMargin: window.padBottom
+      anchors.bottomMargin: Style.spacing.lg
       contentWidth: width
       contentHeight: page.implicitHeight
       clip: true
@@ -301,99 +304,81 @@ Item {
           wrapMode: Text.Wrap
         }
 
-        RowLayout {
-          Layout.fillWidth: true
-          spacing: Style.spacing.lg
-          Button {
-            bordered: true
-            enabled: !root.touring && checklist.pluginOn && checklist.tapestryHere
-            opacity: enabled ? 1 : 0.5
-            text: root.touring ? "Tour running…" : "Take the tour"
-            onClicked: root.startTour()
-          }
-          Text {
-            Layout.fillWidth: true
-            visible: !checklist.pluginOn
-            text: "Turn Tapestry on below to take the tour."
-            color: Commons.Color.muted
-            font.family: Style.font.family
-            font.pixelSize: Style.font.caption
-            wrapMode: Text.Wrap
-          }
-          Text {
-            Layout.fillWidth: true
-            visible: checklist.pluginOn && !checklist.tapestryHere && !root.touring
-            text: "SUPER+L makes this workspace a tapestry first"
-            color: Commons.Color.muted
-            font.family: Style.font.family
-            font.pixelSize: Style.font.caption
-            wrapMode: Text.Wrap
-          }
-          Text {
-            Layout.fillWidth: true
-            visible: checklist.pluginOn && checklist.tapestryHere && !checklist.mapAvailable
-            text: "The Map is off on this machine, so the tour shows only the row."
-            color: Commons.Color.muted
-            font.family: Style.font.family
-            font.pixelSize: Style.font.caption
-            wrapMode: Text.Wrap
-          }
-        }
-
-        Text {
-          text: "Setup"
-          color: Commons.Color.foreground
-          font.family: Style.font.family
-          font.pixelSize: Style.font.title
-          font.bold: true
-        }
-
         Checklist {
           id: checklist
           Layout.fillWidth: true
         }
 
-        RowLayout {
+        // The tour, centered under the checklist: the selected style is the shell button's bold,
+        // filled one. A line under it says what it waits for.
+        Button {
+          Layout.alignment: Qt.AlignHCenter
+          Layout.topMargin: Style.spacing.lg
+          selected: true
+          fontSize: Style.font.subtitle
+          horizontalPadding: Style.spacing.xxl * 2
+          enabled: !root.touring && checklist.pluginOn && checklist.tapestryHere
+          opacity: enabled ? 1 : 0.5
+          text: root.touring ? "Tour running…" : "Take the tour"
+          onClicked: root.startTour()
+        }
+        Text {
           Layout.fillWidth: true
-          spacing: Style.spacing.xl
-          Button {
-            text: "Re-check"
-            onClicked: checklist.reload()
-          }
-          Item { Layout.fillWidth: true }
-          // "Don't show again": opens on an empty tapestry only while unchecked.
-          Rectangle {
-            id: box
-            implicitWidth: 18
-            implicitHeight: 18
-            radius: 3
-            color: "transparent"
-            border.color: Commons.Color.foreground
-            border.width: 1
-            Text {
-              anchors.centerIn: parent
-              visible: !checklist.showWhenEmpty
-              text: "✓"
-              color: Commons.Color.accent
-              font.pixelSize: 14
-            }
-            MouseArea {
-              anchors.fill: parent
-              cursorShape: Qt.PointingHandCursor
-              onClicked: dontShow.toggle()
-            }
-          }
-          Text {
-            text: "Don't show again"
-            color: Commons.Color.foreground
-            font.family: Style.font.family
-            font.pixelSize: Style.font.body
-            MouseArea {
-              anchors.fill: parent
-              cursorShape: Qt.PointingHandCursor
-              onClicked: dontShow.toggle()
-            }
-          }
+          horizontalAlignment: Text.AlignHCenter
+          visible: text !== ""
+          text: !checklist.pluginOn ? "Get Tapestry up to date above to take the tour."
+              : root.touring ? ""
+              : !checklist.tapestryHere ? "SUPER+L makes this workspace a tapestry first"
+              : !checklist.mapAvailable ? "The Map is off on this machine, so the tour shows only the row."
+              : ""
+          color: Commons.Color.muted
+          font.family: Style.font.family
+          font.pixelSize: Style.font.caption
+          wrapMode: Text.Wrap
+        }
+      }
+    }
+
+    // "Don't show again", in the window's bottom-right corner, outside the scrolling page: it
+    // opens on an empty tapestry only while unchecked. There is no Re-check: the rows are read
+    // again when the window opens, after each fix, and when the focused workspace changes.
+    RowLayout {
+      id: footer
+      anchors.right: parent.right
+      anchors.bottom: parent.bottom
+      anchors.rightMargin: window.padSide
+      anchors.bottomMargin: window.padBottom
+      spacing: Style.spacing.lg
+      Rectangle {
+        id: box
+        implicitWidth: 18
+        implicitHeight: 18
+        radius: 3
+        color: "transparent"
+        border.color: Commons.Color.foreground
+        border.width: 1
+        Text {
+          anchors.centerIn: parent
+          visible: !checklist.showWhenEmpty
+          text: "✓"
+          color: Commons.Color.accent
+          font.pixelSize: 14
+        }
+        MouseArea {
+          anchors.fill: parent
+          cursorShape: Qt.PointingHandCursor
+          onClicked: dontShow.toggle()
+        }
+      }
+      Text {
+        text: "Don't show again"
+        color: Commons.Color.foreground
+        font.family: Style.font.family
+        font.pixelSize: Style.font.body
+        MouseArea {
+          anchors.fill: parent
+          cursorShape: Qt.PointingHandCursor
+          onClicked: dontShow.toggle()
         }
       }
     }

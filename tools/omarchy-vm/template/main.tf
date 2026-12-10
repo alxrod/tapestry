@@ -1,4 +1,4 @@
-# omarchy-vm workspace: one throwaway EC2 machine with nested virtualization that runs one Omarchy
+# omarchy-vm workspace: one throwaway or pooled EC2 machine with nested virtualization that runs one Omarchy
 # VM (tools/omarchy-vm/host/omvm-host does that part). A spot or gate machine is terminated by a
 # stop or a delete. An on-demand test machine is only stopped by a stop (it keeps its disk for the
 # pool) and terminated by a delete. Pushed by `omarchy-vm server up` and
@@ -34,7 +34,7 @@ variable "max_running" {
 }
 
 variable "max_hours" {
-  description = "Each test machine powers itself off, and is terminated, this many hours after it boots."
+  description = "Each test machine powers itself off this many hours after it boots (a persistent on-demand machine is then stopped, any other is terminated)."
   type        = number
   default     = 4
 }
@@ -52,7 +52,7 @@ variable "subnet_id" {
 }
 
 variable "extra_tags" {
-  description = "More tags for every machine, volume and security group (for example a cost-allocation tag)."
+  description = "More tags for every machine, volume and security group (for example a cost-allocation tag). Tags are applied at launch only."
   type        = map(string)
   default     = {}
 }
@@ -143,6 +143,7 @@ locals {
     write_files = [
       { path = "/etc/omarchy-vm/purpose", owner = "root:root", permissions = "0644", content = "${data.coder_parameter.purpose.value}\n" },
       { path = "/etc/omarchy-vm/agent-init", owner = "root:root", permissions = "0755", content = coder_agent.main.init_script },
+      { path = "/usr/local/sbin/omarchy-vm-agent", owner = "root:root", permissions = "0755", content = file("${path.module}/agent-start") },
       { path = "/etc/systemd/system/omarchy-vm-agent.service", owner = "root:root", permissions = "0644", content = file("${path.module}/agent.service") },
       { path = "/etc/systemd/system/omarchy-vm-hard-stop.service", owner = "root:root", permissions = "0644", content = file("${path.module}/hard-stop.service") },
       { path = "/etc/systemd/system/omarchy-vm-hard-stop.timer", owner = "root:root", permissions = "0644", content = replace(file("${path.module}/hard-stop.timer"), "@HOURS@", tostring(local.max_hours)) },
@@ -268,9 +269,17 @@ resource "aws_instance" "vm" {
   tags        = merge(local.tags, { Name = "omarchy-vm-${data.coder_workspace.me.name}" })
 
   lifecycle {
-    # Tags are set at launch only: the server role may tag only at launch (its CreateTags is
-    # limited to ec2:CreateAction RunInstances), and a pool rename changes the workspace name.
-    ignore_changes = [ami, user_data_base64, tags, volume_tags]
+    # ami: a newer Ubuntu image must not replace a parked machine.
+    # associate_public_ip_address, subnet_id: both force replacement, and a stopped instance reads
+    # back without its auto-assigned public address; the subnet choice can change when AWS adds a
+    # zone. Neither may terminate a parked machine.
+    # tags, volume_tags: set at launch only, because the server role may tag only at launch (its
+    # CreateTags is limited to ec2:CreateAction RunInstances) and a pool rename changes the
+    # workspace name.
+    # user_data_base64 is NOT ignored: each workspace build refreshes it in place with the current
+    # agent init script (the access URL can change while a machine is parked); the agent unit
+    # reads it from the instance metadata on every start (template/agent-start).
+    ignore_changes = [ami, associate_public_ip_address, subnet_id, tags, volume_tags]
     precondition {
       condition     = local.subnet_id != ""
       error_message = "No default-VPC subnet is in a zone that offers ${local.instance_type}; set the template's subnet_id."
@@ -290,13 +299,17 @@ resource "aws_ec2_instance_state" "vm" {
   state       = local.starting ? "running" : "stopped"
 }
 
-# Kept while a persistent machine is stopped: `up` picks a pooled machine by its type and market.
+# Kept while a persistent machine is stopped: pool code picks a stopped machine by these.
 resource "coder_metadata" "vm" {
   count       = local.persistent ? 1 : data.coder_workspace.me.start_count
   resource_id = aws_instance.vm[0].id
   item {
     key   = "instance"
     value = "${aws_instance.vm[0].id} (${local.instance_type}, ${data.coder_parameter.market.value})"
+  }
+  item {
+    key   = "instance_type"
+    value = local.instance_type
   }
   item {
     key   = "zone"

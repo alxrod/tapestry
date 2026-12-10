@@ -1,5 +1,5 @@
 [Unit]
-Description=Power the omarchy-vm machine off at its hard limit (the instance then terminates)
+Description=Power the omarchy-vm machine off at its hard limit (a persistent machine then stops; any other terminates)
 
 [Service]
 Type=oneshot

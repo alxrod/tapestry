@@ -11,6 +11,7 @@
 #include <hyprland/src/desktop/state/FocusState.hpp>
 #include <hyprland/src/desktop/state/ViewState.hpp>
 #include <hyprland/src/desktop/view/window/Window.hpp>
+#include <hyprland/src/devices/IPointer.hpp>
 #include <hyprland/src/event/EventBus.hpp>
 #include <hyprland/src/managers/SeatManager.hpp>
 #include <hyprland/src/managers/SessionLockManager.hpp>
@@ -23,7 +24,9 @@
 #include <linux/input-event-codes.h>
 #include <wayland-server-protocol.h>
 
+#include <algorithm>
 #include <cmath>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -70,6 +73,68 @@ constexpr uint32_t heldBit(int btn) noexcept { return 1u << btn; }
 
 // A left press that picked a card with Shift: its release is the pick's too, not the engine's.
 bool g_pick_press = false;
+
+// The device each press came from. Hyprland's mouse.button event doesn't name it, but each
+// pointer device's own button signal does, and runs in the same call as that event: right after
+// it, since the listener that emits mouse.button registered first; or right before it, once
+// Hyprland re-attaches a device turned off and on again in its config. So whichever of the two
+// runs second tells the engine whether the press's primary drag pans: a mouse's does, a
+// trackpad's draws the marquee. A device not yet listened to (it clicked before it ever moved)
+// leaves the press as it was, drawing the marquee.
+struct DeviceListener {
+  WP<IPointer> device;
+  CHyprSignalListener button;
+};
+std::vector<DeviceListener> g_device_listeners;
+
+// The Map monitor whose engine took the primary press the device listener is about to name;
+// cleared by every button event, so it never outlives its own.
+PHLMONITOR g_press_mon;
+
+// A left press a device named before its mouse.button event ran; that event takes it, or drops
+// it if it is about another press.
+struct EarlyPress {
+  uint32_t time_ms = 0;
+  bool touchpad = false;
+};
+std::optional<EarlyPress> g_early_press;
+
+void setPrimaryDragPans(PHLMONITOR mon, bool touchpad) {
+  auto* st = g_session.activeMapStateForMonitor(mon);
+  if (!st || !st->mapOpen()) return;
+  st->engine().SetPrimaryDragPans(!touchpad);
+}
+
+void onDeviceButton(const IPointer::SButtonEvent& event, bool touchpad) {
+  if (event.state != WL_POINTER_BUTTON_STATE_PRESSED || event.button != BTN_LEFT) return;
+  if (const auto mon = std::exchange(g_press_mon, nullptr))
+    setPrimaryDragPans(mon, touchpad);
+  else
+    g_early_press = EarlyPress{event.timeMs, touchpad};
+}
+
+// Listens to every pointer device Hyprland has, and to none it has dropped. Called on each
+// pointer event while a Map is open, so a mouse plugged in is heard from its first motion.
+void syncDeviceListeners() {
+  if (!g_pInputManager) return;
+  const auto& pointers = g_pInputManager->m_pointers;
+  std::erase_if(g_device_listeners, [&](const DeviceListener& l) {
+    const auto device = l.device.lock();
+    return !device || std::ranges::find(pointers, device) == pointers.end();
+  });
+  for (const auto& pointer : pointers) {
+    if (!pointer || std::ranges::any_of(g_device_listeners, [&](const DeviceListener& l) {
+          return l.device.lock() == pointer;
+        }))
+      continue;
+    g_device_listeners.push_back(
+        {pointer, pointer->m_pointerEvents.button.listen(
+                      [weak = WP<IPointer>(pointer)](const IPointer::SButtonEvent& event) {
+                        if (const auto device = weak.lock())
+                          onDeviceButton(event, device->m_isTouchpad);
+                      })});
+  }
+}
 
 // When the Map wheel last said the Map panned: a wheel has no end, so the tour hears of it at
 // most twice a second.
@@ -150,6 +215,7 @@ namespace {
 
 void onMouseMove(Vector2D pos, Event::SCallbackInfo& info) {
   if (!g_session.anyMapOpen()) return;
+  syncDeviceListeners();
   // Shift was let go where the Map didn't see it (another surface had the keyboard): the pick
   // goes now.
   if (g_session.anyMapPick() && !shiftHeld()) {
@@ -178,6 +244,11 @@ void onMouseMove(Vector2D pos, Event::SCallbackInfo& info) {
 }
 
 void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
+  g_press_mon = nullptr;  // a press the Map doesn't hand to the engine names no device
+  auto early = std::exchange(g_early_press, std::nullopt);
+  if (early && (event.state != WL_POINTER_BUTTON_STATE_PRESSED || event.button != BTN_LEFT ||
+                event.timeMs != early->time_ms))
+    early.reset();
   // Clear on every release, even ones the Map yields, so a lost release can't wedge the set.
   const int btn = linuxButtonToCanvas(event.button);
   const bool pressed = event.state == WL_POINTER_BUTTON_STATE_PRESSED;
@@ -185,6 +256,7 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
   const bool pick_release = btn == 1 && !pressed && std::exchange(g_pick_press, false);
 
   if (!g_session.anyMapOpen() || !g_pInputManager) return;
+  syncDeviceListeners();
   const Vector2D pos = g_pInputManager->getMouseCoordsInternal();
   PHLMONITOR mon;
   if (shouldYieldPointer(pos, mon)) return;
@@ -239,7 +311,8 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
       return;
     }
   }
-  if (btn == 1 && !pressed && shiftOnly() && st->engine().gesture().moved &&
+  // A Shift marquee (a right-drag; a trackpad's left-drag too) adds what it touches to the pick.
+  if ((btn == 1 || btn == 3) && !pressed && shiftOnly() && st->engine().gesture().moved &&
       st->pickMarquee(now)) {
     g_session.onMapInputMutated(mon, *st, now);
     info.cancelled = true;
@@ -284,6 +357,12 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
     const int clicks = (btn == 1) ? g_clicks.onPress(local, now) : 1;
     g_held_buttons |= heldBit(btn);
     st->engine().PointerDown(local, btn, clicks, now);
+    if (btn == 1) {
+      if (early)
+        setPrimaryDragPans(mon, early->touchpad);
+      else
+        g_press_mon = mon;
+    }
   } else {
     // The gesture this release ends: a card the user drags is theirs to place from then on, not
     // where an agent put it; and the onboarding tour's events.
@@ -535,6 +614,9 @@ void removeMapInput() {
   g_clicks.reset();
   g_held_buttons = 0;
   g_pick_press = false;
+  g_device_listeners.clear();
+  g_press_mon = nullptr;
+  g_early_press.reset();
   g_swipe_mon = nullptr;
 }
 

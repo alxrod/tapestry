@@ -1,6 +1,7 @@
 #include "canvas_core/canvas_engine.h"
 #include "canvas_core/map_camera.h"
 #include "canvas_core/presentation_ledger.h"
+#include "canvas_core/workspace_layout.h"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -732,6 +733,148 @@ void NewInputStopsAScrollContinuationWhereItIs() {
   }
 }
 }
+// One window on a live Map, and where its body, its title bar and the bare
+// ground beside it are on screen.
+struct MapSpots { Point body, title, ground; };
+Policy LiveMapPolicy() { Policy policy; policy.live_map=true; return policy; }
+MapSpots LiveMapSpots(CanvasEngine& engine) {
+  engine.SetViewport({0,0,1237,811},0);
+  engine.UpdateMapSurfaces(100);
+  const auto pane=engine.Project(100).cards.front();
+  return {{pane.hits.content.x+pane.hits.content.width/2,
+           pane.hits.content.y+pane.hits.content.height/2},
+          {pane.hits.title.x+20,pane.hits.title.y+pane.hits.title.height/2},
+          {pane.bounds.right()+60,pane.bounds.y+60}};
+}
+// Drags 120 DIPs left and 24 down from `from` in six steps (a marquee needs
+// some height to touch a window); returns where it ends.
+Point DragLeft(CanvasEngine& engine,Point from,double start_ms) {
+  for(int i=1;i<=6;++i) { from.x-=20; from.y+=4; engine.PointerMove(from,start_ms+8*i); }
+  return from;
+}
+// A mouse's primary drag pans the Map, from the bare ground and from a
+// window's body, and moves no window.
+void MousePrimaryDragPansFromGroundAndBody() {
+  for(const bool from_body:{false,true}) {
+    CanvasEngine engine(Scene(),LiveMapPolicy());
+    const auto spots=LiveMapSpots(engine);
+    const auto start=from_body?spots.body:spots.ground;
+    const double camera=engine.layout().camera_x;
+    const auto cards=engine.layout().cards;
+    CHECK(engine.PointerDown(start,1,1,1000));
+    engine.SetPrimaryDragPans(true);
+    const auto end=DragLeft(engine,start,1000);
+    CHECK(engine.gesture().kind==GestureKind::kMapPan);
+    // The camera follows the pointer: dragged left, the Map shows what is right.
+    CHECK(engine.layout().camera_x>camera);
+    engine.PointerUp(end,1,1050);
+    CHECK(engine.gesture().kind==GestureKind::kIdle);
+    CHECK(engine.layout().mode==Mode::kMap);
+    CHECK(engine.layout().cards==cards);
+  }
+}
+// A trackpad's primary drag draws the marquee from both, as before; and the
+// device named after the drag has moved changes nothing.
+void TrackpadPrimaryDragStillDrawsTheMarquee() {
+  for(const bool from_body:{false,true}) {
+    CanvasEngine engine(Scene(),LiveMapPolicy());
+    const auto spots=LiveMapSpots(engine);
+    const auto start=from_body?spots.body:spots.ground;
+    const double camera=engine.layout().camera_x;
+    CHECK(engine.PointerDown(start,1,1,1000));
+    engine.SetPrimaryDragPans(false);
+    auto end=DragLeft(engine,start,1000);
+    CHECK(engine.gesture().kind==GestureKind::kSelection && engine.gesture().moved);
+    engine.SetPrimaryDragPans(true);
+    end.x-=20;engine.PointerMove(end,1060);
+    CHECK(engine.gesture().kind==GestureKind::kSelection);
+    CHECK(engine.layout().camera_x==camera);
+    engine.Cancel(1070);
+  }
+}
+// A secondary drag draws the marquee from the bare ground and from a window's
+// body, whatever the device; released over the window, it takes it.
+void SecondaryDragDrawsTheMarquee() {
+  for(const bool from_body:{false,true})
+    for(const bool mouse:{false,true}) {
+      CanvasEngine engine(Scene(),LiveMapPolicy());
+      const auto spots=LiveMapSpots(engine);
+      const auto start=from_body?spots.body:spots.ground;
+      const double camera=engine.layout().camera_x;
+      CHECK(engine.PointerDown(start,3,1,1000));
+      engine.SetPrimaryDragPans(mouse);
+      const auto end=DragLeft(engine,start,1000);
+      CHECK(engine.gesture().kind==GestureKind::kSelection && engine.gesture().moved);
+      CHECK(engine.layout().camera_x==camera);
+      engine.PointerUp(end,3,1050);
+      CHECK(engine.gesture().kind==GestureKind::kIdle);
+      CHECK(engine.layout().mode==Mode::kFocus && engine.active_window()==11);
+    }
+}
+// A secondary press anywhere else starts nothing, and a secondary click on a
+// window's body opens nothing.
+void SecondaryPressElsewhereStartsNothing() {
+  CanvasEngine engine(Scene(),LiveMapPolicy());
+  const auto spots=LiveMapSpots(engine);
+  const auto before=engine.layout();
+  CHECK(!engine.PointerDown(spots.title,3,1,1000));
+  CHECK(engine.gesture().kind==GestureKind::kIdle);
+  engine.PointerMove({spots.title.x-60,spots.title.y},1010);
+  CHECK(engine.gesture().kind==GestureKind::kIdle);
+  engine.PointerUp({spots.title.x-60,spots.title.y},3,1020);
+  CHECK(engine.layout()==before);
+  CHECK(engine.PointerDown(spots.body,3,1,1100));
+  CHECK(engine.gesture().kind==GestureKind::kMapOpen);
+  engine.PointerUp(spots.body,3,1101);
+  CHECK(engine.layout().mode==Mode::kMap);
+}
+// A secondary press that starts nothing leaves an open stack spread open; one
+// that starts the selection rectangle gathers it, as a primary press does.
+void RefusedSecondaryPressKeepsTheSpread() {
+  Policy policy;policy.title_height=30;policy.control_size=0;policy.live_map=true;
+  CanvasEngine engine(Layout{},policy);
+  engine.SetViewport({0,32,1920,1048},0);
+  for(Id window:{201,202,203,204}) {
+    Layout draft=engine.layout();
+    CHECK(AdmitLayoutWindow(draft,window,0,true,
+        NewWindowBounds(draft,engine.viewport(),engine.policy()),engine.policy(),
+        AdmissionPlacement::kSeparateCard));
+    CHECK(engine.ObserveMembership(draft,window/10.0));
+  }
+  engine.Deactivate(50);
+  const auto title=[](const PresentedCard& card) {
+    return Point{card.hits.title.x+card.hits.title.width/2,card.hits.title.y+card.hits.title.height/2};
+  };
+  // Drag the second card's title onto the first: a stack of two.
+  const auto shown=engine.Project(100).cards;
+  CHECK(shown.size()==4);
+  engine.PointerDown(title(shown[1]),1,1,110);
+  engine.PointerMove(title(shown[0]),130);
+  engine.PointerUp(title(shown[0]),1,140);
+  engine.Deactivate(150);
+  Id stacked=0;
+  for(const auto& card:engine.layout().cards) if(card.windows.size()==2) stacked=card.id;
+  CHECK(stacked!=0);
+  const auto open_spread=[&](double now) {
+    const auto cards=engine.Project(now).cards;
+    const auto stack=std::ranges::find(cards,stacked,&PresentedCard::card);
+    engine.PointerDown(title(*stack),1,1,now+10);engine.PointerUp(title(*stack),1,now+20);
+    engine.Perform(Action::kStackSpread,now+100);
+    CHECK(engine.stack_spread_open());
+    const auto later=engine.Project(now+1800).cards;
+    return *std::ranges::find_if(later,[&](const auto& c){return c.card!=stacked;});
+  };
+  const auto other=open_spread(200);
+  CHECK(!engine.PointerDown(title(other),3,1,2100));
+  CHECK(engine.gesture().kind==GestureKind::kIdle && engine.stack_spread_open());
+  engine.PointerUp(title(other),3,2110);
+  CHECK(engine.stack_spread_open());
+  // The bare ground above the cards' row, inside the Map.
+  const Point ground{other.bounds.x+other.bounds.width/2,engine.viewport().y+8};
+  CHECK(engine.PointerDown(ground,3,1,2200));
+  CHECK(engine.gesture().kind==GestureKind::kSelection && !engine.stack_spread_open());
+  engine.Cancel(2210);
+}
 int main() {
   CompositionPreservesWindowCurvesAndPhysicalVelocity();
   DelayedCameraGrabPreservesBothScreenAndAuthoredPosition();
@@ -746,6 +889,11 @@ int main() {
   ReducedMotionStopsAtRelease();
   EnablingReducedMotionSettlesAnActiveCameraWithoutCancellingInput();
   NewInputStopsTheGlideWhereItIs();
+  MousePrimaryDragPansFromGroundAndBody();
+  TrackpadPrimaryDragStillDrawsTheMarquee();
+  SecondaryDragDrawsTheMarquee();
+  SecondaryPressElsewhereStartsNothing();
+  RefusedSecondaryPressKeepsTheSpread();
   GlidePresentsExactlyTheWindowsOnScreen();
   WheelStreamsKeepTheirOwnMomentum();
   ScrollInertiaDecaysExponentiallyAndLandsAtRest();

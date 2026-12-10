@@ -113,7 +113,7 @@ before the template's own limit does.
 
 ```sh
 vm=tools/omarchy-vm/omarchy-vm
-$vm up tap-mytopic                  # about 7 minutes
+$vm up tap-mytopic                  # about 3 minutes from the pool, 5 on a new machine
 $vm sh tap-mytopic tapestry status
 $vm record tap-mytopic start
 $vm key tap-mytopic super+e         # or: $vm play tap-mytopic steps.play

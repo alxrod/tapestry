@@ -1,6 +1,7 @@
 # omarchy-vm workspace: one throwaway EC2 machine with nested virtualization that runs one Omarchy
-# VM (tools/omarchy-vm/host/omvm-host does that part). Stopping or deleting the workspace
-# terminates the machine; nothing is kept between runs. Pushed by `omarchy-vm server up` and
+# VM (tools/omarchy-vm/host/omvm-host does that part). A spot or gate machine is terminated by a
+# stop or a delete. An on-demand test machine is only stopped by a stop (it keeps its disk for the
+# pool) and terminated by a delete. Pushed by `omarchy-vm server up` and
 # `omarchy-vm template push`, with region and stack from the server's CloudFormation stack.
 terraform {
   required_version = ">= 1.9.0"
@@ -120,6 +121,11 @@ locals {
   instance_type = data.coder_parameter.instance_type.value
   gate          = data.coder_parameter.purpose.value == "gate"
   max_hours     = local.gate ? var.gate_max_hours : var.max_hours
+  # An on-demand test machine outlives a Coder stop: stopping the workspace stops the instance
+  # and keeps its disk (the Omarchy image, the build cache), so `omarchy-vm down` can park it in
+  # the pool and a later `up` can start it again. Spot machines are one-time and can't be stopped;
+  # gate machines keep their own lifecycle.
+  persistent = !local.gate && data.coder_parameter.market.value == "on-demand"
   tags = merge(var.extra_tags, {
     TapestryOmarchyVm = var.stack
     OmarchyVmRole     = "workspace"
@@ -204,7 +210,7 @@ resource "coder_agent" "main" {
 }
 
 resource "aws_security_group" "vm" {
-  count       = data.coder_workspace.me.start_count
+  count       = local.persistent ? 1 : data.coder_workspace.me.start_count
   name_prefix = "omarchy-vm-"
   description = "omarchy-vm workspace: no inbound ports; Coder agent and downloads only"
   vpc_id      = data.aws_subnet.chosen[0].vpc_id
@@ -216,17 +222,22 @@ resource "aws_security_group" "vm" {
     cidr_blocks = ["0.0.0.0/0"]
   }
   tags = merge(local.tags, { Name = "omarchy-vm-${data.coder_workspace.me.name}" })
+
+  lifecycle {
+    ignore_changes = [tags]
+  }
 }
 
 resource "aws_instance" "vm" {
-  count                       = data.coder_workspace.me.start_count
+  count                       = local.persistent ? 1 : data.coder_workspace.me.start_count
   ami                         = data.aws_ssm_parameter.ubuntu.insecure_value
   instance_type               = local.instance_type
   subnet_id                   = local.subnet_id
   vpc_security_group_ids      = [aws_security_group.vm[0].id]
   associate_public_ip_address = true
+  # Persistent: powering off (the lifetime timer) stops the machine, which stays in the pool.
   # Spot: a one-time spot machine is terminated when it powers off, and AWS refuses this setting.
-  instance_initiated_shutdown_behavior = data.coder_parameter.market.value == "spot" ? null : "terminate"
+  instance_initiated_shutdown_behavior = local.persistent ? "stop" : (data.coder_parameter.market.value == "spot" ? null : "terminate")
   user_data_base64                     = base64gzip("#cloud-config\n${yamlencode(local.cloud_config)}")
 
   cpu_options {
@@ -257,7 +268,9 @@ resource "aws_instance" "vm" {
   tags        = merge(local.tags, { Name = "omarchy-vm-${data.coder_workspace.me.name}" })
 
   lifecycle {
-    ignore_changes = [ami, user_data_base64]
+    # Tags are set at launch only: the server role may tag only at launch (its CreateTags is
+    # limited to ec2:CreateAction RunInstances), and a pool rename changes the workspace name.
+    ignore_changes = [ami, user_data_base64, tags, volume_tags]
     precondition {
       condition     = local.subnet_id != ""
       error_message = "No default-VPC subnet is in a zone that offers ${local.instance_type}; set the template's subnet_id."
@@ -269,8 +282,17 @@ resource "aws_instance" "vm" {
   }
 }
 
+# A persistent machine's power follows the workspace: running while it is started, stopped while
+# it is stopped. (A counted instance is created and destroyed instead.)
+resource "aws_ec2_instance_state" "vm" {
+  count       = local.persistent ? 1 : 0
+  instance_id = aws_instance.vm[0].id
+  state       = local.starting ? "running" : "stopped"
+}
+
+# Kept while a persistent machine is stopped: `up` picks a pooled machine by its type and market.
 resource "coder_metadata" "vm" {
-  count       = data.coder_workspace.me.start_count
+  count       = local.persistent ? 1 : data.coder_workspace.me.start_count
   resource_id = aws_instance.vm[0].id
   item {
     key   = "instance"
@@ -279,5 +301,13 @@ resource "coder_metadata" "vm" {
   item {
     key   = "zone"
     value = aws_instance.vm[0].availability_zone
+  }
+  item {
+    key   = "purpose"
+    value = data.coder_parameter.purpose.value
+  }
+  item {
+    key   = "market"
+    value = data.coder_parameter.market.value
   }
 }

@@ -295,6 +295,19 @@ check "no gate run deleted or stopped a machine" 'gate_forbidden'
 
 check "the template offers the gate purpose, with its own lifetime and no sudo for the coder user" \
   'grep -q "value = \"gate\"" "$tool/template/main.tf" && grep -q "gate_max_hours" "$tool/template/main.tf" && grep -q "sudo = null" "$tool/template/main.tf"'
+check "an on-demand test machine persists across a stop: its instance isn't counted by start_count" \
+  'grep -q "persistent *= *!local.gate && data.coder_parameter.market.value == \"on-demand\"" "$tool/template/main.tf" &&
+   grep -q "count *= *local.persistent ? 1 : data.coder_workspace.me.start_count" "$tool/template/main.tf"'
+check "its power follows the workspace through aws_ec2_instance_state" \
+  'grep -q "resource \"aws_ec2_instance_state\" \"vm\"" "$tool/template/main.tf" &&
+   grep -q "state *= *local.starting ? \"running\" : \"stopped\"" "$tool/template/main.tf"'
+check "a persistent machine stops, not terminates, when it powers itself off" \
+  'grep -q "instance_initiated_shutdown_behavior = local.persistent ? \"stop\"" "$tool/template/main.tf"'
+check "tags are set at launch only (a rename changes the workspace name; the server role can only tag at launch)" \
+  '[[ $(grep -c "ignore_changes *= *\[.*tags" "$tool/template/main.tf") -ge 2 ]]'
+check "the machine reports its purpose and market as metadata, kept while it is stopped (pool code reads them)" \
+  'grep -q "key *= *\"purpose\"" "$tool/template/main.tf" && grep -q "key *= *\"market\"" "$tool/template/main.tf" &&
+   [[ $(grep -c "count *= *local.persistent ? 1 : data.coder_workspace.me.start_count" "$tool/template/main.tf") -ge 3 ]]'
 check "linux-check-container.sh keeps working without the gate's variables (both are optional)" \
   'grep -q "\${CCACHE_DIR:-}" "$root/ci/linux-check-container.sh" && grep -q "\${CI_OUT_OWNER:-}" "$root/ci/linux-check-container.sh"'
 

@@ -59,8 +59,8 @@ checks. Contributors and agents working on the code: see [AGENTS.md](../AGENTS.m
   whose results can be ranked by a Jev server; anywhere else it opens Omarchy's own menu,
   unchanged. `enable` installs `tapestry.omnibar`, which replaces the built-in menu and
   holds both; `disable` gives Omarchy's back. See `shell/omnibar/CLAUDE.md`.
-- **Welcome window**: a setup checklist (each missing step with its own fix button, the wear
-  detection switch, connecting a phone for passkeys) and a guided tour of the Map and focus mode
+- **Welcome window**: a setup checklist (each missing step with its own fix button, and the
+  optional features: the wear detection switch, connecting a phone for passkeys) and a guided tour of the Map and focus mode
   on three practice windows. It opens the first time you're on a tapestry, at each login onto a
   tapestry, and on an empty one, until you tick "Don't show again", and always from Omarchy menu >
   Tapestry > Help or `tapestry welcome`. See [Welcome window](#welcome-window).
@@ -145,12 +145,9 @@ is the whole setup:
   `uv tool install`, and builds deskpilot's Hyprland plugin for the running Hyprland, which takes
   a minute or two once per Hyprland, so an agent's first click doesn't wait for it. A hypruse
   already on `PATH` (a package, your own `uv tool install`) is used as it is;
-- it links the agent skills into `~/.claude/skills`, making the folder when Claude Code isn't
-  installed yet (Omarchy's own skill linker does the same);
-- when no default agent is chosen (`omarchy default agent` prints nothing) and Claude Code is
-  installed, it makes Claude Code the default with Omarchy's `omarchy-default-agent --select
-  claude`. A default already chosen is never changed. Without Claude Code it prints the one
-  command that installs it and makes it the default: `omarchy default agent claude`.
+- it links the agent skills wherever Omarchy links its own, into every agent's skills folder (see
+  "The skills" under Agents), so whichever agent Omarchy runs has them;
+- it never picks or asks about a coding agent: that is Omarchy's, chosen in its Agents panel.
 
 `tapestry status` shows each of these: the default agent, where each skill is linked (and
 `tapestry refresh` when a link is missing), hypruse with a summary of `hypruse doctor`, and whether
@@ -874,8 +871,7 @@ and Tapestry must be enabled. Five things are redirected, each a user-level over
   every load). Only plugins already installed are copied, and the shell reloads a plugin whose
   files change. A checkout without one of them, or one deleted, leaves the packaged copy.
   `tapestry dev off` copies the packaged ones back.
-- **The agent skills.** Their links in `~/.claude/skills`, `~/.codex/skills` and `~/.agents/skills`
-  (see "The skills" under Agents) point at the checkout's `agents/skills/<name>` instead
+- **The agent skills.** Their links in each agent's skills folder (see "The skills" under Agents) point at the checkout's `agents/skills/<name>` instead
   of `/usr/share/omarchy-tapestry/skills/<name>`: by `dev` itself, `enable` and `refresh`.
   A checkout without it keeps the packaged one; `tapestry dev off` points them back.
 
@@ -982,7 +978,7 @@ Each start and end is noted in `~/.local/state/tapestry/xreal-plug.log`.
 
 ## Agents
 
-A coding agent started from a tapestry workspace (Claude Code or Codex in a terminal, a T3 Code
+A coding agent started from a tapestry workspace (Omarchy's default agent in a terminal, a T3 Code
 thread) can act on the app windows there through the `tapestry agent` verbs; one started anywhere
 else (a T3 Code thread whose window is on another machine, an ssh session, a cron job) attaches a
 tapestry first (`tapestry agent attach`, below). Input goes through
@@ -1155,10 +1151,12 @@ launched in the background: hypruse's own `move_window` refuses a workspace on s
 `HYPRUSE_BACKGROUND=1`.
 
 **The skills.** On Omarchy 4.6 or newer, `tapestry enable` links two skills
-(`/usr/share/omarchy-tapestry/skills/NAME`, from `agents/skills/NAME` in the repo) into
-`~/.claude/skills` always (making it when Claude Code isn't installed yet), and into
-`~/.codex/skills` and `~/.agents/skills` when the agent's own folder (`~/.codex`, `~/.agents`) is
-there, so Claude Code, Codex and other agents load them:
+(`/usr/share/omarchy-tapestry/skills/NAME`, from `agents/skills/NAME` in the repo) into the
+skills folders Omarchy's own skill linker (`omarchy-agent-skills-link`) links its skills into,
+each made when missing as Omarchy makes them: `~/.agents/skills`, `~/.claude/skills`,
+`~/.codex/skills`, `~/.pi/agent/skills`, `~/.gemini/config/skills`, `~/.hermes/skills`, and each
+Hermes profile's. So whichever coding agent Omarchy runs loads them, with nothing to choose and no
+agent favoured:
 
 - `tapestry-agent`, computer use;
 - `tapestry-present`, presenting options: when the user asks for options to look at themselves
@@ -1179,7 +1177,8 @@ sandbox, and, when Codex's approval policy rejects that request outright, ask th
 **Ask for approval** in `/permissions` (or start Codex with `-a on-request`).
 `tapestry refresh` (the post-update hook) links it for an agent installed since, puts back a
 missing link and follows dev mode to the checkout's copy; so does the first `tapestry agent`
-command that finds a link missing (a `~/.claude` removed and made again since enable), quietly; an entry there that isn't tapestry's
+command that finds a link missing (an agent's folder removed and made again since enable),
+quietly; an entry there that isn't tapestry's
 link is left alone. A link that can't be made is a note on stderr, never a failure.
 `tapestry disable` removes only tapestry's links.
 
@@ -1351,13 +1350,14 @@ remove `welcome-off`, which is the window's "Don't show again" checkbox. An open
 alone.
 
 **Its size.** About two thirds of the screen's width inside the glasses' safe area (832 of a
-1280-wide laptop at 1.5x), which it asks for as its minimum width as well as its maximum; and the
-screen's height inside the safe area less a margin, up to 900. A tapestry's row keeps every column
+1280-wide laptop at 1.5x), which it asks for as its minimum width as well as its maximum; and about
+two thirds of the screen's height inside the safe area, up to 600 (560 on that laptop), which
+leaves room for the bar and the gaps. A tapestry's row keeps every column
 at least as wide as the minimum width its windows ask for (up to the view), so the welcome window's
 column is that wide even beside another window, whose column keeps its width while the row scrolls;
 and it keeps a window to the maximum size it asks for (its own, or a `max_size` window rule),
-centered in its place. The size depends on the screen only, not on the page, so the checklist and
-its footer show without scrolling on a laptop. Its content is padded more at the top and sides
+centered in its place. The size depends on the screen only, not on the page; the page scrolls if
+the checklist is longer. Its content is padded more at the top and sides
 than at the bottom. It maps only once the checklist has been read (or after 4 s), and Take the
 tour hides it until the tour ends.
 
@@ -1376,11 +1376,24 @@ for the whole tour, and maps again (into focus mode) when it ends, by Finish or 
 
 **The checklist.** `tapestry onboarding --json` prints `{"rows": [...]}`, in display order, and is
 the only source of row state and fix commands; the window renders it and runs a fix's `argv`
-(`detached` when the command may restart the shell or open a terminal), then asks again. A row has
-a `state` (`done`, `todo`, `optional` or `unavailable`), a `detail`, and a `fix` when one exists.
-The wear detection row is a setting: it has a `toggle` with the `tapestry wear on` and
-`tapestry wear off` commands in place of a state. The top level also carries `show_when_empty`,
-the checkbox's state, and `tapestry_here`, whether the focused workspace is a tapestry (decided as
+(`detached` when the command may restart the shell or open a terminal), then asks again. It lists
+only what the user can act on, under two headings. Setup: one row, Tapestry is up to date, which
+is done when the plugin is on and loaded, built for this Hyprland, the shell plugin copies match
+the package and the agent skill is linked, and otherwise carries the one button that gets there
+(Turn on, Update, or Refresh); then Tapestry as the default layout, a switch (`tapestry default
+tapestry`, and `tapestry default dwindle` to turn it off), and agent computer use (on an Omarchy
+new enough for it). The coding agent has no row: it is Omarchy's to choose, and the skills are
+linked wherever Omarchy links its own. Every row has a `subtitle`, shown done or not, that says
+what Tapestry does for it (the default layout's label and subtitle follow its switch). Optional features (rows with
+`"section": "optional"`): wear detection and a phone for passkeys (when passkey-push is installed).
+A row has a `state` (`done`, `todo`, `optional`, or `off`: a switch is `done` when on and `off`
+when off, drawn as a check or a cross), a `detail` (what's missing, shown only when it
+isn't done), and a `fix` when one exists. The default layout and wear detection rows are settings:
+each has a `toggle` with its on and off commands in place of a state. Take the tour sits centered
+under the checklist. The top level also carries `show_when_empty`,
+the checkbox's state, `plugin_on`, whether the plugin is loaded (the tour needs it),
+`map_available`, whether the Map runs here (the tour's text uses it), and
+`tapestry_here`, whether the focused workspace is a tapestry (decided as
 `welcome --auto` decides it): Take the tour waits for one, and the window asks again when the
 focused workspace changes. Existing users get the plugin through `tapestry refresh`;
 `tapestry enable --reopen-welcome` is what the Turn on button runs, and it reopens the window

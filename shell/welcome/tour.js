@@ -207,19 +207,21 @@ function isLast(s) { return s.index === STEPS.length - 1 }
 // The welcome window's size (Welcome.qml) on a screen of sw x sh logical px with the glasses' safe
 // area `safe` ({left, top, right, bottom}; all 0 elsewhere): about two thirds of the width inside
 // the safe area (kWelcomeShare), which it asks for as its minimum width so a tapestry's row gives
-// its column that much even beside another window; and the height inside the safe area less
-// `margin` at each end, up to kWelcomeMaxHeight on a tall screen, so the whole checklist shows
-// without scrolling on a laptop (1280x800 logical: 832 x 776, of which the row gives what it has).
-// It depends on the screen only, not on how tall the page measures while it loads. Never under
-// 420 x 360.
+// its column that much even beside another window; and about two thirds of the height inside the
+// safe area (kWelcomeHeightShare), up to kWelcomeMaxHeight. The height leaves room for the bar and
+// the gaps, which the screen's size doesn't count: asking for nearly all of it (776 of a laptop's
+// 800, in a row 750 tall) ran the window over the top of the screen. The checklist lists only what
+// the user can act on, so it fits; the page scrolls if it doesn't. It depends on the screen only,
+// not on how tall the page measures while it loads. Never under 420 x 360.
 var kWelcomeShare = 0.65
-var kWelcomeMaxHeight = 900
-function windowSize(sw, sh, safe, margin) {
+var kWelcomeHeightShare = 0.7
+var kWelcomeMaxHeight = 600
+function windowSize(sw, sh, safe) {
   var s = safe || {}
   var l = Number(s.left) || 0, r = Number(s.right) || 0, t = Number(s.top) || 0, b = Number(s.bottom) || 0
   var usableW = sw - l - r
   var w = Math.max(420, Math.min(usableW, Math.round(usableW * kWelcomeShare)))
-  var h = Math.max(360, Math.min(kWelcomeMaxHeight, sh - t - b - 2 * margin))
+  var h = Math.max(360, Math.min(kWelcomeMaxHeight, Math.round((sh - t - b) * kWelcomeHeightShare)))
   return { width: w, height: h }
 }
 

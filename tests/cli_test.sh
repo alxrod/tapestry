@@ -1961,7 +1961,7 @@ agent() {
 }
 # agent_rc ARGS...: runs it with its output in $out, its errors in $err, its exit code in $rc.
 agent_rc() { out=$(agent "$@" 2>"$tmp/agent-err") && rc=0 || rc=$?; err=$(<"$tmp/agent-err"); }
-pin=8014dee49f14cc1d4b2604bbada688c087149cfc
+pin=7d77d5731409d2dea87c3cd4a4ad49a9da449f7e
 before() { (($(grep -nF -- "$1" "$log" | head -1 | cut -d: -f1) < $(grep -nF -- "$2" "$log" | tail -1 | cut -d: -f1))); }
 home_cache="$fix/run/tapestry/agent-home"
 
@@ -2893,7 +2893,15 @@ check "  waits out the pending action" 'grep -qx "hyprctl -- deskpilot wait 7" "
 check "  marks before and after" \
   'before "hyprctl -- tapestry-agent mark 0xe1 10 20" "hyprctl -- deskpilot path" && before "hyprctl -- deskpilot wait 7" "hyprctl -- tapestry-agent mark 0xe1 10 20"'
 check "  shown on a monitor, no Map: the agent cursor glides there first" 'before "hyprctl -- deskpilot cursor 110 70" "hyprctl -- deskpilot path"'
-check "  never with an agent= name" '! grep -q "agent=" "$log"'
+check "  an unclaimed or unnamed window: no agent= name (deskpilot's unnamed mint)" '! grep -q "agent=" "$log"'
+: >"$log"
+AGENT_CLAIMS='[{"address":"0xe1","agent":"claude","colour":"#5CB8FF"}]' TAPESTRY_AGENT_WORKSPACE=3 agent_rc click 0xe1 10 20
+check "agent click on a named agent's window: its cursor in the agent's colour, with its name" \
+  '[[ $rc == 0 ]] && grep -qx "hyprctl -- deskpilot cursor agent=claude color=5CB8FF 110 70" "$log"'
+check "  and the path names it too" 'grep -qx "hyprctl -- deskpilot path agent=claude color=5CB8FF 0xe1 hidden m110,70 d52 p272 r272" "$log"'
+: >"$log"
+AGENT_CLAIMS='[{"address":"0xe1","agent":"a name with spaces","colour":"#5CB8FF"}]' TAPESTRY_AGENT_WORKSPACE=3 agent_rc click 0xe1 10 20
+check "  a name deskpilot can't show: the unnamed cursor" '[[ $rc == 0 ]] && ! grep -q "agent=" "$log"'
 : >"$log"
 MAP_OPEN=true TAPESTRY_AGENT_WORKSPACE=3 agent_rc click 0xE1 0 599
 check "agent click again: installed at the pin and loaded, so neither again" '[[ $rc == 0 ]] && ! grep -q "uv tool install\|plugin load" "$log"'

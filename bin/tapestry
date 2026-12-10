@@ -1937,8 +1937,9 @@ AGENT_ATTACH_HINT="run \`tapestry agent attach\` first: it gives this session a 
 # menu the agent opens in a Map-only window takes no grab: the user's keys stay theirs and their
 # clicks elsewhere leave it open. Hidden keys, pastes and clicks for a window of the app the user is
 # in borrow that app's focus through the plugin's `tapestry-focus-borrow` instead of being refused
-# (the fork's focus-borrow branch).
-DESKPILOT_PIN=8014dee49f14cc1d4b2604bbada688c087149cfc
+# (the fork's focus-borrow branch). A named agent's cursor takes the colour tapestry gives the agent
+# (`color=` after `agent=`; the fork's agent-colour branch).
+DESKPILOT_PIN=7d77d5731409d2dea87c3cd4a4ad49a9da449f7e
 DESKPILOT_SPEC="deskpilot @ git+https://github.com/alxrod/deskpilot@$DESKPILOT_PIN"
 # deskpilot's REQUEST_BYTES: the longest request Hyprland reads in one piece. A longer key sequence
 # is staged ahead in parts that size (deskpilot's Plugin._keys).
@@ -3187,6 +3188,22 @@ agent_mark_after() {
   agent_plugin --or "no such window" mark "$@" || true
 }
 
+# The words deskpilot's cursor and path requests start with for the window `$1`: its claim's agent
+# and that agent's colour (`hyprctl tapestry-status`), so the cursor is the colour of the agent's
+# ring and carries its name. None for an unnamed claim, or a name deskpilot can't show: its cursor is
+# then deskpilot's unnamed mint, as that ring is. In AGENT_CURSOR_WORDS.
+agent_cursor_words() {
+  local claim name colour
+  AGENT_CURSOR_WORDS=()
+  claim=$(hyprctl tapestry-status 2>/dev/null | jq -c --arg a "$1" 'first(.agent_claims[]? | select(.address == $a)) // empty' 2>/dev/null) || return 0
+  [[ -n $claim ]] || return 0
+  name=$(jq -r '.agent // ""' <<<"$claim")
+  colour=$(jq -r '.colour // ""' <<<"$claim")
+  [[ $name =~ ^[A-Za-z0-9._-]{1,32}$ ]] || return 0
+  AGENT_CURSOR_WORDS=("agent=$name")
+  if [[ $colour =~ ^#[0-9A-Fa-f]{6}$ ]]; then AGENT_CURSOR_WORDS+=("color=${colour#\#}"); fi
+}
+
 agent_click() {
   local addr=${1:-} x=${2:-} y=${3:-} button=left
   if (($# == 5)) && [[ $4 == --button ]]; then
@@ -3211,8 +3228,9 @@ agent_click() {
   deskpilot_ready
   local gx=$((at_x + x)) gy=$((at_y + y))
   agent_mark "$AGENT_TARGET_ADDR" "$x" "$y" || exit 1
-  if agent_target_shown; then dp_call cursor "$gx" "$gy"; fi
-  dp_call path "$AGENT_TARGET_ADDR" hidden "m$gx,$gy" "d$AGENT_CLICK_HOVER_MS" "p$code" "r$code"
+  agent_cursor_words "$AGENT_TARGET_ADDR"
+  if agent_target_shown; then dp_call cursor ${AGENT_CURSOR_WORDS[@]+"${AGENT_CURSOR_WORDS[@]}"} "$gx" "$gy"; fi
+  dp_call path ${AGENT_CURSOR_WORDS[@]+"${AGENT_CURSOR_WORDS[@]}"} "$AGENT_TARGET_ADDR" hidden "m$gx,$gy" "d$AGENT_CLICK_HOVER_MS" "p$code" "r$code"
   agent_mark_after "$AGENT_TARGET_ADDR" "$x" "$y"
 }
 

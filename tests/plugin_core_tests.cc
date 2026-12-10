@@ -18,6 +18,7 @@
 #include "json_escape.hpp"
 #include "map_only_park.hpp"
 #include "outline.hpp"
+#include "title_edit.hpp"
 #include "tour_events.hpp"
 #include "working_row.hpp"
 #include "working_set.hpp"
@@ -4573,7 +4574,140 @@ void TestGroupThumbnails() {
   CheckThumbs({Bounds{0, 0, 640, 480}, Bounds{0, 600, 640, 480}, Bounds{0, 1200, 640, 480}}, body, 6);
 }
 
+void TestTitleEdit() {
+  // ASCII editing.
+  TitleEdit e("abc");
+  CHECK(e.original() == "abc" && e.text() == "abc" && e.caret() == 3);
+  e.left();
+  e.insert("X");
+  CHECK(e.text() == "abXc" && e.textBeforeCaret() == "abX");
+  e.backspace();
+  e.del();
+  CHECK(e.text() == "ab" && e.caret() == 2);
+  e.home();
+  e.del();
+  e.backspace();
+  CHECK(e.text() == "b" && e.caret() == 0);
+  e.end();
+  CHECK(e.caret() == 1);
+  e.right();
+  CHECK(e.caret() == 1);
+  e.home();
+  e.left();
+  CHECK(e.caret() == 0);
+
+  // Multi-byte boundaries: e-acute (2), han (3), emoji (4).
+  TitleEdit m("");
+  m.insert("\xC3\xA9\xE6\xBC\xA2\xF0\x9F\x98\x80");
+  CHECK(m.caret() == 9);
+  m.left();
+  CHECK(m.caret() == 5 && m.textBeforeCaret() == "\xC3\xA9\xE6\xBC\xA2");
+  m.left();
+  CHECK(m.caret() == 2);
+  m.right();
+  CHECK(m.caret() == 5);
+  m.backspace();
+  CHECK(m.text() == "\xC3\xA9\xF0\x9F\x98\x80" && m.caret() == 2);
+  m.del();
+  CHECK(m.text() == "\xC3\xA9" && m.caret() == 2);
+  m.backspace();
+  CHECK(m.text().empty() && m.caret() == 0);
+
+  // Cap at 64 code points, never splitting a code point.
+  TitleEdit c("");
+  std::string han;
+  for (int i = 0; i < 70; ++i) han += "\xE6\xBC\xA2";
+  c.insert(han);
+  CHECK(c.text().size() == 64 * 3 && c.caret() == 64 * 3);
+  c.insert("a");
+  CHECK(c.text().size() == 64 * 3);
+  c.backspace();
+  c.insert("\xF0\x9F\x98\x80\xF0\x9F\x98\x80");
+  CHECK(c.text().size() == 63 * 3 + 4);
+
+  // Select all: typing replaces; backspace and delete clear.
+  TitleEdit s("hello");
+  s.selectAll();
+  CHECK(s.allSelected());
+  s.insert("yo");
+  CHECK(s.text() == "yo" && !s.allSelected() && s.caret() == 2);
+  s.selectAll();
+  s.backspace();
+  CHECK(s.text().empty() && !s.allSelected());
+  TitleEdit d("hello");
+  d.selectAll();
+  d.del();
+  CHECK(d.text().empty());
+  TitleEdit n("hello");
+  n.selectAll();
+  n.left();
+  CHECK(!n.allSelected() && n.caret() == 0);
+  TitleEdit n2("hello");
+  n2.selectAll();
+  n2.right();
+  CHECK(!n2.allSelected() && n2.caret() == 5);
+
+  // Control characters and newlines are ignored; invalid UTF-8 is dropped.
+  TitleEdit k("");
+  k.insert("a\nb\tc\x01\x7f\r");
+  CHECK(k.text() == "abc");
+  k.insert("\xFF\xC3");
+  k.insert("\xE6\xBC");
+  k.insert("\xC0\x80");
+  k.insert("\xED\xA0\x80");
+  CHECK(k.text() == "abc");
+  k.insert("x\x80y");
+  CHECK(k.text() == "abcxy");
+
+  // Unusable input leaves a selection alone; C1 controls and line/paragraph separators drop.
+  TitleEdit u("hello");
+  u.selectAll();
+  u.insert("\t");
+  CHECK(u.text() == "hello" && u.allSelected());
+  u.insert("\xC2\x85\xE2\x80\xA8\xE2\x80\xA9");
+  CHECK(u.text() == "hello" && u.allSelected());
+  u.insert("\xC2\xA0");  // NBSP is printable
+  CHECK(u.text() == "\xC2\xA0" && !u.allSelected());
+
+  // More invalid UTF-8: overlong, above U+10FFFF, F5, truncated at the end.
+  TitleEdit v("");
+  v.insert("\xF0\x80\x80\x80\xF4\x90\x80\x80\xF5\x80\x80\x80\xF0\x9F\x98");
+  CHECK(v.text().empty());
+  v.insert("a\xF0\x9F\x98");
+  CHECK(v.text() == "a");
+
+  // Cap reached mid-insert of mixed input; dropped bytes do not consume the cap.
+  TitleEdit w(std::string(62, 'a'));
+  w.insert("\xFF\xFF\xE6\xBC\xA2\xFF" "b\xF0\x9F\x98\x80");
+  CHECK(w.text() == std::string(62, 'a') + "\xE6\xBC\xA2" "b");
+  TitleEdit w2("");
+  w2.insert(std::string(100, '\xFF') + std::string(64, 'z'));
+  CHECK(w2.text() == std::string(64, 'z'));
+  TitleEdit w3(std::string(64, 'a'));
+  w3.selectAll();
+  w3.insert("xy");
+  CHECK(w3.text() == "xy");
+
+  // del() at the end is a no-op.
+  TitleEdit z("ab");
+  z.del();
+  CHECK(z.text() == "ab" && z.caret() == 2);
+
+  // commit keeps interior whitespace; a whitespace-only title is untitled.
+  CHECK(TitleEdit(" a  b\t").commit() == "a  b");
+  CHECK(TitleEdit("\n\r\n").commit().empty());
+
+  // commit trims; revert via original().
+  TitleEdit t("  Notes ");
+  CHECK(t.commit() == "Notes");
+  t.selectAll();
+  t.insert("   ");
+  CHECK(t.commit().empty());
+  CHECK(t.original() == "  Notes ");
+}
+
 int main() {
+  TestTitleEdit();
   TestGroupThumbnails();
   TestGroupCardIds();
   TestCreateGroup();

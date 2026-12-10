@@ -2069,8 +2069,8 @@ bool CanvasEngine::PointerDown(Point p, int button, int clicks, double now,
   gesture_.world_start =
       ToWorld(p, viewport_, layout_.camera_x, layout_.camera_y);
   gesture_.button = button;
-  // A middle drag pans Map from anywhere on it, over windows too: the mouse's
-  // pan, now that a primary drag on empty canvas selects.
+  // A middle drag pans Map from anywhere on it, over windows too. A mouse's
+  // primary drag pans from the ground and window bodies (SetPrimaryDragPans).
   if (button == 2 && layout_.mode == Mode::kMap && host_viewport_.contains(p)) {
     spread_card_ = 0;
     gesture_.kind = GestureKind::kMapPan;

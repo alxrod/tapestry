@@ -3234,8 +3234,18 @@ agent_type() {
   [[ $line != '!'* ]] || agent_fail 1 "${line#!}"
   read -r -a words <<<"$line"
   agent_target "$addr"
-  deskpilot_ready
-  agent_mark "$AGENT_TARGET_ADDR" || exit 1
+  # Accessibility text needs no deskpilot, so a GTK or Qt field doesn't wait on its install or load.
+  if [[ $kind == text ]]; then
+    agent_mark "$AGENT_TARGET_ADDR" || exit 1
+    if agent_a11y_text "$AGENT_TARGET_ADDR" "$input"; then
+      agent_mark_after "$AGENT_TARGET_ADDR"
+      return
+    fi
+    deskpilot_ready
+  else
+    deskpilot_ready
+    agent_mark "$AGENT_TARGET_ADDR" || exit 1
+  fi
   local method=keys
   [[ $kind != text ]] || method=$(agent_text_method "$AGENT_TARGET_ADDR")
   case $method in
@@ -3243,6 +3253,34 @@ agent_type() {
     *) dp_keys "$AGENT_TARGET_ADDR" "${words[@]}" ;;
   esac
   agent_mark_after "$AGENT_TARGET_ADDR"
+}
+
+# Text by accessibility first (tapestry-a11y-text), for a GTK or Qt window with one text field the
+# user can see in it: the whole text in one call, however long, with no keys and no focus, read
+# back at once. Like typing, it replaces the field's selection. It leaves the user's keyboard alone, so it runs whichever app the user is in, except
+# when the user's focus is in ADDR itself, where it would land at the user's caret. Returns 0 when
+# the text landed exactly; 1 when nothing was sent (not GTK or Qt, no single field, no helper), so
+# keys go on as before. Text that landed altered is put back, and that stops: keys would be altered
+# the same way.
+AGENT_A11Y_TEXT=${OMARCHY_CANVAS_A11Y_TEXT:-/usr/lib/omarchy-tapestry/tapestry-a11y-text}
+agent_a11y_text() {
+  local addr=$1 text=$2 answer result why
+  [[ -x $AGENT_A11Y_TEXT ]] || return 1
+  ! jq -e --arg a "$addr" 'any(.[]; .address == $a and .focusHistoryID == 0)' >/dev/null 2>&1 <<<"$AGENT_CLIENTS" || return 1
+  answer=$(jq -n --arg a "$addr" --arg t "$text" --argjson c "$AGENT_CLIENTS" '{address: $a, text: $t, clients: $c}' |
+    timeout 20 "$AGENT_A11Y_TEXT" 2>/dev/null) || true
+  result=$(jq -r '.result | strings' 2>/dev/null <<<"$answer") || true
+  why=$(jq -r '.why // ""' 2>/dev/null <<<"$answer") || true
+  case $result in
+    exact)
+      echo "typed by accessibility ($(jq -r '.toolkit // "?"' <<<"$answer")), read back exact${why:+; $why}"
+      return 0
+      ;;
+    skip | unchanged) return 1 ;;
+    restored) agent_fail 1 "the text field took the text differently ($why), so it was put back; nothing else was sent" ;;
+    stuck) agent_fail 1 "the text field took the text differently and may still hold part of it ($why); check it before typing again" ;;
+    *) agent_fail 1 "the accessibility text helper gave no answer; if it got as far as sending, part of the text may be in the field, so check it before typing again" ;;
+  esac
 }
 
 # How text goes to ADDR: the plugin's per-app method (plugin:tapestry:focus_borrow's method: and

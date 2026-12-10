@@ -1985,9 +1985,16 @@ DP
   *) exit 1 ;;
 esac
 EOF2
+# tapestry-a11y-text: logs its request; answers A11Y_REPLY (skip by default: not a GTK or Qt window).
+cat >"$abin/a11y-text" <<'EOF2'
+#!/usr/bin/env bash
+echo "a11y-text $(jq -c '{address, text, clients: (.clients | length)}')" >>"$CALLS"
+if [[ -n ${A11Y_REPLY:-} ]]; then echo "$A11Y_REPLY"; else echo '{"result":"skip","why":"a kitty app, not GTK or Qt"}'; fi
+EOF2
 chmod +x "$abin"/*
 agent() {
   PATH="$abin:$PATH" AGENT_FIX="$fix" OMARCHY_CANVAS_PROC="${PROC_ROOT:-$proc}" XDG_RUNTIME_DIR="${RUN:-$fix/run}" \
+    OMARCHY_CANVAS_A11Y_TEXT="${A11Y_HELPER-$abin/a11y-text}" \
     HYPRLAND_INSTANCE_SIGNATURE="${SIG-test}" "$cli" agent "$@"
 }
 # agent_rc ARGS...: runs it with its output in $out, its errors in $err, its exit code in $rc.
@@ -3006,6 +3013,49 @@ check "  no method answer (a plugin without the broker): typed" '[[ $rc == 0 ]] 
 : >"$log"
 FB_VERDICT=go FB_METHOD=paste TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
 check "  the user not in the app: typed, whatever the method" '[[ $rc == 0 ]] && grep -q "^hyprctl -- deskpilot keys 0xe1 hidden 30 10 none t68 t69$" "$log" && ! grep -q "deskpilot paste" "$log"'
+: >"$log"
+FB_VERDICT=borrow FB_METHOD=paste TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 --key ctrl+t
+check "  a chord: no accessibility text" '[[ $rc == 0 ]] && ! grep -q "^a11y-text" "$log"'
+
+# Accessibility text first (GTK and Qt, one field showing), whoever's app the user is in.
+: >"$log"
+FB_VERDICT=go TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi there"
+check "agent type: the accessibility helper is asked first, with the window and the clients" \
+  'grep -qxF "a11y-text {\"address\":\"0xe1\",\"text\":\"hi there\",\"clients\":10}" "$log" && before "a11y-text" "deskpilot keys"'
+check "  it skips (not GTK or Qt): keys, as before" '[[ $rc == 0 ]] && grep -q "^hyprctl -- deskpilot keys 0xe1 hidden 30 10 none t68 t69 t20" "$log"'
+: >"$log"
+A11Y_REPLY='{"result":"exact","why":"","toolkit":"GTK"}' FB_VERDICT=go TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "$long"
+check "  GTK, one field, read back exact: the whole text in one call, nothing else sent" \
+  '[[ $rc == 0 && $out == "typed by accessibility (GTK), read back exact" ]] && ! grep -q "deskpilot keys\|deskpilot stage\|deskpilot paste" "$log"'
+check "  ... marked before and after all the same" '[[ $(grep -cx "hyprctl -- tapestry-agent mark 0xe1" "$log") == 2 ]]'
+: >"$log"
+A11Y_REPLY='{"result":"exact","why":"line breaks removed: a one-line field","toolkit":"Qt"}' FB_VERDICT=go TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 $'a\nb'
+check "  line breaks removed for a one-line field: said so" '[[ $rc == 0 && $out == "typed by accessibility (Qt), read back exact; line breaks removed: a one-line field" ]]'
+: >"$log"
+A11Y_REPLY='{"result":"exact","why":"","toolkit":"Qt"}' FB_VERDICT=borrow FB_METHOD=paste TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
+check "  the user in another of the app's windows: accessibility still goes first (it borrows nothing)" \
+  '[[ $rc == 0 && $out == "typed by accessibility (Qt), read back exact" ]] && ! grep -q "deskpilot paste" "$log"'
+: >"$log"
+A11Y_REPLY='{"result":"unchanged","why":"the field didn'"'"'t take the text","toolkit":"Qt"}' FB_VERDICT=go TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
+check "  nothing landed: keys, as before" '[[ $rc == 0 ]] && grep -q "^hyprctl -- deskpilot keys 0xe1 hidden 30 10 none t68 t69$" "$log"'
+for verdict in restored stuck; do
+  : >"$log"
+  A11Y_REPLY='{"result":"'$verdict'","why":"a length limit","toolkit":"GTK"}' FB_VERDICT=go TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
+  check "  something else landed ($verdict): stops, no keys on top" '[[ $rc == 1 && $err == *"a length limit"* ]] && ! grep -q "deskpilot keys" "$log"'
+done
+: >"$log"
+A11Y_REPLY='Traceback' FB_VERDICT=go TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
+check "  a helper that gives no answer may have sent the text: stops" '[[ $rc == 1 && $err == *"may be in the field"* ]] && ! grep -q "deskpilot keys" "$log"'
+: >"$log"
+A11Y_HELPER=/nonexistent FB_VERDICT=go TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
+check "  no helper installed: keys" '[[ $rc == 0 ]] && grep -q "^hyprctl -- deskpilot keys 0xe1 hidden 30 10 none t68 t69$" "$log"'
+jq '(.[] | select(.address == "0xe1") | .focusHistoryID) = 0' "$fix/clients.json" >"$fix/clients.focused" &&
+  mv "$fix/clients.focused" "$fix/clients.json"
+: >"$log"
+A11Y_REPLY='{"result":"exact","why":"","toolkit":"GTK"}' FB_VERDICT=go TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
+check "  the user's focus in the window itself: no accessibility text (it would land at the user's caret)" \
+  '! grep -q "^a11y-text" "$log" && grep -q "deskpilot keys 0xe1" "$log"'
+clients >"$fix/clients.json"
 : >"$log"
 FB_VERDICT=borrow FB_METHOD=paste TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 --key ctrl+t
 check "  a chord is always keys" '[[ $rc == 0 ]] && grep -q "^hyprctl -- deskpilot keys 0xe1 hidden 30 10 none +29 p74 r74 -29$" "$log"'

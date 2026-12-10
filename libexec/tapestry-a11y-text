@@ -1,0 +1,241 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""tapestry-a11y-text: `tapestry agent type`'s first route for text into a GTK or Qt window.
+
+It puts the whole text into the window's one text field over the accessibility bus (AT-SPI
+EditableText.InsertText), with no keyboard and no focus, so it costs the same for 3 KB as for 3
+characters and never borrows the user's focus. As typing would, it replaces the field's selection
+(DeleteText, then the insert where the selection began; a GTK entry starts with all its text
+selected) or goes in at the caret. Then it reads the field back, which a GTK or Qt app answers from
+the same process at once, so the read-back says whether the text landed.
+
+Request on stdin (bin/tapestry builds it):
+  {"address": "0x...", "clients": [...hyprctl clients -j...], "text": "..."}
+Answer on stdout, one JSON line, {"result": R, "why": "...", "toolkit": "..."}, R one of:
+  exact      the field now holds the text at one place, the rest as it was: done
+  unchanged  nothing landed: the caller may send the text another way
+  skip       this route doesn't apply (not GTK or Qt, not exactly one text field, a password field,
+             no hypruse, the window not provably told apart): the caller sends it another way
+  restored   something other than the text landed; the field was put back as it was: stop
+  stuck      something other than the text landed and putting it back didn't hold, or the bus
+             failed after the text was sent and putting it back didn't hold: stop
+
+Only GTK and Qt: Chrome and Electron expose no EditableText on web fields at all, and Chrome's tree
+for a hidden window goes stale for seconds, so its read-back would prove nothing. Only a window with
+exactly one editable field: no toolkit reports which field has focus in a window without keyboard
+focus, and a hit test at the agent's last click is unreliable, so one field is the one place text can
+go (hypruse's own rule for its background typing); a field from another process in the window (a
+web view's page) means that's not sure, so it skips. Only fields the toolkit says are showing count: a
+field on a hidden page of a stack or notebook is editable too, but isn't where anyone means to type.
+Text with line breaks goes whole into a field that says it's multi-line (GTK text views, Qt Widgets
+text edits); any other field gets it with the line breaks removed, since a one-line field can't
+hold one. Qt Quick says it of none of its fields, so a Qt field that doesn't say gets the text whole
+first, and keeps it if it reads the breaks back as U+2029, as a Qt Quick text area does; otherwise
+it's put back and goes in without them. Text that is only line breaks is skipped, so keys press
+Return. Reads are strict: a field that can't be read is never taken for
+an empty one. Offsets are characters in GTK and UTF-16 units in Qt. Password fields are left to the caller: a
+read-back there is bullets, so it can't prove anything.
+
+It finds the window and its fields with hypruse's accessibility module (hypruse is an optional
+dependency of omarchy-tapestry); with hypruse missing the answer is skip. It runs on the system
+Python (the shebang), where hypruse is installed, whatever venv is first on PATH.
+"""
+
+import json
+import sys
+
+TOOLKITS = ("gtk", "qt")
+MULTI_LINE, SHOWING = 17, 25  # AT-SPI states
+ACCESSIBLE, TEXT, EDITABLE = ("org.a11y.atspi.Accessible", "org.a11y.atspi.Text",
+                              "org.a11y.atspi.EditableText")
+
+
+def answer(result, why="", toolkit=""):
+    # GTK 3 calls itself "gtk", GTK 4 "GTK": the route's name says GTK for both.
+    toolkit = {"gtk": "GTK", "qt": "Qt"}.get(toolkit.lower(), toolkit)
+    return {"result": result, "why": why, "toolkit": toolkit}
+
+
+def landed_exactly(before, after, text):
+    """Whether `after` is `before` with `text` inserted at one place."""
+    if not text or len(after) != len(before) + len(text):
+        return False
+    at = after.find(text)
+    while at != -1:
+        if after[:at] + after[at + len(text):] == before:
+            return True
+        at = after.find(text, at + 1)
+    return False
+
+
+def states(bus, svc, path):
+    """The element's AT-SPI state numbers."""
+    words = bus.call(svc, path, ACCESSIBLE, "GetState")[0]
+    return {i * 32 + bit for i, word in enumerate(words) for bit in range(32) if word >> bit & 1}
+
+
+def read(bus, svc, path):
+    """The field's whole text; raises when it can't be read (never "" for unreadable)."""
+    n = int(bus.prop(svc, path, TEXT, "CharacterCount"))
+    return str(bus.call(svc, path, TEXT, "GetText", "ii", "0", str(n))[0])
+
+
+def lines(text):
+    """Text with Qt Quick's paragraph separator read as the newline it was put in as (a Qt Quick
+    TextArea answers "l1\u2029l2" for an inserted "l1\nl2"; one character either way)."""
+    return text.replace("\u2029", "\n")
+
+
+def selection(bus, svc, path):
+    """(start, end) of the field's first selection, None without one."""
+    if int(bus.call(svc, path, TEXT, "GetNSelections")[0]) < 1:
+        return None
+    start, end = (int(x) for x in bus.call(svc, path, TEXT, "GetSelection", "i", "0")[:2])
+    return (min(start, end), max(start, end)) if start != end else None
+
+
+def insert(bus, svc, path, at, text, kit):
+    """EditableText.InsertText at `at`. Its length is read per toolkit: GTK takes UTF-8 bytes, Qt
+    UTF-16 units (hypruse's insert_text has the same rule, but only at the caret)."""
+    length = len(text.encode("utf-16-le")) // 2 if kit.lower() == "qt" else len(text.encode())
+    bus.call(svc, path, EDITABLE, "InsertText", "isi", str(at), text, str(length))
+
+
+def chars(text, at, kit):
+    """Offset `at` of the toolkit's (Qt counts UTF-16 units) as an index into the Python string."""
+    if kit.lower() != "qt":
+        return at
+    return len(text.encode("utf-16-le")[:2 * at].decode("utf-16-le", "ignore"))
+
+
+def run(request, a11y):
+    sent = {"text": False}
+    try:
+        return _run(request, a11y, sent)
+    except Exception as exc:  # the bus or the app went away mid-call
+        name = type(exc).__name__
+        if not sent["text"]:
+            return answer("skip", f"accessibility call failed: {name}")
+        try:  # put back what the field held, if the app still answers
+            bus, svc, path, before, kit = sent["field"]
+            a11y.set_text(bus, svc, path, before)
+            if read(bus, svc, path) == before:
+                return answer("restored", f"accessibility call failed after the text was sent ({name}); "
+                              "the field holds what it held before", kit)
+        except Exception:
+            pass
+        return answer("stuck", f"accessibility call failed after the text was sent: {name}")
+
+
+def _run(request, a11y, sent):
+    text = request.get("text", "")
+    address = request.get("address", "")
+    clients = request.get("clients") or []
+    client = next((c for c in clients if c.get("address") == address), None)
+    if not text:
+        return answer("skip", "no text")
+    if client is None:
+        return answer("skip", f"no window {address}")
+    pid, title = client.get("pid"), client.get("title", "")
+    size = tuple(client.get("size") or (0, 0))
+    bus = a11y.connect()
+    # By the window's process only: with a title, hypruse also searches every app's windows by name,
+    # which one hung app on the bus stalls for its 10 s timeout, on every type into a window that
+    # isn't on the bus (a terminal, Chrome without its flag).
+    app = a11y.app_for_pid(bus, pid, "", size)
+    if app is None:
+        return answer("skip", "the window's app isn't on the accessibility bus")
+    kit = a11y.toolkit(bus, app[0])[0]
+    if kit.lower() not in TOOLKITS:
+        return answer("skip", f"a {kit or 'unknown'} app, not GTK or Qt", kit)
+    if not a11y.same_app(bus.conn_pid(app[0]), pid):
+        return answer("skip", "the accessibility root belongs to another process", kit)
+    peers = [(c.get("title", ""), tuple(c.get("size") or (0, 0)))
+             for c in clients if c.get("pid") == pid and c.get("address") != address]
+    frame = a11y.window_frame_for(bus, app[0], app[1], title, size, peers)
+    if frame is None:
+        return answer("skip", "can't tell this window from the app's others", kit)
+    fields, complete = a11y.editable_fields(bus, *frame)
+    if not complete:
+        return answer("skip", "the window has more elements than one read covers", kit)
+    # A field served by another connection is another process's, such as a web view's page in a
+    # GTK 3 window: the window's own one field may not be the one meant, so none is.
+    if any(field[0] != frame[0] for field in fields):
+        return answer("skip", "a text field from another process (a web view) is in the window", kit)
+    showing = [(field, st) for field in fields if SHOWING in (st := states(bus, field[0], field[1]))]
+    if len(showing) != 1:
+        return answer("skip", f"{len(showing)} text fields showing: none of them is surely the one "
+                      "meant", kit)
+    (svc, path, role), st = showing[0]
+    if role == a11y.PASSWORD_ROLE:
+        return answer("skip", "a password field", kit)
+    flat = text.replace("\r", "").replace("\n", "")
+    breaks = flat != text
+    if breaks and MULTI_LINE not in st and not flat:
+        return answer("skip", "only line breaks, into a field that doesn't say it's multi-line", kit)
+    before = read(bus, svc, path)
+    chosen = selection(bus, svc, path)
+    caret = None if chosen else max(int(bus.prop(svc, path, TEXT, "CaretOffset")), 0)
+    sent["text"], sent["field"] = True, (bus, svc, path, before, kit)
+
+    def put(piece):
+        """Put `piece` where typing would; whether the field then holds exactly that."""
+        # The replies are the app's word only: the read-back decides.
+        if chosen:
+            start, end = chosen
+            bus.call(svc, path, EDITABLE, "DeleteText", "ii", str(start), str(end))
+            insert(bus, svc, path, start, piece, kit)
+            expected = before[:chars(before, start, kit)] + piece + before[chars(before, end, kit):]
+        else:
+            insert(bus, svc, path, caret, piece, kit)
+            expected = None
+        after = read(bus, svc, path)
+        landed = (lines(after) == lines(expected) if expected is not None
+                  else landed_exactly(lines(before), lines(after), lines(piece)))
+        return landed, after
+
+    def put_back():
+        a11y.set_text(bus, svc, path, before)
+        return read(bus, svc, path) == before
+
+    piece, why = text, ""
+    if breaks and MULTI_LINE not in st:
+        # A one-line field can't hold a line break, so it gets the text without them. Qt Quick says
+        # no field is multi-line, but a text area shows it is by reading a break back as U+2029
+        # (a one-line Qt field keeps the break as a character or drops it): Qt's get it whole first.
+        if kit.lower() == "qt":
+            landed, after = put(text)
+            if landed and after.count("\u2029") > before.count("\u2029"):
+                return answer("exact", "", kit)
+            if after != before and not put_back():
+                return answer("stuck", "the field took the line breaks differently, and putting it "
+                              "back didn't hold", kit)
+        piece, why = flat, "line breaks removed: a one-line field"
+    landed, after = put(piece)
+    if landed:
+        return answer("exact", why, kit)
+    if after == before:
+        return answer("unchanged", "the field didn't take the text", kit)
+    if put_back():
+        return answer("restored", "the field took the text differently (a length limit or a "
+                      "filter); it holds what it held before", kit)
+    return answer("stuck", "the field took the text differently, and putting it back didn't hold",
+                  kit)
+
+def main():
+    try:
+        request = json.load(sys.stdin)
+    except ValueError:
+        print(json.dumps(answer("skip", "unreadable request")))
+        return 0
+    try:
+        from hypruse import a11y
+    except ImportError:
+        print(json.dumps(answer("skip", "hypruse isn't installed")))
+        return 0
+    print(json.dumps(run(request, a11y)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

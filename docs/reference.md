@@ -14,12 +14,13 @@ checks. Contributors and agents working on the code: see [AGENTS.md](../AGENTS.m
   never overlap and stay at least 24 px apart on screen at any zoom. Each time the Map opens, bare
   ground between cards wider than a new window closes up to that width around the working set, so
   scrolling from the first card to the last never shows only bare ground. The selected cards have
-  Omarchy's window border; the rest a 1 px hairline. Leave
-  it with a three-finger swipe straight down, `SUPER+E`, Esc, or by picking a card. A window
-  whose card is off screen shows as its app's icon on that edge, at the card's height, with an
-  arrow pointing out (past five on one side, the farthest share a "+N"); clicking one scrolls the
-  Map to that window. On XREAL glasses these icons keep inside the safe area (below), clear of
-  the black fade down the glasses' sides.
+  Omarchy's window border; the rest a 1 px hairline. `SUPER+E` opens the Map from focus mode and
+  never closes it: inside a window group it climbs one level ([Window groups](#window-groups)),
+  and at the top it does nothing. Leave the Map with a three-finger swipe straight down, Esc, or
+  by picking a card. A window whose card is off screen shows as its app's icon on that edge, at
+  the card's height, with an arrow pointing out (past five on one side, the farthest share a
+  "+N"); clicking one scrolls the Map to that window. On XREAL glasses these icons keep inside
+  the safe area (below), clear of the black fade down the glasses' sides.
   `SUPER+Q` or `SUPER+W` closes the window whose card is under the pointer (its title bar
   counts); with the pointer over the bare ground, the bar or a dialog, they close nothing.
   To take windows that aren't next to each other, hold Ctrl and click each card (click again
@@ -31,6 +32,9 @@ checks. Contributors and agents working on the code: see [AGENTS.md](../AGENTS.m
   glides to the card of the app's window you used last, then leaves the Map with just that
   window. This applies to apps that open a new window for each launch, such as a terminal or a
   browser, as well (`hyprctl tapestry-map app ID...`, with the window classes the app can have).
+- **Window groups**: Shift+click or Shift+marquee cards in the Map and let go of Shift to gather
+  them into a named group, one card with its own Map inside. Groups nest. See
+  [Window groups](#window-groups).
 - **Focus mode**: the windows you select in Map are laid out as a row of columns that scrolls
   sideways with three fingers (below); the rest stay on the workspace, hidden, until you pick them
   in Map again. Three fingers up opens the Map; three fingers down do nothing on a
@@ -607,6 +611,108 @@ Every setting is in `~/.config/hypr/tapestry-glasses.lua`, which `tapestry enabl
 `/usr/share/omarchy-tapestry/tapestry-glasses.lua` when you don't have one. Hyprland reloads it on
 save. `hyprctl tapestry-status` shows each row's columns and scroll offset.
 
+## Window groups
+
+A window group gathers windows into one card in the Map. The card has a Map of its own inside, so
+a group is a place as well as a label. Groups hold windows and other groups, to any depth. They
+are Tapestry's own, kept per workspace, and differ from Hyprland's tabbed groups (`togglegroup`),
+which Tapestry doesn't touch. The agents' Map groups (`--group G`, below) are unrelated: they are
+unlabelled clusters of cards, not window groups.
+
+**Making one.** In the Map, hold Shift and click cards, or Shift and drag a marquee over them.
+Window cards and group cards both count. The picked cards get the border and the rest dim. Let go
+of Shift and the picks become a group at the level you're on. It needs at least two cards; with
+fewer, letting go just drops the pick. Esc with Shift still held drops the pick and stays in the
+Map. Ctrl+click is the other pick, for windows that aren't next to each other: it takes them to
+focus mode instead (see the Map above). Shift and Ctrl don't mix: starting one drops the other's
+pick.
+
+The new group's title opens for typing at once. Enter keeps it, Esc puts it back (a new group stays
+untitled), and a click anywhere else keeps what you typed. A group with no title shows "Untitled
+group" at half strength.
+
+**Renaming.** Hover a group's title bar and click the pencil beside the title. It edits in place:
+type, Backspace, Delete, Left, Right, Home, End and Ctrl+A (select all) work, a title holds up to 64
+characters, and a held key repeats at your keyboard's rate. Compose sequences and input methods
+don't work here. A `SUPER` or Alt chord keeps the title and then does its usual job.
+
+**What a group card shows.** The card is a fixed size, about one window's card, whatever the group
+holds. It has an outline, a title bar with the title, the pencil on hover and a minus button, and
+below that a thumbnail of each member. The thumbnails are laid out to follow the group's own Map:
+left to right as the windows sit there, in a few rows when the card is too narrow for one. A
+thumbnail is the window's last frame, not a live view; a member that isn't on screen isn't asked to
+keep drawing. A member an agent has claimed wears the agent's ring. A group inside the group shows
+as a small outline and its title. The card gets the active border when it is picked, is the drop
+target of a card you're dragging, or holds the windows focus mode shows.
+
+**Going in.** Click the group's body once. The Map then shows only that group's members and
+behaves as the top Map does: pan, drag, resize, marquee, Ctrl+click, Shift+click for a group inside
+it. A double-click doesn't also land on a card in the group.
+
+**Moving and adding.** Drag a group by its title bar like any card; a drag that starts on the body
+draws a marquee. Drop a window card or a group card, by its title bar, on a group card and it joins
+that group: it shrinks into the card's thumbnails and lands in the group's Map beside the cards
+focus mode shows, or beside the group's rightmost card if none. A group never goes into itself or
+a group inside it.
+
+**The minus button.** It sits left of a window card's close X, on every window card while you're
+inside a group, and on every group card (a group has no X, since it is no window to close). On a
+window card or a nested group's card it lifts that card one level, to sit beside the group's card.
+On a top-level group's card it dissolves the group: its members land in the Map where the card was.
+When a lift leaves the group you're in empty, the empty group goes and the Map shows the level
+above. A group whose last window closes or moves away goes too.
+
+**Leaving and coming back.** Climbing and descending are separate keys.
+
+- A three-finger swipe straight up, or `SUPER+E`, climbs one level out of the group you're in. At
+  the top, `SUPER+E` does nothing and the Map stays open, and a swipe up pans as it always did.
+- A three-finger swipe straight down, or `SUPER+SHIFT+E`, goes back the way you climbed, one level a
+  time. Up, up, down, down ends where it began. At the level focus mode shows, down leaves the Map,
+  as Esc does.
+- With no climb to retrace, down at a level above the focus-mode level steps one level toward it.
+  After you group everything tiled, down shows the group's Map, and down again focus mode.
+- `SUPER+SHIFT+E` is taken only while the Map is open. Anywhere else it stays Omarchy's Email.
+- Esc leaves from any level and ends at the level focus mode shows. So does down. Picking a card
+  leaves with it, as before.
+
+`SUPER+E` used to toggle the Map. It now only opens it (`hyprctl tapestry-map open`; opening an
+open Map does nothing), so the key is free to climb.
+
+**Focus mode and groups.** Focus mode shows the windows of one level. Leaving the Map with a pick
+from a group makes that group the level focus mode shows. Each level remembers the windows focus
+mode last showed from it. Going down from a group you clicked into leaves the Map with those
+windows, or with the window nearest the middle of the view if there are none. Going down into a
+group you climbed out of just shows that group's Map. A group op that moves every tiled window
+into one level makes that level the focus-mode level (a group of everything tiled makes the group
+the level; lifting the last tiled window out tiles the parent; dissolving the tiled group tiles
+where its members went). One that moves only some leaves them on screen until the Map closes, then
+hides them. A window you launch, or a Map-only window that arrives, while the Map is in a group
+joins that group's level; any other new window joins the level focus mode shows. Alt-tab, or a
+notification, to a window in a group shows that window alone in focus mode, in its group's level.
+The omnibar's jump to an app's window finds the app inside its group and enters the group; an app
+open in a group isn't launched a second time.
+
+**Status.** `hyprctl tapestry-status` lists, per workspace, `tiled_level` (the level focus mode
+shows) and `viewed_level` (the one the Map shows), each `"top"` or a group id (`"g3"`), `trail`
+(the levels climbed out of, latest last) and `groups`. Each `groups` entry has `id`, `title`,
+`parent` (the level holding the group's card) and `members` (the addresses of the windows directly
+in it). A nested group is listed on its own with its parent.
+
+**Limits.**
+
+- Groups live in the plugin's memory only. A plugin reload or a Hyprland restart drops them, and
+  every window goes back to the top.
+- `SUPER+Z` doesn't undo a group op.
+- A title can be typed only on the Map of the focused monitor.
+- With a dialog or the omnibar above the Map, `SUPER+SHIFT+E` reaches Omarchy's Email, as the keys
+  belong to what has focus. `SUPER+E` then changes nothing.
+- Esc from a group's level goes to the tiled level without the rise animation the climb has.
+- Agents don't organize groups yet. `tapestry agent open --group G` and `place --map --group G`
+  still make unlabelled clusters in the top Map, and `cards` reports each window's `group`.
+- A group card has one size and can't be resized.
+- No compose or input method in titles, no word-wise Ctrl+Left/Right and no clicking to place the
+  caret.
+
 ## Windows that keep their shape
 
 A window tagged `aspect:<width>x<height>` keeps that shape when tiled, so a remote screen or a
@@ -696,9 +802,11 @@ since its last action.
   `"held"` on each claim.
 - **`cards WORKSPACE`** replies a JSON array: every window with a card on that tapestry's Map,
   open or closed, in the Map's card order, each `{"address","class","title","pid","workspace",
-  "state","claimed","agent","placed","x","y","w","h"}`. `state` is `working` (in the working set)
-  or `map` (Map-only); `agent` is the claiming agent's name, or null (unclaimed or unnamed);
-  `placed` says an agent placed the card and the user hasn't dragged it since. `x`, `y` (the
+  "state","claimed","agent","placed","group","x","y","w","h"}`. `state` is `working` (in the working
+  set) or `map` (Map-only); `agent` is the claiming agent's name, or null (unclaimed or unnamed);
+  `placed` says an agent placed the card and the user hasn't dragged it since. `group` is the
+  [window group](#window-groups) holding the window (`"g3"`), or null at the top. A window in a
+  group is listed after the top's, and its `x`, `y` are in that group's own Map. `x`, `y` (the
   window's top-left; the title bar drawn above it isn't counted), `w`, `h` are Map world units,
   canvas-core's own coordinates: x along the band without limit, y from 0 to 2905 down it. They
   don't depend on the screen, the zoom or whether the Map is open, so they stay the same across
@@ -817,7 +925,7 @@ nothing. Known limits:
 - **A fullscreen window on the workspace an agent's window opens on is ended**, though the new
   window stays Map-only: that is `misc:on_focus_under_fullscreen = 2` (exit_fullscreen), Hyprland's
   default. With 0 or 1 the fullscreen stays.
-- **Grouped claimed windows** (window groups) aren't handled: one brought in, or one joining the
+- **Grouped claimed windows** (Hyprland's tabbed groups) aren't handled: one brought in, or one joining the
   group of the user's focused window as it opens, may tile with the group.
 - **Swallowing** (`misc:enable_swallow`): an agent's window that swallows another (a terminal it
   was started from) goes Map-only, and Hyprland takes the swallowed window out of the layout as

@@ -38,9 +38,9 @@ checks. Contributors and agents working on the code: see [AGENTS.md](../AGENTS.m
   in Map again. Three fingers up opens the Map; three fingers down do nothing on a
   tapestry (elsewhere they keep Omarchy's meaning: the Omarchy menu, switching workspace). With
   `laptop = false` in `tapestry-glasses.lua`, the laptop tiles focus mode with dwindle instead.
-- **Rounded corners**: every window on a tapestry has rounded corners (12 px), in
-  focus mode and as a card in the Map, while the rest of Omarchy stays square. Set
-  `hl.config({ plugin = { tapestry = { rounding = 16 } } })` for another radius, 0 for square;
+- **Corners**: windows on a tapestry, in focus mode and as cards in the Map, have the same
+  corners as every other window: Hyprland's `decoration:rounding` (square in Omarchy). Set
+  `hl.config({ plugin = { tapestry = { rounding = 12 } } })` to round them on tapestries only;
   a window rule's own rounding wins.
 - **No floating windows**: on a tapestry every app window is a card in the canvas. One that a
   window rule floats as it opens (Omarchy floats its own TUIs and pickers by class) opens tiled

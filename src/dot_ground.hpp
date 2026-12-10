@@ -32,8 +32,8 @@ struct DotGroundTokens {
   // jump from sharp to blurred: the blurred copy shows at kWallpaperRestBlur over the sharp one, and
   // black at kWallpaperRestDim over both; moving, they ease to the full blur and kWallpaperMoveDim.
   static constexpr double kWallpaperRestBlur = 0.35;
-  static constexpr double kWallpaperRestDim = 0.12;
-  static constexpr double kWallpaperMoveDim = 0.20;
+  static constexpr double kWallpaperRestDim = 0.15;
+  static constexpr double kWallpaperMoveDim = 0.19;
   // On XREAL glasses black is unlit, see-through: the ground there is pure black, so it reads as
   // nothing at all, and its dots are brighter, bigger and further apart than the laptop's, so the
   // few that show hold the space without cluttering it.

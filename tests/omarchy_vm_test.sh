@@ -47,6 +47,9 @@ out=$(host mouse click 1919 1199 right | head -n 1 | jq -c '[.arguments.events[]
 check "the bottom-right pixel is the tablet's maximum" '[[ $out == "[32767,32767]" ]]'
 out=$(host mouse drag 0 0 100 100 | wc -l | tr -d ' ')
 check "a drag is press, 26 moves, release" '[[ $out == 28 ]]'
+out=$(host mouse drag 0 0 100 100 right | jq -r 'select(.arguments.events[0].type == "btn") | .arguments.events[0].data.button' | sort -u)
+check "a right drag presses and releases the right button" '[[ $out == right ]]'
+check "a drag refuses an unknown button" '! host mouse drag 0 0 1 1 thumb 2>/dev/null'
 check "unknown keys are refused" '! host key super+nokey 2>/dev/null'
 check "untypable characters are refused" '! host type "é" 2>/dev/null'
 out=$(printf '# a comment\n\n  key esc\nsleep 0\ntype hi\n' | host play | wc -l | tr -d ' ')

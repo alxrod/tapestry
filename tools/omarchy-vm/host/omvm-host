@@ -12,7 +12,7 @@
 #   omvm-host gsh <cmd>             run <cmd> in the guest with the desktop session's environment
 #   omvm-host key <chord>...        press chords: super+e, super+shift+return, esc, ...
 #   omvm-host type <text>           type text on the virtual keyboard (US layout)
-#   omvm-host mouse move X Y | click X Y [left|right|middle] | drag X1 Y1 X2 Y2
+#   omvm-host mouse move X Y | click X Y [left|right|middle] | drag X1 Y1 X2 Y2 [left|right|middle]
 #                   | wheel up|down [N] | hold KEY | release KEY
 #   omvm-host shot                  a PNG of the screen on stdout
 #   omvm-host record start|stop     Omarchy's own screen recorder; stop prints the video's path
@@ -145,9 +145,11 @@ cmd_mouse() {
       qmp "$(abs "$2" "$3")" "$(btn "$b" true)" "$(btn "$b" false)" ;;
     drag)
       num "$2"; num "$3"; num "$4"; num "$5"
-      cmds=("$(abs "$2" "$3")" "$(btn left true)")
+      local b=${6:-left}
+      [[ $b =~ ^(left|right|middle)$ ]] || die "button is left, right or middle"
+      cmds=("$(abs "$2" "$3")" "$(btn "$b" true)")
       for i in $(seq 1 25); do cmds+=("$(abs $(($2 + ($4 - $2) * i / 25)) $(($3 + ($5 - $3) * i / 25)))"); done
-      cmds+=("$(btn left false)")
+      cmds+=("$(btn "$b" false)")
       qmp "${cmds[@]}" ;;
     wheel)
       [[ ${2:-} =~ ^(up|down)$ ]] || die "usage: mouse wheel up|down [N]"

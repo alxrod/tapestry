@@ -25,7 +25,7 @@
 #   omarchy-vm sh <name> <command...>                run in the guest with the desktop session's env
 #   omarchy-vm key <name> <chord>...                 super+e, super+shift+return, esc, ...
 #   omarchy-vm type <name> <text>
-#   omarchy-vm mouse <name> move X Y | click X Y [right] | drag X1 Y1 X2 Y2 | wheel up|down [N]
+#   omarchy-vm mouse <name> move X Y | click X Y [right] | drag X1 Y1 X2 Y2 [right] | wheel up|down [N]
 #                            | hold KEY | release KEY
 #   omarchy-vm play <name> [FILE]                    run a script of key/type/mouse/sleep lines
 #   omarchy-vm shot <name> [OUT.png]

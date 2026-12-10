@@ -223,6 +223,9 @@ cmd_boot() {
   vm_running && die "a VM is already running"
   # Earlier runs' overlays (several GB each) and state: every boot starts from the image as it is.
   rm -rf "$VM"/run/vm.* "$VM/state"
+  # And earlier runs' videos: `record stop` has copied each one out, and a pool machine would
+  # otherwise keep every run's.
+  rm -rf "$VM/videos"
   mkdir -p "$VM/run"
   (
     cd "$VM/image"

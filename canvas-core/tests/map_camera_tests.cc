@@ -791,6 +791,42 @@ void TrackpadPrimaryDragStillDrawsTheMarquee() {
     engine.Cancel(1070);
   }
 }
+// A secondary drag draws the marquee from the bare ground and from a window's
+// body, whatever the device; released over the window, it takes it.
+void SecondaryDragDrawsTheMarquee() {
+  for(const bool from_body:{false,true})
+    for(const bool mouse:{false,true}) {
+      CanvasEngine engine(Scene(),LiveMapPolicy());
+      const auto spots=LiveMapSpots(engine);
+      const auto start=from_body?spots.body:spots.ground;
+      const double camera=engine.layout().camera_x;
+      CHECK(engine.PointerDown(start,3,1,1000));
+      engine.SetPrimaryDragPans(mouse);
+      const auto end=DragLeft(engine,start,1000);
+      CHECK(engine.gesture().kind==GestureKind::kSelection && engine.gesture().moved);
+      CHECK(engine.layout().camera_x==camera);
+      engine.PointerUp(end,3,1050);
+      CHECK(engine.gesture().kind==GestureKind::kIdle);
+      CHECK(engine.layout().mode==Mode::kFocus && engine.active_window()==11);
+    }
+}
+// A secondary press anywhere else starts nothing, and a secondary click on a
+// window's body opens nothing.
+void SecondaryPressElsewhereStartsNothing() {
+  CanvasEngine engine(Scene(),LiveMapPolicy());
+  const auto spots=LiveMapSpots(engine);
+  const auto before=engine.layout();
+  CHECK(!engine.PointerDown(spots.title,3,1,1000));
+  CHECK(engine.gesture().kind==GestureKind::kIdle);
+  engine.PointerMove({spots.title.x-60,spots.title.y},1010);
+  CHECK(engine.gesture().kind==GestureKind::kIdle);
+  engine.PointerUp({spots.title.x-60,spots.title.y},3,1020);
+  CHECK(engine.layout()==before);
+  CHECK(engine.PointerDown(spots.body,3,1,1100));
+  CHECK(engine.gesture().kind==GestureKind::kMapOpen);
+  engine.PointerUp(spots.body,3,1101);
+  CHECK(engine.layout().mode==Mode::kMap);
+}
 int main() {
   CompositionPreservesWindowCurvesAndPhysicalVelocity();
   DelayedCameraGrabPreservesBothScreenAndAuthoredPosition();
@@ -807,6 +843,8 @@ int main() {
   NewInputStopsTheGlideWhereItIs();
   MousePrimaryDragPansFromGroundAndBody();
   TrackpadPrimaryDragStillDrawsTheMarquee();
+  SecondaryDragDrawsTheMarquee();
+  SecondaryPressElsewhereStartsNothing();
   GlidePresentsExactlyTheWindowsOnScreen();
   WheelStreamsKeepTheirOwnMomentum();
   ScrollInertiaDecaysExponentiallyAndLandsAtRest();

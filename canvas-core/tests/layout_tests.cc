@@ -5628,10 +5628,12 @@ void Inputs() {
   e.SetViewport({0, 0, 1000, 700}, 4600);
   CHECK(e.layout().cards[0].bounds == dimensions);
 }
-// Map pointer buttons (approved for laptop trackpads, November 11, 2026): a
-// primary drag on empty canvas draws the selection rectangle and keeps every
-// card behavior; a middle drag pans from anywhere; a secondary press, which a
-// two-finger trackpad click also sends, is the platform's right click.
+// Map pointer buttons (approved for laptop trackpads, November 11, 2026; mouse
+// drags added December 10, 2026): a primary drag on empty canvas draws the
+// selection rectangle, or pans for a mouse (SetPrimaryDragPans), and keeps
+// every card behavior; a middle drag pans from anywhere; a secondary drag draws
+// the rectangle from the bare ground or a live window's body, on any device,
+// and a secondary press anywhere else claims nothing.
 void MapPointerButtons() {
   const Bounds viewport{0, 0, 1200, 800};
   const auto map = [&] {
@@ -5661,16 +5663,25 @@ void MapPointerButtons() {
     e.Cancel(1010);
   }
   for (const bool on_card : {false, true}) {
-    // A secondary press claims nothing, and dragging it draws no rectangle.
+    // A secondary drag on the ground draws the rectangle; on a window that
+    // isn't live it claims nothing, and dragging it draws no rectangle.
     auto e = map();
     const auto before = e.layout();
     const auto content = e.Project(0).cards.front().hits.content;
     const Point at = on_card ? Point{content.x + 20, content.y + 20} : empty;
-    CHECK(!e.PointerDown(at, 3, 1, 1000));
-    CHECK(e.gesture().kind == GestureKind::kIdle);
-    e.PointerMove({at.x - 300, at.y - 200}, 1010);
-    CHECK(!e.Project(1010).selection_box.has_value());
-    e.PointerUp({at.x - 300, at.y - 200}, 3, 1020);
+    if (on_card) {
+      CHECK(!e.PointerDown(at, 3, 1, 1000));
+      CHECK(e.gesture().kind == GestureKind::kIdle);
+      e.PointerMove({at.x - 300, at.y - 200}, 1010);
+      CHECK(!e.Project(1010).selection_box.has_value());
+      e.PointerUp({at.x - 300, at.y - 200}, 3, 1020);
+    } else {
+      CHECK(e.PointerDown(at, 3, 1, 1000));
+      CHECK(e.gesture().kind == GestureKind::kSelection);
+      e.PointerMove({at.x - 300, at.y - 200}, 1010);
+      CHECK(e.Project(1010).selection_box.has_value());
+      e.Cancel(1020);
+    }
     CHECK(e.layout() == before && e.layout().mode == Mode::kMap);
   }
   for (const bool on_card : {false, true}) {
@@ -6651,9 +6662,10 @@ void MapHUDFloatsAboveWindows() {
   engine.PointerDown({host.right() - 10, 8}, 2, 1, 1003);
   CHECK(engine.gesture().kind == GestureKind::kMapPan);
   engine.Cancel(1004);
-  // A secondary press is the platform's right click: no Map gesture.
-  CHECK(!engine.PointerDown({host.right() - 10, 8}, 3, 1, 1005));
-  CHECK(engine.gesture().kind == GestureKind::kIdle);
+  // A secondary press on the ground draws the selection rectangle too.
+  CHECK(engine.PointerDown({host.right() - 10, 8}, 3, 1, 1005));
+  CHECK(engine.gesture().kind == GestureKind::kSelection);
+  engine.Cancel(1006);
   // A window at the band's top reaches the canvas margin, under the HUD.
   // Presses on the HUD never reach it; the rest of its title bar still does.
   const auto pane = engine.Project(1100).cards.front();

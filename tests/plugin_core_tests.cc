@@ -12,6 +12,7 @@
 #include "floating_policy.hpp"
 #include "focus_reason.hpp"
 #include "glasses_time_log.hpp"
+#include "group_thumbs.hpp"
 #include "hook_status.hpp"
 #include "island.hpp"
 #include "json_escape.hpp"
@@ -4500,7 +4501,80 @@ void TestGroupTreeStaysWhole() {
   CHECK(deepest >= 3);
 }
 
+// Group thumbnails: one uniformly scaled, aspect-true rect per card, inside the body, apart, in order.
+void CheckThumbs(const std::vector<holodesk::canvas::Bounds>& in, holodesk::canvas::Bounds rect, double gap,
+                 std::size_t* strips = nullptr) {
+  const auto out = omarchy::canvas::layoutGroupThumbnails(in, rect, gap);
+  CHECK(out.size() == in.size());
+  const double eps = 1e-6;
+  // A gap too big for the rectangle shrinks; otherwise it is kept exactly.
+  const double n = double(std::max<std::size_t>(in.size(), 1));
+  const double gap_kept = std::min({gap, rect.width / (2 * n), rect.height / (2 * n)});
+  for (std::size_t i = 0; i < out.size(); ++i) {
+    CHECK(out[i].x >= rect.x - eps && out[i].y >= rect.y - eps);
+    CHECK(out[i].right() <= rect.right() + eps && out[i].bottom() <= rect.bottom() + eps);
+    CHECK(out[i].width > 0 && out[i].height > 0);
+    CHECK(std::abs(out[i].width * in[i].height - out[i].height * in[i].width) < 1e-6 * in[i].width * in[i].height);
+    CHECK(std::abs(out[i].width / in[i].width - out[0].width / in[0].width) < 1e-9);
+    for (std::size_t j = i + 1; j < out.size(); ++j) {
+      const double g = std::max(gap_kept, 0.0);
+      const bool apart = out[i].right() + g <= out[j].x + eps || out[j].right() + g <= out[i].x + eps ||
+                         out[i].bottom() + g <= out[j].y + eps || out[j].bottom() + g <= out[i].y + eps;
+      CHECK(apart);
+    }
+  }
+  if (strips) {
+    std::set<long> rows;
+    for (const auto& b : out) rows.insert(std::lround(b.y / 1e-3));
+    *strips = rows.size();
+  }
+}
+
+void TestGroupThumbnails() {
+  using holodesk::canvas::Bounds;
+  const Bounds body{10, 40, 400, 300};
+  CHECK(omarchy::canvas::layoutGroupThumbnails({}, body, 6).empty());
+  CheckThumbs({Bounds{500, 100, 640, 480}}, body, 6);
+  const auto one = omarchy::canvas::layoutGroupThumbnails({Bounds{500, 100, 640, 480}}, body, 6);
+  CHECK(std::abs(one[0].x + one[0].width / 2 - 210) < 1e-6 && std::abs(one[0].y + one[0].height / 2 - 190) < 1e-6);
+
+  // Two cards in a wide rectangle share one strip, left stays left.
+  std::size_t strips = 0;
+  const std::vector<Bounds> two{Bounds{3000, 500, 640, 480}, Bounds{0, 500, 640, 480}};
+  CheckThumbs(two, Bounds{0, 0, 1200, 240}, 6, &strips);
+  CHECK(strips == 1);
+  const auto o2 = omarchy::canvas::layoutGroupThumbnails(two, Bounds{0, 0, 1200, 240}, 6);
+  CHECK(o2[1].x < o2[0].x);
+
+  // Twelve similar cards in a roughly 4:3 body wrap into several strips, in x order strip by strip.
+  std::vector<Bounds> twelve;
+  for (int i = 0; i < 12; ++i) twelve.push_back(Bounds{i * 700.0, 400.0 + (i % 3) * 50, 640, 480});
+  CheckThumbs(twelve, body, 6, &strips);
+  CHECK(strips > 1);
+  const auto o12 = omarchy::canvas::layoutGroupThumbnails(twelve, body, 6);
+  for (int i = 1; i < 12; ++i)
+    CHECK(o12[i].y > o12[i - 1].y + 1e-9 || (std::abs(o12[i].y - o12[i - 1].y) < 1e-9 && o12[i].x > o12[i - 1].x));
+
+  CheckThumbs({Bounds{0, 0, 640, 480}, Bounds{700, 0, 300, 900}, Bounds{1100, 300, 1200, 300},
+               Bounds{2500, 100, 500, 500}, Bounds{2600, 1500, 800, 1200}},
+              body, 6);
+  // Mixed tall and wide.
+  std::vector<Bounds> mixed;
+  for (int i = 0; i < 9; ++i)
+    mixed.push_back(i % 2 ? Bounds{i * 500.0, 0, 300, 1000} : Bounds{i * 500.0, 900, 1200, 300});
+  CheckThumbs(mixed, body, 6);
+  // Extreme rectangles, and gaps larger than the rectangle.
+  CheckThumbs(twelve, Bounds{0, 0, 2000, 40}, 6);
+  CheckThumbs(twelve, Bounds{0, 0, 40, 2000}, 6);
+  CheckThumbs(twelve, Bounds{5, 5, 30, 30}, 20);
+  const auto none = omarchy::canvas::layoutGroupThumbnails(twelve, Bounds{0, 0, 0, 0}, 6);
+  CHECK(none.size() == 12 && none[0].width == 0 && none[11].height == 0);
+  // Cards at the same x keep input order for ties and still never overlap.
+  CheckThumbs({Bounds{0, 0, 640, 480}, Bounds{0, 600, 640, 480}, Bounds{0, 1200, 640, 480}}, body, 6);
+}
+
 int main() {
+  TestGroupThumbnails();
   TestGroupCardIds();
   TestCreateGroup();
   TestSwapToLevel();

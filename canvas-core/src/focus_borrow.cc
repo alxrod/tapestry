@@ -134,6 +134,10 @@ BorrowPolicy PolicyFor(const BorrowRules& rules, std::string_view app_class) {
   return rules.fallback;
 }
 
+bool PopupDefers(bool in_agents_window, bool user_cant_see_window) {
+  return !in_agents_window && !user_cant_see_window;
+}
+
 BorrowDecision DecideBorrow(const BorrowPolicy& policy, const BorrowObservation& seen) {
   if (!seen.user_keyboard_in_app && !seen.user_pointer_in_app) return {BorrowVerdict::kGoNow, {}};
   if (policy.mode == BorrowMode::kRefuse)

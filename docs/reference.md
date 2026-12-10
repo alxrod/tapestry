@@ -528,7 +528,9 @@ workspaces (dwindle, scrolling, floating) and the Map are unchanged.
   window opened on the laptop gets a column of its own beside the focused one.
 - **Full width**: `SUPER+F` makes the focused window's column full width even beside others:
   half the glasses' view, or the laptop's whole view. `SUPER+F` again gives it back the width it
-  had. Elsewhere, the Map included, `SUPER+F` stays Omarchy's full screen.
+  had. The Map shows its card at that earlier width, and the window is full width again when you
+  leave the Map or pick it there; `SUPER+F` then gives it the default width of the screen it is on.
+  Elsewhere, the Map included, `SUPER+F` stays Omarchy's full screen.
 - **Resizing by hand**: a width you set by hand is kept as a multiple of the screen's default
   width, so a window at 60% of the glasses (one and a half defaults) is 75% of the laptop.
   `hl.dsp.layout("reset-width")` sizes it automatically again.

@@ -12,9 +12,11 @@
 #include <hyprland/src/output/Monitor.hpp>
 #include <hyprland/src/workspace/HLWorkspace.hpp>
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <string>
+#include <utility>
 
 namespace omarchy::canvas {
 namespace {
@@ -576,25 +578,65 @@ bool CCanvasAlgorithm::toggleFullWidth() {
   return true;
 }
 
-// The Map shows each window as Working mode leaves it, so a full-width one goes back first: to the
-// width it had before SUPER+F, the row scrolled where it was. Its card is then that size, and
-// picking it again brings that width back, not full width; one sized by hand keeps that.
-void CCanvasAlgorithm::endFullWidth() {
+// The Map shows each window as Working mode leaves it, so a full-width one goes back first, for
+// the Map only: to the width it had before SUPER+F, the row scrolled where it was. Its card is then
+// that size. The window keeps full width (keepSize's kFull stays), so it comes back full width:
+// closing the Map (resumeFullWidth) or picking it again (restoreSize in rowArrange).
+void CCanvasAlgorithm::setFullWidthAside() {
   if (!m_row) return;
-  bool changed = false;
+  const double offset = m_offset;
   for (auto& col : m_columns) {
     if (col.size != row::ColumnSize::kFull) continue;
     col.size = col.size_before_full;
     col.scale = col.scale_before_full;
     m_offset = col.offset_before_full;
-    keepSize(col);
-    changed = true;
+    m_asideFullWidth.insert(m_asideFullWidth.end(), col.windows.begin(), col.windows.end());
   }
-  // A window full width when it left the row doesn't come back full width either.
-  std::erase_if(m_keptSizes, [](const KeptSize& k) { return k.size == row::ColumnSize::kFull; });
-  if (!changed) return;
+  if (m_asideFullWidth.empty()) return;
+  m_offsetAsideFullWidth = offset;
   m_keepPlacement = false;
   rowRecalculate();
+}
+
+// Back from the Map: each column setFullWidthAside narrowed is full width again, if it is still
+// there (a pick rebuilt the row instead: rowArrange's restoreSize gave it full width). Its
+// width before is the default, not the width set aside for the Map: SUPER+F then gives the window
+// the default width of the screen the row is on now.
+bool CCanvasAlgorithm::resumeFullWidth() {
+  const auto offset = std::exchange(m_offsetAsideFullWidth, std::nullopt);
+  const auto aside = std::exchange(m_asideFullWidth, {});
+  if (!m_row || aside.empty()) return false;
+  const auto wasAside = [&](const WP<Layout::ITarget>& ref) {
+    const auto t = ref.lock();
+    return t && std::ranges::any_of(aside, [&](const auto& a) { return a.lock() == t; });
+  };
+  bool changed = false;
+  for (auto& col : m_columns) {
+    if (col.size == row::ColumnSize::kFull || !std::ranges::any_of(col.windows, wasAside)) continue;
+    // Still full width to keepSize: not made narrower by hand while the Map was open.
+    RowColumn kept{.windows = col.windows};
+    restoreSize(kept);
+    if (kept.size != row::ColumnSize::kFull) continue;
+    col.size = row::ColumnSize::kFull;
+    col.size_before_full = row::ColumnSize::kAuto;
+    col.scale_before_full = 1.0;
+    col.offset_before_full = 0;
+    changed = true;
+  }
+  if (!changed) return false;
+  if (offset) m_offset = *offset;
+  m_keepPlacement = false;
+  return true;
+}
+
+PHLWINDOW CCanvasAlgorithm::fullWidthWindow() const {
+  if (!m_row) return nullptr;
+  for (const auto& col : m_columns) {
+    if (col.size != row::ColumnSize::kFull) continue;
+    for (const auto& ref : col.windows)
+      if (const auto t = ref.lock(); t && t->window()) return t->window();
+  }
+  return nullptr;
 }
 
 std::optional<Vector2D> CCanvasAlgorithm::rowPredictSize() {

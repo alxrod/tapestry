@@ -24,7 +24,7 @@ function parseTapestry(data) {
 // number. button: a step finished by a button, not a gesture; the last one ends the tour.
 var STEPS = [
   { id: "pan", map: true, button: "", target: [1, 2, 3],
-    text: "This is the Map: every window on this workspace is a card on one big canvas. Pan and scroll around it: move three fingers in any direction, or scroll with the mouse wheel.",
+    text: "This is the Map: every window on this workspace is a card on one big canvas. Pan and scroll around it: move three fingers in any direction, scroll with the mouse wheel, or drag the empty ground with a mouse.",
     alt: "If the Map isn't showing, swipe three fingers up or press SUPER+E." },
   { id: "move", map: true, button: "", target: [1, 2, 3],
     text: "Drag the top of any window to move it somewhere else on the Map.",
@@ -36,7 +36,7 @@ var STEPS = [
     text: "You can work on any window this way. Open the Map again (three fingers up, or SUPER+E) and click a different one.",
     alt: "" },
   { id: "multi", map: true, button: "", target: [1, 2, 3],
-    text: "Now take several at once: open the Map, then drag a box across two or more windows from the empty ground, or hold Shift and click each of them.",
+    text: "Now take several at once: open the Map, then drag a box across two or more windows from the empty ground (right-drag with a mouse), or hold Shift and click each of them.",
     alt: "With Shift, let go of it once you've picked them." },
   { id: "fullscreen", map: false, button: "", target: [],
     text: "This is focus mode with several windows. The standard dwindle key bindings for Omarchy work here: press SUPER+F to make the focused window full screen, then SUPER+F again to bring it back.",
@@ -164,7 +164,7 @@ function hintFor(s, ev) {
     if (pickedOne(s, ev) === s.picked) return "That's window " + s.picked + " again. Open the Map and click a different one."
     return phrase + " Open the Map and click just one window, a different one this time."
   }
-  if (ev.how === "pick") return phrase + " Open the Map, then drag a box across two or more windows, or hold Shift while you click them."
+  if (ev.how === "pick") return phrase + " Open the Map, then drag a box across two or more windows (right-drag with a mouse), or hold Shift while you click them."
   return phrase + " Open the Map and take at least two of the numbered windows."
 }
 

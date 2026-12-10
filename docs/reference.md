@@ -7,7 +7,9 @@ checks. Contributors and agents working on the code: see [AGENTS.md](../AGENTS.m
 ## Features
 
 - **Map** (`SUPER+E`): every window on the workspace as a card on a scrolling, world-locked dotted
-  ground. Pan (three-finger swipe or a mouse wheel), drag, resize, and marquee-select windows.
+  ground. Pan (three-finger swipe, a mouse wheel, or a mouse's left- or middle-drag on the
+  ground), drag, resize, and marquee-select windows (a trackpad's click-drag on the ground, or a
+  right-drag on any device).
   Every window keeps a card of its own. A dragged card floats over the others; when you let go,
   each card it lands on moves the least it can from where it was to clear it (out whichever side
   is nearest, so a card it passed more than halfway goes to the far side). Once settled, cards
@@ -23,7 +25,7 @@ checks. Contributors and agents working on the code: see [AGENTS.md](../AGENTS.m
   `SUPER+Q` or `SUPER+W` closes the window whose card is under the pointer (its title bar
   counts); with the pointer over the bare ground, the bar or a dialog, they close nothing.
   To take windows that aren't next to each other, hold Shift and click each card (click again
-  to take one back out; a Shift marquee adds what it touches): the picked cards get the border,
+  to take one back out; a Shift marquee, Shift+right-drag with a mouse, adds what it touches): the picked cards get the border,
   the rest dim, and letting go of Shift leaves the Map with just those, laid out the way their
   cards sit. Esc with Shift still held drops the pick.
   An app launched from the omnibar while the Map is open comes up on its own in focus mode. If

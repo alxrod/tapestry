@@ -30,13 +30,20 @@ your Mac/Linux box: omarchy-vm ──coder──▶ Coder server (t4g.small, one
   stopped and returns to the pool at the next `up`; a spot machine is terminated. `omarchy-vm
   down` ends it sooner.
 - **The pool.** `down` doesn't throw an on-demand machine away: it shuts the guest down, stops
-  the machine and renames it `pool-N`, keeping its disk and the Omarchy image on it. `up` takes a
-  stopped `pool-N` of the same instance type by renaming it to the new name (Coder's rename is
-  atomic, so two agents never get the same machine) and starts it; only when none waits does it
-  create a machine. Up to 3 wait (`OMARCHY_VM_POOL_SIZE`); `down` deletes a machine instead when
-  the pool is full, when it is a spot machine, or when its first-boot setup never finished.
-  `up` also parks test machines that were left running past their 4 hours with nobody to `down`
-  them. `omarchy-vm list` shows the pool; `omarchy-vm down pool-N` deletes a parked machine.
+  the machine and renames it `pool-N`, keeping its disk and the Omarchy image on it (earlier
+  runs' videos are cleared at the next boot). `up` takes a stopped `pool-N` of the same instance
+  type by renaming it to the new name and starts it; only when none waits does it create a
+  machine. Coder's rename doesn't check the old name, so two agents renaming the same machine can
+  both succeed: a claim lists the workspaces again a few seconds later and keeps the machine only
+  if it still bears its name, and a lost claim tries the next one. A short window remains in
+  which both could think they won. Up to 3 wait (`OMARCHY_VM_POOL_SIZE`); `down` deletes a
+  machine instead when the pool is full, when it is a spot machine, or when its first-boot setup
+  never finished. A claimed machine that fails to start goes back to the pool.
+  `up` also reclaims on-demand test machines left behind past their lifetime (the template's
+  `max_hours`, plus a margin), whatever their name, whose agent is gone: left running after their
+  timer powered them off, or stopped or failed with nobody to `down` them. They are parked, or
+  deleted when the pool is full; `pool-N` machines and gate machines are never touched.
+  `omarchy-vm list` shows the pool; `omarchy-vm down pool-N` deletes a parked machine.
   `template push` lets the template's workspaces be renamed, which the pool needs.
 
 ## Costs (us-east-2, December 2026)

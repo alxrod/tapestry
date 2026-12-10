@@ -101,8 +101,8 @@ vm() {
 
 check "bad workspace names are refused" '! vm up Bad_Name 2>/dev/null'
 vm up tap-test --channel stable --on-demand --checkout "$src" 2>"$scratch/up.err"
-check "up creates the workspace with the chosen size and pricing" \
-  'grep -q "^create tap-test --template omarchy-vm --parameter instance_type=c7i-flex.xlarge --parameter market=on-demand --yes" "$log"'
+check "up creates the workspace with the chosen size and pricing, for a test (coder prompts for it otherwise)" \
+  'grep -q "^create tap-test --template omarchy-vm --parameter instance_type=c7i-flex.xlarge --parameter market=on-demand --parameter purpose=test --yes" "$log"'
 check "up copies omvm-host to the machine" 'cmp -s "$scratch/omvm-host" "$tool/host/omvm-host"'
 check "up fetches the chosen channel, then boots, then installs" \
   '[[ $(grep -oE "omvm-host\" (fetch stable|boot|install)" "$log" | tr "\n" ,) == "omvm-host\" fetch stable,omvm-host\" boot,omvm-host\" install," ]]'

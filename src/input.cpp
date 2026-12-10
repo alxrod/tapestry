@@ -4,6 +4,7 @@
 
 #include "input.hpp"
 #include "chrome_layout.hpp"
+#include "map_gestures.hpp"
 #include "session.hpp"
 
 #include "hypr_compat.hpp"
@@ -39,7 +40,6 @@ struct DoubleClickTracker {
   int count = 0;
 
   int onPress(holodesk::canvas::Point p, double now_ms) noexcept {
-    constexpr double kDoubleClickMs = 400.0;
     constexpr double kDoubleClickDist = 5.0;
     const double dx = p.x - last_pos.x;
     const double dy = p.y - last_pos.y;
@@ -68,8 +68,13 @@ uint32_t g_held_buttons = 0;  // bit (canvas button index) per held button
 
 constexpr uint32_t heldBit(int btn) noexcept { return 1u << btn; }
 
-// A left press that picked a card with Ctrl: its release is the pick's too, not the engine's.
+// A left press the Map took for itself, not the engine (a card picked with Ctrl or Shift, or a
+// press ignored just after a click entered a window group): its release is taken too.
 bool g_pick_press = false;
+
+// A click on a window group's body enters it; a press until then (the second click of a
+// double-click, say) is ignored, so it doesn't land on a card in the group's Map.
+double g_ignore_presses_until_ms = -1e9;
 
 // When the Map wheel last said the Map panned: a wheel has no end, so the tour hears of it at
 // most twice a second.
@@ -86,6 +91,19 @@ bool ctrlOnly() noexcept {
 
 bool ctrlHeld() noexcept {
   return g_pInputManager && (g_pInputManager->getModsFromAllKBs() & Input::HL_MODIFIER_CTRL);
+}
+
+// Shift, and no other modifier: Shift-clicks pick cards to make a window group of.
+bool shiftOnly() noexcept {
+  if (!g_pInputManager) return false;
+  const Input::ModifierMask mods = g_pInputManager->getModsFromAllKBs();
+  const auto others = Input::ModifierMask(Input::HL_MODIFIER_META) | Input::HL_MODIFIER_CTRL |
+                      Input::HL_MODIFIER_ALT;
+  return (mods & Input::HL_MODIFIER_SHIFT) && !(mods & others);
+}
+
+bool shiftHeld() noexcept {
+  return g_pInputManager && (g_pInputManager->getModsFromAllKBs() & Input::HL_MODIFIER_SHIFT);
 }
 
 bool shellAt(Vector2D pos, PHLMONITOR mon) noexcept {
@@ -146,6 +164,10 @@ void releaseMapCursor() {
   g_map_cursor = false;
 }
 
+void resetMapPresses() {
+  g_ignore_presses_until_ms = -1e9;
+}
+
 namespace {
 
 void onMouseMove(Vector2D pos, Event::SCallbackInfo& info) {
@@ -156,6 +178,8 @@ void onMouseMove(Vector2D pos, Event::SCallbackInfo& info) {
     g_session.commitMapPicks();
     if (!g_session.anyMapOpen()) return;
   }
+  // Likewise Shift, for a pick that makes a window group.
+  if (g_session.anyMapPick(PickPurpose::kGroup) && !shiftHeld()) g_session.commitGroupPicks();
   PHLMONITOR mon;
   if (shouldYieldPointer(pos, mon)) {
     releaseMapCursor();  // Hyprland's handling sets the cursor for what is under it
@@ -172,9 +196,21 @@ void onMouseMove(Vector2D pos, Event::SCallbackInfo& info) {
     st->engine().Cancel(now);
   }
 
-  st->engine().PointerMove(toMonitorLocal(pos, mon), now);
+  const auto local = toMonitorLocal(pos, mon);
+  st->engine().PointerMove(local, now);
+  // A card dragged by its title bar over a window group's card would join that group if let go.
+  st->trackDropTarget(local, now);
   g_session.onMapInputMutated(mon, *st, now);
   info.cancelled = true;
+}
+
+// A group op from the pointer (drop-to-join, the minus) may have emptied the group viewed, which
+// then went: the Map shows the level now viewed (WorkspaceCanvasState::removeEmptyGroups).
+void followGroupOp(PHLMONITOR mon, WorkspaceCanvasState& st, LevelId viewed_before) {
+  if (st.viewedLevel() == viewed_before) return;
+  NavResult moved;
+  moved.level_changed = true;
+  g_session.applyNavigation(mon, st, moved);
 }
 
 void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
@@ -205,6 +241,13 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
     return;
   }
 
+  // Just after a click entered a window group, a press (and its release) is nobody's.
+  if (btn == 1 && pressed && now < g_ignore_presses_until_ms) {
+    g_pick_press = true;
+    info.cancelled = true;
+    return;
+  }
+
   // Zero-hook cached-entry-pixel mitigation (InputManager.cpp:259): synthesize PointerMove at
   // the exact current pointer coordinate on every press and release before PointerDown/Up.
   st->engine().PointerMove(local, now);
@@ -226,12 +269,16 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
   }
 
   // Ctrl-click on a card picks its window, or takes it back out of the pick; letting go of Ctrl
-  // leaves the Map with everything picked (onKeyboardKey). Ctrl on empty canvas still draws a
-  // marquee, whose windows join the pick on release.
-  if (btn == 1 && pressed && ctrlOnly() &&
+  // leaves the Map with everything picked (onKeyboardKey). Shift-click picks the same way any card,
+  // a window group's too, and letting go of Shift makes a group of two or more. Either modifier on
+  // empty canvas still draws a marquee, whose cards join the pick on release.
+  const bool ctrl_pick = ctrlOnly();
+  const bool shift_pick = !ctrl_pick && shiftOnly();
+  const PickPurpose purpose = shift_pick ? PickPurpose::kGroup : PickPurpose::kFocusMode;
+  if (btn == 1 && pressed && (ctrl_pick || shift_pick) &&
       st->engine().gesture().kind == holodesk::canvas::GestureKind::kIdle) {
     if (const WindowId win = st->windowAt(local, now)) {
-      st->togglePick(win);
+      st->togglePick(win, purpose);
       g_pick_press = true;
       g_clicks.reset();
       g_session.onMapInputMutated(mon, *st, now);
@@ -239,8 +286,8 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
       return;
     }
   }
-  if (btn == 1 && !pressed && ctrlOnly() && st->engine().gesture().moved &&
-      st->pickMarquee(now)) {
+  if (btn == 1 && !pressed && (ctrl_pick || shift_pick) && st->engine().gesture().moved &&
+      st->pickMarquee(now, purpose)) {
     g_session.onMapInputMutated(mon, *st, now);
     info.cancelled = true;
     return;
@@ -253,7 +300,16 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
       const auto view = st->engine().Project(now);
       for (auto it = view.cards.rbegin(); it != view.cards.rend(); ++it) {
         if (!it->bounds.contains(local) && !it->stack_cue.footprint.contains(local)) continue;
-        const auto hit = hitCardControl(*it, local);
+        const auto hit = hitCardControl(*it, local, st->viewedLevel() != kTopLevel);
+        if (hit == CardControlHit::kMinus) {
+          // Out of the group it is in, a level up; a group's card at the top comes apart.
+          const LevelId viewed = st->viewedLevel();
+          st->minusItem(it->window, now);
+          followGroupOp(mon, *st, viewed);
+          g_session.onMapInputMutated(mon, *st, now);
+          info.cancelled = true;
+          return;
+        }
         if (hit == CardControlHit::kClose) {
           st->engine().PerformForWindow(it->window, holodesk::canvas::Action::kClose, now);
           g_session.onMapInputMutated(mon, *st, now);
@@ -292,6 +348,28 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
     const bool ended_moved = g.moved;
     const WindowId ended_window = g.window;
     const auto ended_card = g.card;
+    // A plain click on a window group's body enters it. The engine would take it for a click on a
+    // window, so its gesture is dropped instead of ended. The next press, if it comes as the second
+    // click of a double-click, lands on the group's Map: it is ignored.
+    if (const GroupId group = groupBodyClick(g, btn)) {
+      st->engine().Cancel(now);
+      g_clicks.reset();
+      g_ignore_presses_until_ms = now + kDoubleClickMs;
+      g_session.applyNavigation(mon, *st, st->enter(group, now));
+      g_session.onMapInputMutated(mon, *st, now);
+      info.cancelled = true;
+      return;
+    }
+    // A card dragged by its title bar and let go over a window group's card joins that group.
+    if (btn == 1 && ended_kind == holodesk::canvas::GestureKind::kMapMove && ended_moved) {
+      const LevelId viewed = st->viewedLevel();
+      if (st->dropIntoGroup(local, now)) {
+        followGroupOp(mon, *st, viewed);
+        g_session.onMapInputMutated(mon, *st, now);
+        info.cancelled = true;
+        return;
+      }
+    }
     st->engine().PointerUp(local, btn, now);
     if (ended_kind == holodesk::canvas::GestureKind::kMapMove && ended_moved && ended_card)
       st->userMovedCard(ended_card);
@@ -346,18 +424,13 @@ void onMouseAxis(IPointer::SAxisEvent event, Event::SCallbackInfo& info) {
 }
 
 // Three-finger swipes pan the Map, the way two-finger scrolling did, except one that starts out
-// straight down: that one leaves the Map when the fingers lift. Taken from the swipe's begin, so
-// none of Hyprland's three-finger gestures (workspace switch, the menu) starts while the Map is
-// open. Like Hyprland's gestures, a swipe is judged on its first few pixels.
+// straight down, which goes a level down when the fingers lift (out of the Map at the level it
+// opened on), and, in a window group's Map, one straight up, which climbs out of the group
+// (map_gestures.hpp judges them). Taken from the swipe's begin, so none of Hyprland's three-finger
+// gestures (workspace switch, the menu) starts while the Map is open.
 constexpr uint32_t kMapPanFingers = 3;
 // libinput pixels per notch of precise scrolling.
 constexpr double kSwipePixelsPerNotch = 15.0;
-// How far the fingers go before the swipe is judged as a pan or a swipe down.
-constexpr double kSwipeDecideDistance = 10.0;
-// Straight down: within about 25 degrees of vertical (tan 25 = 0.47).
-constexpr double kSwipeDownSlope = 0.47;
-// A swipe down shorter than this, when the fingers lift, leaves the Map open.
-constexpr double kSwipeDownCloseDistance = 50.0;
 
 // A sideways swipe drifts a little up or down, and an up-or-down one a little sideways; the
 // drift is damped, not locked, so the other direction still moves a little. Which way the swipe
@@ -366,10 +439,8 @@ constexpr double kSwipeDominance = 2.0;    // one direction this many times the 
 constexpr double kSwipeDriftShare = 0.2;   // what is left of the other direction then
 constexpr double kSwipeRecentWeight = 0.3; // the newest update's share of the recent motion
 
-enum class MapSwipe { kUndecided, kPan, kDown };
-
 PHLMONITOR g_swipe_mon;
-MapSwipe g_swipe_kind = MapSwipe::kUndecided;
+swipe::Kind g_swipe_kind = swipe::Kind::kUndecided;
 Vector2D g_swipe_total;
 Vector2D g_swipe_recent;
 
@@ -396,7 +467,7 @@ void panMap(WorkspaceCanvasState& st, Vector2D delta) {
 
 void onSwipeBegin(IPointer::SSwipeBeginEvent event, Event::SCallbackInfo& info) {
   g_swipe_mon = nullptr;
-  g_swipe_kind = MapSwipe::kUndecided;
+  g_swipe_kind = swipe::Kind::kUndecided;
   g_swipe_total = {};
   g_swipe_recent = {};
   if (event.fingers != kMapPanFingers || !g_session.anyMapOpen() || !g_pInputManager) return;
@@ -412,15 +483,13 @@ void onSwipeUpdate(IPointer::SSwipeUpdateEvent event, Event::SCallbackInfo& info
   auto* st = g_session.activeMapStateForMonitor(g_swipe_mon);
   if (!st || !st->mapOpen()) return;
   g_swipe_total += event.delta;
-  if (g_swipe_kind == MapSwipe::kUndecided) {
-    if (g_swipe_total.size() < kSwipeDecideDistance) return;
-    const bool down = g_swipe_total.y > 0 && std::abs(g_swipe_total.x) <= g_swipe_total.y * kSwipeDownSlope;
-    g_swipe_kind = down ? MapSwipe::kDown : MapSwipe::kPan;
+  if (g_swipe_kind == swipe::Kind::kUndecided) {
+    g_swipe_kind = swipe::classify(g_swipe_total.x, g_swipe_total.y, st->viewedLevel() != kTopLevel);
     // The pan catches up with the motion it waited on.
-    if (g_swipe_kind == MapSwipe::kPan) panMap(*st, g_swipe_total);
+    if (g_swipe_kind == swipe::Kind::kPan) panMap(*st, g_swipe_total);
     return;
   }
-  if (g_swipe_kind == MapSwipe::kPan) panMap(*st, event.delta);
+  if (g_swipe_kind == swipe::Kind::kPan) panMap(*st, event.delta);
 }
 
 void onSwipeEnd(IPointer::SSwipeEndEvent event, Event::SCallbackInfo& info) {
@@ -430,14 +499,21 @@ void onSwipeEnd(IPointer::SSwipeEndEvent event, Event::SCallbackInfo& info) {
   g_swipe_mon = nullptr;
   auto* st = g_session.activeMapStateForMonitor(mon);
   if (!st || !st->mapOpen()) return;
-  if (g_swipe_kind == MapSwipe::kDown) {
-    if (!event.cancelled && g_swipe_total.y >= kSwipeDownCloseDistance) g_session.closeMap(mon);
+  if (g_swipe_kind == swipe::Kind::kDown || g_swipe_kind == swipe::Kind::kUp) {
+    // Down retraces the levels climbed, then leaves the Map as Esc does at the level it opened
+    // on; up climbs out of the group viewed.
+    const double now = g_session.nowMs();
+    switch (swipe::onLift(g_swipe_kind, g_swipe_total.y, event.cancelled)) {
+      case swipe::Move::kDown: g_session.applyNavigation(mon, *st, st->down(now)); break;
+      case swipe::Move::kUp: g_session.applyNavigation(mon, *st, st->up(now)); break;
+      case swipe::Move::kNone: break;
+    }
     return;
   }
   const double now = g_session.nowMs();
   st->engine().ScrollLifted(now);
   g_session.onMapInputMutated(mon, *st, now);
-  if (g_swipe_kind == MapSwipe::kPan) g_session.postMapPan(mon);
+  if (g_swipe_kind == swipe::Kind::kPan) g_session.postMapPan(mon);
 }
 
 void onKeyboardKey(IKeyboard::SKeyEvent event, Event::SCallbackInfo& info) {
@@ -447,6 +523,12 @@ void onKeyboardKey(IKeyboard::SKeyEvent event, Event::SCallbackInfo& info) {
   if (event.state == WL_KEYBOARD_KEY_STATE_RELEASED &&
       (event.keycode == KEY_LEFTCTRL || event.keycode == KEY_RIGHTCTRL)) {
     if (g_session.anyMapPick()) g_session.commitMapPicks();
+    return;
+  }
+  // Letting go of Shift makes the Shift-click pick a window group, the same way.
+  if (event.state == WL_KEYBOARD_KEY_STATE_RELEASED &&
+      (event.keycode == KEY_LEFTSHIFT || event.keycode == KEY_RIGHTSHIFT)) {
+    if (g_session.anyMapPick(PickPurpose::kGroup)) g_session.commitGroupPicks();
     return;
   }
   if (event.state != WL_KEYBOARD_KEY_STATE_PRESSED) return;
@@ -470,9 +552,9 @@ void onKeyboardKey(IKeyboard::SKeyEvent event, Event::SCallbackInfo& info) {
   const bool other_mods =
       static_cast<bool>(mods & (Input::ModifierMask(Input::HL_MODIFIER_CTRL) | Input::HL_MODIFIER_ALT));
 
-  if (event.keycode == KEY_ESC && (no_mods || ctrlOnly())) {
+  if (event.keycode == KEY_ESC && (no_mods || ctrlOnly() || shiftOnly())) {
     if (st->picking()) {
-      // Esc with Ctrl still down drops the pick and stays in the Map.
+      // Esc with Ctrl (or Shift) still down drops the pick and stays in the Map.
       st->clearPick();
       g_session.onMapInputMutated(mon, *st, g_session.nowMs());
     } else if (!no_mods) {
@@ -484,6 +566,18 @@ void onKeyboardKey(IKeyboard::SKeyEvent event, Event::SCallbackInfo& info) {
     } else {
       g_session.closeMap(mon);
     }
+    info.cancelled = true;
+    return;
+  }
+
+  // SUPER+E climbs out of the window group viewed, one level; at the top it does nothing, and the
+  // Map stays open (Esc and a swipe down still close it). SUPER+SHIFT+E goes back down: down the
+  // levels climbed, then out of the Map at the level it opened on. Both are swallowed so the
+  // config's SUPER+E bind, which opens the Map, and Omarchy's SUPER+SHIFT+E (Email) never see them
+  // while the Map is open; outside it they are theirs.
+  if (super_held && !other_mods && event.keycode == KEY_E) {
+    const double now = g_session.nowMs();
+    g_session.applyNavigation(mon, *st, shift_held ? st->down(now) : st->up(now));
     info.cancelled = true;
     return;
   }
@@ -535,6 +629,7 @@ void removeMapInput() {
   g_clicks.reset();
   g_held_buttons = 0;
   g_pick_press = false;
+  g_ignore_presses_until_ms = -1e9;
   g_swipe_mon = nullptr;
 }
 

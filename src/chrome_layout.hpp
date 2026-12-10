@@ -4,6 +4,7 @@
 #pragma once
 
 #include "canvas_core/layout_types.h"
+#include "canvas_groups.hpp"
 
 #include <algorithm>
 #include <array>
@@ -17,12 +18,16 @@ enum class CardControlHit : uint8_t {
   kNone = 0,
   kClose = 1,
   kNextStack = 2,
+  // Take the card out of the window group it is in, or a group's card apart at the top level
+  // (WorkspaceCanvasState::minusItem).
+  kMinus = 3,
 };
 
 struct CardHeaderLayout {
   holodesk::canvas::Bounds bar;
   holodesk::canvas::Bounds title_text;
   holodesk::canvas::Bounds close_badge;
+  holodesk::canvas::Bounds minus_badge;
   holodesk::canvas::Bounds stack_badge;
 };
 
@@ -32,7 +37,12 @@ inline constexpr double kStackBadgeWidthDip = 28.0;
 inline constexpr double kBadgePadDip = 5.0;
 inline constexpr double kTitlePadLeftDip = 10.0;
 
-inline CardHeaderLayout computeCardHeaderLayout(const holodesk::canvas::PresentedCard& card) noexcept {
+// The badges on a card's title bar, right to left: a window's close X; a minus, on a window's card
+// inside a window group (`inside_group`: the Map views a group's level) and on every group's card;
+// the stack badge. A group's card has no close X: a group is no window to close, and its minus
+// lifts it out or, at the top level, takes it apart. A badge that doesn't fit is left out.
+inline CardHeaderLayout computeCardHeaderLayout(const holodesk::canvas::PresentedCard& card,
+                                                bool inside_group = false) noexcept {
   CardHeaderLayout out;
   const auto& bar = card.hits.title;
   out.bar = bar;
@@ -41,10 +51,16 @@ inline CardHeaderLayout computeCardHeaderLayout(const holodesk::canvas::Presente
   const double badge_h = std::min(kBadgeSizeDip, std::max(0.0, bar.height - 4.0));
   const double badge_y = bar.y + (bar.height - badge_h) * 0.5;
   double right_edge = bar.right() - kBadgePadDip;
+  const bool group = isGroupCard(card.window);
 
-  if (bar.width >= badge_h + 2.0 * kBadgePadDip) {
+  if (!group && bar.width >= badge_h + 2.0 * kBadgePadDip) {
     out.close_badge = {right_edge - badge_h, badge_y, badge_h, badge_h};
     right_edge = out.close_badge.x - kBadgePadDip;
+  }
+
+  if ((group || inside_group) && right_edge - bar.x >= badge_h + kBadgePadDip) {
+    out.minus_badge = {right_edge - badge_h, badge_y, badge_h, badge_h};
+    right_edge = out.minus_badge.x - kBadgePadDip;
   }
 
   if (card.stack_size > 1 && right_edge - bar.x >= kStackBadgeWidthDip + kBadgePadDip) {
@@ -59,10 +75,13 @@ inline CardHeaderLayout computeCardHeaderLayout(const holodesk::canvas::Presente
 }
 
 inline CardControlHit hitCardControl(const holodesk::canvas::PresentedCard& card,
-                                     holodesk::canvas::Point p) noexcept {
-  const auto layout = computeCardHeaderLayout(card);
+                                     holodesk::canvas::Point p, bool inside_group = false) noexcept {
+  const auto layout = computeCardHeaderLayout(card, inside_group);
   if (layout.close_badge.width > 0.0 && layout.close_badge.contains(p)) {
     return CardControlHit::kClose;
+  }
+  if (layout.minus_badge.width > 0.0 && layout.minus_badge.contains(p)) {
+    return CardControlHit::kMinus;
   }
   if (layout.stack_badge.width > 0.0 && layout.stack_badge.contains(p)) {
     return CardControlHit::kNextStack;

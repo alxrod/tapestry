@@ -17,6 +17,7 @@
 #include "hook_status.hpp"
 #include "island.hpp"
 #include "json_escape.hpp"
+#include "map_gestures.hpp"
 #include "map_only_park.hpp"
 #include "outline.hpp"
 #include "title_edit.hpp"
@@ -5267,9 +5268,260 @@ void TestGroupReport() {
   CHECK(levelsStatusJson(ws, address) == want);
 }
 
+// The minus badge: left of the close X on a window's card inside a group, and on a group's card,
+// which has no close X. A window's card at the top has none.
+void TestCardHeaderMinus() {
+  PresentedCard card;
+  card.window = 4301;
+  card.bounds = {100, 100, 320, 240};
+  card.hits.title = {100, 100, 320, 30};
+  const auto top = computeCardHeaderLayout(card);
+  CHECK(top.minus_badge.width == 0 && top.close_badge.width > 0);
+
+  const auto inside = computeCardHeaderLayout(card, /*inside_group=*/true);
+  CHECK(inside.close_badge == top.close_badge);
+  CHECK(inside.minus_badge.width > 0 && inside.minus_badge.right() < inside.close_badge.x);
+  CHECK(inside.title_text.right() <= inside.minus_badge.x);
+  const Point minus{inside.minus_badge.x + 5, inside.minus_badge.y + 5};
+  CHECK(hitCardControl(card, minus, true) == CardControlHit::kMinus);
+  CHECK(hitCardControl(card, minus, false) == CardControlHit::kNone);
+  CHECK(hitCardControl(card, {inside.close_badge.x + 5, inside.close_badge.y + 5}, true) ==
+        CardControlHit::kClose);
+
+  // A group's card: the minus where a window's X would be, at the top as inside a group.
+  card.window = groupCardId(3);
+  for (const bool nested : {false, true}) {
+    const auto group = computeCardHeaderLayout(card, nested);
+    CHECK(group.close_badge.width == 0);
+    CHECK(group.minus_badge == top.close_badge);
+    CHECK(hitCardControl(card, {group.minus_badge.x + 5, group.minus_badge.y + 5}, nested) ==
+          CardControlHit::kMinus);
+  }
+  // A stacked card keeps its stack badge left of them.
+  card.window = 4301;
+  card.stack_size = 2;
+  const auto stacked = computeCardHeaderLayout(card, true);
+  CHECK(stacked.stack_badge.width > 0 && stacked.stack_badge.right() < stacked.minus_badge.x);
+}
+
+// Shift picks cards, windows and groups alike, in the level viewed; letting go of Shift makes a
+// group of two or more. Ctrl picks only windows, and one pick's purpose drops the other's.
+void TestShiftPickMakesGroup() {
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  for (WindowId w : {4301, 4302, 4303, 4304, 4305}) CHECK(ws.admitWindow(w, /*tiled=*/w < 4303, 10));
+  const GroupId g = ws.createGroup(kTopLevel, {4304, 4305}, 20);
+  CHECK(!ws.togglePick(4303, PickPurpose::kGroup));  // only while the Map is open
+  ws.setMapOpen(true);
+
+  // Ctrl refuses a group's card; Shift takes it, and a window outside the level viewed is refused.
+  CHECK(!ws.togglePick(groupCardId(g)));
+  CHECK(ws.togglePick(4301));
+  CHECK(ws.picking(PickPurpose::kFocusMode));
+  CHECK(ws.togglePick(groupCardId(g), PickPurpose::kGroup));
+  CHECK(ws.picking(PickPurpose::kGroup) && !ws.picking(PickPurpose::kFocusMode));
+  CHECK(ws.pickedWindows() == std::vector<WindowId>{groupCardId(g)});  // the Ctrl pick went
+  CHECK(!ws.togglePick(4304, PickPurpose::kGroup));  // inside g, not in the Map viewed
+  CHECK(!ws.commitPick(30));                         // a Shift pick never goes to focus mode
+  CHECK(!ws.picking());
+
+  // One card picked: no group, and the pick goes.
+  CHECK(ws.togglePick(4303, PickPurpose::kGroup));
+  CHECK(ws.groupPick(40) == 0);
+  CHECK(!ws.picking() && ws.groups() == std::vector<GroupId>{g});
+
+  // A second click takes a card back out; a Ctrl pick is no group pick.
+  CHECK(ws.togglePick(4303, PickPurpose::kGroup));
+  CHECK(!ws.togglePick(4303, PickPurpose::kGroup));
+  CHECK(ws.togglePick(4303));
+  CHECK(ws.groupPick(45) == 0 && ws.picking(PickPurpose::kFocusMode));
+  ws.clearPick();
+
+  // A window and a group make a group, which holds both, at the level viewed.
+  CHECK(ws.togglePick(4303, PickPurpose::kGroup));
+  CHECK(ws.togglePick(groupCardId(g), PickPurpose::kGroup));
+  const GroupId made = ws.groupPick(50);
+  CHECK(made != 0 && made != g);
+  CHECK_TREE(ws);
+  CHECK(!ws.picking());
+  CHECK(ws.groupParent(made) == std::optional<LevelId>(kTopLevel));
+  CHECK(ws.groupParent(g) == std::optional<LevelId>(made));
+  CHECK(ws.levelOf(4303) == std::optional<LevelId>(made));
+  CHECK(ws.viewedLevel() == kTopLevel);
+}
+
+// A Shift marquee picks the cards it touches, a group's included; a Ctrl one only windows.
+void TestShiftMarqueePicksGroups() {
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  for (WindowId w : {4311, 4312, 4313}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
+  const GroupId g = ws.createGroup(kTopLevel, {4311, 4312}, 20);
+  ws.setMapOpen(true);
+  const auto marquee = [&](PickPurpose purpose, double now) {
+    ws.engine().Project(now);
+    // Across the whole work area from its top-left corner: every card.
+    const Point from{2, 40}, to{1915, 1070};
+    CHECK(ws.engine().PointerDown(from, 1, 1, now));
+    ws.engine().PointerMove({(from.x + to.x) / 2, (from.y + to.y) / 2}, now + 10);
+    ws.engine().PointerMove(to, now + 20);
+    CHECK(ws.pickMarquee(now + 30, purpose));
+  };
+  marquee(PickPurpose::kGroup, 1000);
+  auto picked = ws.pickedWindows();
+  std::ranges::sort(picked);
+  CHECK(picked == std::vector<WindowId>({4313, groupCardId(g)}));
+  ws.clearPick();
+  marquee(PickPurpose::kFocusMode, 2000);
+  CHECK(ws.pickedWindows() == std::vector<WindowId>{4313});
+}
+
+// The minus: out of the group a level; a group's card at the top comes apart; a window at the top
+// has none.
+void TestMinusItem() {
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  for (WindowId w : {4321, 4322, 4323, 4324}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
+  const GroupId inner = ws.createGroup(kTopLevel, {4321, 4322}, 20);
+  const GroupId outer = ws.createGroup(kTopLevel, {groupCardId(inner), 4323}, 30);
+  CHECK(!ws.minusItem(4324, 40));  // the Map is closed
+  ws.setMapOpen(true);
+  CHECK(!ws.minusItem(4324, 40));                   // a window at the top
+  CHECK(!ws.minusItem(4323, 40));                   // not in the Map viewed
+  CHECK(ws.enter(outer, 50).action == NavAction::kSwitchedLevel);
+  CHECK(ws.minusItem(groupCardId(inner), 60));       // a group inside a group: up a level
+  CHECK(ws.groupParent(inner) == std::optional<LevelId>(kTopLevel));
+  CHECK(ws.minusItem(4323, 70));                     // the last one out: outer goes, the view up
+  CHECK(!ws.hasLevel(outer) && ws.viewedLevel() == kTopLevel);
+  CHECK(ws.levelOf(4323) == std::optional<LevelId>(kTopLevel));
+  CHECK_TREE(ws);
+  CHECK(ws.minusItem(groupCardId(inner), 80));       // a group at the top comes apart
+  CHECK(ws.groups().empty());
+  CHECK(ws.levelOf(4321) == std::optional<LevelId>(kTopLevel));
+  CHECK_TREE(ws);
+}
+
+// A card dragged by its title bar over a group's card has that group as its drop target, and let
+// go there joins it; over bare ground or another window's card, the drag ends as ever.
+void TestDropIntoGroup() {
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  for (WindowId w : {4331, 4332, 4333, 4334}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
+  const GroupId g = ws.createGroup(kTopLevel, {4331, 4332}, 20);
+  ws.setMapOpen(true);
+  double now = 1000;
+  const auto card = [&](WindowId item) {
+    const auto view = ws.engine().Project(now);
+    for (const auto& c : view.cards)
+      if (c.window == item) return c;
+    return PresentedCard{};
+  };
+  const auto drag = [&](WindowId item, Point to) {
+    const auto c = card(item);
+    const Point from{c.hits.title.x + 20, c.hits.title.y + c.hits.title.height / 2};
+    CHECK(ws.engine().PointerDown(from, 1, 1, now += 16));
+    for (int i = 1; i <= 10; ++i) {
+      const Point p{from.x + (to.x - from.x) * i / 10, from.y + (to.y - from.y) * i / 10};
+      ws.engine().PointerMove(p, now += 16);
+      ws.trackDropTarget(p, now);
+    }
+  };
+  const auto target = card(groupCardId(g));
+  CHECK(target.bounds.width > 0);
+  const Point onto{target.bounds.x + target.bounds.width / 2, target.bounds.y + target.bounds.height / 2};
+
+  // Onto another window's card: no target, the release is the engine's.
+  const auto other = card(4334);
+  drag(4333, {other.bounds.x + other.bounds.width / 2, other.bounds.y + other.bounds.height / 2});
+  CHECK(ws.dropTarget() == 0);
+  CHECK(!ws.dropIntoGroup(ws.engine().gesture().current, now));
+  ws.engine().PointerUp(ws.engine().gesture().current, 1, now += 16);
+  CHECK(ws.levelOf(4333) == std::optional<LevelId>(kTopLevel));
+  ws.engine().Project(now += 1000);
+
+  // Onto the group's card: it joins the group.
+  drag(4333, onto);
+  CHECK(ws.dropTarget() == g);
+  CHECK(ws.dropIntoGroup(onto, now += 16));
+  CHECK(ws.engine().gesture().kind == GestureKind::kIdle);
+  CHECK(ws.dropTarget() == 0);
+  CHECK(ws.levelOf(4333) == std::optional<LevelId>(g));
+  CHECK_TREE(ws);
+  CHECK(ws.viewedLevel() == kTopLevel);
+
+  // A group's card is no drop target for itself, nor is anything with no drag under way.
+  ws.engine().Project(now += 1000);
+  CHECK(ws.dropTargetAt(onto, now) == 0);
+}
+
+// A plain click on a group card's body enters it; a drag there is a marquee, and a press on a
+// window's card or with another button enters nothing.
+void TestGroupBodyClick() {
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  for (WindowId w : {4341, 4342, 4343}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
+  const GroupId g = ws.createGroup(kTopLevel, {4341, 4342}, 20);
+  ws.setMapOpen(true);
+  double now = 1000;
+  const auto view = ws.engine().Project(now);
+  PresentedCard group, window;
+  for (const auto& c : view.cards) {
+    if (c.window == groupCardId(g)) group = c;
+    if (c.window == 4343) window = c;
+  }
+  const Point body{group.hits.content.x + group.hits.content.width / 2,
+                   group.hits.content.y + group.hits.content.height / 2};
+  CHECK(ws.engine().PointerDown(body, 1, 1, now += 16));
+  CHECK(groupBodyClick(ws.engine().gesture(), 1) == g);
+  CHECK(groupBodyClick(ws.engine().gesture(), 3) == 0);
+  ws.engine().PointerMove({body.x + 60, body.y + 40}, now += 16);
+  CHECK(groupBodyClick(ws.engine().gesture(), 1) == 0);  // a marquee now
+  ws.engine().Cancel(now += 16);
+
+  const Point on_window{window.hits.content.x + 20, window.hits.content.y + 20};
+  CHECK(ws.engine().PointerDown(on_window, 1, 1, now += 16));
+  CHECK(ws.engine().gesture().kind == GestureKind::kMapOpen);
+  CHECK(groupBodyClick(ws.engine().gesture(), 1) == 0);
+  ws.engine().Cancel(now += 16);
+  CHECK(groupBodyClick(ws.engine().gesture(), 1) == 0);  // nothing under way
+}
+
+// Three-finger swipes: straight down goes a level down, straight up climbs out of a group, only in
+// one; everything else pans. Each moves a level once the fingers went 50 px its way, as they lift.
+void TestSwipeClassifier() {
+  using swipe::Kind;
+  using swipe::Move;
+  CHECK(swipe::classify(0, 9, true) == Kind::kUndecided);
+  CHECK(swipe::classify(3, 12, false) == Kind::kDown);
+  CHECK(swipe::classify(3, 12, true) == Kind::kDown);
+  CHECK(swipe::classify(4.6, 10, true) == Kind::kDown);   // within 25 degrees of vertical
+  CHECK(swipe::classify(4.8, 10, true) == Kind::kPan);    // just outside
+  CHECK(swipe::classify(3, -12, true) == Kind::kUp);
+  CHECK(swipe::classify(3, -12, false) == Kind::kPan);    // at the top, up pans
+  CHECK(swipe::classify(4.8, -10, true) == Kind::kPan);
+  CHECK(swipe::classify(12, 0, true) == Kind::kPan);
+  CHECK(swipe::classify(-12, 1, false) == Kind::kPan);
+
+  CHECK(swipe::onLift(Kind::kDown, 50, false) == Move::kDown);
+  CHECK(swipe::onLift(Kind::kDown, 49, false) == Move::kNone);
+  CHECK(swipe::onLift(Kind::kDown, 80, true) == Move::kNone);
+  CHECK(swipe::onLift(Kind::kUp, -50, false) == Move::kUp);
+  CHECK(swipe::onLift(Kind::kUp, -49, false) == Move::kNone);
+  CHECK(swipe::onLift(Kind::kUp, 60, false) == Move::kNone);  // turned back down
+  CHECK(swipe::onLift(Kind::kPan, -80, false) == Move::kNone);
+  CHECK(swipe::onLift(Kind::kPan, 80, false) == Move::kNone);
+}
+
+
 int main() {
   TestNativeCardConstraints();
   TestGroupReport();
+  TestCardHeaderMinus();
+  TestShiftPickMakesGroup();
+  TestShiftMarqueePicksGroups();
+  TestMinusItem();
+  TestDropIntoGroup();
+  TestGroupBodyClick();
+  TestSwipeClassifier();
   TestTitleEdit();
   TestGroupThumbnails();
   TestGroupCardIds();

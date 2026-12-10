@@ -6,6 +6,7 @@
 #include "agent.hpp"
 #include "dot_ground.hpp"
 #include "edge_markers.hpp"
+#include "title_edit.hpp"
 #include "tour_events.hpp"
 #include "working_row.hpp"
 #include "working_set.hpp"
@@ -125,10 +126,22 @@ class MapSession {
   // Map-mode interaction helpers called by input.cpp.
   double nowMs() const noexcept;
   void onMapInputMutated(PHLMONITOR mon, WorkspaceCanvasState& state, double now);
-  // Ctrl-click picks (input.cpp): whether any open Map holds one, and letting go of Ctrl,
-  // which sends each one to Working mode.
-  bool anyMapPick() const noexcept;
+  // Picks in the Map (input.cpp): whether any open Map holds one for `purpose`. Letting go of
+  // Ctrl sends each Ctrl pick to Working mode (commitMapPicks); letting go of Shift makes each
+  // Shift pick of two or more cards a window group and opens its title for typing
+  // (commitGroupPicks).
+  bool anyMapPick(PickPurpose purpose = PickPurpose::kFocusMode) const noexcept;
   void commitMapPicks();
+  void commitGroupPicks();
+  // The window group whose title is being typed in its card's title bar, on workspace `ws_id`'s
+  // Map: a new group's, named as it is made. Only one at a time; a new one replaces it.
+  void beginTitleEdit(WorkspaceId ws_id, GroupId group);
+  struct GroupTitleEdit {
+    WorkspaceId workspace = 0;
+    GroupId group = 0;
+    TitleEdit text;
+  };
+  const std::optional<GroupTitleEdit>& titleEdit() const noexcept { return title_edit_; }
   // The onboarding tour's events on Hyprland's event socket (tour_events.hpp): tapestry>>KIND,WS,...
   void postTourEvent(std::string_view kind, WorkspaceId ws, std::vector<std::string> extra = {});
   // A pan of the Map on this monitor ended (or, for a wheel, happened).
@@ -202,6 +215,11 @@ class MapSession {
   void postMapLeft(WorkspaceId ws, const WorkspaceCanvasState& st, tour::Leave how);
   // True while commitMapPicks runs, so the Map's leave says it was a Ctrl pick.
   bool committing_picks_ = false;
+  // beginTitleEdit's group: until its Map closes or the group goes (dropStaleTitleEdit).
+  std::optional<GroupTitleEdit> title_edit_;
+  void dropStaleTitleEdit();
+  // A Map just closed (finishMapClose, leaveMapWith): what the open Map's input kept goes.
+  void mapClosed();
   // The tour's highlights, and per monitor the boxes they were drawn at last, so a highlight that
   // moves (or goes) is damaged where it was as well as where it is.
   std::vector<tour::Highlight> tour_highlights_;

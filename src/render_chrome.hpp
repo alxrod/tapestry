@@ -22,7 +22,7 @@ void renderDotGroundPass(Render::CRenderContext& ctx, PHLMONITOR mon, const Moni
 void renderCardChromeUnder(Render::CRenderContext& ctx, PHLMONITOR mon,
                            const holodesk::canvas::PresentedCard& card, PHLWINDOW w,
                            bool active_in_dwindle, const holodesk::canvas::Bounds& draw_box_local,
-                           const CanvasTheme& theme);
+                           const CanvasTheme& theme, bool inside_group = false);
 
 // The card's border; on a window an agent has claimed, the agent ring at full width and the
 // agent's cursor where it last acted.

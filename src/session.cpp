@@ -719,7 +719,8 @@ void MapSession::drawCloseFade(Render::CRenderContext& ctx, PHLMONITOR mon) {
     if (!w || !hc::mapped(w) || !w->m_workspace || hc::numberedID(w->m_workspace) != *ws_id) continue;
     if (!isHiddenByCanvas(w)) continue;
     card.opacity *= *opacity;
-    renderCardChromeUnder(ctx, mon, card, w, /*active_in_dwindle=*/false, frame.draw_box, theme);
+    renderCardChromeUnder(ctx, mon, card, w, /*active_in_dwindle=*/false, frame.draw_box, theme,
+                          st->viewedLevel() != kTopLevel);
     renderNativeCardSurface(ctx, mon, w, card, frame.draw_box, /*send_frame_callbacks=*/false);
     renderCardChromeOver(ctx, mon, card, w, card.selected, frame.draw_box, theme);
     drawAgentDialogs(ctx, mon, card, w, frame.draw_box, theme);
@@ -861,6 +862,10 @@ bool MapSession::openMap(PHLMONITOR mon) {
   }
   if (!mon) mon = focusedMonitor();
   if (!mon) return false;
+  // Already open: nothing to do. `tapestry-map open` (the config's SUPER+E) can reach here while a
+  // dialog or the omnibar above the Map has the keys; opening again would reset the trail of
+  // levels, replay the descent and tell the tour the Map opened.
+  if (isMapOpenOn(mon)) return true;
   const auto ws_id_opt = activeNumberedWorkspaceId(mon);
   if (!ws_id_opt) return false;
   if (!isCanvasWorkspace(*ws_id_opt)) {
@@ -1006,6 +1011,7 @@ void MapSession::finishMapClose(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanv
   // The window under the pointer gets pointer focus again, and with it its own cursor.
   if (!anyMapOpen()) releaseMapCursor();
   if (g_pInputManager) g_pInputManager->simulateMouseMovement();
+  mapClosed();
   postMapLeft(ws_id, st, tour::Leave::kDismiss);
 }
 
@@ -1026,6 +1032,7 @@ void MapSession::showViewedLevel(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCan
 }
 
 void MapSession::followViewChange(WorkspaceId ws_id, WorkspaceCanvasState& st, const WindowRemoveOutcome& outcome) {
+  dropStaleTitleEdit();  // the window that left may have been its group's last
   if (!outcome.view_changed || !st.mapOpen()) return;
   const auto ws = findNumberedWorkspace(ws_id);
   const auto mon = ws ? ws->m_monitor.lock() : nullptr;
@@ -1109,6 +1116,7 @@ bool MapSession::performAction(const std::string& action, PHLMONITOR mon) {
 
 void MapSession::onMapInputMutated(PHLMONITOR mon, WorkspaceCanvasState& state, double now) {
   if (!mon) return;
+  dropStaleTitleEdit();  // a group op (a lift, a dissolve) may have taken its group away
   for (WindowId wid : state.takeCloseEffects()) {
     if (auto w = findWindowById(wid)) politeCloseWindow(w);
   }
@@ -1143,12 +1151,26 @@ void MapSession::leaveMapWith(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanvas
     restoreFullscreen(ws_id, diff.selected);
   }
   // A Map closed with nothing committed is a dismiss, for the tour.
-  if (closed) postMapLeft(ws_id, st, diff.selection_committed ? how : tour::Leave::kDismiss);
+  if (closed) {
+    mapClosed();
+    postMapLeft(ws_id, st, diff.selection_committed ? how : tour::Leave::kDismiss);
+  }
 }
 
-bool MapSession::anyMapPick() const noexcept {
+void MapSession::mapClosed() {
+  resetMapPresses();
+  dropStaleTitleEdit();
+}
+
+void MapSession::dropStaleTitleEdit() {
+  if (!title_edit_) return;
+  const auto* st = manager_.findState(title_edit_->workspace);
+  if (!st || !st->mapOpen() || !st->hasLevel(title_edit_->group)) title_edit_.reset();
+}
+
+bool MapSession::anyMapPick(PickPurpose purpose) const noexcept {
   for (const auto& [_, st] : manager_.states()) {
-    if (st.mapOpen() && st.picking()) return true;
+    if (st.mapOpen() && st.picking(purpose)) return true;
   }
   return false;
 }
@@ -1158,7 +1180,7 @@ void MapSession::commitMapPicks() {
   for (const auto& mon : State::monitorState()->monitors()) {
     if (!isMapOpenOn(mon)) continue;
     auto* st = activeMapStateForMonitor(mon);
-    if (!st || !st->picking()) continue;
+    if (!st || !st->picking(PickPurpose::kFocusMode)) continue;
     const double now = nowMs();
     // A pick that can't share the screen leaves the Map open with nothing picked.
     committing_picks_ = true;
@@ -1166,6 +1188,34 @@ void MapSession::commitMapPicks() {
     onMapInputMutated(mon, *st, now);
     committing_picks_ = false;
   }
+}
+
+void MapSession::commitGroupPicks() {
+  if (!State::monitorState()) return;
+  for (const auto& mon : State::monitorState()->monitors()) {
+    if (!isMapOpenOn(mon)) continue;
+    auto* st = activeMapStateForMonitor(mon);
+    if (!st || !st->picking(PickPurpose::kGroup)) continue;
+    const double now = nowMs();
+    // Fewer than two cards picked make no group; the pick goes all the same. The group's card
+    // has its fixed size from the next frame on (publishNativeSizes follows levelsGeneration).
+    if (const GroupId group = st->groupPick(now))
+      if (const auto ws_id = activeNumberedWorkspaceId(mon)) beginTitleEdit(*ws_id, group);
+    onMapInputMutated(mon, *st, now);
+  }
+}
+
+// For now this only remembers the group and redraws its Map: the editor that draws the caret and
+// takes the keys comes with the group cards' title bars.
+void MapSession::beginTitleEdit(WorkspaceId ws_id, GroupId group) {
+  const auto* st = manager_.findState(ws_id);
+  if (!st || !st->hasLevel(group) || group == kTopLevel) return;
+  title_edit_ = GroupTitleEdit{ws_id, group, TitleEdit(st->groupTitle(group))};
+  if (const auto ws = findNumberedWorkspace(ws_id))
+    if (const auto mon = ws->m_monitor.lock()) {
+      damageMapViewport(mon);
+      mon->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_ANIMATION);
+    }
 }
 
 void MapSession::postTourEvent(std::string_view kind, WorkspaceId ws, std::vector<std::string> extra) {
@@ -2203,6 +2253,8 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
   }
 
   if (event.stage == RENDER_PRE_WINDOWS) {
+    // Every other way a Map goes (its workspace erased, its monitor gone) ends the title edit too.
+    dropStaleTitleEdit();
     if (!event.context) return;
     auto& ctx = event.context->get();
     if (ctx.m_mode != Render::RENDER_MODE_NORMAL) return;
@@ -2226,8 +2278,8 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
     // drawn last, on top, its window on the way from its tile into the card with the card's frame
     // around it all the way (cardAround).
     const auto descent = descentProgress(mon, it->second.workspace_id);
-    // While Ctrl-clicks gather a pick, it is the highlighted set and every other card dims, the
-    // way a marquee spotlights what it touches.
+    // While Ctrl- or Shift-clicks gather a pick, it is the highlighted set and every other card
+    // dims, the way a marquee spotlights what it touches.
     const bool picking = st->picking();
     const double pick_dim = st->engine().policy().dim_opacity;
     const auto draw = [&](holodesk::canvas::PresentedCard card, PHLWINDOW w) {
@@ -2235,7 +2287,8 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
       const bool is_hidden = st->isHiddenWindow(card.window);
       const bool picked = picking && st->isPicked(card.window);
       if (picking && !picked) card.opacity *= pick_dim;
-      renderCardChromeUnder(ctx, mon, card, w, is_active_in_dwindle, it->second.draw_box, theme);
+      renderCardChromeUnder(ctx, mon, card, w, is_active_in_dwindle, it->second.draw_box, theme,
+                            st->viewedLevel() != kTopLevel);
       // Hidden windows stay idle in Map unless they still owe a card-shaped buffer.
       renderNativeCardSurface(ctx, mon, w, card, it->second.draw_box, !is_hidden);
       // The windows of the latest working set (what leaving the Map returns to), plus whatever

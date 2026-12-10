@@ -229,7 +229,10 @@ tapestry_screen_changed()
 
 -- Bindings. Users who turned Omarchy's default bindings off keep full control of theirs.
 if _G.omarchy_default_bindings ~= false and o and o.bind then
-  o.bind("SUPER + E", "Toggle the Map", "hyprctl tapestry-map toggle")
+  -- Only opens: in the Map the plugin takes SUPER+E (up out of a window group, nothing at the
+  -- top), and an `open` that reaches here anyway (a dialog above the Map had the keys) changes
+  -- nothing, so SUPER+E never closes the Map.
+  o.bind("SUPER + E", "Open the Map (in it: up out of a window group)", "hyprctl tapestry-map open")
 
   -- The stock cycle only knows dwindle, scrolling, and floating. The package's cycle adds
   -- tapestry and otherwise writes the same saved layout files.

@@ -654,7 +654,7 @@ void renderCardChromeUnder(Render::CRenderContext& ctx, PHLMONITOR mon,
                            const holodesk::canvas::PresentedCard& card, PHLWINDOW w,
                            bool /*active_in_dwindle*/,
                            const holodesk::canvas::Bounds& draw_box_local,
-                           const CanvasTheme& theme) {
+                           const CanvasTheme& theme, bool inside_group) {
   if (!mon || !g_pHyprRenderer) return;
   const double scale = mon->m_scale;
   const CBox clip_px = toMonitorPxBox(draw_box_local, scale);
@@ -672,7 +672,9 @@ void renderCardChromeUnder(Render::CRenderContext& ctx, PHLMONITOR mon,
   // its own part, so only the card's outer corners are round.
   const double radius = std::min({canvasCornerRadius(), card.bounds.width / 2.0, card.bounds.height / 2.0});
   const int round_px = std::max(0, static_cast<int>(std::llround(radius * scale)));
-  const auto header = computeCardHeaderLayout(card);
+  // Inside a window group a window's card has a minus left of its X (hit by input.cpp): the title
+  // stops short of it.
+  const auto header = computeCardHeaderLayout(card, inside_group);
   const auto clipTo = [&](const holodesk::canvas::Bounds& part) {
     return toMonitorPxBox(part, scale).intersection(clip_px);
   };

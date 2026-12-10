@@ -301,6 +301,13 @@ struct WindowRemoveOutcome {
   bool view_changed = false;
 };
 
+// What a pick in the Map is gathering cards for (WorkspaceCanvasState::togglePick): Ctrl-clicks pick
+// windows to take to focus mode together; Shift-clicks pick cards, windows and groups, to make a
+// window group of.
+enum class PickPurpose : std::uint8_t { kFocusMode, kGroup };
+// The fewest cards a Shift pick makes a group of.
+inline constexpr std::size_t kMinGroupPick = 2;
+
 // What the plugin does after the user moves between levels in the Map (WorkspaceCanvasState::up,
 // down, enter, escape, focusFromOutside). The model has already done its part; this says what is
 // left for Hyprland's side.
@@ -347,20 +354,32 @@ class WorkspaceCanvasState {
     if (!open) picked_.clear();
   }
 
-  // Ctrl-click picks in the Map: windows gathered one at a time, wherever their cards are, that
-  // go to Working mode together when Ctrl is let go. In the order they were picked.
+  // Picks in the Map: cards gathered one at a time (or by a marquee drawn with the modifier held),
+  // wherever they are in the level viewed, that act together when the modifier is let go. A Ctrl
+  // pick takes its windows to focus mode (commitPick); a Shift pick makes a window group of its
+  // cards, windows and groups alike (groupPick). One pick at a time: picking for the other
+  // purpose drops the one under way. In the order they were picked.
   const std::vector<WindowId>& pickedWindows() const noexcept { return picked_; }
   bool picking() const noexcept { return !picked_.empty(); }
+  bool picking(PickPurpose purpose) const noexcept { return picking() && pick_purpose_ == purpose; }
+  PickPurpose pickPurpose() const noexcept { return pick_purpose_; }
   bool isPicked(WindowId id) const noexcept {
     return std::find(picked_.begin(), picked_.end(), id) != picked_.end();
   }
   void clearPick() noexcept { picked_.clear(); }
 
+  // Whether `id`'s card can join a pick for `purpose`: a card in the Map shown, and for focus mode
+  // a window (a group's card is no window to tile; ownsWindow says so too).
+  bool pickable(WindowId id, PickPurpose purpose) const {
+    if (!map_open_ || levelOf(id) != viewed_) return false;
+    return isGroupCard(id) ? purpose == PickPurpose::kGroup : ownsWindow(id);
+  }
+
   // Add `id` to the pick, or take it back out if it is already there. Returns whether it is
   // picked now.
-  bool togglePick(WindowId id) {
-    // Only a window whose card is in the Map shown.
-    if (!map_open_ || !ownsWindow(id) || levelOf(id) != viewed_) return false;
+  bool togglePick(WindowId id, PickPurpose purpose = PickPurpose::kFocusMode) {
+    if (!pickable(id, purpose)) return false;
+    pickFor(purpose);
     if (const auto it = std::find(picked_.begin(), picked_.end(), id); it != picked_.end()) {
       picked_.erase(it);
       return false;
@@ -369,20 +388,32 @@ class WorkspaceCanvasState {
     return true;
   }
 
-  // A Ctrl-held marquee adds the windows it touches to the pick instead of leaving the Map with
-  // them. Returns whether the engine was drawing one.
-  bool pickMarquee(double now) {
+  // A marquee drawn with the pick's modifier held adds the cards it touches to the pick instead of
+  // leaving the Map with them. Returns whether the engine was drawing one.
+  bool pickMarquee(double now, PickPurpose purpose = PickPurpose::kFocusMode) {
     const auto& g = engine_.gesture();
     if (!map_open_ || g.kind != holodesk::canvas::GestureKind::kSelection) return false;
     const auto cards = g.selection;
     engine_.Cancel(now);
+    pickFor(purpose);
     for (const auto card_id : cards) {
       const auto* card = holodesk::canvas::FindCard(engine_.layout(), card_id);
       const WindowId top = card ? holodesk::canvas::Top(*card) : 0;
-      // A group's card is no window to tile (ownsWindow says so too).
-      if (top && !isGroupCard(top) && ownsWindow(top) && !isPicked(top)) picked_.push_back(top);
+      if (top && pickable(top, purpose) && !isPicked(top)) picked_.push_back(top);
     }
     return true;
+  }
+
+  // Shift let go: two or more picked cards become a group in the level viewed (createGroup, which
+  // moves the tiled level along when they hold every tiled window). Fewer make none: a stray
+  // Shift-click must not wrap a lone window in a group. The pick is used up either way. Returns
+  // the new group, or 0.
+  GroupId groupPick(double now) {
+    if (pick_purpose_ != PickPurpose::kGroup) return 0;
+    auto picked = std::exchange(picked_, {});
+    std::erase_if(picked, [&](WindowId w) { return !pickable(w, PickPurpose::kGroup); });
+    if (picked.size() < kMinGroupPick) return 0;
+    return createGroup(viewed_, picked, now);
   }
 
   // The window whose card (title bar and stack badge included) is topmost under `p`, in
@@ -414,6 +445,7 @@ class WorkspaceCanvasState {
   // false when nothing usable was picked or the windows can't share the screen.
   bool commitPick(double now) {
     auto picked = std::exchange(picked_, {});
+    if (pick_purpose_ != PickPurpose::kFocusMode) return false;  // a Shift pick makes a group
     std::erase_if(picked, [&](WindowId w) { return isGroupCard(w) || !ownsWindow(w); });
     if (!map_open_ || picked.empty()) return false;
     engine_.Cancel(now);
@@ -1214,6 +1246,75 @@ class WorkspaceCanvasState {
     return done;
   }
 
+  // ---- Group ops from the Map's pointer ---------------------------------------------------------
+
+  // The minus on `item`'s card in the Map viewed (chrome_layout.hpp's CardControlHit::kMinus): a
+  // window or a group inside a group goes up one level (liftItem); a group's card at the top comes
+  // apart (dissolveGroup), its members landing where it sat. A window at the top has no minus.
+  bool minusItem(WindowId item, double now) {
+    if (!map_open_ || levelOf(item) != viewed_) return false;
+    if (viewed_ == kTopLevel) return isGroupCard(item) && dissolveGroup(groupOfCard(item), now);
+    return liftItem(item, now);
+  }
+
+  // The item a card drag in the Map viewed is moving (kMapMove: by its title bar), or 0.
+  WindowId draggedItem() const {
+    const auto& g = engine_.gesture();
+    if (g.kind != holodesk::canvas::GestureKind::kMapMove) return 0;
+    if (g.window) return g.window;
+    const auto* card = holodesk::canvas::FindCard(engine_.layout(), g.card);
+    return card ? holodesk::canvas::Top(*card) : 0;
+  }
+
+  // While a card is dragged by its title bar: the group whose card is the one under `p`
+  // (monitor-local) besides the dragged card, which the dragged card joins if let go there; 0 for
+  // none (bare ground, a window's card, no drag, or a press that hasn't moved yet). Never the
+  // dragged group itself or a group inside it.
+  GroupId dropTargetAt(holodesk::canvas::Point p, double now) {
+    const auto& g = engine_.gesture();
+    const WindowId dragged = draggedItem();
+    if (!map_open_ || !dragged || !g.moved) return 0;
+    const auto view = engine_.Project(now);
+    for (auto it = view.cards.rbegin(); it != view.cards.rend(); ++it) {
+      if (it->card == g.card || it->window == dragged || it->retiring) continue;
+      if (!it->bounds.contains(p) && !it->hits.title.contains(p)) continue;
+      if (!isGroupCard(it->window)) return 0;
+      const GroupId target = groupOfCard(it->window);
+      if (isGroupCard(dragged) && isAncestorOrSelf(groupOfCard(dragged), target)) return 0;
+      return levels_.contains(target) ? target : 0;
+    }
+    return 0;
+  }
+
+  // The pointer moved to `p` during whatever gesture is under way: remember the drop target there
+  // (dropTarget). True when it changed.
+  bool trackDropTarget(holodesk::canvas::Point p, double now) {
+    // With no groups there is nothing to drop onto: no projection on every pointer move.
+    if (levels_.size() == 1) return std::exchange(drop_target_, 0) != 0;
+    const GroupId target = dropTargetAt(p, now);
+    return std::exchange(drop_target_, target) != target;
+  }
+  // The group whose card the dragged card would join if let go now, for the Map to highlight; 0
+  // for none. Only while that drag lasts.
+  GroupId dropTarget() const {
+    const auto& g = engine_.gesture();
+    if (!map_open_ || g.kind != holodesk::canvas::GestureKind::kMapMove || !g.moved) return 0;
+    return levels_.contains(drop_target_) ? drop_target_ : 0;
+  }
+
+  // The dragged card is let go at `p`. Over a group's card (dropTargetAt) it joins that group: the
+  // drag is undone first, so nothing is left half-moved if the join is refused. True when the
+  // release was this one's (the engine's gesture is over); otherwise it is the engine's as usual.
+  bool dropIntoGroup(holodesk::canvas::Point p, double now) {
+    const GroupId target = dropTargetAt(p, now);
+    const WindowId item = draggedItem();
+    drop_target_ = 0;
+    if (!target || !item) return false;
+    engine_.Cancel(now);
+    joinGroup(item, target, now);
+    return true;
+  }
+
   // ---- Moving between levels ---------------------------------------------------------------
   //
   // Two levels matter at once. The tiled level is the one whose windows focus mode shows: active_
@@ -1395,6 +1496,13 @@ class WorkspaceCanvasState {
   }
 
  private:
+  // The pick gathers for `purpose` from now on: one gathered for the other is dropped.
+  void pickFor(PickPurpose purpose) {
+    if (pick_purpose_ == purpose) return;
+    picked_.clear();
+    pick_purpose_ = purpose;
+  }
+
   // One level of the group tree: the top level, or a group.
   struct Level {
     // Its Map, while another level's is viewed; empty while it is viewed (engine_ holds it then).
@@ -1552,6 +1660,7 @@ class WorkspaceCanvasState {
   // the screen, the first of them alone.
   NavResult commitWindows(const std::vector<WindowId>& windows, double now) {
     NavResult r;
+    pick_purpose_ = PickPurpose::kFocusMode;
     picked_ = windows;
     if (!commitPick(now)) {
       picked_ = {windows.front()};
@@ -1830,6 +1939,9 @@ class WorkspaceCanvasState {
   };
   std::map<WindowId, Placement> placed_;
   std::vector<WindowId> picked_;
+  PickPurpose pick_purpose_ = PickPurpose::kFocusMode;
+  // The group under the card being dragged, as the pointer last moved (dropTarget).
+  GroupId drop_target_ = 0;
   bool map_open_ = false;
   // The group tree. levels_ always holds kTopLevel; viewed_ is the level whose Map is in engine_.
   std::map<LevelId, Level> levels_;

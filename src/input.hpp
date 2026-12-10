@@ -16,4 +16,7 @@ void removeMapInput();
 void takeMapCursor();
 void releaseMapCursor();
 
+// A Map closed: presses held back after a click entered a window group count again.
+void resetMapPresses();
+
 }  // namespace omarchy::canvas

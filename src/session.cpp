@@ -1060,7 +1060,7 @@ void MapSession::onMapInputMutated(PHLMONITOR mon, WorkspaceCanvasState& state, 
       // pick is a new arrangement.
       restoreFullscreen(*ws_id, diff.selected);
       if (was_open && !state.mapOpen()) {
-        postMapLeft(*ws_id, state, committing_picks_           ? tour::Leave::kShiftPick
+        postMapLeft(*ws_id, state, committing_picks_           ? tour::Leave::kCtrlPick
                                    : diff.selected.size() == 1 ? tour::Leave::kPick
                                                                : tour::Leave::kMarquee);
       }
@@ -2124,7 +2124,7 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
     // drawn last, on top, its window on the way from its tile into the card with the card's frame
     // around it all the way (cardAround).
     const auto descent = descentProgress(mon, it->second.workspace_id);
-    // While Shift-clicks gather a pick, it is the highlighted set and every other card dims, the
+    // While Ctrl-clicks gather a pick, it is the highlighted set and every other card dims, the
     // way a marquee spotlights what it touches.
     const bool picking = st->picking();
     const double pick_dim = st->engine().policy().dim_opacity;

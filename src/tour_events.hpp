@@ -16,14 +16,14 @@
 
 namespace omarchy::canvas::tour {
 
-// How the Map was left: one card clicked, a Shift pick, a marquee, a dismiss (swipe down, Esc,
+// How the Map was left: one card clicked, a Ctrl pick, a marquee, a dismiss (swipe down, Esc,
 // SUPER+E), or an app launched from it.
-enum class Leave { kPick, kShiftPick, kMarquee, kDismiss, kLaunch };
+enum class Leave { kPick, kCtrlPick, kMarquee, kDismiss, kLaunch };
 
 inline std::string_view leaveName(Leave how) {
   switch (how) {
     case Leave::kPick: return "pick";
-    case Leave::kShiftPick: return "shift-pick";
+    case Leave::kCtrlPick: return "ctrl-pick";
     case Leave::kMarquee: return "marquee";
     case Leave::kDismiss: return "dismiss";
     case Leave::kLaunch: return "launch";

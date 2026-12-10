@@ -784,9 +784,9 @@ void TestMarqueeKeepsMapArrangement() {
   CHECK(arr.ratio > 0.3 && arr.ratio < 0.7);
 }
 
-// Shift-click picks windows one by one, even ones with other cards between them, and letting go of
-// Shift leaves the Map with exactly those, side by side the way their cards sit.
-void TestShiftPickTilesApartCards() {
+// Ctrl-click picks windows one by one, even ones with other cards between them, and letting go of
+// Ctrl leaves the Map with exactly those, side by side the way their cards sit.
+void TestCtrlPickTilesApartCards() {
   WorkspaceCanvasManager mgr;
   auto* ws = &mgr.ensureState(1, {0, 32, 1920, 1048});
   for (WindowId w : {3001, 3002, 3003}) CHECK(ws->admitWindow(w, /*tiled=*/true, 10));
@@ -889,8 +889,8 @@ void TestCloseKeyClosesHoveredCard() {
   CHECK(ws->takeCloseEffects().empty());
 }
 
-// A marquee drawn with Shift held adds what it touches to the pick and stays in the Map.
-void TestShiftMarqueeAddsToPick() {
+// A marquee drawn with Ctrl held adds what it touches to the pick and stays in the Map.
+void TestCtrlMarqueeAddsToPick() {
   WorkspaceCanvasManager mgr;
   auto* ws = &mgr.ensureState(1, {0, 32, 1920, 1048});
   for (WindowId w : {4001, 4002, 4003}) CHECK(ws->admitWindow(w, /*tiled=*/true, 10));
@@ -3788,10 +3788,10 @@ void TestAgentDialogOnTile() {
 void TestTourEvents() {
   using namespace omarchy::canvas::tour;
   CHECK(eventData("map-open", 3) == "map-open,3");
-  CHECK(eventData("map-close", 2, {"shift-pick", "a1", "b2"}) == "map-close,2,shift-pick,a1,b2");
+  CHECK(eventData("map-close", 2, {"ctrl-pick", "a1", "b2"}) == "map-close,2,ctrl-pick,a1,b2");
   CHECK(address(0x55d0beefULL) == "55d0beef");
   CHECK(leaveName(Leave::kPick) == "pick");
-  CHECK(leaveName(Leave::kShiftPick) == "shift-pick");
+  CHECK(leaveName(Leave::kCtrlPick) == "ctrl-pick");
   CHECK(leaveName(Leave::kMarquee) == "marquee");
   CHECK(leaveName(Leave::kDismiss) == "dismiss");
   CHECK(leaveName(Leave::kLaunch) == "launch");
@@ -3958,8 +3958,8 @@ int main() {
   TestMapTitleStaysOneLine();
   TestLeavingEmptyMapPicksNearestCard();
   TestMarqueeKeepsMapArrangement();
-  TestShiftPickTilesApartCards();
-  TestShiftMarqueeAddsToPick();
+  TestCtrlPickTilesApartCards();
+  TestCtrlMarqueeAddsToPick();
   TestCloseKeyClosesHoveredCard();
   TestArrangementFromTile();
   TestDotGroundWorldLockAndUvSign();

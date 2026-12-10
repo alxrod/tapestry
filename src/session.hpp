@@ -123,7 +123,7 @@ class MapSession {
   // Map-mode interaction helpers called by input.cpp.
   double nowMs() const noexcept;
   void onMapInputMutated(PHLMONITOR mon, WorkspaceCanvasState& state, double now);
-  // Shift-click picks (input.cpp): whether any open Map holds one, and letting go of Shift,
+  // Ctrl-click picks (input.cpp): whether any open Map holds one, and letting go of Ctrl,
   // which sends each one to Working mode.
   bool anyMapPick() const noexcept;
   void commitMapPicks();
@@ -170,7 +170,7 @@ class MapSession {
   void onWindowOpenEarly(PHLWINDOW w);
   // Posts map-close with how it was left and the working set it left with.
   void postMapLeft(WorkspaceId ws, const WorkspaceCanvasState& st, tour::Leave how);
-  // True while commitMapPicks runs, so the Map's leave says it was a Shift pick.
+  // True while commitMapPicks runs, so the Map's leave says it was a Ctrl pick.
   bool committing_picks_ = false;
   // The tour's highlights, and per monitor the boxes they were drawn at last, so a highlight that
   // moves (or goes) is damaged where it was as well as where it is.

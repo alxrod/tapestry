@@ -9,7 +9,7 @@ import qs.Ui
 
 // The tour's coach: a transparent overlay on the tour's monitor with a card at the bottom (the
 // step, a hint after a wrong try, Skip and Exit). Only the card takes input; every other click
-// and swipe goes to the Map or the windows, and it never takes the keyboard, so Shift reaches the
+// and swipe goes to the Map or the windows, and it never takes the keyboard, so Ctrl reaches the
 // Map. The numbered outlines on the practice windows the step points at are the tapestry
 // plugin's: the coach only says which windows and what label (`hyprctl tapestry-tour-highlight`),
 // and the plugin draws them in its render pass where the window or its Map card is on each

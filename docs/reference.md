@@ -22,10 +22,10 @@ checks. Contributors and agents working on the code: see [AGENTS.md](../AGENTS.m
   the black fade down the glasses' sides.
   `SUPER+Q` or `SUPER+W` closes the window whose card is under the pointer (its title bar
   counts); with the pointer over the bare ground, the bar or a dialog, they close nothing.
-  To take windows that aren't next to each other, hold Shift and click each card (click again
-  to take one back out; a Shift marquee adds what it touches): the picked cards get the border,
-  the rest dim, and letting go of Shift leaves the Map with just those, laid out the way their
-  cards sit. Esc with Shift still held drops the pick.
+  To take windows that aren't next to each other, hold Ctrl and click each card (click again
+  to take one back out; a Ctrl marquee adds what it touches): the picked cards get the border,
+  the rest dim, and letting go of Ctrl leaves the Map with just those, laid out the way their
+  cards sit. Esc with Ctrl still held drops the pick.
   An app launched from the omnibar while the Map is open comes up on its own in focus mode. If
   the app already has a window on this workspace, the omnibar doesn't launch it again: the Map
   glides to the card of the app's window you used last, then leaves the Map with just that
@@ -1374,7 +1374,7 @@ windows straight into it as cards: before opening them it asks the plugin for ea
 `hyprctl tapestry-map arrive 'Tapestry practice N'`, so they never tile in focus mode first. Then:
 pan and scroll the Map; drag a window by its top; click any one window to work on it in focus
 mode; open the Map again and click a different one; take several at once with a box from the
-empty ground or Shift-clicks; in focus mode, `SUPER+F` (full screen, the focused column filling
+empty ground or Ctrl-clicks; in focus mode, `SUPER+F` (full screen, the focused column filling
 the view) and `SUPER+J` (stacking), the standard dwindle key bindings for Omarchy; and swipe three
 fingers sideways to move between windows. Finish tour closes the practice windows and brings the
 welcome window back in focus mode (`tapestry welcome --focus`, which focuses it: a Map-only window
@@ -1396,7 +1396,7 @@ afterwards.
 
 **The tour's events.** The plugin posts the Map's state changes to Hyprland's event socket, so the
 tour never polls: `tapestry>>map-open,WS`; `tapestry>>map-close,WS,HOW,ADDR...`, where HOW is
-`pick`, `shift-pick`, `marquee`, `dismiss` or `launch` and the addresses are the resulting working
+`pick`, `ctrl-pick`, `marquee`, `dismiss` or `launch` and the addresses are the resulting working
 set; `tapestry>>map-pan,WS` at the end of a pan gesture, and at most twice a second while a mouse
 wheel turns (a wheel has no end); `tapestry>>card-moved,WS,ADDR` at the release of a card drag
 that changed its bounds; and `tapestry>>row-scroll,WS` when a row swipe settles, and when keyboard

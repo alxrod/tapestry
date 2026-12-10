@@ -237,8 +237,8 @@ class WorkspaceCanvasState {
     if (!open) picked_.clear();
   }
 
-  // Shift-click picks in the Map: windows gathered one at a time, wherever their cards are, that
-  // go to Working mode together when Shift is let go. In the order they were picked.
+  // Ctrl-click picks in the Map: windows gathered one at a time, wherever their cards are, that
+  // go to Working mode together when Ctrl is let go. In the order they were picked.
   const std::vector<WindowId>& pickedWindows() const noexcept { return picked_; }
   bool picking() const noexcept { return !picked_.empty(); }
   bool isPicked(WindowId id) const noexcept {
@@ -258,7 +258,7 @@ class WorkspaceCanvasState {
     return true;
   }
 
-  // A Shift-held marquee adds the windows it touches to the pick instead of leaving the Map with
+  // A Ctrl-held marquee adds the windows it touches to the pick instead of leaving the Map with
   // them. Returns whether the engine was drawing one.
   bool pickMarquee(double now) {
     const auto& g = engine_.gesture();

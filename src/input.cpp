@@ -68,24 +68,24 @@ uint32_t g_held_buttons = 0;  // bit (canvas button index) per held button
 
 constexpr uint32_t heldBit(int btn) noexcept { return 1u << btn; }
 
-// A left press that picked a card with Shift: its release is the pick's too, not the engine's.
+// A left press that picked a card with Ctrl: its release is the pick's too, not the engine's.
 bool g_pick_press = false;
 
 // When the Map wheel last said the Map panned: a wheel has no end, so the tour hears of it at
 // most twice a second.
 double g_last_wheel_pan_ms = -1e9;
 
-// Shift, and no other modifier: Shift-clicks pick windows to take to Working mode together.
-bool shiftOnly() noexcept {
+// Ctrl, and no other modifier: Ctrl-clicks pick windows to take to Working mode together.
+bool ctrlOnly() noexcept {
   if (!g_pInputManager) return false;
   const Input::ModifierMask mods = g_pInputManager->getModsFromAllKBs();
-  const auto others = Input::ModifierMask(Input::HL_MODIFIER_META) | Input::HL_MODIFIER_CTRL |
+  const auto others = Input::ModifierMask(Input::HL_MODIFIER_META) | Input::HL_MODIFIER_SHIFT |
                       Input::HL_MODIFIER_ALT;
-  return (mods & Input::HL_MODIFIER_SHIFT) && !(mods & others);
+  return (mods & Input::HL_MODIFIER_CTRL) && !(mods & others);
 }
 
-bool shiftHeld() noexcept {
-  return g_pInputManager && (g_pInputManager->getModsFromAllKBs() & Input::HL_MODIFIER_SHIFT);
+bool ctrlHeld() noexcept {
+  return g_pInputManager && (g_pInputManager->getModsFromAllKBs() & Input::HL_MODIFIER_CTRL);
 }
 
 bool shellAt(Vector2D pos, PHLMONITOR mon) noexcept {
@@ -150,9 +150,9 @@ namespace {
 
 void onMouseMove(Vector2D pos, Event::SCallbackInfo& info) {
   if (!g_session.anyMapOpen()) return;
-  // Shift was let go where the Map didn't see it (another surface had the keyboard): the pick
+  // Ctrl was let go where the Map didn't see it (another surface had the keyboard): the pick
   // goes now.
-  if (g_session.anyMapPick() && !shiftHeld()) {
+  if (g_session.anyMapPick() && !ctrlHeld()) {
     g_session.commitMapPicks();
     if (!g_session.anyMapOpen()) return;
   }
@@ -225,10 +225,10 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
     }
   }
 
-  // Shift-click on a card picks its window, or takes it back out of the pick; letting go of Shift
-  // leaves the Map with everything picked (onKeyboardKey). Shift on empty canvas still draws a
+  // Ctrl-click on a card picks its window, or takes it back out of the pick; letting go of Ctrl
+  // leaves the Map with everything picked (onKeyboardKey). Ctrl on empty canvas still draws a
   // marquee, whose windows join the pick on release.
-  if (btn == 1 && pressed && shiftOnly() &&
+  if (btn == 1 && pressed && ctrlOnly() &&
       st->engine().gesture().kind == holodesk::canvas::GestureKind::kIdle) {
     if (const WindowId win = st->windowAt(local, now)) {
       st->togglePick(win);
@@ -239,7 +239,7 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
       return;
     }
   }
-  if (btn == 1 && !pressed && shiftOnly() && st->engine().gesture().moved &&
+  if (btn == 1 && !pressed && ctrlOnly() && st->engine().gesture().moved &&
       st->pickMarquee(now)) {
     g_session.onMapInputMutated(mon, *st, now);
     info.cancelled = true;
@@ -442,10 +442,10 @@ void onSwipeEnd(IPointer::SSwipeEndEvent event, Event::SCallbackInfo& info) {
 
 void onKeyboardKey(IKeyboard::SKeyEvent event, Event::SCallbackInfo& info) {
   if (!g_session.anyMapOpen() || !g_pInputManager || !Desktop::focusState()) return;
-  // Letting go of Shift sends the Shift-click pick to Working mode. The release still reaches
-  // whatever has the keyboard, so nothing is left thinking Shift is down.
+  // Letting go of Ctrl sends the Ctrl-click pick to Working mode. The release still reaches
+  // whatever has the keyboard, so nothing is left thinking Ctrl is down.
   if (event.state == WL_KEYBOARD_KEY_STATE_RELEASED &&
-      (event.keycode == KEY_LEFTSHIFT || event.keycode == KEY_RIGHTSHIFT)) {
+      (event.keycode == KEY_LEFTCTRL || event.keycode == KEY_RIGHTCTRL)) {
     if (g_session.anyMapPick()) g_session.commitMapPicks();
     return;
   }
@@ -470,9 +470,9 @@ void onKeyboardKey(IKeyboard::SKeyEvent event, Event::SCallbackInfo& info) {
   const bool other_mods =
       static_cast<bool>(mods & (Input::ModifierMask(Input::HL_MODIFIER_CTRL) | Input::HL_MODIFIER_ALT));
 
-  if (event.keycode == KEY_ESC && (no_mods || (shift_held && !super_held && !other_mods))) {
+  if (event.keycode == KEY_ESC && (no_mods || ctrlOnly())) {
     if (st->picking()) {
-      // Esc with Shift still down drops the pick and stays in the Map.
+      // Esc with Ctrl still down drops the pick and stays in the Map.
       st->clearPick();
       g_session.onMapInputMutated(mon, *st, g_session.nowMs());
     } else if (!no_mods) {

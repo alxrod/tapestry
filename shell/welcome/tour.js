@@ -36,8 +36,8 @@ var STEPS = [
     text: "You can work on any window this way. Open the Map again (three fingers up, or SUPER+E) and click a different one.",
     alt: "" },
   { id: "multi", map: true, button: "", target: [1, 2, 3],
-    text: "Now take several at once: open the Map, then drag a box across two or more windows from the empty ground, or hold Shift and click each of them.",
-    alt: "With Shift, let go of it once you've picked them." },
+    text: "Now take several at once: open the Map, then drag a box across two or more windows from the empty ground, or hold Ctrl and click each of them.",
+    alt: "With Ctrl, let go of it once you've picked them." },
   { id: "fullscreen", map: false, button: "", target: [],
     text: "This is focus mode with several windows. The standard dwindle key bindings for Omarchy work here: press SUPER+F to make the focused window full screen, then SUPER+F again to bring it back.",
     alt: "Click a window first to focus it." },
@@ -136,7 +136,7 @@ function finishes(s, ev) {
   case "move": return ev.kind === "card-moved" && numberOf(s, ev.window) !== 0
   case "pick": return pickedOne(s, ev) !== 0
   case "pick-other": return pickedOne(s, ev) !== 0 && pickedOne(s, ev) !== s.picked
-  case "multi": return ev.kind === "map-close" && (ev.how === "marquee" || ev.how === "shift-pick")
+  case "multi": return ev.kind === "map-close" && (ev.how === "marquee" || ev.how === "ctrl-pick")
     && practiceCount(s, ev.windows) >= 2
   case "fullscreen": return ev.kind === "row-full-width"
   case "stack": return ev.kind === "row-stack"
@@ -164,7 +164,7 @@ function hintFor(s, ev) {
     if (pickedOne(s, ev) === s.picked) return "That's window " + s.picked + " again. Open the Map and click a different one."
     return phrase + " Open the Map and click just one window, a different one this time."
   }
-  if (ev.how === "pick") return phrase + " Open the Map, then drag a box across two or more windows, or hold Shift while you click them."
+  if (ev.how === "pick") return phrase + " Open the Map, then drag a box across two or more windows, or hold Ctrl while you click them."
   return phrase + " Open the Map and take at least two of the numbered windows."
 }
 

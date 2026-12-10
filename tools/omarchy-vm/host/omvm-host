@@ -5,6 +5,7 @@
 #   omvm-host ready                 wait for the machine's own setup (cloud-init) to finish
 #   omvm-host fetch <stable|edge>   download Omarchy's sealed VM image, checked against its sha256
 #   omvm-host boot                  boot it with upstream vm-boot, wait for the desktop
+#   omvm-host shutdown              power the guest off and wait for QEMU to exit
 #   omvm-host install               read a source tarball on stdin; makepkg, pacman -U and
 #                                   `tapestry enable` inside the guest
 #   omvm-host guest <cmd>           run <cmd> in the guest over SSH (no desktop environment)
@@ -204,11 +205,21 @@ cmd_fetch() {
   echo "omvm-host: image $sha verified" >&2
 }
 
+# The VM named in $VM/state is running: its QEMU process is alive. (After the machine was stopped
+# and started again, the state file and its socket file are still there, but no QEMU.)
+vm_running() {
+  local st
+  [[ -s $VM/state ]] || return 1
+  st=$(cat "$VM/state")
+  [[ -s $st/qemu.pid ]] && kill -0 "$(cat "$st/qemu.pid")" 2>/dev/null
+}
+
 cmd_boot() {
   [[ -f $VM/image/.verified ]] || die "no image (fetch first)"
-  if [[ -s $VM/state ]] && [[ -S $(cat "$VM/state")/qmp.sock ]]; then die "a VM is already running"; fi
+  vm_running && die "a VM is already running"
+  # Earlier runs' overlays (several GB each) and state: every boot starts from the image as it is.
+  rm -rf "$VM"/run/vm.* "$VM/state"
   mkdir -p "$VM/run"
-  rm -f "$VM/state"
   (
     cd "$VM/image"
     SMP=4 MEM=6G SSH_PORT=2222 VM_STATE_DIR=$VM/run \
@@ -413,12 +424,26 @@ cmd_probe() {
   gsh '"$HOME/capacity/probe" '"$(printf '%q ' "$@")"
 }
 
+# Powers the guest off cleanly (its cache disk is a filesystem) and waits for QEMU to exit; kills
+# QEMU after 60 seconds. Nothing to do when no VM runs.
+cmd_shutdown() {
+  vm_running || return 0
+  local st pid
+  st=$(cat "$VM/state")
+  pid=$(cat "$st/qemu.pid")
+  guest "sync; printf '%s\\n' '$GUEST_PASSWORD' | sudo -S -p '' systemctl poweroff" >/dev/null 2>&1 || true
+  for _ in $(seq 1 60); do kill -0 "$pid" 2>/dev/null || return 0; sleep 1; done
+  kill "$pid" 2>/dev/null || true
+  echo "omvm-host: the guest didn't power off in 60 s; stopped QEMU" >&2
+}
+
 cmd=${1:-}
 shift || true
 case $cmd in
   ready) wait_ready ;;
   fetch) cmd_fetch "$@" ;;
   boot) cmd_boot ;;
+  shutdown) cmd_shutdown ;;
   install) cmd_install ;;
   guest) guest "$@" ;;
   gsh) gsh "$@" ;;

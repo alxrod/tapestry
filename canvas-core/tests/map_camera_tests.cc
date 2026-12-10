@@ -1,6 +1,7 @@
 #include "canvas_core/canvas_engine.h"
 #include "canvas_core/map_camera.h"
 #include "canvas_core/presentation_ledger.h"
+#include "canvas_core/workspace_layout.h"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
@@ -827,6 +828,53 @@ void SecondaryPressElsewhereStartsNothing() {
   engine.PointerUp(spots.body,3,1101);
   CHECK(engine.layout().mode==Mode::kMap);
 }
+// A secondary press that starts nothing leaves an open stack spread open; one
+// that starts the selection rectangle gathers it, as a primary press does.
+void RefusedSecondaryPressKeepsTheSpread() {
+  Policy policy;policy.title_height=30;policy.control_size=0;policy.live_map=true;
+  CanvasEngine engine(Layout{},policy);
+  engine.SetViewport({0,32,1920,1048},0);
+  for(Id window:{201,202,203,204}) {
+    Layout draft=engine.layout();
+    CHECK(AdmitLayoutWindow(draft,window,0,true,
+        NewWindowBounds(draft,engine.viewport(),engine.policy()),engine.policy(),
+        AdmissionPlacement::kSeparateCard));
+    CHECK(engine.ObserveMembership(draft,window/10.0));
+  }
+  engine.Deactivate(50);
+  const auto title=[](const PresentedCard& card) {
+    return Point{card.hits.title.x+card.hits.title.width/2,card.hits.title.y+card.hits.title.height/2};
+  };
+  // Drag the second card's title onto the first: a stack of two.
+  const auto shown=engine.Project(100).cards;
+  CHECK(shown.size()==4);
+  engine.PointerDown(title(shown[1]),1,1,110);
+  engine.PointerMove(title(shown[0]),130);
+  engine.PointerUp(title(shown[0]),1,140);
+  engine.Deactivate(150);
+  Id stacked=0;
+  for(const auto& card:engine.layout().cards) if(card.windows.size()==2) stacked=card.id;
+  CHECK(stacked!=0);
+  const auto open_spread=[&](double now) {
+    const auto cards=engine.Project(now).cards;
+    const auto stack=std::ranges::find(cards,stacked,&PresentedCard::card);
+    engine.PointerDown(title(*stack),1,1,now+10);engine.PointerUp(title(*stack),1,now+20);
+    engine.Perform(Action::kStackSpread,now+100);
+    CHECK(engine.stack_spread_open());
+    const auto later=engine.Project(now+1800).cards;
+    return *std::ranges::find_if(later,[&](const auto& c){return c.card!=stacked;});
+  };
+  const auto other=open_spread(200);
+  CHECK(!engine.PointerDown(title(other),3,1,2100));
+  CHECK(engine.gesture().kind==GestureKind::kIdle && engine.stack_spread_open());
+  engine.PointerUp(title(other),3,2110);
+  CHECK(engine.stack_spread_open());
+  // The bare ground above the cards' row, inside the Map.
+  const Point ground{other.bounds.x+other.bounds.width/2,engine.viewport().y+8};
+  CHECK(engine.PointerDown(ground,3,1,2200));
+  CHECK(engine.gesture().kind==GestureKind::kSelection && !engine.stack_spread_open());
+  engine.Cancel(2210);
+}
 int main() {
   CompositionPreservesWindowCurvesAndPhysicalVelocity();
   DelayedCameraGrabPreservesBothScreenAndAuthoredPosition();
@@ -845,6 +893,7 @@ int main() {
   TrackpadPrimaryDragStillDrawsTheMarquee();
   SecondaryDragDrawsTheMarquee();
   SecondaryPressElsewhereStartsNothing();
+  RefusedSecondaryPressKeepsTheSpread();
   GlidePresentsExactlyTheWindowsOnScreen();
   WheelStreamsKeepTheirOwnMomentum();
   ScrollInertiaDecaysExponentiallyAndLandsAtRest();

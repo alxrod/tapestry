@@ -2152,7 +2152,9 @@ bool CanvasEngine::PointerDown(Point p, int button, int clicks, double now,
           return true;
         }
   const Id old_spread = spread_card_;
-  spread_card_ = 0;
+  // A primary press past the spread gathers it; a secondary one only once it
+  // starts the selection rectangle, below.
+  if (!secondary) spread_card_ = 0;
   for (const auto& control : presented.unlink_controls)
     if (control.bounds.contains(p)) {
       if (secondary) return false;
@@ -2278,6 +2280,7 @@ bool CanvasEngine::PointerDown(Point p, int button, int clicks, double now,
     const auto h = it->hits;
     if (policy_.live_map && layout_.mode == Mode::kMap &&
         corner == ResizeCorner::kNone && h.content.contains(p)) {
+      spread_card_ = 0;
       gesture_.kind = GestureKind::kMapOpen;
       return true;
     }
@@ -2327,8 +2330,10 @@ bool CanvasEngine::PointerDown(Point p, int button, int clicks, double now,
     return true;
   }
   if (live_front_body) return false;
-  // A primary drag on empty Map canvas draws the selection rectangle.
+  // A drag on empty Map canvas draws the selection rectangle (a mouse's
+  // primary drag pans instead: PointerMove).
   if (layout_.mode == Mode::kMap && host_viewport_.contains(p)) {
+    spread_card_ = 0;
     gesture_.kind = GestureKind::kSelection;
     return true;
   }

@@ -225,6 +225,11 @@ bool g_map_cursor = false;
 
 }  // namespace
 
+bool mapHasPointerAt(Vector2D pos, PHLMONITOR mon) {
+  PHLMONITOR at;
+  return mon && !shouldYieldPointer(pos, at) && at == mon;
+}
+
 void takeMapCursor() {
   if (g_map_cursor) return;
   g_map_cursor = true;
@@ -256,10 +261,15 @@ void onMouseMove(Vector2D pos, Event::SCallbackInfo& info) {
   PHLMONITOR mon;
   if (shouldYieldPointer(pos, mon)) {
     releaseMapCursor();  // Hyprland's handling sets the cursor for what is under it
-    // Off the Map (onto the bar, a dialog): no title bar is under the pointer any more.
-    if (auto* st = mon ? g_session.activeMapStateForMonitor(mon) : nullptr; st && st->hoveredTitle()) {
-      st->clearTitleHover();
-      g_session.damageMapViewport(mon);
+    // Off the Map (onto the bar, a dialog): no title bar or breadcrumb link is under the pointer
+    // any more.
+    if (auto* st = mon ? g_session.activeMapStateForMonitor(mon) : nullptr; st) {
+      const auto map_ws = mon->m_activeWorkspace ? hc::numberedID(mon->m_activeWorkspace) : std::nullopt;
+      const bool crumb_lit = map_ws && drawnBreadcrumbLit(*map_ws);
+      if (st->hoveredTitle() || crumb_lit) {
+        st->clearTitleHover();
+        g_session.damageMapViewport(mon);
+      }
     }
     return;
   }
@@ -337,6 +347,37 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
     g_pick_press = true;
     info.cancelled = true;
     return;
+  }
+
+  // The breadcrumb at the Map's top-left (breadcrumb.hpp) takes every press on it, so none starts a
+  // pan or a marquee or reaches a card beneath; a primary click on a level above the one viewed goes
+  // straight there, as climbing to it would (jumpTo). An edge marker drawn over it keeps its own
+  // presses. With Ctrl or Shift held the press goes nowhere: a jump would drop the pick unseen. A
+  // title being typed keeps what was typed, as with a press anywhere else. After a jump, the second
+  // click of a double-click is nobody's, as after entering a group: on a collapsed path it would
+  // land on the link now under it and jump again.
+  if (pressed && st->engine().gesture().kind == holodesk::canvas::GestureKind::kIdle) {
+    const auto map_ws = mon->m_activeWorkspace ? hc::numberedID(mon->m_activeWorkspace) : std::nullopt;
+    const auto* crumbs = map_ws ? drawnBreadcrumb(*map_ws) : nullptr;
+    const auto* frame = g_session.cachedFrame(mon);
+    const bool on_marker = frame && edge_markers::at(frame->markers, local);
+    const auto crumb_press = crumbs ? breadcrumb::press(*crumbs, local, on_marker, btn == 1, ctrlHeld() || shiftHeld())
+                                    : breadcrumb::Press{};
+    if (crumb_press.taken) {
+      if (g_session.titleEdit()) g_session.endTitleEdit(/*keep=*/true);
+      if (crumb_press.jump) {
+        const auto moved = st->jumpTo(*crumb_press.jump, now);
+        if (moved.action != NavAction::kNone) {
+          g_ignore_presses_until_ms = now + kDoubleClickMs;
+          g_pick_press = true;  // its release is nobody's either
+        }
+        g_session.applyNavigation(mon, *st, moved);
+      }
+      g_clicks.reset();
+      g_session.onMapInputMutated(mon, *st, now);
+      info.cancelled = true;
+      return;
+    }
   }
 
   // While a group's title is typed, a press on its title bar (but its minus) is taken, so it

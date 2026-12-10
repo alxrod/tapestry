@@ -408,6 +408,12 @@ const std::string kPencilGlyph = "\u270E";
 
 // How wide each group card's title was drawn last, by workspace and card (drawnGroupTitleWidth).
 std::map<std::pair<WorkspaceId, holodesk::canvas::Id>, double> g_group_title_w;
+// The breadcrumb drawn last on each workspace's Map (drawnBreadcrumb), and whether a link was lit.
+struct DrawnBreadcrumb {
+  breadcrumb::Layout layout;
+  bool lit = false;
+};
+std::map<WorkspaceId, DrawnBreadcrumb> g_breadcrumbs;
 
 void emitRect(Render::CRenderContext& ctx, const holodesk::canvas::Bounds& local_dip,
               const CBox& clip_px, double scale, const CHyprColor& color, int round_px = 0) {
@@ -994,6 +1000,94 @@ void renderMapOverlays(Render::CRenderContext& ctx, PHLMONITOR mon, const Monito
   }
 }
 
+void renderBreadcrumb(Render::CRenderContext& ctx, PHLMONITOR mon, const MonitorMapFrame& frame,
+                      const CanvasTheme& theme, float alpha, const BreadcrumbPointer* pointer) {
+  const WorkspaceId ws = frame.workspace_id;
+  // Only where there are groups to be in: a workspace without any looks as it always did.
+  if (!mon || !g_pHyprRenderer || !frame.breadcrumb) {
+    if (pointer) g_breadcrumbs.erase(ws);
+    return;
+  }
+  const double scale = mon->m_scale;
+  const uint32_t ink = theme.titlebar_fg;
+  const int pt_px = std::max(6, static_cast<int>(std::llround(12 * scale)));
+  const int title_max_px = quantizeTextMaxWidthPx(breadcrumb::kMaxTitleWidth, scale);
+  const int mark_max_px = quantizeTextMaxWidthPx(64, scale);
+  const auto width_of = [scale](const SP<Render::ITexture>& t) {
+    return t && t->m_size.x > 0 ? t->m_size.x / scale : 0.0;
+  };
+
+  // Each part's text, measured as it will be drawn: the level viewed in bold, as the agents' tabs.
+  std::vector<LevelId> path;
+  for (const auto& [level, title] : frame.breadcrumb_path) path.push_back(level);
+  const auto home = g_text_lru.get(std::string(breadcrumb::kHomeGlyph), ink, pt_px, mark_max_px);
+  const auto separator = g_text_lru.get(std::string(breadcrumb::kSeparator), ink, pt_px, mark_max_px);
+  const auto ellipsis = g_text_lru.get(std::string(breadcrumb::kEllipsis), ink, pt_px, mark_max_px);
+  breadcrumb::Widths widths{width_of(home), {}, width_of(separator), width_of(ellipsis)};
+  std::vector<SP<Render::ITexture>> titles;
+  for (std::size_t i = 0; i < path.size(); ++i) {
+    const std::string& title = frame.breadcrumb_path[i].second;
+    titles.push_back(i + 1 == path.size() ? tabText(title, ink, pt_px, title_max_px)
+                                          : g_text_lru.get(title, ink, pt_px, title_max_px));
+    widths.groups.push_back(width_of(titles.back()));
+  }
+  const auto area = frame.ui_area.width > 0.0 && frame.ui_area.height > 0.0 ? frame.ui_area : frame.map_viewport;
+  auto layout = breadcrumb::layout(path, widths, area);
+
+  const CBox clip_px = toMonitorPxBox(frame.draw_box, scale);
+  const CBox pill_px = toMonitorPxBox(layout.pill, scale);
+  const CBox pill_clip = pill_px.intersection(clip_px);
+  const auto lit = pointer ? breadcrumb::litLink(layout, pointer->at, pointer->map_has_pointer, pointer->on_marker,
+                                                 pointer->gesture_active)
+                           : std::nullopt;
+  if (alpha > 0.0f && !pill_clip.empty()) {
+    emitRect(ctx, layout.pill, clip_px, scale, rgbaToHyprColor(theme.titlebar_bg, 0.92f * alpha),
+             static_cast<int>(std::llround(breadcrumb::kHeight / 2 * scale)));
+    for (std::size_t i = 0; i < layout.segments.size(); ++i) {
+      const auto& seg = layout.segments[i];
+      SP<Render::ITexture> tex;
+      float strength = 1.0f;
+      switch (seg.kind) {
+        case breadcrumb::Kind::kHome: tex = home; break;
+        case breadcrumb::Kind::kGroup: tex = seg.index < titles.size() ? titles[seg.index] : nullptr; break;
+        case breadcrumb::Kind::kSeparator: tex = separator; break;
+        case breadcrumb::Kind::kEllipsis: tex = ellipsis; break;
+      }
+      if (seg.kind == breadcrumb::Kind::kSeparator || seg.kind == breadcrumb::Kind::kEllipsis) strength = 0.45f;
+      else if (!seg.current) strength = 0.7f;
+      // The link under the pointer: a soft backdrop, as the stack badge has, and full-strength text.
+      if (lit == i) {
+        emitRect(ctx, {seg.box.x, seg.box.y + 4, seg.box.width, seg.box.height - 8}, pill_clip, scale,
+                 rgbaToHyprColor(ink, alpha * 0.14f), static_cast<int>(std::llround(4.0 * scale)));
+        strength = 1.0f;
+      }
+      if (!tex || tex->m_size.x <= 0 || tex->m_size.y <= 0) continue;
+      CTexPassElement::SRenderData td;
+      td.tex = tex;
+      td.box = CBox{std::round(seg.text.x * scale), pill_px.y + std::round((pill_px.h - tex->m_size.y) * 0.5),
+                    tex->m_size.x, tex->m_size.y};
+      td.a = std::clamp(alpha * strength, 0.0f, 1.0f);
+      td.clipRegion = CRegion{pill_clip};
+      hc::addPass(ctx, makeUnique<CTexPassElement>(td));
+    }
+  }
+  if (pointer) g_breadcrumbs[ws] = {std::move(layout), lit.has_value()};
+}
+
+const breadcrumb::Layout* drawnBreadcrumb(WorkspaceId ws) {
+  const auto it = g_breadcrumbs.find(ws);
+  return it == g_breadcrumbs.end() ? nullptr : &it->second.layout;
+}
+
+bool drawnBreadcrumbLit(WorkspaceId ws) {
+  const auto it = g_breadcrumbs.find(ws);
+  return it != g_breadcrumbs.end() && it->second.lit;
+}
+
+void pruneBreadcrumbs(const std::function<bool(WorkspaceId)>& keep) {
+  std::erase_if(g_breadcrumbs, [&](const auto& e) { return !keep(e.first); });
+}
+
 void warmAppIcons(const std::vector<std::string>& classes) {
   const auto dirs = app_icons::dataDirs();
   const auto entries = app_icons::readEntries(dirs);
@@ -1109,6 +1203,7 @@ void resetChromeCaches() noexcept {
   g_text_lru.clear();
   g_edit_lru.clear();
   g_group_title_w.clear();
+  g_breadcrumbs.clear();
   g_icon_files.clear();
   g_icon_textures.clear();
 }

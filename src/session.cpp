@@ -234,6 +234,7 @@ void MapSession::uninstall() {
   title_edit_.reset();
   group_blends_.clear();
   pruneGroupTitleWidths([](WorkspaceId, holodesk::canvas::Id) { return false; });
+  pruneBreadcrumbs([](WorkspaceId) { return false; });
 
   // Hidden windows need nothing here: unregistering the canvas layout swaps each canvas
   // workspace back to dwindle, and CAlgorithm::updateTiledAlgo unhides every target.
@@ -1207,6 +1208,7 @@ void MapSession::pruneGroupChrome() {
     const auto* st = open(ws);
     return st && st->hasLevel(groupOfCard(card));
   });
+  pruneBreadcrumbs([&](WorkspaceId ws) { return open(ws) != nullptr; });
 }
 
 void MapSession::dropStaleTitleEdit() {
@@ -2353,9 +2355,15 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
     // the insets are 0 and they sit along the view's own sides.
     const auto safe = xrealSafeArea(mon);
     const auto screen = mon->logicalBox();
-    frame.markers = edge_markers::place(
-        motion_frame.samples, map_vp,
-        edge_markers::insideInsets(map_vp, screen.w, screen.h, safe.left, safe.top, safe.right, safe.bottom));
+    const auto clear =
+        edge_markers::insideInsets(map_vp, screen.w, screen.h, safe.left, safe.top, safe.right, safe.bottom);
+    frame.ui_area = clear.width > 0.0 && clear.height > 0.0 ? clear : map_vp;
+    frame.markers = edge_markers::place(motion_frame.samples, map_vp, clear);
+    frame.breadcrumb = !st->groups().empty();
+    frame.breadcrumb_path.clear();
+    if (frame.breadcrumb)
+      for (const GroupId g : st->levelPath(st->viewedLevel()))
+        frame.breadcrumb_path.emplace_back(g, groupDisplayTitle(st->groupTitle(g)));
     // A window group's marker shows its title's first letter where an app's shows its icon.
     for (auto& m : frame.markers)
       if (!m.more && isGroupCard(m.window)) m.label = groupMarkerLetter(st->groupTitle(groupOfCard(m.window)));
@@ -2521,11 +2529,28 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
     // off screen, fading in with the cards over the descent and out with them as the Map closes
     // (fade_out is empty while the Map is open).
     renderMapOverlays(ctx, mon, it->second, theme);
-    if (st->mapOpen())
+    if (st->mapOpen()) {
+      // Where in the groups the Map is: the breadcrumb, under the markers (input takes a marker's
+      // press first). The link under the pointer lights up where a press there would be the
+      // breadcrumb's (input's rules); every move redraws the Map.
+      BreadcrumbPointer pointer;
+      if (g_pInputManager) {
+        const auto at = g_pInputManager->getMouseCoordsInternal();
+        if (mon->logicalBox().containsPoint(at)) {
+          pointer.at = holodesk::canvas::Point{at.x - mon->m_position.x, at.y - mon->m_position.y};
+          pointer.map_has_pointer = mapHasPointerAt(at, mon);
+          pointer.on_marker = edge_markers::at(it->second.markers, *pointer.at) != 0;
+        }
+      }
+      pointer.gesture_active = st->engine().gesture().kind != holodesk::canvas::GestureKind::kIdle;
+      renderBreadcrumb(ctx, mon, it->second, theme, static_cast<float>(fade_in), &pointer);
       renderEdgeMarkers(ctx, mon, it->second, theme, static_cast<float>(fade_in));
-    else
+    } else {
+      // The breadcrumb fades out with the cards, showing where the Map was as it closed.
+      renderBreadcrumb(ctx, mon, it->second, theme, static_cast<float>(fade_out.value_or(1.0)), nullptr);
       renderEdgeMarkers(ctx, mon, closingMarkers(it->second, *st), theme,
                         static_cast<float>(fade_out.value_or(1.0)));
+    }
     return;
   }
 

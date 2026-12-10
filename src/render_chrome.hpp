@@ -2,6 +2,7 @@
 // Map-only scrolling black dotted ground (9 KB 1-tile GL_REPEAT) + native Omarchy chrome.
 #pragma once
 
+#include "breadcrumb.hpp"
 #include "group_chrome.hpp"
 #include "island.hpp"
 #include "session.hpp"
@@ -70,6 +71,31 @@ void pruneGroupTitleWidths(const std::function<bool(WorkspaceId, holodesk::canva
 
 void renderMapOverlays(Render::CRenderContext& ctx, PHLMONITOR mon, const MonitorMapFrame& frame,
                        const CanvasTheme& theme);
+
+// Where the pointer is for the breadcrumb, and what keeps a link under it from lighting
+// (breadcrumb::litLink): the Map yielding the pointer, an edge marker, a gesture under way.
+struct BreadcrumbPointer {
+  std::optional<holodesk::canvas::Point> at;  // monitor-local; none off the monitor
+  bool map_has_pointer = false;
+  bool on_marker = false;
+  bool gesture_active = false;
+};
+
+// The breadcrumb at the top-left of `frame`'s Map (breadcrumb.hpp), from the path the frame took
+// (frame.breadcrumb, on a workspace with at least one window group): a pill in the title bars'
+// colours with the home icon, then the groups from the top down to the one viewed, the last in
+// bold and the rest dimmed; the link under `pointer` lit up. At `alpha`. With a `pointer` (the Map
+// open), keeps what it drew for drawnBreadcrumb, or forgets the workspace's when it draws none;
+// without one (the Map fading out as it closes), only draws.
+void renderBreadcrumb(Render::CRenderContext& ctx, PHLMONITOR mon, const MonitorMapFrame& frame,
+                      const CanvasTheme& theme, float alpha, const BreadcrumbPointer* pointer);
+// The breadcrumb drawn last on workspace `ws`'s Map, for a press to be hit where it is; none
+// when none shows.
+const breadcrumb::Layout* drawnBreadcrumb(WorkspaceId ws);
+// Whether it was drawn with a link lit: the pointer leaving the Map for the bar redraws it unlit.
+bool drawnBreadcrumbLit(WorkspaceId ws);
+// Forget the breadcrumbs of the workspaces `keep` says no to (their Maps closed).
+void pruneBreadcrumbs(const std::function<bool(WorkspaceId)>& keep);
 
 // Look up the icon files of these window classes for the Map's edge markers, replacing what an
 // earlier lookup found for them, so a frame only decodes a known file. Called as the Map opens.

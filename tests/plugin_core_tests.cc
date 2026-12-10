@@ -5,6 +5,7 @@
 #include "app_icons.hpp"
 #include "app_windows.hpp"
 #include "aspect.hpp"
+#include "breadcrumb.hpp"
 #include "build_identity.hpp"
 #include "chrome_layout.hpp"
 #include "dot_ground.hpp"
@@ -5788,6 +5789,168 @@ void TestGroupMarkerLetter() {
   CHECK(groupMarkerLetter("  x") == "X");
 }
 
+// The breadcrumb at the Map's top-left: home alone at the top; home / A / B inside B; a long path
+// keeps home, the first group and the last two around a "…"; each link hit where it is drawn.
+void TestBreadcrumbLayout() {
+  namespace bc = breadcrumb;
+  const Bounds area{0, 32, 1920, 1048};
+  bc::Widths w;
+  w.home = 14;
+  w.separator = 8;
+  w.ellipsis = 8;
+  const auto mid = [](const Bounds& b) { return Point{b.x + b.width / 2, b.y + b.height / 2}; };
+
+  // The top: home only, the current level, so no link.
+  auto top = bc::layout({}, w, area);
+  CHECK(top.segments.size() == 1 && top.segments[0].kind == bc::Kind::kHome && top.segments[0].current);
+  CHECK(!top.segments[0].clickable());
+  CHECK(top.pill.x == area.x + bc::kInset && top.pill.y == area.y + bc::kInset && top.pill.height == bc::kHeight);
+  CHECK(top.pill.width == 2 * bc::kPillPad + 2 * bc::kLabelPad + w.home);
+  CHECK(bc::contains(top, mid(top.pill)) && !bc::levelAt(top, mid(top.pill)));
+  CHECK(!bc::contains(top, {top.pill.right() + 1, mid(top.pill).y}));
+  CHECK(!bc::contains(bc::Layout{}, {0, 0}));
+
+  // Two deep: home / A / B, B the current one.
+  const GroupId A = 3, B = 7;
+  w.groups = {40, 60};
+  auto two = bc::layout({A, B}, w, area);
+  CHECK(two.segments.size() == 5);
+  const std::vector<bc::Kind> kinds{bc::Kind::kHome, bc::Kind::kSeparator, bc::Kind::kGroup, bc::Kind::kSeparator,
+                                    bc::Kind::kGroup};
+  for (std::size_t i = 0; i < kinds.size(); ++i) CHECK(two.segments[i].kind == kinds[i]);
+  CHECK(two.segments[2].level == A && two.segments[4].level == B && two.segments[4].current);
+  CHECK(two.segments[2].text.width == 40 && two.segments[2].text.x == two.segments[2].box.x + bc::kLabelPad);
+  // Side by side, left to right, inside the pill.
+  for (std::size_t i = 1; i < two.segments.size(); ++i)
+    CHECK(two.segments[i].box.x == two.segments[i - 1].box.right());
+  CHECK(two.segments.front().box.x == two.pill.x + bc::kPillPad);
+  CHECK(two.segments.back().box.right() + bc::kPillPad == two.pill.right());
+  // Each link takes a click on it, the separators and the current level none.
+  CHECK(bc::levelAt(two, mid(two.segments[0].box)) == std::optional<LevelId>(kTopLevel));
+  CHECK(bc::levelAt(two, mid(two.segments[2].box)) == std::optional<LevelId>(A));
+  CHECK(!bc::levelAt(two, mid(two.segments[1].box)) && !bc::levelAt(two, mid(two.segments[3].box)));
+  CHECK(!bc::levelAt(two, mid(two.segments[4].box)) && bc::contains(two, mid(two.segments[4].box)));
+  CHECK(bc::linkAt(two, mid(two.segments[2].box)) == std::optional<std::size_t>(2));
+  // Its edges: the first pixel of A is A's, the pixel before it the separator's.
+  CHECK(bc::levelAt(two, {two.segments[2].box.x, mid(two.pill).y}) == std::optional<LevelId>(A));
+  CHECK(!bc::levelAt(two, {two.segments[2].box.x - 0.5, mid(two.pill).y}));
+  // A title is held to kMaxTitleWidth.
+  w.groups = {900, 60};
+  CHECK(bc::layout({A, B}, w, area).segments[2].text.width == bc::kMaxTitleWidth);
+
+  // Five deep and too wide for 45% of the view: home / G1 / … / G4 / G5.
+  const std::vector<LevelId> deep{11, 12, 13, 14, 15};
+  w.groups = {170, 170, 170, 170, 170};
+  auto five = bc::layout(deep, w, area);
+  std::vector<bc::Kind> got;
+  for (const auto& s : five.segments) got.push_back(s.kind);
+  CHECK(got == std::vector<bc::Kind>({bc::Kind::kHome, bc::Kind::kSeparator, bc::Kind::kGroup, bc::Kind::kSeparator,
+                                      bc::Kind::kEllipsis, bc::Kind::kSeparator, bc::Kind::kGroup,
+                                      bc::Kind::kSeparator, bc::Kind::kGroup}));
+  CHECK(five.segments[2].level == 11 && five.segments[6].level == 14 && five.segments[8].level == 15);
+  CHECK(five.segments[8].current && !five.segments[4].clickable());
+  CHECK(!bc::levelAt(five, mid(five.segments[4].box)) && bc::contains(five, mid(five.segments[4].box)));
+  CHECK(bc::levelAt(five, mid(five.segments[6].box)) == std::optional<LevelId>(14));
+  CHECK(five.pill.width <= bc::kMaxViewShare * area.width);
+  // The same path with room for it, or only three deep, isn't cut.
+  w.groups = {20, 20, 20, 20, 20};
+  CHECK(bc::layout(deep, w, area).segments.size() == 11);
+  w.groups = {600, 600, 600};
+  CHECK(bc::layout({11, 12, 13}, w, area).segments.size() == 7);
+  // On the glasses, inside the safe area they are given.
+  const Bounds safe{300, 120, 1320, 840};
+  CHECK(bc::layout({}, w, safe).pill.x == 308 && bc::layout({}, w, safe).pill.y == 128);
+
+  // A press: a primary click on a link jumps; a secondary one, or one with Ctrl or Shift held (a
+  // pick under way), is taken and goes nowhere; a separator or the current level is taken too; an
+  // edge marker over the pill keeps its press; off the pill nothing is taken.
+  const Point on_a = mid(two.segments[2].box);
+  auto p = bc::press(two, on_a, /*on_marker=*/false, /*primary=*/true, /*pick_held=*/false);
+  CHECK(p.taken && p.jump == std::optional<LevelId>(A));
+  p = bc::press(two, on_a, false, /*primary=*/false, false);
+  CHECK(p.taken && !p.jump);
+  p = bc::press(two, on_a, false, true, /*pick_held=*/true);
+  CHECK(p.taken && !p.jump);
+  p = bc::press(two, mid(two.segments[1].box), false, true, false);
+  CHECK(p.taken && !p.jump);
+  p = bc::press(two, mid(two.segments[4].box), false, true, false);
+  CHECK(p.taken && !p.jump);
+  p = bc::press(two, on_a, /*on_marker=*/true, true, false);
+  CHECK(!p.taken && !p.jump);
+  p = bc::press(two, {two.pill.right() + 5, on_a.y}, false, true, false);
+  CHECK(!p.taken && !p.jump);
+
+  // The link under the pointer lights only where a press would be the breadcrumb's.
+  CHECK(bc::litLink(two, on_a, /*map_has_pointer=*/true, false, false) == std::optional<std::size_t>(2));
+  CHECK(!bc::litLink(two, std::nullopt, true, false, false));
+  CHECK(!bc::litLink(two, on_a, /*map_has_pointer=*/false, false, false));  // a dialog above the Map
+  CHECK(!bc::litLink(two, on_a, true, /*on_marker=*/true, false));
+  CHECK(!bc::litLink(two, on_a, true, false, /*gesture_active=*/true));
+  CHECK(!bc::litLink(two, mid(two.segments[4].box), true, false, false));  // the current level
+}
+
+// A click on the breadcrumb: straight to a level above, as if up were pressed once per level, so
+// down retraces each; anything but an ancestor of the viewed level, itself included, is refused.
+void TestNavigatorJumpTo() {
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  const WindowId c1 = 5601, c2 = 5602, b1 = 5603, a1 = 5604, t1 = 5605, d1 = 5606, d2 = 5607;
+  for (WindowId w : {c1, c2, b1, a1, t1, d1, d2}) CHECK(ws.admitWindow(w, /*tiled=*/false, 10));
+  const GroupId C = ws.createGroup(kTopLevel, {c1, c2}, 20);
+  const GroupId B = ws.createGroup(kTopLevel, {groupCardId(C), b1}, 30);
+  const GroupId A = ws.createGroup(kTopLevel, {groupCardId(B), a1}, 40);
+  const GroupId D = ws.createGroup(kTopLevel, {d1, d2}, 45);
+  CHECK_TREE(ws);
+  CHECK(ws.levelPath(kTopLevel).empty() && ws.levelPath(99).empty());
+  CHECK(ws.levelPath(C) == std::vector<GroupId>({A, B, C}));
+  CHECK(ws.levelPath(D) == std::vector<GroupId>{D});
+
+  // Closed, nothing moves.
+  CHECK(ws.jumpTo(kTopLevel, 50).action == NavAction::kNone);
+  ws.setMapOpen(true);
+  CHECK(ws.enter(C, 60).action == NavAction::kSwitchedLevel && ws.viewedLevel() == C);
+  // The level viewed, one inside it, a sibling's, one gone: refused, nothing changes.
+  for (LevelId bad : {C, D, LevelId{99}}) {
+    const auto r = ws.jumpTo(bad, 70);
+    CHECK(r.action == NavAction::kNone && !r.level_changed);
+    CHECK(ws.viewedLevel() == C && ws.trail().empty());
+  }
+
+  // Two up, to A: the trail holds C then B, as two presses of up leave it, and A's Map shows B's card.
+  auto r = ws.jumpTo(A, 80);
+  CHECK(r.action == NavAction::kSwitchedLevel && r.level_changed);
+  CHECK(ws.viewedLevel() == A && ws.trail() == std::vector<LevelId>({C, B}));
+  CHECK(ws.levelPath(ws.viewedLevel()) == std::vector<GroupId>{A});
+  {
+    const auto card = *ws.itemBounds(groupCardId(B));
+    const double zoom = MapScale(ws.engine().viewport());
+    const double left = ws.engine().layout().camera_x, right = left + ws.engine().viewport().width / zoom;
+    CHECK(card.x >= left && card.right() <= right);
+  }
+  CHECK_TREE(ws);
+  CHECK(ws.jumpTo(B, 85).action == NavAction::kNone);  // below, not above
+  // Down retraces: B, then C.
+  CHECK(ws.down(90).action == NavAction::kSwitchedLevel && ws.viewedLevel() == B);
+  CHECK(ws.trail() == std::vector<LevelId>{C});
+  CHECK(ws.down(100).action == NavAction::kSwitchedLevel && ws.viewedLevel() == C && ws.trail().empty());
+
+  // Home from C after one press of up: the trail goes on from it, C, B, A.
+  CHECK(ws.up(110).action == NavAction::kSwitchedLevel && ws.trail() == std::vector<LevelId>{C});
+  r = ws.jumpTo(kTopLevel, 120);
+  CHECK(r.action == NavAction::kSwitchedLevel && ws.viewedLevel() == kTopLevel);
+  CHECK(ws.trail() == std::vector<LevelId>({C, B, A}));
+  CHECK(ws.jumpTo(kTopLevel, 125).action == NavAction::kNone);  // already there
+  CHECK_TREE(ws);
+  for (LevelId want : {A, B, C}) {
+    CHECK(ws.down(130).action == NavAction::kSwitchedLevel);
+    CHECK(ws.viewedLevel() == want);
+  }
+  CHECK(ws.trail().empty());
+  // Nothing was tiled or hidden on the way.
+  CHECK(ws.activeWindows().empty());
+  CHECK_TREE(ws);
+}
+
 // The title bar under the pointer, for the pencil: only a group's, only its bar, only while idle.
 void TestGroupTitleHover() {
   WorkspaceCanvasManager mgr;
@@ -5836,6 +5999,8 @@ int main() {
   TestTitleCaret();
   TestTitleKeys();
   TestGroupMarkerLetter();
+  TestBreadcrumbLayout();
+  TestNavigatorJumpTo();
   TestGroupTitleHover();
   TestNativeCardConstraints();
   TestGroupReport();

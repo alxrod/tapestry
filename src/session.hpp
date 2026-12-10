@@ -54,6 +54,14 @@ struct MonitorMapFrame {
   holodesk::canvas::Presentation presentation;
   // The edge markers for windows off screen, from the same frame (kept while the Map fades out).
   std::vector<edge_markers::Marker> markers;
+  // The part of map_viewport UI may use: on the glasses, inside their safe area (the markers keep
+  // to it, and the breadcrumb sits in its top-left corner); the whole view elsewhere.
+  holodesk::canvas::Bounds ui_area;
+  // The breadcrumb from the same frame (breadcrumb.hpp): shown while the workspace has a window
+  // group; the groups from the top down to the level viewed, each with its title as shown. Kept
+  // while the Map fades out.
+  bool breadcrumb = false;
+  std::vector<std::pair<LevelId, std::string>> breadcrumb_path;
   double camera_x = 0.0;
   double camera_y = 0.0;
   bool drawn_this_frame = false;

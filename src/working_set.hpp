@@ -1376,6 +1376,36 @@ class WorkspaceCanvasState {
     return r;
   }
 
+  // A click on the Map's breadcrumb (breadcrumb.hpp): straight to `ancestor`, a level the viewed
+  // one is inside, as if up() were pressed once for each level between. Each level climbed out of
+  // goes on the trail, so down() retraces them one at a time, and every Map passed is scrolled to
+  // the card of the group it was left for, as up() leaves it. Any other level, the viewed one
+  // included, is refused (kNone).
+  NavResult jumpTo(LevelId ancestor, double now) {
+    if (!map_open_ || ancestor == viewed_ || !levels_.contains(ancestor) || !isAncestorOrSelf(ancestor, viewed_))
+      return {};
+    NavResult r;
+    for (std::size_t hops = 0; viewed_ != ancestor && hops < levels_.size(); ++hops)
+      if (up(now).action != NavAction::kSwitchedLevel) break;
+    r.level_changed = true;
+    r.action = NavAction::kSwitchedLevel;
+    return r;
+  }
+
+  // The groups from the one at the top down to `level` (`level` last), as the breadcrumb names
+  // them; empty for the top level or no such level.
+  std::vector<GroupId> levelPath(LevelId level) const {
+    std::vector<GroupId> path;
+    for (std::size_t hops = 0; level != kTopLevel && hops < levels_.size(); ++hops) {
+      const auto it = levels_.find(level);
+      if (it == levels_.end()) return {};
+      path.push_back(level);
+      level = it->second.parent;
+    }
+    std::ranges::reverse(path);
+    return path;
+  }
+
   // SUPER+SHIFT+E or a swipe straight down: back down the trail one level; with no trail, toward
   // focus mode. Above the tiled level (a group op made a group of the tiled windows from here, or
   // the trail was cut), one level down the path to it, so down, down reaches its focus mode as if

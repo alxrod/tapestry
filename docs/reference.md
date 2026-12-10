@@ -684,6 +684,14 @@ above. A group whose last window closes or moves away goes too.
 `SUPER+E` used to toggle the Map. It now only opens it (`hyprctl tapestry-map open`; opening an
 open Map does nothing), so the key is free to climb.
 
+**Where you are.** On a workspace with any window group, the Map's top-left corner (below the bar;
+on the glasses, inside their safe area) shows a breadcrumb: a home icon for the top Map, then the
+group you're in and each group around it, from the top down, as in home / Work / Docs. The group
+you're in is bold. Click home or any group before it to go straight there. That counts as climbing,
+so `SUPER+SHIFT+E` or a swipe down retraces each level back down. A path too long for the corner
+keeps home, the first group and the last two, with `…` for the groups between. A workspace without
+groups shows no breadcrumb.
+
 **Focus mode and groups.** Focus mode shows the windows of one level, and the Map opens on that
 level: after you group everything tiled, that is the group's Map. Leaving the Map with a pick
 from a group makes that group the level focus mode shows. Each level remembers the windows focus

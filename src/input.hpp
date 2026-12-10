@@ -19,4 +19,9 @@ void releaseMapCursor();
 // A Map closed: presses held back after a click entered a window group count again.
 void resetMapPresses();
 
+// Whether `mon`'s open Map has the pointer at `pos` (global): false wherever a press there would
+// not be the Map's (the bar, a dialog or popup above the Map, a pointer grab, a drag-and-drop,
+// another monitor). The breadcrumb lights a link only where it does.
+bool mapHasPointerAt(Vector2D pos, PHLMONITOR mon);
+
 }  // namespace omarchy::canvas

@@ -244,10 +244,13 @@ cmd_boot() {
   # otherwise keep every run's.
   rm -rf "$VM/videos"
   mkdir -p "$VM/run"
+  # The build cache's disk: outside the run overlay, so it outlives every boot on this machine.
+  # Sparse; ccache keeps itself under 8 GB on it.
+  [[ -f $VM/cache.qcow2 ]] || qemu-img create -q -f qcow2 "$VM/cache.qcow2" 16G
   (
     cd "$VM/image"
     SMP=4 MEM=6G SSH_PORT=2222 VM_STATE_DIR=$VM/run \
-      QEMU_EXTRA="-global virtio-vga.xres=$W -global virtio-vga.yres=$H -device virtio-tablet-pci -device virtio-keyboard-pci" \
+      QEMU_EXTRA="-global virtio-vga.xres=$W -global virtio-vga.yres=$H -device virtio-tablet-pci -device virtio-keyboard-pci -drive file=$VM/cache.qcow2,format=qcow2,if=none,id=c0 -device virtio-blk-pci,drive=c0,serial=omvmcache" \
       setsid nohup ./vm-boot "$VM/image/base.qcow2" >"$VM/boot.log" 2>&1 </dev/null &
   )
   for _ in $(seq 1 300); do grep -q 'ssh up' "$VM/boot.log" 2>/dev/null && break; sleep 1; done
@@ -314,15 +317,32 @@ set -euo pipefail
 sudo_() { printf '%s\n' "$GUEST_PASSWORD" | sudo -S -p '' "$@"; }
 rm -rf ~/tapestry && mkdir ~/tapestry && tar -xzf /tmp/tapestry-src.tar.gz -C ~/tapestry
 t=$(date +%s)
-deps=(base-devel cmake ninja pkgconf wf-recorder)
+# The cache disk (omvm-host boot): ext4, made the first time, mounted for ccache. makepkg doesn't
+# clear the environment for build(), so exporting the launcher variables reaches CMake.
+cache_dev=/dev/disk/by-id/virtio-omvmcache
+if [[ -b $cache_dev ]]; then
+  sudo_ blkid "$cache_dev" >/dev/null 2>&1 || sudo_ mkfs.ext4 -q -L omvmcache "$cache_dev"
+  sudo_ mkdir -p /var/cache/omvm
+  mountpoint -q /var/cache/omvm || sudo_ mount "$cache_dev" /var/cache/omvm
+  sudo_ install -d -o "$(id -u)" -g "$(id -g)" /var/cache/omvm/ccache
+  export CCACHE_DIR=/var/cache/omvm/ccache CMAKE_C_COMPILER_LAUNCHER=ccache CMAKE_CXX_COMPILER_LAUNCHER=ccache
+fi
+deps=(base-devel cmake ninja pkgconf wf-recorder ccache)
 sudo_ pacman -S --needed --noconfirm "${deps[@]}" >/tmp/pacman.log 2>&1 ||
   sudo_ pacman -Sy --needed --noconfirm "${deps[@]}" >>/tmp/pacman.log 2>&1 || { tail -n 20 /tmp/pacman.log >&2; exit 1; }
 t_deps=$(( $(date +%s) - t ))
+if [[ -n ${CCACHE_DIR:-} ]]; then ccache -M 8G >/dev/null; ccache -z >/dev/null; fi
 cd ~/tapestry/packaging
 rm -f ./*.pkg.tar.zst
 t=$(date +%s)
 makepkg -f --noconfirm >/tmp/makepkg.log 2>&1 || { tail -n 60 /tmp/makepkg.log >&2; exit 1; }
 t_makepkg=$(( $(date +%s) - t ))
+hits=0 misses=0
+if [[ -n ${CCACHE_DIR:-} ]]; then
+  stats=$(ccache --print-stats)
+  hits=$(awk -F'\t' '$1 == "direct_cache_hit" || $1 == "preprocessed_cache_hit" { s += $2 } END { print s + 0 }' <<<"$stats")
+  misses=$(awk -F'\t' '$1 == "cache_miss" { print $2 + 0 }' <<<"$stats")
+fi
 echo "omvm-host: makepkg (with its tests) took ${t_makepkg}s" >&2
 t=$(date +%s)
 # passkey-push depends on cable-uhid-bridge, which this checkout doesn't build: take it from the
@@ -341,7 +361,8 @@ t=$(date +%s)
 sudo_ pacman -U --noconfirm ./*.pkg.tar.zst >/tmp/pacman-u.log 2>&1 || { tail -n 20 /tmp/pacman-u.log >&2; exit 1; }
 t_pacman=$(( $(date +%s) - t ))
 sha256sum ./*.pkg.tar.zst > /tmp/tapestry-packages.sha256
-printf '{"deps":%d,"makepkg":%d,"bridge":%d,"pacman_install":%d}\n' "$t_deps" "$t_makepkg" "$t_bridge" "$t_pacman"
+printf '{"deps":%d,"makepkg":%d,"bridge":%d,"pacman_install":%d,"ccache_hits":%d,"ccache_misses":%d}\n' \
+  "$t_deps" "$t_makepkg" "$t_bridge" "$t_pacman" "$hits" "${misses:-0}"
 GUEST
   )
   # Logging in again is its own step, timed only when it happens (a plugin was loaded before).
@@ -356,7 +377,8 @@ GUEST
   jq -n --argjson copy "$t_copy" --argjson guest "$(tail -n 1 <<<"$build")" --argjson enable "$t_enable" \
     --argjson relogin "${t_relogin:-null}" \
     '{copy: $copy} + $guest + (if $relogin == null then {} else {relogin: $relogin} end) + {enable: $enable}' >"$VM/install-timings.json"
-  echo "omvm-host: install steps: $(jq -r 'to_entries | map("\(.key) \(.value)s") | join(", ")' "$VM/install-timings.json")" >&2
+  echo "omvm-host: install steps: $(jq -r 'to_entries | map(select(.key | startswith("ccache_") | not)) | map("\(.key) \(.value)s") | join(", ")' "$VM/install-timings.json")" >&2
+  echo "omvm-host: ccache: $(jq -r '"\(.ccache_hits // 0) hits, \(.ccache_misses // 0) misses"' "$VM/install-timings.json")" >&2
 }
 
 cmd_record() {

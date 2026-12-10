@@ -57,8 +57,8 @@ struct GroupCardLook {
 
 // A window group's card: a backdrop, its title bar (title, or "Untitled group" dimmed; the pencil
 // while hovered or typed; the minus), its members' thumbnails laid out as its own Map has them
-// (each window's last committed frame, an agent's ring on a claimed one, a nested group as an
-// outline and its title), and its outline. `st` is the workspace's state, the group's level in it.
+// (each window's current committed frame, an agent's ring on a claimed one, a nested group as a
+// small group card with its own members inside, down to where they get too small), and its outline. `st` is the workspace's state, the group's level in it.
 void renderGroupCard(Render::CRenderContext& ctx, PHLMONITOR mon, const holodesk::canvas::PresentedCard& card,
                      const WorkspaceCanvasState& st, const GroupCardLook& look,
                      const holodesk::canvas::Bounds& draw_box_local, const CanvasTheme& theme);

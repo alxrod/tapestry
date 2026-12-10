@@ -5698,6 +5698,111 @@ void TestGroupBodyAndBlend() {
   CHECK(blend.at(7, to, 900) == to);  // a clock that went back draws it where it belongs
 }
 
+// Whether `inner` lies within `outer` on all four edges.
+bool Inside(const Bounds& inner, const Bounds& outer) {
+  return inner.x >= outer.x - 1e-9 && inner.y >= outer.y - 1e-9 && inner.right() <= outer.right() + 1e-9 &&
+         inner.bottom() <= outer.bottom() + 1e-9;
+}
+
+// A group among a card's members draws its own members inside it, and a group among those theirs:
+// every rect nests inside its parent's body and is clipped to it; the recursion stops at a
+// thumbnail too small to read and, whatever the room, kNestedMaxDepth levels down.
+void TestNestedGroupThumbs() {
+  // A shape: open ones get a title strip and a body under it; small or deep ones are closed.
+  const Bounds big{100, 100, 240, 160};
+  const auto open = nestedGroupShape(big, 1);
+  CHECK(open.open && open.strip.height > 0 && open.strip.height <= kNestedMaxTitleDip);
+  CHECK(open.title.width > 0 && open.title_pt >= 6 && open.title_pt <= 10);
+  CHECK(open.body.y >= open.strip.bottom() && open.body.x >= big.x && open.body.right() <= big.right() &&
+        open.body.bottom() <= big.bottom());
+  CHECK(!nestedGroupShape(big, kNestedMaxDepth).open);
+  CHECK(nestedGroupShape(big, kNestedMaxDepth).title.width > 0);  // closed, titled
+  CHECK(nestedGroupShape({0, 0, 60, kNestedMinThumbDip}, 1).open);
+  const auto small = nestedGroupShape({0, 0, 60, kNestedMinThumbDip - 1}, 1);
+  CHECK(!small.open && small.title.width > 0);
+  const auto speck = nestedGroupShape({0, 0, 12, 6}, 1);
+  CHECK(!speck.open && speck.title.width == 0);  // just the outline
+  CHECK(!nestedGroupShape({0, 0, 0, 0}, 1).open);
+
+  // A chain of groups G1 > G2 > ... > G6, each holding a window and the next group, side by side.
+  const auto window = [](GroupId g) { return WindowId(9000 + g); };
+  int asked = 0;
+  const auto members_of = [&](GroupId g) {
+    ++asked;
+    std::vector<std::pair<Id, Bounds>> out{{window(g), Bounds{0, 0, 1200, 800}}};
+    if (g < 6) out.emplace_back(groupCardId(g + 1), Bounds{1300, 0, kGroupCardWidth, kGroupCardHeight});
+    return out;
+  };
+  const Bounds clip{0, 0, 4000, 4000};
+  const Bounds huge{0, 0, 2400, 1600};
+  const auto plan = planNestedGroupThumb(1, huge, clip, members_of);
+  CHECK(!plan.empty() && plan.front().item == groupCardId(1) && plan.front().depth == 1);
+  // Room enough everywhere: it stops at the depth limit, a closed group there.
+  int deepest = 0;
+  for (const auto& d : plan) deepest = std::max(deepest, d.depth);
+  CHECK(deepest == kNestedMaxDepth);
+  CHECK(asked == kNestedMaxDepth - 1);
+  for (const auto& d : plan)
+    if (isGroupCard(d.item)) CHECK(d.group.open == (d.depth < kNestedMaxDepth));
+  // Every thumbnail comes after its parent and sits inside the parent's body and its clip.
+  for (std::size_t i = 1; i < plan.size(); ++i) {
+    const auto& d = plan[i];
+    const ThumbDraw* parent = nullptr;
+    for (std::size_t j = i; j-- > 0;)
+      if (isGroupCard(plan[j].item) && plan[j].depth == d.depth - 1) {
+        parent = &plan[j];
+        break;
+      }
+    CHECK(parent && parent->group.open);
+    if (!parent) continue;
+    const auto& body = parent->group.body;
+    CHECK(d.rect.x >= body.x - 1e-9 && d.rect.right() <= body.right() + 1e-9);
+    CHECK(d.rect.y >= body.y - 1e-9 && d.rect.bottom() <= body.bottom() + 1e-9);
+    CHECK(Inside(d.clip, body));
+    CHECK(Inside(d.clip, parent->clip));
+    // Scaled down with the group it is drawn in: its corners too.
+    CHECK(d.corner_scale > 0 && d.corner_scale <= 1);
+    if (!isGroupCard(d.item)) CHECK(d.corner_scale == parent->group.scale);
+    CHECK(d.rect.width < parent->rect.width);
+  }
+  // Each window is drawn once, at its level.
+  for (GroupId g = 1; g < GroupId(kNestedMaxDepth); ++g)
+    CHECK(std::ranges::count_if(plan, [&](const ThumbDraw& d) { return d.item == window(g); }) == 1);
+
+  // A card-sized thumbnail runs out of room first: a closed group above the depth limit.
+  asked = 0;
+  const auto card_sized = planNestedGroupThumb(1, Bounds{0, 0, 120, 80}, clip, members_of);
+  int card_deepest = 0;
+  for (const auto& d : card_sized) card_deepest = std::max(card_deepest, d.depth);
+  CHECK(card_deepest < kNestedMaxDepth && card_deepest >= 2);
+  const auto& last_group = *std::find_if(card_sized.rbegin(), card_sized.rend(),
+                                         [](const ThumbDraw& d) { return isGroupCard(d.item); });
+  CHECK(!last_group.group.open && std::min(last_group.rect.width, last_group.rect.height) < kNestedMinThumbDip);
+  // A clip narrower than the thumbnail is passed down, never widened.
+  const Bounds narrow{0, 0, 600, 4000};
+  // and a group whose body is clipped away entirely has nothing drawn inside it.
+  const auto clipped = planNestedGroupThumb(1, huge, narrow, members_of);
+  for (const auto& d : clipped) CHECK(Inside(d.clip, narrow));
+  CHECK(clipped.size() < plan.size());
+
+  // A group whose body lies wholly outside the clip has nothing after it inside it. At the top:
+  // a clip over only the first group's title strip keeps just that group.
+  const auto strip_only = planNestedGroupThumb(1, huge, Bounds{0, 0, huge.width, 5}, members_of);
+  CHECK(strip_only.size() == 1 && strip_only.front().item == groupCardId(1) && strip_only.front().group.open);
+  // Inside: a clip that ends just left of the second group keeps the first group's window and the
+  // second group's own entry, and nothing inside the second.
+  const auto g2 = std::ranges::find_if(plan, [](const ThumbDraw& d) { return d.item == groupCardId(2); });
+  CHECK(g2 != plan.end());
+  if (g2 != plan.end()) {
+    const Bounds left_part{0, 0, g2->rect.x - 1, huge.height};
+    const auto cut = planNestedGroupThumb(1, huge, left_part, members_of);
+    const auto at = std::ranges::find_if(cut, [](const ThumbDraw& d) { return d.item == groupCardId(2); });
+    CHECK(at != cut.end() && at + 1 == cut.end());
+    CHECK(std::ranges::count_if(cut, [&](const ThumbDraw& d) { return d.item == window(1); }) == 1);
+    for (const auto& d : cut) CHECK(Inside(d.clip, left_part) || d.clip.width <= 0 || d.clip.height <= 0);
+  }
+}
+
 // The typed title scrolls only once the caret would leave its room, and the caret never does.
 void TestTitleCaret() {
   CHECK(titleScroll(50, 200) == 0);
@@ -5996,6 +6101,7 @@ void TestGroupTitleHover() {
 int main() {
   TestGroupCardPencil();
   TestGroupBodyAndBlend();
+  TestNestedGroupThumbs();
   TestTitleCaret();
   TestTitleKeys();
   TestGroupMarkerLetter();

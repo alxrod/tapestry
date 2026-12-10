@@ -4,6 +4,7 @@
 // card (renderGroupCard), input.cpp routes keys to the title and repeats held ones.
 //
 //   - the card's body and where each member's thumbnail goes in it (group_thumbs.hpp lays them out);
+//   - a group among the members, drawn as a small group card with its own members inside it;
 //   - the blend that carries cards into a new group's or a joined group's card;
 //   - the typed title: how far it scrolls so the caret stays in view, and where the caret goes;
 //   - which editing action a key is, and whether holding it repeats;
@@ -43,6 +44,113 @@ inline holodesk::canvas::Bounds groupBodyRect(const holodesk::canvas::PresentedC
 inline std::vector<holodesk::canvas::Bounds> groupThumbRects(
     const std::vector<holodesk::canvas::Bounds>& member_bounds, const holodesk::canvas::Bounds& body) {
   return layoutGroupThumbnails(member_bounds, body, kGroupThumbGapDip);
+}
+
+// ---- A group inside a group -----------------------------------------------------------------
+
+// A group among a card's members is drawn as a small group card: a title strip, and below it its
+// own members' thumbnails, laid out as its own Map has them, groups inside it drawn the same way in
+// turn. The recursion stops at a thumbnail whose shorter side is under kNestedMinThumbDip (its
+// members would be specks): that one shows only its outline, and its title if the title fits. It
+// also stops kNestedMaxDepth levels below the card, whatever the room, as a safety limit.
+inline constexpr double kNestedMinThumbDip = 24.0;
+inline constexpr int kNestedMaxDepth = 4;
+// The title strip: this share of the thumbnail's height, at most kNestedMaxTitleDip; its text only
+// once the strip (or a closed thumbnail) is kNestedMinTitleDip tall.
+inline constexpr double kNestedTitleShare = 0.16;
+inline constexpr double kNestedMaxTitleDip = 20.0;
+inline constexpr double kNestedMinTitleDip = 9.0;
+// The card's own title bar, which the strip is a scaled-down copy of (chrome_layout.hpp's
+// kOmarchyTitleHeightDip): the body's padding and the thumbnails' gap shrink with it.
+inline constexpr double kGroupTitleBarDip = 30.0;
+
+struct NestedGroupShape {
+  holodesk::canvas::Bounds strip;  // the title strip along its top (open thumbnails only)
+  holodesk::canvas::Bounds title;  // where its title goes; empty when there is no room for it
+  int title_pt = 0;
+  holodesk::canvas::Bounds body;   // where its members go (open thumbnails only)
+  double gap = 0;                  // between its members' thumbnails
+  // How far it is scaled down from a group card: its strip over the card's title bar. Its corners,
+  // and those of its members' thumbnails, are the card's radius times this.
+  double scale = 1;
+  bool open = false;               // its members are drawn inside it
+};
+
+// How a group's thumbnail at `rect` is drawn, `depth` levels below the card (1: a member of the
+// card's own group).
+inline NestedGroupShape nestedGroupShape(const holodesk::canvas::Bounds& rect, int depth) {
+  NestedGroupShape s;
+  if (rect.width <= 0.0 || rect.height <= 0.0) return s;
+  const auto pt_for = [](double h) { return std::clamp(static_cast<int>(h * 0.5), 6, 10); };
+  const double strip = std::min(kNestedMaxTitleDip, rect.height * kNestedTitleShare);
+  const double scale = strip / kGroupTitleBarDip;
+  s.scale = scale;
+  if (depth >= kNestedMaxDepth || std::min(rect.width, rect.height) < kNestedMinThumbDip) {
+    // Closed: the outline, and the title across it if it fits.
+    if (rect.height >= kNestedMinTitleDip && rect.width >= 2 * kNestedMinTitleDip) {
+      s.title = {rect.x + 2, rect.y + 1, rect.width - 4, rect.height - 2};
+      s.title_pt = pt_for(std::min(rect.height, kNestedMaxTitleDip));
+    }
+    return s;
+  }
+  const double pad = std::max(1.0, kGroupBodyPadDip * scale);
+  s.strip = {rect.x, rect.y, rect.width, strip};
+  if (strip >= kNestedMinTitleDip) {
+    s.title = {rect.x + pad, rect.y, std::max(0.0, rect.width - 2 * pad), strip};
+    s.title_pt = pt_for(strip);
+  }
+  s.body = {rect.x + pad, rect.y + strip + pad, rect.width - 2 * pad, rect.height - strip - 2 * pad};
+  s.gap = std::max(1.0, kGroupThumbGapDip * scale);
+  s.open = s.body.width > 0.0 && s.body.height > 0.0;
+  if (!s.open) s.body = {};
+  return s;
+}
+
+// One thumbnail to draw inside a group's card, in drawing order: a thumbnail comes before the
+// members drawn inside it.
+struct ThumbDraw {
+  holodesk::canvas::Id item = 0;  // a window, or a group's card
+  holodesk::canvas::Bounds rect;
+  holodesk::canvas::Bounds clip;  // kept inside: the body it is drawn in, inside its parents'
+  int depth = 1;
+  NestedGroupShape group;         // a group's: how it is drawn
+  // Its corners are the card's radius times this: a group's own shape's scale; a window's, that of
+  // the group it is drawn in.
+  double corner_scale = 1;
+};
+
+// `members_of(group)` gives the group's own Map's cards: each card's top item and its bounds, in
+// its cards' order (std::vector<std::pair<Id, Bounds>>).
+template <class MembersOf>
+void planNestedGroup(GroupId group, const holodesk::canvas::Bounds& rect, const holodesk::canvas::Bounds& clip,
+                     int depth, MembersOf& members_of, std::vector<ThumbDraw>& out) {
+  ThumbDraw d{groupCardId(group), rect, clip, depth, nestedGroupShape(rect, depth)};
+  d.corner_scale = d.group.scale;
+  out.push_back(d);
+  if (!d.group.open) return;
+  const auto members = members_of(group);
+  std::vector<holodesk::canvas::Bounds> bounds;
+  for (const auto& m : members) bounds.push_back(m.second);
+  const auto rects = layoutGroupThumbnails(bounds, d.group.body, d.group.gap);
+  const double x0 = std::max(d.group.body.x, clip.x), y0 = std::max(d.group.body.y, clip.y);
+  const holodesk::canvas::Bounds inner{x0, y0, std::max(0.0, std::min(d.group.body.right(), clip.right()) - x0),
+                                       std::max(0.0, std::min(d.group.body.bottom(), clip.bottom()) - y0)};
+  if (inner.width <= 0.0 || inner.height <= 0.0) return;  // its body is clipped away: nothing in it shows
+  for (std::size_t i = 0; i < members.size(); ++i) {
+    if (isGroupCard(members[i].first))
+      planNestedGroup(groupOfCard(members[i].first), rects[i], inner, depth + 1, members_of, out);
+    else
+      out.push_back({members[i].first, rects[i], inner, depth + 1, {}, d.group.scale});
+  }
+}
+
+// What a group's thumbnail at `rect` (a member of a card, depth 1) draws, itself first.
+template <class MembersOf>
+std::vector<ThumbDraw> planNestedGroupThumb(GroupId group, const holodesk::canvas::Bounds& rect,
+                                            const holodesk::canvas::Bounds& clip, MembersOf&& members_of) {
+  std::vector<ThumbDraw> out;
+  planNestedGroup(group, rect, clip, 1, members_of, out);
+  return out;
 }
 
 // ---- Cards blending into a group ------------------------------------------------------------

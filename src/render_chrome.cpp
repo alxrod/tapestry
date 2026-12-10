@@ -792,8 +792,10 @@ holodesk::canvas::Bounds intersect(const holodesk::canvas::Bounds& a, const holo
           std::max(0.0, std::min(a.bottom(), b.bottom()) - y)};
 }
 
-int roundPx(const holodesk::canvas::Bounds& b, double scale) {
-  const double radius = std::min({canvasCornerRadius(), b.width / 2.0, b.height / 2.0});
+// `b`'s corners in device px: the card's radius times `corner_scale` (a nested group's thumbnails
+// are scaled-down cards), at most half its width or height.
+int roundPx(const holodesk::canvas::Bounds& b, double scale, double corner_scale = 1.0) {
+  const double radius = std::min({canvasCornerRadius() * corner_scale, b.width / 2.0, b.height / 2.0});
   return std::max(0, static_cast<int>(std::llround(radius * scale)));
 }
 
@@ -845,27 +847,19 @@ double drawTitleEditor(Render::CRenderContext& ctx, const PHLMONITOR& mon, const
   return std::clamp(text_w - scroll, 0.0, area.width);
 }
 
-// One member on a group's card at `rect`, clipped to `clip` (logical): a window's last committed
-// frame on a backdrop (no frame callbacks: a hidden window isn't asked to draw), its agent's ring
-// if one has claimed it; a nested group's outline and title.
-void drawGroupMember(Render::CRenderContext& ctx, const PHLMONITOR& mon, const WorkspaceCanvasState& st,
-                     holodesk::canvas::Id item, const holodesk::canvas::Bounds& rect,
-                     const holodesk::canvas::Bounds& clip, float alpha, const CanvasTheme& theme) {
+// A window's thumbnail at `rect`, clipped to `clip` (logical): its current committed frame on a
+// backdrop, its agent's ring if one has claimed it. Hyprland's surface pass element sends the
+// surface its frame callbacks whenever it is drawn, as it does for the Map's hidden cards, so a
+// hidden app that keeps drawing keeps its thumbnail up to date. Its corners are the card's radius
+// times `corner_scale`.
+void drawWindowThumb(Render::CRenderContext& ctx, const PHLMONITOR& mon, holodesk::canvas::Id item,
+                     const holodesk::canvas::Bounds& rect, const holodesk::canvas::Bounds& clip, float alpha,
+                     const CanvasTheme& theme, double corner_scale = 1.0) {
   if (rect.width < 1.0 || rect.height < 1.0 || clip.width <= 0.0 || clip.height <= 0.0) return;
   const double scale = mon->m_scale;
   const CBox clip_px = toMonitorPxBox(clip, scale);
-  if (isGroupCard(item)) {
-    emitRect(ctx, rect, clip_px, scale, rgbaToHyprColor(theme.titlebar_bg, alpha * 0.6f), roundPx(rect, scale));
-    const auto ring = outline::forCard(false, nullptr);
-    if (const auto colours = outlineColours(ring, nullptr)) drawOutline(ctx, mon, rect, ring, *colours, alpha, clip_px);
-    const std::string title = st.groupTitle(groupOfCard(item));
-    const holodesk::canvas::Bounds label{rect.x + 4, rect.y + 2, rect.width - 8, rect.height - 4};
-    emitText(ctx, groupDisplayTitle(title), label, clip_px, scale, theme.titlebar_fg, 10, true,
-             alpha * (title.empty() ? 0.5f : 1.0f));
-    return;
-  }
   // Under the window, so a translucent one shows the card, not the ground or the other thumbnails.
-  emitRect(ctx, rect, clip_px, scale, rgbaToHyprColor(theme.map_bg, alpha), roundPx(rect, scale));
+  emitRect(ctx, rect, clip_px, scale, rgbaToHyprColor(theme.map_bg, alpha), roundPx(rect, scale, corner_scale));
   const auto w = g_session.findWindowById(item);
   if (!w || !hc::mapped(w)) return;
   holodesk::canvas::PresentedCard thumb;
@@ -873,11 +867,68 @@ void drawGroupMember(Render::CRenderContext& ctx, const PHLMONITOR& mon, const W
   thumb.bounds = rect;
   thumb.hits.content = rect;
   thumb.opacity = alpha;
-  renderNativeCardSurface(ctx, mon, w, thumb, clip, /*send_frame_callbacks=*/false, /*title_bar=*/false);
+  renderNativeCardSurface(ctx, mon, w, thumb, clip, /*send_frame_callbacks=*/false, /*title_bar=*/false,
+                          canvasCornerRadius() * corner_scale);
   if (agentClaims().claims().empty()) return;
   const auto ring = outline::forThumbnail(agentClaimOn(w));
   if (!ring) return;
   if (const auto colours = outlineColours(*ring, w)) drawOutline(ctx, mon, rect, *ring, *colours, alpha, clip_px);
+}
+
+// A group's thumbnail (nestedGroupShape): open, a small group card (its body tinted as the card's,
+// a title strip, its title), its members following in the plan; closed, an outline and its title.
+void drawGroupThumbFrame(Render::CRenderContext& ctx, const PHLMONITOR& mon, const WorkspaceCanvasState& st,
+                         const ThumbDraw& d, float alpha, const CanvasTheme& theme) {
+  const auto& rect = d.rect;
+  if (rect.width < 1.0 || rect.height < 1.0 || d.clip.width <= 0.0 || d.clip.height <= 0.0) return;
+  const double scale = mon->m_scale;
+  const CBox clip_px = toMonitorPxBox(d.clip, scale);
+  const int round_px = roundPx(rect, scale, d.corner_scale);
+  if (d.group.open) {
+    emitRect(ctx, rect, clip_px, scale, rgbaToHyprColor(theme.map_bg, alpha), round_px);
+    emitRect(ctx, rect, clip_px, scale, rgbaToHyprColor(theme.titlebar_bg, alpha * 0.45f), round_px);
+    // The strip, rounded at the top only: the rounded rect runs on below it and is clipped back.
+    const CBox strip_clip = toMonitorPxBox(d.group.strip, scale).intersection(clip_px);
+    if (!strip_clip.empty())
+      emitRect(ctx, {rect.x, rect.y, rect.width, d.group.strip.height + 2.0 * round_px / scale}, strip_clip, scale,
+               rgbaToHyprColor(theme.titlebar_bg, alpha), round_px);
+  } else {
+    emitRect(ctx, rect, clip_px, scale, rgbaToHyprColor(theme.titlebar_bg, alpha * 0.6f), round_px);
+  }
+  const auto ring = outline::forCard(false, nullptr);
+  if (const auto colours = outlineColours(ring, nullptr)) drawOutline(ctx, mon, rect, ring, *colours, alpha, clip_px);
+  // The title stays on its own thumbnail (its strip, when open), inside what the parents show.
+  const CBox title_clip = toMonitorPxBox(intersect(d.group.open ? d.group.strip : rect, d.clip), scale);
+  if (d.group.title.width > 0.0 && d.group.title_pt > 0 && !title_clip.empty()) {
+    const std::string title = st.groupTitle(groupOfCard(d.item));
+    emitText(ctx, groupDisplayTitle(title), d.group.title, title_clip, scale, theme.titlebar_fg, d.group.title_pt,
+             /*center_x=*/!d.group.open, alpha * (title.empty() ? 0.5f : 1.0f));
+  }
+}
+
+// One member on a group's card at `rect`, clipped to `clip` (logical): a window's thumbnail; a
+// nested group's drawn as a small group card with its own members inside, and theirs, down to
+// where they would be too small to read (planNestedGroupThumb). Drawn from the windows' surfaces
+// every frame, as the card's own members are: nothing is kept per group.
+void drawGroupMember(Render::CRenderContext& ctx, const PHLMONITOR& mon, const WorkspaceCanvasState& st,
+                     holodesk::canvas::Id item, const holodesk::canvas::Bounds& rect,
+                     const holodesk::canvas::Bounds& clip, float alpha, const CanvasTheme& theme) {
+  if (rect.width < 1.0 || rect.height < 1.0 || clip.width <= 0.0 || clip.height <= 0.0) return;
+  if (!isGroupCard(item)) {
+    drawWindowThumb(ctx, mon, item, rect, clip, alpha, theme);
+    return;
+  }
+  const auto members_of = [&](GroupId g) {
+    std::vector<std::pair<holodesk::canvas::Id, holodesk::canvas::Bounds>> out;
+    if (const auto* eng = st.engineFor(g))
+      for (const auto& c : eng->layout().cards)
+        if (const auto top = holodesk::canvas::Top(c)) out.emplace_back(top, c.bounds);
+    return out;
+  };
+  for (const auto& d : planNestedGroupThumb(groupOfCard(item), rect, clip, members_of)) {
+    if (isGroupCard(d.item)) drawGroupThumbFrame(ctx, mon, st, d, alpha, theme);
+    else drawWindowThumb(ctx, mon, d.item, d.rect, d.clip, alpha, theme, d.corner_scale);
+  }
 }
 
 }  // namespace
@@ -928,8 +979,10 @@ void renderGroupCard(Render::CRenderContext& ctx, PHLMONITOR mon, const holodesk
   if (header.minus_badge.width > 0.0)
     emitText(ctx, kMinusGlyph, header.minus_badge, clip_px, scale, theme.titlebar_fg, 12, true, alpha);
 
-  // The members, laid out as the group's own Map has them (group_thumbs.hpp). Only this level's
-  // group cards are drawn, so a frame draws the members of the groups in view and no deeper.
+  // The members, laid out as the group's own Map has them (group_thumbs.hpp). A group among them is
+  // drawn as a small group card with its own members inside it, in turn, until they would be too
+  // small to read (drawGroupMember). Only the group cards in view are drawn, so a window is drawn
+  // at most once a frame however deep it sits.
   if (const auto* eng = st.engineFor(group)) {
     const auto body = groupBodyRect(card);
     std::vector<holodesk::canvas::Bounds> inner;

@@ -642,9 +642,12 @@ don't work here. A `SUPER` or Alt chord keeps the title and then does its usual 
 holds. It has an outline, a title bar with the title, the pencil on hover and a minus button, and
 below that a thumbnail of each member. The thumbnails are laid out to follow the group's own Map:
 left to right as the windows sit there, in a few rows when the card is too narrow for one. A
-thumbnail is the window's last frame, not a live view; a member that isn't on screen isn't asked to
-keep drawing. A member an agent has claimed wears the agent's ring. A group inside the group shows
-as a small outline and its title. The card gets the active border when it is picked, is the drop
+thumbnail draws the window's current committed frame, so a hidden app that keeps drawing still
+updates it. A member an agent has claimed wears the agent's ring. A group inside the group shows as
+a small group card: its title on a strip along the top and its own members' thumbnails below, and a
+group inside that the same way, smaller each level. One too small to read (under 24 px on its
+shorter side), or four levels down, shows only its outline and its title (just the outline when it
+is under 9 px tall or 18 px wide). The card gets the active border when it is picked, is the drop
 target of a card you're dragging, or holds the windows focus mode shows.
 
 **Going in.** Click the group's body once (a left click; a right-click there does nothing, and a

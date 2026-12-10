@@ -8,6 +8,7 @@
 #include "agent_claims.hpp"
 #include "app_windows.hpp"
 #include "floating_policy.hpp"
+#include "group_report.hpp"
 #include "json_escape.hpp"
 #include "input.hpp"
 #include "aspect_lock.hpp"
@@ -349,6 +350,8 @@ void MapSession::adoptWorkspaceWindows(WorkspaceId ws_id, PHLMONITOR mon, double
 
 // A card must always have a live window behind it. Drop any window that is gone, unmapped,
 // on another workspace, or no longer tiled-eligible, even if its close event was missed.
+// Only windows: a window group's card is never tiled or hidden, so it is never pruned here; it goes
+// when its group is left empty (WorkspaceCanvasState::removeWindow).
 void MapSession::pruneDeadWindows(WorkspaceId ws_id, WorkspaceCanvasState& state, double now) {
   std::vector<WindowId> owned(state.activeWindows().begin(), state.activeWindows().end());
   owned.insert(owned.end(), state.hiddenWindows().begin(), state.hiddenWindows().end());
@@ -357,7 +360,7 @@ void MapSession::pruneDeadWindows(WorkspaceId ws_id, WorkspaceCanvasState& state
     const bool live = w && hc::mapped(w) && w->m_workspace && hc::numberedID(w->m_workspace) == ws_id &&
                       isCanvasEligibleWindow(w);
     if (live) continue;
-    state.removeWindow(wid, now);
+    followViewChange(ws_id, state, state.removeWindow(wid, now));
     if (!w) windows_by_id_.erase(wid);
   }
 }
@@ -454,9 +457,9 @@ void MapSession::arrangeWorkingSet(WorkspaceId ws_id, WorkspaceCanvasState& stat
 
 void MapSession::publishNativeSizes(WorkspaceId ws_id, WorkspaceCanvasState& state, double now) {
   std::map<WindowId, std::pair<double, double>> sizes;
-  std::vector<WindowId> owned(state.activeWindows().begin(), state.activeWindows().end());
-  owned.insert(owned.end(), state.hiddenWindows().begin(), state.hiddenWindows().end());
-  for (WindowId wid : owned) {
+  // The windows whose cards are in the Map viewed. A window whose card waits in another level's
+  // Map gets its size there when that level is viewed again (levelsGeneration moves).
+  for (WindowId wid : state.levelWindows(state.viewedLevel())) {
     auto w = findWindowById(wid);
     if (!w || !hc::mapped(w)) continue;
     const auto size = appliedLogicalSize(w);
@@ -464,33 +467,41 @@ void MapSession::publishNativeSizes(WorkspaceId ws_id, WorkspaceCanvasState& sta
     sizes[wid] = {std::round(size.x), std::round(size.y)};
   }
   auto& published = published_sizes_[ws_id];
-  if (published.configuration != 0 && published.sizes == sizes) return;
+  if (published.configuration != 0 && published.levels_generation == state.levelsGeneration() &&
+      published.sizes == sizes)
+    return;
+  // Whether a window's size is new: one sized for the first time, or not the size it was last
+  // published at in whichever level's Map. A level switch or a group op alone republishes the
+  // same sizes, which moves no card and must not snap hand-dragged working-set cards back.
+  const bool sizes_changed = std::ranges::any_of(sizes, [&](const auto& entry) {
+    const auto it = published.window_sizes.find(entry.first);
+    return it == published.window_sizes.end() || it->second != entry.second;
+  });
 
   auto& engine = state.engine();
   const double scale = mapCardScale(sizes, engine.policy());
-  std::map<holodesk::canvas::Id, holodesk::canvas::NativeWindowConstraint> observations;
-  for (const auto& [wid, wh] : sizes) {
-    if (!engine.TrackNativeWindow(wid)) continue;
-    holodesk::canvas::NativeWindowConstraint c;
-    c.geometry.available = true;
-    c.geometry.extent = {wh.first, wh.second};
-    // The window's size is the card's, and the Map never asks the app for another: a minimum and
-    // maximum of the size itself leave canvas-core no resize to request (one the plugin never
-    // sends would hold the card at the size it asked for), and no corners to resize the card by.
-    c.geometry.minimum = c.geometry.maximum = c.geometry.extent;
-    c.logical_to_world = scale;
-    observations.emplace(wid, c);
-  }
-  // Each publication is a new configuration of the same session.
+  // The window's size is the card's, and the Map never asks the app for another: a minimum and
+  // maximum of the size itself leave canvas-core no resize to request (one the plugin never sends
+  // would hold the card at the size it asked for), and no corners to resize the card by. A window
+  // group's card is held at its fixed size the same way.
+  auto observations = nativeCardConstraints(state, sizes, scale);
+  std::erase_if(observations, [&](const auto& o) { return !engine.TrackNativeWindow(o.first); });
+  // Each publication is a new configuration of the same session. The count is the workspace's, so
+  // it only grows for each level's engine too (canvas-core takes any later configuration).
   if (engine.PublishNativeGeometry({1, published.configuration + 1}, std::move(observations), 1.0)) {
     ++published.configuration;
     published.sizes = std::move(sizes);
     published.scale = scale;
+    published.levels_generation = state.levelsGeneration();
+    std::erase_if(published.window_sizes, [&](const auto& entry) { return !state.ownsWindow(entry.first); });
+    for (const auto& [wid, wh] : published.sizes) published.window_sizes[wid] = wh;
     // Cards an agent placed go back where it put them (WorkspaceCanvasState::reapplyPlacements).
     state.reapplyPlacements(now);
     // canvas-core re-fits cards to new sizes with its own collision repair, which can nudge the
-    // working set out of its tiled arrangement: lay it out again while the Map shows it.
-    if (state.mapOpen()) arrangeWorkingSet(ws_id, state, now, /*force=*/true);
+    // working set out of its tiled arrangement: lay it out again while the Map shows it (the tiled
+    // level's Map; another level's holds none of its cards).
+    if (sizes_changed && state.mapOpen() && state.viewedLevel() == state.tiledLevel())
+      arrangeWorkingSet(ws_id, state, now, /*force=*/true);
   }
 }
 
@@ -703,6 +714,7 @@ void MapSession::drawCloseFade(Render::CRenderContext& ctx, PHLMONITOR mon) {
   const auto theme = themeFor(mon);
   for (auto card : frame.presentation.cards) {
     if (st->activeWindows().contains(card.window)) continue;  // Hyprland draws these
+    if (isGroupCard(card.window)) continue;  // a window group's card isn't drawn yet
     auto w = findWindowById(card.window);
     if (!w || !hc::mapped(w) || !w->m_workspace || hc::numberedID(w->m_workspace) != *ws_id) continue;
     if (!isHiddenByCanvas(w)) continue;
@@ -801,7 +813,7 @@ void MapSession::refreshMonitor(PHLMONITOR mon) {
 }
 
 void MapSession::applyWorkingSetDiff(WorkspaceId /*ws_id*/, PHLMONITOR mon,
-                                     const WorkingSetDiff& diff) {
+                                     const WorkingSetDiff& diff, bool focus) {
   if (!diff.selection_committed) return;
   CCanvasAlgorithm* algo = nullptr;
   if (diff.arrangement && !diff.selected.empty()) {
@@ -823,7 +835,7 @@ void MapSession::applyWorkingSetDiff(WorkspaceId /*ws_id*/, PHLMONITOR mon,
     }
   }
   // Focus the first selected window in stock dwindle.
-  if (!diff.selected.empty() && Desktop::focusState()) {
+  if (focus && !diff.selected.empty() && Desktop::focusState()) {
     if (auto w = findWindowById(diff.selected.front())) {
       Desktop::focusState()->fullWindowFocus(w, Desktop::FOCUS_REASON_CLICK);
     }
@@ -885,6 +897,10 @@ bool MapSession::openMap(PHLMONITOR mon) {
   auto* st = manager_.findState(ws_id);
   if (!st) return false;
 
+  // The Map opens on the tiled level, whose windows focus mode shows, with no trail of levels
+  // climbed out of. Every close leaves that level viewed already; this only guards against a
+  // close that didn't. Its engine is sized and its cards published next, whichever it is.
+  st->openOnTiledLevel(now);
   setMapTitleReserve(workingAreaLocal(mon), st->engine().policy());
   st->engine().SetViewport(workingAreaLocal(mon), now);
   // SUPER+F ends with the Map: a full-width window goes back to its width before, before the Map
@@ -940,50 +956,46 @@ bool MapSession::openMap(PHLMONITOR mon) {
   return true;
 }
 
+// Esc and every plain close: the model's escape goes back to the tiled level's Map and closes it.
+// With nothing tiled, leaving would show an empty desktop: it leaves with the window nearest the
+// one closed last instead (kCommitted); with no windows at all, the Map stays open (kNone).
 bool MapSession::closeMap(PHLMONITOR mon) {
   if (!mon) mon = focusedMonitor();
   if (!mon) return false;
   auto* st = activeMapStateForMonitor(mon);
   if (!st || !st->mapOpen()) return false;
+  applyNavigation(mon, *st, st->escape(nowMs()), tour::Leave::kDismiss);
+  return !st->mapOpen();
+}
 
+void MapSession::finishMapClose(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanvasState& st,
+                                const WorkingSetDiff& diff) {
   if (auto* algo = canvasAlgorithmFor(mon->m_activeWorkspace)) algo->setFrozen(false);
-
-  // Nothing tiled: leaving would show an empty desktop. Pick the card nearest the window that
-  // was closed last; with no windows at all, stay in the Map.
-  if (st->activeWindows().empty()) {
-    const auto ws_id = activeNumberedWorkspaceId(mon);
-    const auto pick = ws_id ? st->nearestHiddenWindow(st->last_closed_centre) : std::nullopt;
-    if (!pick) return false;
-    leaveMapWithOnly(mon, *ws_id, *st, *pick, tour::Leave::kDismiss);
-    return true;
-  }
-
-  const double now = nowMs();
-  if (const auto ws_id = activeNumberedWorkspaceId(mon)) beginCloseHold(mon, *ws_id);
-  st->engine().Cancel(now);
-  st->engine().Deactivate(now);
-  st->setMapOpen(false);
+  beginCloseHold(mon, ws_id);
+  // Windows a group op took out of the tiled level while the Map was open: focus mode shows one
+  // level's windows, so they go back to the Map as it closes. Before the fullscreen window comes
+  // back and focus returns, so neither lands on one of them.
+  for (WindowId wid : diff.to_hide)
+    if (auto w = findWindowById(wid)) hideWindow(w);
   frames_.erase(mon.get());
   descents_.erase(mon.get());
-  if (const auto ws_id = activeNumberedWorkspaceId(mon)) restoreFullscreen(*ws_id, std::nullopt);
+  restoreFullscreen(ws_id, std::nullopt);
   // The agent's dialogs of working-set windows come off their cards (the hold keeps them back).
   syncAgentDialogs();
 
   // Restore focus to an active dwindle window on this workspace if nothing non-canvas holds focus;
   // to the agent's dialog that had it as the Map opened, if it is back on screen.
   PHLWINDOW dialog_focus;
-  if (const auto ws_id = activeNumberedWorkspaceId(mon)) {
-    if (const auto it = map_dialog_focus_.find(*ws_id); it != map_dialog_focus_.end()) {
-      dialog_focus = it->second.lock();
-      map_dialog_focus_.erase(it);
-    }
+  if (const auto it = map_dialog_focus_.find(ws_id); it != map_dialog_focus_.end()) {
+    dialog_focus = it->second.lock();
+    map_dialog_focus_.erase(it);
   }
   if (Desktop::focusState() && !Desktop::focusState()->window()) {
     if (dialog_focus && hc::mapped(dialog_focus) && !dialog_focus->isHidden()) {
       // Not a fallback, which an agent's window refuses (agent::refuseAgentFocus): the user had it.
       Desktop::focusState()->fullWindowFocus(dialog_focus, Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE);
-    } else if (!st->activeWindows().empty()) {
-      if (auto w = findWindowById(*st->activeWindows().begin())) {
+    } else if (!st.activeWindows().empty()) {
+      if (auto w = findWindowById(*st.activeWindows().begin())) {
         Desktop::focusState()->fullWindowFocus(w, Desktop::FOCUS_REASON_NEW_WINDOW);
       }
     }
@@ -994,8 +1006,65 @@ bool MapSession::closeMap(PHLMONITOR mon) {
   // The window under the pointer gets pointer focus again, and with it its own cursor.
   if (!anyMapOpen()) releaseMapCursor();
   if (g_pInputManager) g_pInputManager->simulateMouseMovement();
-  if (const auto ws_id = activeNumberedWorkspaceId(mon)) postMapLeft(*ws_id, *st, tour::Leave::kDismiss);
-  return true;
+  postMapLeft(ws_id, st, tour::Leave::kDismiss);
+}
+
+void MapSession::showViewedLevel(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanvasState& st) {
+  const double now = nowMs();
+  // The descent lands the tiled level's windows in their cards, which this Map doesn't show.
+  descents_.erase(mon.get());
+  setMapTitleReserve(workingAreaLocal(mon), st.engine().policy());
+  st.engine().SetViewport(workingAreaLocal(mon), now);
+  publishNativeSizes(ws_id, st, now);
+  // The edge markers' icons for the windows of this level, as openMap looks them up.
+  std::vector<std::string> classes;
+  for (const WindowId id : st.levelWindows(st.viewedLevel()))
+    if (const auto w = findWindowById(id)) classes.push_back(hc::appID(w));
+  warmAppIcons(classes);
+  damageMapViewport(mon);
+  mon->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_ANIMATION);
+}
+
+void MapSession::followViewChange(WorkspaceId ws_id, WorkspaceCanvasState& st, const WindowRemoveOutcome& outcome) {
+  if (!outcome.view_changed || !st.mapOpen()) return;
+  const auto ws = findNumberedWorkspace(ws_id);
+  const auto mon = ws ? ws->m_monitor.lock() : nullptr;
+  if (mon && activeNumberedWorkspaceId(mon) == ws_id) showViewedLevel(mon, ws_id, st);
+}
+
+bool MapSession::applyNavigation(PHLMONITOR mon, WorkspaceCanvasState& st, const NavResult& result,
+                                 tour::Leave how) {
+  const auto ws_id = activeNumberedWorkspaceId(mon);
+  if (!ws_id || manager_.findState(*ws_id) != &st) {
+    // Not the Map shown on `mon` (callers pass activeMapStateForMonitor(mon), so this is a
+    // caller's mistake). A close or commit has already closed the model's Map all the same: its
+    // workspace's layout must not stay frozen with no Map to unfreeze it.
+    if (result.action == NavAction::kCloseMap || result.action == NavAction::kCommitted) {
+      for (const auto& [id, state] : manager_.states())
+        if (&state == &st)
+          if (auto* algo = canvasAlgorithmFor(findNumberedWorkspace(id))) algo->setFrozen(false);
+    }
+    return false;
+  }
+  switch (result.action) {
+    case NavAction::kNone:
+      // Refused, or the Map stays: still open on another level if the move left one viewed (Esc
+      // with no window anywhere goes back to the tiled level's Map and stays there).
+      if (!result.level_changed || !st.mapOpen()) return false;
+      showViewedLevel(mon, *ws_id, st);
+      return true;
+    case NavAction::kSwitchedLevel:
+      showViewedLevel(mon, *ws_id, st);
+      return true;
+    case NavAction::kCloseMap:
+      finishMapClose(mon, *ws_id, st, result.diff);
+      return true;
+    case NavAction::kCommitted:
+      // Every navigator move but focusFromOutside acts only on an open Map.
+      leaveMapWith(mon, *ws_id, st, result.diff, /*was_open=*/true, how);
+      return true;
+  }
+  return false;
 }
 
 bool MapSession::toggleMap(PHLMONITOR mon) {
@@ -1047,30 +1116,34 @@ void MapSession::onMapInputMutated(PHLMONITOR mon, WorkspaceCanvasState& state, 
   if (ws_id) {
     const bool was_open = state.mapOpen();
     const auto diff = state.consumeMapSelectionIfReady(now);
-    if (was_open && !state.mapOpen()) {
-      beginCloseHold(mon, *ws_id);
-      if (auto* algo = canvasAlgorithmFor(mon->m_activeWorkspace)) algo->setFrozen(false);
-    }
-    // Picked in the Map: the Map already shows this arrangement.
-    if (diff.selection_committed && diff.arrangement) state.markArranged(*diff.arrangement);
-    if (diff.selection_committed) {
-      map_dialog_focus_.erase(*ws_id);  // focus goes to the pick
-      applyWorkingSetDiff(*ws_id, mon, diff);
-      // Picking only the window that was fullscreen returns to it fullscreen; any other
-      // pick is a new arrangement.
-      restoreFullscreen(*ws_id, diff.selected);
-      if (was_open && !state.mapOpen()) {
-        postMapLeft(*ws_id, state, committing_picks_           ? tour::Leave::kCtrlPick
-                                   : diff.selected.size() == 1 ? tour::Leave::kPick
-                                                               : tour::Leave::kMarquee);
-      }
-      return;
-    }
-    // The Map closed with nothing picked: a dismiss, for the tour (the branch above returned).
-    if (was_open && !state.mapOpen()) postMapLeft(*ws_id, state, tour::Leave::kDismiss);
+    leaveMapWith(mon, *ws_id, state, diff, was_open,
+                 committing_picks_           ? tour::Leave::kCtrlPick
+                 : diff.selected.size() == 1 ? tour::Leave::kPick
+                                             : tour::Leave::kMarquee);
+    if (diff.selection_committed) return;  // applyWorkingSetDiff redrew the monitor
   }
   damageMapViewport(mon);
   mon->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_ANIMATION);
+}
+
+void MapSession::leaveMapWith(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanvasState& st,
+                              const WorkingSetDiff& diff, bool was_open, tour::Leave how, bool focus) {
+  const bool closed = was_open && !st.mapOpen();
+  if (closed) {
+    beginCloseHold(mon, ws_id);
+    if (auto* algo = canvasAlgorithmFor(findNumberedWorkspace(ws_id))) algo->setFrozen(false);
+  }
+  if (diff.selection_committed) {
+    // Picked in the Map: the Map already shows this arrangement.
+    if (diff.arrangement) st.markArranged(*diff.arrangement);
+    map_dialog_focus_.erase(ws_id);  // focus goes to the pick
+    applyWorkingSetDiff(ws_id, mon, diff, focus);
+    // Picking only the window that was fullscreen returns to it fullscreen; any other
+    // pick is a new arrangement.
+    restoreFullscreen(ws_id, diff.selected);
+  }
+  // A Map closed with nothing committed is a dismiss, for the tour.
+  if (closed) postMapLeft(ws_id, st, diff.selection_committed ? how : tour::Leave::kDismiss);
 }
 
 bool MapSession::anyMapPick() const noexcept {
@@ -1271,6 +1344,9 @@ const MonitorMapFrame* MapSession::cachedFrame(PHLMONITOR mon) const noexcept {
 }
 
 PHLWINDOW MapSession::findWindowById(WindowId id) const noexcept {
+  // A window group's card has a synthetic id from a range no window's reaches (canvas_groups.hpp),
+  // so windows_by_id_ never holds one; this says so where every lookup of a card's window passes.
+  if (isGroupCard(id)) return nullptr;
   const auto it = windows_by_id_.find(id);
   return it == windows_by_id_.end() ? nullptr : it->second.lock();
 }
@@ -1544,14 +1620,23 @@ void MapSession::onWindowOpen(PHLWINDOW w) {
   if (map_only && !w->isHidden()) w->setHidden(true);
   // An agent's window hidden as it arrived draws all the same (keepClaimedAwake).
   if (map_only) keepClaimedAwake(w);
-  st.admitWindow(wid, /*tiled=*/!map_only, now,
-                 map_only ? mapCardSizeFor(*ws_id, w) : std::nullopt);
+  // An app launched from the Map is where the user is going: show it, on its own, not joined to
+  // the windows that were picked before the Map opened. An agent's window, hidden or not, and any
+  // window that arrived Map-only (the tour's practice windows), only adds its card; the Map stays
+  // open.
+  const auto mon = w->m_monitor.lock();
+  const bool launched_from_map =
+      st.mapOpen() && !agent && !map_only && mon && activeNumberedWorkspaceId(mon) == ws_id;
+  if (launched_from_map) {
+    // Its card goes in the level the Map shows, a window group the user is in included, which
+    // becomes the tiled level as focus mode shows the window (leaveMapWithOnly). Every other
+    // arrival goes where admitWindow sends it.
+    st.admitWindowToLevel(st.viewedLevel(), wid, /*tiled=*/true, now);
+  } else {
+    st.admitWindow(wid, /*tiled=*/!map_only, now, map_only ? mapCardSizeFor(*ws_id, w) : std::nullopt);
+  }
   if (st.mapOpen()) {
-    // An app launched from the Map is where the user is going: show it, on its own, not
-    // joined to the windows that were picked before the Map opened. An agent's window, hidden or
-    // not, and any window that arrived Map-only (the tour's practice windows), only adds its card;
-    // the Map stays open.
-    if (auto mon = w->m_monitor.lock(); !agent && !map_only && mon && activeNumberedWorkspaceId(mon) == ws_id) {
+    if (launched_from_map) {
       if (auto* algo = canvasAlgorithmFor(mon->m_activeWorkspace)) algo->setFrozen(false);
       leaveMapWithOnly(mon, *ws_id, st, wid, tour::Leave::kLaunch);
       refreshMonitor(mon);
@@ -1623,16 +1708,12 @@ void MapSession::onToplevelParentSet(PHLWINDOW w) {
 }
 
 // Leave the Map with `wid` as the whole working set, like double-clicking its card.
+// `wid`'s level becomes the tiled one (selectOnly), wherever its card is.
 void MapSession::leaveMapWithOnly(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanvasState& st,
                                   WindowId wid, tour::Leave how) {
-  map_dialog_focus_.erase(ws_id);  // focus goes to `wid`
-  beginCloseHold(mon, ws_id);
-  frames_.erase(mon.get());
+  const bool was_open = st.mapOpen();
   const auto diff = st.selectOnly(wid, nowMs());
-  if (diff.arrangement) st.markArranged(*diff.arrangement);
-  applyWorkingSetDiff(ws_id, mon, diff);
-  restoreFullscreen(ws_id, diff.selected);
-  if (!st.mapOpen()) postMapLeft(ws_id, st, how);
+  leaveMapWith(mon, ws_id, st, diff, was_open, how);
 }
 
 bool MapSession::bringAppWindow(std::span<const std::string> app_ids, PHLMONITOR mon) {
@@ -1641,13 +1722,13 @@ bool MapSession::bringAppWindow(std::span<const std::string> app_ids, PHLMONITOR
   const auto ws_id = activeNumberedWorkspaceId(mon);
   auto* st = activeMapStateForMonitor(mon);
   if (!ws_id || !st || !st->mapOpen()) return false;
-  // That app's windows with a card in this Map. An agent's are the agent's: with only those, the
-  // app opens as usual.
+  // That app's windows with a card in this Map, in any level of its window groups: an app open in
+  // a group is open, and launching it again would make a second window. An agent's are the agent's:
+  // with only those, the app opens as usual.
   std::vector<WindowId> candidates;
   for (const auto& [wid, ref] : windows_by_id_) {
     const auto w = ref.lock();
-    if (!w || !hc::mapped(w) || !st->ownsWindow(wid) ||
-        !holodesk::canvas::WindowCard(st->engine().layout(), wid) ||
+    if (!w || !hc::mapped(w) || !st->ownsWindow(wid) || !st->levelOf(wid) ||
         agentClaims().find(windowAddress(w)) || !appIdNamed(hc::appID(w), app_ids))
       continue;
     candidates.push_back(wid);
@@ -1662,6 +1743,10 @@ bool MapSession::bringAppWindow(std::span<const std::string> app_ids, PHLMONITOR
   if (!wid) return false;
 
   LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: an app launched from the Map is open there; bringing its window");
+  // A window in another level: the Map shows that level first (the navigator's enter, a new path
+  // down), so the camera glides to its card there.
+  if (const auto level = st->levelOf(*wid); level && *level != st->viewedLevel())
+    applyNavigation(mon, *st, st->enter(*level, nowMs()));
   const double now = nowMs();
   st->engine().FrameWindow(*wid, now);
   damageMapViewport(mon);
@@ -1731,6 +1816,7 @@ void MapSession::onWindowClose(PHLWINDOW w) {
       openMap(mon);
     }
   } else if (st->mapOpen()) {
+    followViewChange(*owning, *st, outcome);
     if (auto mon = w->m_monitor.lock()) damageMapViewport(mon);
   }
 }
@@ -1747,6 +1833,7 @@ void MapSession::onWindowMoveToWorkspace(PHLWINDOW w, PHLWORKSPACE dst_ws) {
     if (dst_nid != prev_ws) {
       if (auto* prev = manager_.findState(*prev_ws)) {
         const auto rem = prev->removeWindow(wid, now);
+        followViewChange(*prev_ws, *prev, rem);
         if (rem.should_auto_open_map) {
           if (auto mon = focusedMonitor(); mon && activeNumberedWorkspaceId(mon) == *prev_ws) {
             openMap(mon);
@@ -1795,7 +1882,7 @@ void MapSession::onWindowFloating(PHLWINDOW w) {
   const double now = nowMs();
   if (hc::isFloating(w)) {
     if (const auto owning = manager_.workspaceOwningWindow(wid)) {
-      if (auto* st = manager_.findState(*owning)) st->removeWindow(wid, now);
+      if (auto* st = manager_.findState(*owning)) followViewChange(*owning, *st, st->removeWindow(wid, now));
     }
   } else if (isCanvasEligibleWindow(w)) {
     if (const auto nid = hc::numberedID(w->m_workspace); nid && isCanvasWorkspace(*nid)) {
@@ -1877,6 +1964,21 @@ void MapSession::onWindowActive(PHLWINDOW w, Desktop::eFocusReason reason) {
   if (st && automaticFocus(reason)) {
     moveFocusOffHidden(*owning);
     return;
+  }
+
+  // A window in another level than the tiled one (in a window group focus mode isn't showing):
+  // focus mode shows one level's windows, so it is shown alone and its level becomes the tiled one
+  // (the model's focusFromOutside, as selectOnly), the Map closing if it was open. One in the tiled
+  // level joins the working set as below.
+  if (st) {
+    const bool was_open = st->mapOpen();
+    const auto mon = w->m_monitor.lock();
+    if (const auto r = st->focusFromOutside(stableWindowId(w), nowMs()); r.action == NavAction::kCommitted) {
+      // Focus is on it already: focusing it again from inside this focus change would announce it
+      // a second time, as a click, which an agent's claim may refuse.
+      leaveMapWith(mon, *owning, *st, r.diff, was_open, tour::Leave::kDismiss, /*focus=*/false);
+      return;
+    }
   }
 
   if (st) st->markShown(stableWindowId(w));
@@ -2149,6 +2251,11 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
     const double fade_in = descent ? evenFade(descents_.at(mon.get()).progress) : 1.0;
     std::vector<std::pair<holodesk::canvas::PresentedCard, PHLWINDOW>> landing;
     for (const auto& card : it->second.presentation.cards) {
+      if (isGroupCard(card.window)) {
+        // A window group's card: no window to draw. Its outline, title bar and members'
+        // thumbnails aren't drawn yet, so it is bare ground where it sits.
+        continue;
+      }
       auto w = findWindowById(card.window);
       // A closed window's card can linger while it animates out: never draw an empty card.
       if (!w || !hc::mapped(w)) continue;
@@ -2225,8 +2332,9 @@ std::string MapSession::debugJson() const {
       first = false;
       const auto it = windows_by_id_.find(wid);
       const auto w = it == windows_by_id_.end() ? nullptr : it->second.lock();
-      out += std::format("{{\"id\":{},\"hidden\":{},\"live\":{}", wid, hidden ? "true" : "false",
-                         w && hc::mapped(w) ? "true" : "false");
+      out += std::format("{{\"id\":{},\"hidden\":{},\"live\":{},\"level\":\"{}\"", wid,
+                         hidden ? "true" : "false", w && hc::mapped(w) ? "true" : "false",
+                         levelName(st.levelOf(wid).value_or(kTopLevel)));
       if (w) {
         const auto box = w->size(Desktop::View::IGeometric::GEOMETRIC_GOAL);
         const auto geo = hc::isX11(w) ? Vector2D{} : hc::geometrySize(w);
@@ -2239,9 +2347,10 @@ std::string MapSession::debugJson() const {
                              surf->m_current.bufferSize.y, surf->m_subsurfaces.size());
         }
       }
-      // The window's Map card: its world rectangle, and where the Map last drew it on screen.
-      if (const auto* card = holodesk::canvas::WindowCard(st.engine().layout(), wid)) {
-        const auto& b = card->bounds;
+      // The window's Map card: its world rectangle (in its level's Map), and where the Map last
+      // drew it on screen.
+      if (const auto card = st.itemBounds(wid)) {
+        const auto& b = *card;
         out += std::format(",\"card_world\":[{:.1f},{:.1f},{:.1f},{:.1f}]", b.x, b.y, b.width, b.height);
         // The card's size as the window's last published size gives it, and whether it has it.
         if (const auto pub = published_sizes_.find(id); pub != published_sizes_.end()) {
@@ -2273,11 +2382,18 @@ std::string MapSession::statusJson() const {
   for (const auto& [id, st] : manager_.states()) {
     if (!first) ws_arr += ',';
     first = false;
+    // `cards` and the camera are the viewed level's Map's; the window groups' levels follow
+    // (group_report.hpp).
+    const auto address = [this](WindowId wid) -> std::optional<std::string> {
+      const auto w = findWindowById(wid);
+      if (!w) return std::nullopt;
+      return std::format("0x{:x}", windowAddress(w));
+    };
     ws_arr += std::format(
-        "{{\"id\":{},\"map_open\":{},\"active\":{},\"hidden\":{},\"cards\":{},\"camera_x\":{:.2f},\"camera_y\":{:.2f}}}",
+        "{{\"id\":{},\"map_open\":{},\"active\":{},\"hidden\":{},\"cards\":{},\"camera_x\":{:.2f},\"camera_y\":{:.2f},{}}}",
         id, st.mapOpen() ? "true" : "false", st.activeWindows().size(), st.hiddenWindows().size(),
         st.engine().layout().cards.size(), st.engine().layout().camera_x,
-        st.engine().layout().camera_y);
+        st.engine().layout().camera_y, levelsStatusJson(st, address));
   }
   ws_arr += ']';
   // Workspaces renumbered onto a number without a layout, which keep the canvas (carryCanvasLayout).

@@ -41,6 +41,11 @@ constexpr GroupId groupOfCard(holodesk::canvas::Id id) noexcept {
 inline constexpr double kGroupCardWidth = holodesk::canvas::kNewWindowWidth;
 inline constexpr double kGroupCardHeight = holodesk::canvas::kNewWindowHeight;
 
+// How hyprctl replies name a group: "g<n>", stable while the workspace's state lives, so an agent
+// can address it. A level is "top" or its group's name.
+inline std::string groupName(GroupId group) { return "g" + std::to_string(group); }
+inline std::string levelName(LevelId level) { return level == kTopLevel ? "top" : groupName(level); }
+
 // What a group's title bar shows when it has no title of its own.
 inline constexpr std::string_view kUntitledGroupTitle = "Untitled group";
 inline std::string groupDisplayTitle(std::string_view title) {

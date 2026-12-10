@@ -12,6 +12,7 @@
 #include "floating_policy.hpp"
 #include "focus_reason.hpp"
 #include "glasses_time_log.hpp"
+#include "group_report.hpp"
 #include "group_thumbs.hpp"
 #include "hook_status.hpp"
 #include "island.hpp"
@@ -5190,7 +5191,85 @@ void TestTitleEdit() {
   CHECK(t.original() == "  Notes ");
 }
 
+// What the plugin publishes as the Map's native geometry: only the cards in the Map viewed, each
+// window at its window's size and each group's card at the fixed group-card size, whatever the
+// scale, held there by a minimum and maximum of that size.
+void TestNativeCardConstraints() {
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  const WindowId a = 5801, b = 5802, c = 5803;
+  CHECK(ws.admitWindow(a, /*tiled=*/true, 10));
+  for (WindowId w : {b, c}) CHECK(ws.admitWindow(w, /*tiled=*/false, 10));
+  const GroupId G = ws.createGroup(kTopLevel, {b, c}, 20);
+  CHECK(G != 0);
+  const std::map<WindowId, std::pair<double, double>> sizes{{a, {600, 700}}, {b, {500, 400}}, {c, {800, 600}}};
+  const double scale = 1.25;
+  auto observed = nativeCardConstraints(ws, sizes, scale);
+  // The top level's Map: a's card and G's, not G's members (their cards are in G's Map).
+  CHECK(observed.size() == 2 && observed.contains(a) && observed.contains(groupCardId(G)));
+  CHECK(observed.at(a).geometry.extent.width == 600 && observed.at(a).geometry.extent.height == 700);
+  {
+    const auto& g = observed.at(groupCardId(G)).geometry;
+    CHECK(std::abs(g.extent.width * scale - kGroupCardWidth) < 1e-9);
+    CHECK(std::abs(g.extent.height * scale - kGroupCardHeight) < 1e-9);
+    CHECK(g.minimum == g.extent && g.maximum == g.extent);
+    CHECK(observed.at(groupCardId(G)).logical_to_world == scale);
+  }
+  CHECK(nativeCardConstraints(ws, sizes, 0).empty());
+  // Published, every card has its size: the group's card the fixed one.
+  auto& engine = ws.engine();
+  for (const auto& [id, constraint] : observed) CHECK(engine.TrackNativeWindow(id));
+  CHECK(engine.PublishNativeGeometry({1, 1}, observed, 1.0));
+  {
+    const auto group = *ws.itemBounds(groupCardId(G));
+    CHECK(std::abs(group.width - kGroupCardWidth) < 0.5 && std::abs(group.height - kGroupCardHeight) < 0.5);
+    const auto win = *ws.itemBounds(a);
+    CHECK(std::abs(win.width - 600 * scale) < 0.5 && std::abs(win.height - 700 * scale) < 0.5);
+  }
+  // In G's Map: its two windows only.
+  ws.setMapOpen(true);
+  const auto generation = ws.levelsGeneration();
+  CHECK(ws.enter(G, 30).action == NavAction::kSwitchedLevel);
+  CHECK(ws.levelsGeneration() != generation);  // the plugin publishes again
+  observed = nativeCardConstraints(ws, sizes, scale);
+  CHECK(observed.size() == 2 && observed.contains(b) && observed.contains(c));
+  CHECK_TREE(ws);
+}
+
+// tapestry-status's levels and groups, and the group `cards` names for a window.
+void TestGroupReport() {
+  CHECK(groupName(3) == "g3" && levelName(kTopLevel) == "top" && levelName(4) == "g4");
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  const WindowId a = 5901, b = 5902, c = 5903, d = 5904;
+  CHECK(ws.admitWindow(a, /*tiled=*/true, 10));
+  for (WindowId w : {b, c, d}) CHECK(ws.admitWindow(w, /*tiled=*/false, 10));
+  const auto address = [](WindowId w) -> std::optional<std::string> {
+    if (w == d) return std::nullopt;  // gone from Hyprland
+    return "0x" + std::to_string(w);
+  };
+  CHECK(levelsStatusJson(ws, address) == R"("tiled_level":"top","viewed_level":"top","trail":[],"groups":[])");
+  const GroupId inner = ws.createGroup(kTopLevel, {c, d}, 20);
+  const GroupId outer = ws.createGroup(kTopLevel, {groupCardId(inner), b}, 30);
+  CHECK(ws.renameGroup(outer, "Re\"search"));
+  CHECK(windowGroupJson(ws, a) == "null");
+  CHECK(windowGroupJson(ws, b) == "\"" + groupName(outer) + "\"");
+  CHECK(windowGroupJson(ws, c) == "\"" + groupName(inner) + "\"");
+  CHECK(windowGroupJson(ws, 9999) == "null");
+  ws.setMapOpen(true);
+  CHECK(ws.enter(inner, 40).action == NavAction::kSwitchedLevel);
+  CHECK(ws.up(50).action == NavAction::kSwitchedLevel);
+  const std::string want = R"("tiled_level":"top","viewed_level":")" + groupName(outer) + R"(","trail":[")" +
+                           groupName(inner) + R"("],"groups":[{"id":")" + groupName(inner) +
+                           R"(","title":"","parent":")" + groupName(outer) +
+                           R"(","members":["0x5903"]},{"id":")" + groupName(outer) +
+                           R"(","title":"Re\"search","parent":"top","members":["0x5902"]}])";
+  CHECK(levelsStatusJson(ws, address) == want);
+}
+
 int main() {
+  TestNativeCardConstraints();
+  TestGroupReport();
   TestTitleEdit();
   TestGroupThumbnails();
   TestGroupCardIds();

@@ -1845,6 +1845,34 @@ class WorkspaceCanvasState {
   std::vector<holodesk::canvas::Effect> pending_effects_;
 };
 
+// What the plugin publishes to the Map viewed as its cards' native geometry (CanvasEngine::
+// PublishNativeGeometry), from `sizes`, its windows' sizes in logical pixels, at `scale` world units
+// per logical pixel. Only the cards in that Map: a window whose card is in another level's Map gets
+// its size there once that level is viewed again (a level switch moves levelsGeneration). Each
+// window's card is its window's size, with a minimum and maximum of that size itself, which leaves
+// canvas-core no resize to ask the app for and no corners to resize the card by. A group's card is
+// held the same way at the fixed group-card size, kGroupCardWidth x kGroupCardHeight world units
+// whatever the scale, so it can't be resized either and reads as one window's card.
+inline std::map<holodesk::canvas::Id, holodesk::canvas::NativeWindowConstraint> nativeCardConstraints(
+    const WorkspaceCanvasState& st, const std::map<WindowId, std::pair<double, double>>& sizes, double scale) {
+  std::map<holodesk::canvas::Id, holodesk::canvas::NativeWindowConstraint> out;
+  if (!(scale > 0)) return out;
+  const auto fixed = [&](double w, double h) {
+    holodesk::canvas::NativeWindowConstraint c;
+    c.geometry.available = true;
+    c.geometry.extent = {w, h};
+    c.geometry.minimum = c.geometry.maximum = c.geometry.extent;
+    c.logical_to_world = scale;
+    return c;
+  };
+  const LevelId viewed = st.viewedLevel();
+  for (const auto& [wid, wh] : sizes)
+    if (!isGroupCard(wid) && st.levelOf(wid) == viewed) out.emplace(wid, fixed(wh.first, wh.second));
+  for (const GroupId g : st.groupsAt(viewed))
+    out.emplace(groupCardId(g), fixed(kGroupCardWidth / scale, kGroupCardHeight / scale));
+  return out;
+}
+
 class WorkspaceCanvasManager {
  public:
   WorkspaceCanvasState& ensureState(WorkspaceId id,

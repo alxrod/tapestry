@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Window groups as the hyprctl replies print them: tapestry-status's levels and groups per
-// workspace, and the group an agent's `cards` names for each window. Hyprland-free.
+// workspace, and the window group an agent's `cards` names for each window (`window_group`).
+// Hyprland-free.
 //
 // A group is "g<n>" (groupName), a level "top" or its group's name (levelName): the ids a later
 // agent verb for groups addresses them by.

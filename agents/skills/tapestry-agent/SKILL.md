@@ -203,14 +203,17 @@ closes or you release it; it doesn't lapse like a claim.
 ```bash
 tapestry agent cards            # ADDR STATE X Y W H TITLE, one per card in your home's Map
 tapestry agent cards --json     # [{"address","class","title","pid","workspace","state",
-                                #   "claimed","agent","placed","x","y","w","h"}, ...]
+                                #   "claimed","agent","placed","window_group","x","y","w","h"}, ...]
 tapestry agent place ADDR X Y   # move a Map-only card's top-left there; prints where it went
 ```
 
 `state` is `working` (the user's working set: never move or close those) or
 `map` (Map-only). Positions are Map world units: `x` runs along the Map
 without limit, `y` from 0 to 2905 down it; the working set's cards show you
-where the user's work is. `place` never overlaps cards: when the spot is
+where the user's work is. `window_group` is the user's window group holding
+the card (`"g3"`), or null in the top Map; a grouped window's `x`,`y` are in
+its window group's own Map, so compare positions only within one
+`window_group`. `place` never overlaps cards: when the spot is
 taken it uses the nearest free one and prints it. Cards you place stay where
 you put them, also when the Map opens, closes, or the glasses come or go,
 until the user drags them. Group related windows by placing them near each

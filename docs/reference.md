@@ -672,13 +672,16 @@ above. A group whose last window closes or moves away goes too.
 - With no climb to retrace, down at a level above the focus-mode level steps one level toward it.
   After you group everything tiled, down shows the group's Map, and down again focus mode.
 - `SUPER+SHIFT+E` is taken only while the Map is open. Anywhere else it stays Omarchy's Email.
-- Esc leaves from any level and ends at the level focus mode shows. So does down. Picking a card
-  leaves with it, as before.
+- While the Map is open, `SUPER+E` and `SUPER+SHIFT+E` are the Map's even if you bound them to
+  something else, as `SUPER+Z`, `SUPER+W` and `SUPER+Q` already are.
+- Esc leaves from any level and ends at the level focus mode shows. Picking a card leaves with it,
+  as before.
 
 `SUPER+E` used to toggle the Map. It now only opens it (`hyprctl tapestry-map open`; opening an
 open Map does nothing), so the key is free to climb.
 
-**Focus mode and groups.** Focus mode shows the windows of one level. Leaving the Map with a pick
+**Focus mode and groups.** Focus mode shows the windows of one level, and the Map opens on that
+level: after you group everything tiled, that is the group's Map. Leaving the Map with a pick
 from a group makes that group the level focus mode shows. Each level remembers the windows focus
 mode last showed from it. Going down from a group you clicked into leaves the Map with those
 windows, or with the window nearest the middle of the view if there are none. Going down into a
@@ -707,8 +710,11 @@ in it). A nested group is listed on its own with its parent.
 - With a dialog or the omnibar above the Map, `SUPER+SHIFT+E` reaches Omarchy's Email, as the keys
   belong to what has focus. `SUPER+E` then changes nothing.
 - Esc from a group's level goes to the tiled level without the rise animation the climb has.
+- Windows a group op moved out of the level focus mode shows are hidden as the Map closes, except
+  when it closes with an empty selection (hardly reachable): they then stay on screen.
 - Agents don't organize groups yet. `tapestry agent open --group G` and `place --map --group G`
-  still make unlabelled clusters in the top Map, and `cards` reports each window's `group`.
+  still make unlabelled clusters, in the Map of the level the window lands in, and `cards` reports
+  each window's `window_group`.
 - A group card has one size and can't be resized.
 - No compose or input method in titles, no word-wise Ctrl+Left/Right and no clicking to place the
   caret.
@@ -802,11 +808,13 @@ since its last action.
   `"held"` on each claim.
 - **`cards WORKSPACE`** replies a JSON array: every window with a card on that tapestry's Map,
   open or closed, in the Map's card order, each `{"address","class","title","pid","workspace",
-  "state","claimed","agent","placed","group","x","y","w","h"}`. `state` is `working` (in the working
+  "state","claimed","agent","placed","window_group","x","y","w","h"}`. `state` is `working` (in the working
   set) or `map` (Map-only); `agent` is the claiming agent's name, or null (unclaimed or unnamed);
-  `placed` says an agent placed the card and the user hasn't dragged it since. `group` is the
-  [window group](#window-groups) holding the window (`"g3"`), or null at the top. A window in a
-  group is listed after the top's, and its `x`, `y` are in that group's own Map. `x`, `y` (the
+  `placed` says an agent placed the card and the user hasn't dragged it since. `window_group` is
+  the [window group](#window-groups) holding the window (`"g3"`), or null at the top; it is not
+  the CLI's `--group G`, an agent's unlabelled cluster. A window in a group is listed after the
+  top's, and its `x`, `y` are in that group's own Map, so compare positions only within one
+  `window_group`. `x`, `y` (the
   window's top-left; the title bar drawn above it isn't counted), `w`, `h` are Map world units,
   canvas-core's own coordinates: x along the band without limit, y from 0 to 2905 down it. They
   don't depend on the screen, the zoom or whether the Map is open, so they stay the same across
@@ -828,8 +836,10 @@ since its last action.
   stays where it is: for 1.5 s only the user's own choice may focus the window, as when an agent's
   window opens, so a pointer resting where it lands doesn't take the keyboard. With `focus` it is
   focused (unless a Map is open). With the Map open there, the Map stays open and the card shows as
-  part of the working set; the tile takes its place when the user leaves the Map. A window already
-  in the working set is left as it is. The claim and ring stay. It replies the card as `cards`
+  part of the working set; the tile takes its place when the user leaves the Map. A window from a
+  [window group](#window-groups) other than the level focus mode shows moves into that level first,
+  out of its group (a group it leaves empty goes). A window already in the working set is left as
+  it is. The claim and ring stay. It replies the card as `cards`
   prints it; `beside` a window that isn't in that workspace's working set is refused.
 - **`stow ADDR`** sends a working-set window back to the Map: hidden, its card back where an agent
   placed it (`place`) if it was placed, else beside the working set as a window arriving Map-only.
@@ -1262,7 +1272,11 @@ group out again around the anchor as it is now. Membership is kept per agent
 session in `$XDG_RUNTIME_DIR/tapestry/agent-clusters/HOME-TERM/GROUP` (the home workspace and the
 agent's terminal from `tapestry agent window`; without one, the name `tapestry agent attach` gave
 the session, else `none`), one address per line, with the
-layout in `.layout.json`; windows `tapestry agent cards` no longer lists are dropped first.
+layout in `.layout.json`; windows `tapestry agent cards` no longer lists are dropped first. A
+[window group](#window-groups) is a Map of its own, with its own coordinates: a window in one
+(`window_group` in `cards`) is clustered in that group's Map, around and clear of that Map's cards
+only, and each level keeps its own layout (`.layout-g3.json` for group g3). `arrange` lays out
+each level the session's windows are in.
 
 `claim --home` claims the window, then moves it to the home workspace with Hyprland's own silent
 move (`hl.dsp.window.move` with `follow = false`, the request hypruse sends), so the user's view

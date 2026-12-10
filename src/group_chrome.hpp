@@ -77,10 +77,6 @@ class GroupBlend {
   bool running(double now) const {
     return std::ranges::any_of(entries_, [&](const auto& e) { return now - e.second.start < kGroupBlendMs; });
   }
-  void prune(double now) {
-    std::erase_if(entries_, [&](const auto& e) { return now - e.second.start >= kGroupBlendMs; });
-  }
-  bool empty() const { return entries_.empty(); }
 
   // From `from` to `to` at `t` (0 to 1) on an ease-out curve: quick off the mark, settling gently.
   static holodesk::canvas::Bounds blend(const holodesk::canvas::Bounds& from, const holodesk::canvas::Bounds& to,

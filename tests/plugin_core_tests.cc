@@ -972,7 +972,9 @@ void TestLeavingEmptyMapPicksNearestCard() {
     return (a.x - c3->x) * (a.x - c3->x) + (a.y - c3->y) * (a.y - c3->y);
   };
   const WindowId nearest = d(*c1) <= d(*c2) ? 3001 : 3002;
-  CHECK(ws->nearestHiddenWindow(ws->last_closed_centre) == std::optional<WindowId>(nearest));
+  ws->setMapOpen(true);
+  const auto left = ws->escape(45);
+  CHECK(left.action == NavAction::kCommitted && left.diff.selected == std::vector<WindowId>{nearest});
 
   ws->setMapOpen(true);
   const auto diff = ws->selectOnly(nearest, 50);
@@ -985,7 +987,8 @@ void TestLeavingEmptyMapPicksNearestCard() {
   // No hidden windows left: nothing to pick, so the Map stays.
   WorkspaceCanvasManager empty_mgr;
   auto* none = &empty_mgr.ensureState(2, {0, 32, 1920, 1048});
-  CHECK(!none->nearestHiddenWindow(std::nullopt).has_value());
+  none->setMapOpen(true);
+  CHECK(none->escape(70).action == NavAction::kNone && none->mapOpen());
 }
 
 void TestMapTitleStaysOneLine() {
@@ -4199,11 +4202,6 @@ void TestGroupedWindowsRoute() {
   CHECK(holodesk::canvas::WindowCard(ws.engine().layout(), 4502) == nullptr);
   CHECK(ws.reapplyPlacements(40) == false);
 
-  // The nearest hidden window, in a named level.
-  CHECK(ws.nearestHiddenWindow(holodesk::canvas::Point{placed->x, placed->y}, g) == std::optional<WindowId>(4502));
-  CHECK(ws.nearestHiddenWindow(std::nullopt, kTopLevel) == std::optional<WindowId>(4504));
-  CHECK(ws.nearestHiddenWindow(std::nullopt) == std::optional<WindowId>(4504));  // the level viewed
-
   // Stowing a grouped working-set window: beside the working set in its own level.
   CHECK(ws.stowWindow(4505, 50));
   CHECK(ws.isHiddenWindow(4505) && ws.levelOf(4505) == std::optional<LevelId>(g));
@@ -4893,7 +4891,11 @@ void TestNavigatorNothingToShow() {
     CHECK(ws.admitWindow(5711, /*tiled=*/true, 10));
     for (WindowId w : {5712, 5713}) CHECK(ws.admitWindow(w, /*tiled=*/false, 10));
     ws.setMapOpen(true);
-    const auto expect = ws.nearestHiddenWindow(ws.cardCentre(5711));
+    const auto c = ws.cardCentre(5711), c2 = ws.cardCentre(5712), c3 = ws.cardCentre(5713);
+    CHECK(c && c2 && c3);
+    if (!c || !c2 || !c3) return;
+    const auto d = [&](holodesk::canvas::Point p) { return (p.x - c->x) * (p.x - c->x) + (p.y - c->y) * (p.y - c->y); };
+    const std::optional<WindowId> expect = d(*c2) <= d(*c3) ? 5712 : 5713;
     CHECK(ws.removeWindow(5711, 20).removed && ws.activeWindows().empty());
     const auto r = ws.escape(30);
     CHECK(r.action == NavAction::kCommitted && expect && r.diff.selected == std::vector<WindowId>{*expect});
@@ -5569,7 +5571,7 @@ void TestGroupBodyAndBlend() {
   GroupBlend blend;
   const Bounds from{0, 0, 400, 300}, to{500, 500, 40, 30};
   CHECK(blend.at(7, to, 0) == to);  // nothing recorded: already there
-  CHECK(!blend.running(0) && blend.empty());
+  CHECK(!blend.running(0));
   blend.record(7, from, 1000);
   CHECK(blend.at(7, to, 1000) == from);
   CHECK(blend.moving(7, 1000) && blend.running(1100) && !blend.moving(8, 1000));
@@ -5579,10 +5581,6 @@ void TestGroupBodyAndBlend() {
   CHECK(blend.at(7, to, 1000 + kGroupBlendMs) == to);
   CHECK(!blend.running(1000 + kGroupBlendMs));
   CHECK(blend.at(7, to, 900) == to);  // a clock that went back draws it where it belongs
-  blend.prune(1100);
-  CHECK(!blend.empty());
-  blend.prune(1000 + kGroupBlendMs);
-  CHECK(blend.empty());
 }
 
 // The typed title scrolls only once the caret would leave its room, and the caret never does.

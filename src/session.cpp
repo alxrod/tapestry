@@ -228,6 +228,12 @@ void MapSession::uninstall() {
   // unhide: show every one now, so none is stranded hidden.
   forgetAgentDialogs([](const AgentDialog&) { return true; });
   map_dialog_focus_.clear();
+  // Window groups' chrome: a title being typed is dropped untyped (its group goes with the states
+  // below), and nothing drawn for a group outlives the session.
+  if (title_edit_) ++title_edit_generation_;
+  title_edit_.reset();
+  group_blends_.clear();
+  pruneGroupTitleWidths([](WorkspaceId, holodesk::canvas::Id) { return false; });
 
   // Hidden windows need nothing here: unregistering the canvas layout swaps each canvas
   // workspace back to dwindle, and CAlgorithm::updateTiledAlgo unhides every target.
@@ -473,13 +479,16 @@ void MapSession::publishNativeSizes(WorkspaceId ws_id, WorkspaceCanvasState& sta
   // Whether a window's size is new: one sized for the first time, or not the size it was last
   // published at in whichever level's Map. A level switch or a group op alone republishes the
   // same sizes, which moves no card and must not snap hand-dragged working-set cards back.
-  const bool sizes_changed = std::ranges::any_of(sizes, [&](const auto& entry) {
+  bool sizes_changed = std::ranges::any_of(sizes, [&](const auto& entry) {
     const auto it = published.window_sizes.find(entry.first);
     return it == published.window_sizes.end() || it->second != entry.second;
   });
 
   auto& engine = state.engine();
   const double scale = mapCardScale(sizes, engine.policy());
+  // A new card scale resizes every card as a new window size would (a window that joins or leaves
+  // the level viewed can change it), so the working set is laid out again then too.
+  sizes_changed |= scale != published.scale;
   // The window's size is the card's, and the Map never asks the app for another: a minimum and
   // maximum of the size itself leave canvas-core no resize to request (one the plugin never sends
   // would hold the card at the size it asked for), and no corners to resize the card by. A window

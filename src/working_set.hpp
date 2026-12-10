@@ -362,7 +362,6 @@ class WorkspaceCanvasState {
   const std::vector<WindowId>& pickedWindows() const noexcept { return picked_; }
   bool picking() const noexcept { return !picked_.empty(); }
   bool picking(PickPurpose purpose) const noexcept { return picking() && pick_purpose_ == purpose; }
-  PickPurpose pickPurpose() const noexcept { return pick_purpose_; }
   bool isPicked(WindowId id) const noexcept {
     return std::find(picked_.begin(), picked_.end(), id) != picked_.end();
   }
@@ -821,35 +820,6 @@ class WorkspaceCanvasState {
     hidden_.erase(id);
     active_.insert(id);
     return diff;
-  }
-
-  // The hidden window whose card is nearest `world` (a closed card's centre), if any, in the level
-  // viewed.
-  std::optional<WindowId> nearestHiddenWindow(std::optional<holodesk::canvas::Point> world) const {
-    return nearestHiddenWindow(world, viewed_);
-  }
-
-  // The same in `level`'s Map (`world` in its coordinates).
-  std::optional<WindowId> nearestHiddenWindow(std::optional<holodesk::canvas::Point> world, LevelId level) const {
-    const auto* eng = engineFor(level);
-    if (!eng) return std::nullopt;
-    std::optional<WindowId> best;
-    double best_d = 0;
-    for (const auto& card : eng->layout().cards) {
-      const WindowId top = holodesk::canvas::Top(card);
-      if (!top || !hidden_.contains(top)) continue;
-      double d = 0;
-      if (world) {
-        const double dx = card.bounds.x + card.bounds.width / 2 - world->x;
-        const double dy = card.bounds.y + card.bounds.height / 2 - world->y;
-        d = dx * dx + dy * dy;
-      }
-      if (!best || d < best_d) {
-        best = top;
-        best_d = d;
-      }
-    }
-    return best;
   }
 
   // World centre of the card holding `id` (a window, or a group's card), if it has one, in the

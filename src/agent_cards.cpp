@@ -10,9 +10,10 @@
 // They don't change with the screen the Map shows on, so they hold across glasses on and off.
 //
 // Window groups: every group is a Map of its own, its card one card in its parent's Map. A window's
-// x, y are in the Map of the level its card is in, and "group" names that level's group ("g<n>",
-// as tapestry-status lists them) or is null at the top. Groups' own cards aren't listed: they are no
-// windows, and the agent verbs that organize groups come later.
+// x, y are in the Map of the level its card is in, and "window_group" names that level's group
+// ("g<n>", as tapestry-status lists them) or is null at the top: not "group", which the CLI's
+// `--group G` already uses for an agent's unlabelled clusters of cards. Groups' own cards aren't
+// listed: they are no windows, and the agent verbs that organize groups come later.
 
 #include "agent_claims.hpp"
 #include "group_report.hpp"
@@ -36,7 +37,7 @@ std::string cardJson(const PHLWINDOW& w, WorkspaceId ws_id, const WorkspaceCanva
       claim && !claim->agent.empty() ? std::format("\"{}\"", jsonEscape(claim->agent)) : "null";
   return std::format(
       "{{\"address\":\"0x{:x}\",\"class\":\"{}\",\"title\":\"{}\",\"pid\":{},\"workspace\":{},"
-      "\"state\":\"{}\",\"claimed\":{},\"agent\":{},\"placed\":{},\"group\":{},"
+      "\"state\":\"{}\",\"claimed\":{},\"agent\":{},\"placed\":{},\"window_group\":{},"
       "\"x\":{:.1f},\"y\":{:.1f},\"w\":{:.1f},\"h\":{:.1f}}}",
       windowAddress(w), jsonEscape(hc::appID(w)), jsonEscape(hc::title(w)), static_cast<int>(hc::pid(w)), ws_id,
       st.isHiddenWindow(wid) ? "map" : "working", claim ? "true" : "false", agent,

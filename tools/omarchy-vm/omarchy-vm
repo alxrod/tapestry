@@ -9,8 +9,11 @@
 #   omarchy-vm server status | start | stop | password
 #   omarchy-vm server down --profile ADMIN           remove everything omarchy-vm made in the account
 #   omarchy-vm server rotate-key --profile ADMIN     replace the operator key (old copies stop working)
-#   ADMIN is an AWS profile that can create IAM users, stacks and instances; only these three use
-#   it. Everything else runs as the stack's operator user, whose key is in ~/.config/tapestry/omarchy-vm.
+#   omarchy-vm image bake <workspace> --profile ADMIN   bake a warm machine into the image new
+#                                                    test machines boot (older ones are removed)
+#   ADMIN is an AWS profile that can create IAM users, stacks, instances and images; only these
+#   four use it. Everything else runs as the stack's operator user, whose key is in
+#   ~/.config/tapestry/omarchy-vm.
 #   omarchy-vm template push          push template/ after changing it
 #   omarchy-vm doctor                 check tools, account limits, the server and leftover machines
 #
@@ -77,8 +80,8 @@ save_config() {
 # Two AWS identities. Everyday commands run as the stack's operator user, whose key lives in
 # $home/aws-operator (mode 0600) and may only read the stack and its parameters, start or stop
 # the server, and read instances and quotas: the user's own AWS profiles and environment are never
-# read. `server up`, `server down` and `server rotate-key` run as the admin profile named with
-# --profile, and nothing else does; it is never saved.
+# read. `server up`, `server down`, `server rotate-key` and `image bake` run as the admin profile
+# named with --profile, and nothing else does; it is never saved.
 OPERATOR_FILE=$home/aws-operator
 need_operator() {
   [[ -f $OPERATOR_FILE ]] || die "no operator key in $OPERATOR_FILE; someone with admin access to the AWS account runs \`omarchy-vm server up --profile <admin profile>\`, or \`server rotate-key\` for a server that is already up"
@@ -401,6 +404,7 @@ server_down() {
     say "deleting leftover security group $sg"
     adminc ec2 delete-security-group --group-id "$sg" || true
   done
+  remove_baked_images ""
   local names
   names=$(adminc ssm get-parameters-by-path --path "/$STACK" --query 'Parameters[].Name' --output text)
   # shellcheck disable=SC2086
@@ -1029,6 +1033,84 @@ ws_gate() {
   fi
 }
 
+# --- the baked image ---------------------------------------------------------------------------
+# New test machines boot the newest image baked for the stack (template/main.tf): QEMU and the
+# rest installed, an Omarchy image fetched and the build cache warm, so a machine made when the
+# pool is empty skips the package installs and the download. The admin profile makes and removes
+# images: the operator key stays read-only, and the server's role, which only launches them,
+# gains nothing.
+
+# How long a bake waits for AWS to finish the image (the first snapshot of a disk copies all of it).
+BAKE_WAIT_S=${OMARCHY_VM_BAKE_WAIT_S:-3600}
+
+# image bake <workspace> --profile ADMIN: an image of that machine, which must be a running
+# on-demand test machine `up` made (its Omarchy image fetched, ideally one build done). Its guest
+# is shut down and this run's state cleared first; the Omarchy images and the cache disk stay.
+# AWS reboots the machine to image it, so its guest is off afterwards. Older baked images of the
+# stack and their snapshots are removed once the new one is available, never before.
+image_bake() {
+  load_config
+  need aws jq
+  admin_profile "$@"
+  set -- ${ARGS[@]+"${ARGS[@]}"}
+  local name=${1:-} all inst ami state t0
+  [[ -n $name && $# == 1 ]] || die "usage: omarchy-vm image bake <workspace> --profile ADMIN"
+  valid_name "$name"
+  [[ -n $REGION ]] || die "no server set up here (omarchy-vm server up)"
+  session
+  all=$(ws_json_all)
+  persistent_ws "$all" "$name" && [[ $(ws_build_status "$all" "$name") == running ]] ||
+    die "$name isn't a running on-demand test machine (bake one that \`up\` made)"
+  [[ $(ws_agent_status "$all" "$name") == connected ]] || die "$name's agent isn't connected (its lifetime timer may have powered it off)"
+  inst=$(meta "$all" "$name" instance)
+  inst=${inst%% *}
+  [[ $inst == i-* ]] || die "can't find $name's instance"
+  coderc ssh "$name" -- 'test -f "$HOME/vm/image/.verified"' </dev/null ||
+    die "$name has no Omarchy image fetched; bake a machine that \`up\` finished on"
+  say "baking $name ($inst): shutting the guest down and clearing this run's state"
+  hostc "$name" shutdown </dev/null
+  # Per-run files only. Kept: $HOME/vm/images and the image link, cache.qcow2 (ccache), and
+  # $HOME/bin/omvm-host (`up` copies the current one anyway). The ready mark stays too: a new
+  # machine clears it before its agent starts (template/main.tf), and this one still needs it.
+  coderc ssh "$name" -- 'v=$HOME/vm; rm -rf "$v/run" "$v/state" "$v/boot.log" "$v/timings.json" "$v/install-timings.json" "$v/source.json" "$v/videos" && sync' </dev/null
+  ami=$(adminc ec2 create-image --instance-id "$inst" --name "$STACK-base-$(date -u +%Y%m%d-%H%M%S)" \
+    --description "omarchy-vm base: QEMU, an Omarchy image and a warm build cache" \
+    --tag-specifications "ResourceType=image,Tags=[{Key=TapestryOmarchyVm,Value=$STACK},{Key=OmarchyVmRole,Value=base}]" \
+    "ResourceType=snapshot,Tags=[{Key=TapestryOmarchyVm,Value=$STACK},{Key=OmarchyVmRole,Value=base}]" \
+    --query ImageId --output text)
+  [[ $ami == ami-* ]] || die "create-image returned no image id"
+  say "imaging into $ami: AWS stops and restarts $name to snapshot its disk (several minutes, longer the first time)"
+  t0=$SECONDS
+  while :; do
+    state=$(adminc ec2 describe-images --image-ids "$ami" --query 'Images[0].State' --output text)
+    case $state in
+      available) break ;;
+      pending) ;;
+      *) die "$ami is $state; the older baked images are untouched (deregister $ami with the admin profile)" ;;
+    esac
+    ((SECONDS - t0 < BAKE_WAIT_S)) || die "$ami still pending after $((BAKE_WAIT_S / 60)) minutes; the older baked images are untouched (run the bake again later to remove them)"
+    sleep 15
+  done
+  remove_baked_images "$ami"
+  say "baked $ami in $(((SECONDS - t0) / 60))m; new test machines boot it"
+  say "$name's guest is off and its run state is gone: \`omarchy-vm down $name\` parks it"
+}
+
+# Deregisters the stack's baked images, all but KEEP (all when it is empty), and deletes their
+# snapshots (only after the image is gone: AWS refuses to delete a snapshot an image uses).
+remove_baked_images() {
+  local keep=$1 old snaps s
+  for old in $(adminc ec2 describe-images --owners self --filters "Name=tag:TapestryOmarchyVm,Values=$STACK" Name=tag:OmarchyVmRole,Values=base \
+    --query "Images[?ImageId!='$keep'].ImageId" --output text); do
+    snaps=$(adminc ec2 describe-images --image-ids "$old" --query 'Images[0].BlockDeviceMappings[].Ebs.SnapshotId' --output text)
+    adminc ec2 deregister-image --image-id "$old" >/dev/null
+    for s in $snaps; do
+      if [[ $s == snap-* ]]; then adminc ec2 delete-snapshot --snapshot-id "$s"; fi
+    done
+    say "removed the baked image $old and its snapshots"
+  done
+}
+
 cmd=${1:-}
 shift || true
 case $cmd in
@@ -1047,6 +1129,9 @@ case $cmd in
   template)
     [[ ${1:-} == push ]] || usage
     session; template_push ;;
+  image)
+    [[ ${1:-} == bake ]] || usage
+    shift; image_bake "$@" ;;
   doctor) doctor ;;
   up) ws_up "$@" ;;
   reinstall)

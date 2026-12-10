@@ -82,8 +82,8 @@ template. Run it again after pulling changes to `server/`; it updates the stack 
 
 The stack includes an **operator** IAM user, and `server up` saves a key for it in
 `~/.config/tapestry/omarchy-vm/aws-operator` (mode 0600). Every command except `server up`,
-`server down` and `server rotate-key` runs as that user, and never reads your own AWS profiles or
-`AWS_*` environment variables. Those three commands need `--profile` every time; the admin
+`server down`, `server rotate-key` and `image bake` runs as that user, and never reads your own
+AWS profiles or `AWS_*` environment variables. Those four commands need `--profile` every time; the admin
 profile is never saved. So agents running tests never hold credentials that can change your
 account, even when your only profile is an admin one.
 
@@ -130,6 +130,41 @@ on the guest's `127.0.0.1:1080` that leaves from the machine you run it on, unti
 in the guest uses it unless told to; `tests/demo/browser.sh --proxy socks5://127.0.0.1:1080`
 starts a browser that does, DNS included. `tests/demo/README.md` has the demo harness built on
 this (live-site preflight, consent warm-up, the agent's setup and the omnibar trigger).
+
+## The baked image: `omarchy-vm image bake`
+
+A machine made from stock Ubuntu spends about a minute installing QEMU and the rest, then about
+a minute and a half downloading the Omarchy image, and its first build has a cold cache. New test
+machines (spot ones too) boot the newest image baked for the stack instead, when there is one:
+
+```sh
+vm=tools/omarchy-vm/omarchy-vm
+$vm up tap-bake --channel stable     # an on-demand machine, one build done
+$vm image bake tap-bake --profile <admin profile>
+$vm down tap-bake
+```
+
+The bake shuts the guest down, clears that run's files (the overlay, state, timings, source
+record, videos) and keeps the Omarchy images (the two used last), the cache disk with ccache and
+the installed packages. AWS reboots the machine to image its disk, so its guest is off
+afterwards: `down` it (it goes to the pool), or `down` and `up` again to keep testing. The image
+and its snapshot are tagged with the stack; older baked images and their snapshots are removed
+once the new one is available, never before, and `server down` removes them all. A stored image
+costs its snapshot, $0.05 per GiB-month of the blocks the disk has written (at most its 40 GiB,
+so at most $2 a month).
+
+- **When to bake:** each `up` still asks for its channel's latest image and downloads it unless
+  that exact image is already on the disk, so the baked one saves the download only while it is
+  the latest. Edge changes nightly and stable rarely: bake from a `--channel stable` run, and
+  again when stable changes or the template's packages do. Machines that already exist, parked
+  ones included, keep their own disks; only new machines boot the new image.
+- **Admin profile:** making and deleting images is beyond the operator key, which stays
+  read-only; the server's role only launches the image.
+- **The first read is slow.** A disk made from a snapshot fetches each block from S3 the first
+  time it is read, so the first boot of the Omarchy image and the first build on a new machine
+  read more slowly than on a warm one. Fast Snapshot Restore would avoid that but costs about
+  $0.75 an hour per zone while it is on, far more than it saves here; it is left off.
+- **Gate machines** still boot stock Ubuntu: they run Docker, not QEMU.
 
 ## The merge gate: `omarchy-vm gate`
 
@@ -244,8 +279,8 @@ tools/omarchy-vm/omarchy-vm server down --profile <admin profile>
 ```
 
 It deletes the workspaces, terminates any test machine still tagged
-`TapestryOmarchyVm=<stack>`, deletes their security groups, the server's SSM parameters and the
-operator's keys, then deletes the stack (the server, its disk, IAM role, security group, the
+`TapestryOmarchyVm=<stack>`, deletes their security groups, the baked images and their
+snapshots, the server's SSM parameters and the operator's keys, then deletes the stack (the server, its disk, IAM role, security group, the
 operator user and the budget). Your
 account is left as it was. `omarchy-vm server stop` only stops the server, if you'd rather keep
 it.

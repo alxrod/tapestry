@@ -464,13 +464,13 @@ install_source() {
   git -C "$dir" archive --format=tar.gz "$SRC_TREE" | hostc "$name" install
 }
 
-# Creates the workspace; PURPOSE (gate) is passed only when it isn't the template's default (test).
+# Creates the workspace for PURPOSE: test unless given (gate). It is always passed: `coder create`
+# asks for a parameter with options even when it has a default, and nobody answers that prompt.
 ws_create() {
-  local name=$1 type=$2 market=$3 purpose=${4:-} extra=()
-  [[ -z $purpose ]] || extra=(--parameter "purpose=$purpose")
-  say "creating workspace $name ($type, $market${purpose:+, $purpose})"
+  local name=$1 type=$2 market=$3 purpose=${4:-test}
+  say "creating workspace $name ($type, $market$([[ $purpose == test ]] || echo ", $purpose"))"
   mkdir -p "$home/logs"
-  coderc create "$name" --template "$TEMPLATE" --parameter "instance_type=$type" --parameter "market=$market" "${extra[@]}" --yes \
+  coderc create "$name" --template "$TEMPLATE" --parameter "instance_type=$type" --parameter "market=$market" --parameter "purpose=$purpose" --yes \
     >"$home/logs/$name-create.log" 2>&1 || {
     grep -E 'Error|error' "$home/logs/$name-create.log" | tail -n 5 >&2
     die "creating $name failed (log: $home/logs/$name-create.log); run \`omarchy-vm down $name\` before trying again"

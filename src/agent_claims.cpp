@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Claimed windows and the agent ring (agent_claims.hpp).
 //
-// The ring is the window's own border: a claim sets the agent gradient as its active and inactive
-// border colour, so Hyprland draws and damages it like any border, in working mode and on every
-// monitor. The claim also keeps the window from taking focus when the agent's app activates it,
-// and keeps it drawing frames while it is hidden (an agent works in windows the user isn't
-// looking at). All four go in tapestry's own override slot, PRIORITY_LAYOUT, which Hyprland
+// The ring is the window's own border: a claim gives the window the agent ring as its outline
+// (window_outline.cpp sets it as its active and inactive border colour), so Hyprland draws and
+// damages it like any border, in working mode and on every monitor. The claim also keeps the
+// window from taking focus when the agent's app activates it, and keeps it drawing frames while
+// it is hidden (an agent works in windows the user isn't looking at). All four go in tapestry's own override slot, PRIORITY_LAYOUT, which Hyprland
 // 0.56 and 0.57 don't use: window rule rechecks reset only PRIORITY_WINDOW_RULE, and `set_prop` users
 // (hypruse, the user) own PRIORITY_SET_PROP, so neither clears it and releasing a claim leaves
 // theirs alone. No window tag is involved.
@@ -25,6 +25,7 @@
 #include "hypr_compat.hpp"
 #include "json_escape.hpp"
 #include "session.hpp"
+#include "window_outline.hpp"
 
 #include <hyprland/src/config/ConfigValue.hpp>
 #include <hyprland/src/config/shared/complex/ComplexDataTypes.hpp>
@@ -79,12 +80,6 @@ PHLWINDOW findWindow(agent::Address addr) {
   return w && hc::mapped(w) ? w : nullptr;
 }
 
-Config::CGradientValueData ringGradient() {
-  constexpr uint32_t c = agent::kRingRgba;
-  return Config::CGradientValueData(CHyprColor(((c >> 24) & 0xFF) / 255.F, ((c >> 16) & 0xFF) / 255.F,
-                                               ((c >> 8) & 0xFF) / 255.F, (c & 0xFF) / 255.F));
-}
-
 // The Map draws claimed windows' cards and the agent's cursor itself (render_chrome.cpp).
 void damageMap(const PHLWINDOW& w) {
   if (!g_session.anyMapOpen()) return;
@@ -98,8 +93,7 @@ void ring(const PHLWINDOW& w) {
   auto& rules = *w->m_ruleApplicator;
   rules.focusOnActivate().set(false, PRIORITY_LAYOUT);
   rules.renderUnfocused().set(true, PRIORITY_LAYOUT);
-  rules.activeBorderColor().set(ringGradient(), PRIORITY_LAYOUT);
-  rules.inactiveBorderColor().set(ringGradient(), PRIORITY_LAYOUT);
+  applyWindowOutline(w);  // the agent ring
   // A rule or set_prop can't enroll a hidden window in the unfocused-render timer; this does.
   if (g_pHyprRenderer) g_pHyprRenderer->addWindowToRenderUnfocused(w);
   // Awake from the claim on, not from the next frame: a claim that lapsed put it back to sleep,
@@ -115,8 +109,7 @@ void unsetOverrides(const PHLWINDOW& w) {
   auto& rules = *w->m_ruleApplicator;
   rules.focusOnActivate().unset(PRIORITY_LAYOUT);
   rules.renderUnfocused().unset(PRIORITY_LAYOUT);
-  rules.activeBorderColor().unset(PRIORITY_LAYOUT);
-  rules.inactiveBorderColor().unset(PRIORITY_LAYOUT);
+  applyWindowOutline(w);  // the claim is gone: no ring
 }
 
 // Hyprland suspends a window it hides (CWindow::setHidden calls CWindow::setSuspended), and

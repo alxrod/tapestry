@@ -16,6 +16,7 @@
 #include "island.hpp"
 #include "json_escape.hpp"
 #include "map_only_park.hpp"
+#include "outline.hpp"
 #include "tour_events.hpp"
 #include "working_row.hpp"
 #include "working_set.hpp"
@@ -3540,6 +3541,55 @@ void TestAgentCursor() {
   CHECK(agent::markCursorAlpha(*s.find(0xb), 9500) == 0.0);
 }
 
+// Every outline from one description (outline.hpp): the Map's selection, an agent's window, the
+// tour's highlight. These pin the pixels each drew before they shared it.
+void TestOutline() {
+  namespace ol = omarchy::canvas::outline;
+  using ol::Paint;
+  // A Map card: selected full in the active colours, the rest a hairline in the inactive ones;
+  // an agent's card as its window shows in focus mode, full, whether selected or not.
+  CHECK(ol::forCard(true, false).paint == Paint::kActive && ol::forCard(true, false).full);
+  CHECK(ol::forCard(false, false).paint == Paint::kInactive && !ol::forCard(false, false).full);
+  const auto agent_card = ol::forCard(false, true);
+  CHECK(agent_card.paint == Paint::kWindow && agent_card.full && agent_card.fallback == Paint::kInactive);
+  CHECK(ol::forCard(true, true).fallback == Paint::kActive);
+  CHECK(!ol::forCard(true, true).label && ol::forCard(true, true).gap == 0.0);
+
+  // A window in focus mode: only an agent's is tapestry's to colour, in the agent ring.
+  CHECK(!ol::forWindow(false).has_value());
+  const auto ring = ol::forWindow(true);
+  CHECK(ring && ring->paint == Paint::kFixed && ring->rgba == omarchy::canvas::agent::kRingRgba && ring->full);
+
+  // The tour's: 4 px out, 3 px wide (2 device px at least), active colours, its label.
+  const omarchy::canvas::tour::Rect screen{0, 0, 1920, 1200};
+  const auto tour = ol::forTour("Your terminal", screen);
+  CHECK(tour.paint == Paint::kActive && near(tour.gap, 4.0) && near(tour.width, 3.0));
+  CHECK(tour.label && tour.label->text == "Your terminal" && tour.label->visible == screen);
+  CHECK(!ol::forTour("", screen).label.has_value());
+
+  // Strokes, device px, as each was drawn: a full card border round(B * s), a hairline
+  // floor(B * s / 2), the tour round(3 * s); never under one device px (two for the tour).
+  for (const double scale : {0.5, 1.0, 1.25, 1.5, 2.0, 3.0}) {
+    for (const double border : {0.0, 1.0, 2.0, 3.0, 5.0}) {
+      CHECK(ol::strokePx(ol::forCard(true, false), border, scale) ==
+            std::max(1, static_cast<int>(std::llround(border * scale))));
+      CHECK(ol::strokePx(ol::forCard(false, false), border, scale) ==
+            std::max(1, static_cast<int>(std::floor(border * scale / 2.0))));
+      CHECK(ol::strokePx(tour, border, scale) == std::max(2, static_cast<int>(std::llround(3.0 * scale))));
+    }
+  }
+
+  // The ring: a card's on its box, its corners the canvas rounding (no more than half a side);
+  // the tour's grown by the gap, its corners by the gap too.
+  const auto card_ring = ol::ringAround(ol::forCard(true, false), 100, 50, 400, 300, 12);
+  CHECK(near(card_ring.x, 100) && near(card_ring.y, 50) && near(card_ring.w, 400) && near(card_ring.h, 300));
+  CHECK(near(card_ring.radius, 12));
+  CHECK(near(ol::ringAround(ol::forCard(true, false), 0, 0, 16, 10, 12).radius, 5));
+  const auto tour_ring = ol::ringAround(tour, 100, 50, 400, 300, 12);
+  CHECK(near(tour_ring.x, 96) && near(tour_ring.y, 46) && near(tour_ring.w, 408) && near(tour_ring.h, 308));
+  CHECK(near(tour_ring.radius, 16));
+}
+
 // A dialog an agent's app opens, drawn on its Map-only window's card.
 void TestAgentDialogOnCard() {
   using omarchy::canvas::CardFit;
@@ -3765,6 +3815,7 @@ int main() {
   TestMapOnlyWindowsStayCapturable();
   TestAgentWindowsArriveAtTheAgentsSize();
   TestAgentCursor();
+  TestOutline();
   TestAgentDialogOnCard();
   TestAgentDialogOnTile();
   TestHookStatus();

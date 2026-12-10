@@ -3,6 +3,7 @@
 
 #include "render_chrome.hpp"
 #include "agent_claims.hpp"
+#include "outline_render.hpp"
 #include "app_icons.hpp"
 #include "canvas_rounding.hpp"
 #include "chrome_layout.hpp"
@@ -449,6 +450,98 @@ SP<Render::ITexture> appIcon(const std::string& app_class, int px) {
 
 }  // namespace
 
+// ---- Outlines (outline.hpp) ----
+
+std::optional<Config::CGradientValueData> outlineColours(const outline::Outline& o, const PHLWINDOW& w) {
+  static auto PACTIVEBORDER = CConfigValue<Config::IComplexConfigValue>("general:col.active_border");
+  static auto PINACTIVEBORDER =
+      CConfigValue<Config::IComplexConfigValue>("general:col.inactive_border");
+  const auto theme = [&](outline::Paint p) -> std::optional<Config::CGradientValueData> {
+    const auto* grad = static_cast<const Config::CGradientValueData*>(
+        p == outline::Paint::kActive ? PACTIVEBORDER.ptr() : PINACTIVEBORDER.ptr());
+    if (!grad) return std::nullopt;
+    return *grad;
+  };
+  switch (o.paint) {
+    case outline::Paint::kActive:
+    case outline::Paint::kInactive:
+      return theme(o.paint);
+    case outline::Paint::kWindow:
+      if (w && w->m_ruleApplicator && w->m_ruleApplicator->activeBorderColor().hasValue())
+        return w->m_ruleApplicator->activeBorderColor().value();
+      return theme(o.fallback);
+    case outline::Paint::kFixed:
+      return Config::CGradientValueData(rgbaToHyprColor(o.rgba));
+  }
+  return std::nullopt;
+}
+
+namespace {
+
+// An outline's label (outline::Label): on a pill in the outline's first colour, in the box's
+// top-left corner, with black or white text, whichever reads better on it.
+void drawOutlineLabel(Render::CRenderContext& ctx, const PHLMONITOR& mon,
+                      const holodesk::canvas::Bounds& box_local, const outline::Label& label,
+                      const Config::CGradientValueData& colours, float alpha, const CBox& clip_px) {
+  if (label.text.empty() || colours.m_colors.empty()) return;
+  const double scale = mon->m_scale;
+  const auto& fill = colours.m_colors.front();
+  const double luma = 0.2126 * fill.r + 0.7152 * fill.g + 0.0722 * fill.b;
+  const uint32_t ink = luma > 0.55 ? 0x000000FFu : 0xFFFFFFFFu;
+  constexpr int kPt = 20;
+  constexpr double kPillH = 40.0, kPad = 14.0, kInset = 12.0;
+  const double max_w = std::max(kPillH, box_local.width - 2 * kInset);
+  auto tex = g_text_lru.get(label.text, ink, std::max(6, static_cast<int>(std::llround(kPt * scale))),
+                            quantizeTextMaxWidthPx(max_w - 2 * kPad, scale));
+  if (!tex) return;
+  const double text_w = tex->m_size.x / scale;
+  // In the box's corner, but never off screen (or into the glasses' fade) when the box is.
+  const auto place = tour::pillPlace({box_local.x, box_local.y, box_local.width, box_local.height},
+                                     std::min(max_w, std::max(kPillH, text_w + 2 * kPad)), kPillH, kInset,
+                                     label.visible);
+  if (!place) return;
+  const holodesk::canvas::Bounds pill{place->x, place->y, place->w, place->h};
+  CHyprColor solid = fill;
+  solid.a = alpha;
+  emitRect(ctx, pill, clip_px, scale, solid, static_cast<int>(std::llround(kPillH / 2.0 * scale)));
+  const CBox pill_px = toMonitorPxBox(pill, scale);
+  CTexPassElement::SRenderData td;
+  td.tex = tex;
+  td.box = CBox{pill_px.x + std::max(0.0, (pill_px.w - tex->m_size.x) * 0.5),
+                pill_px.y + std::max(0.0, (pill_px.h - tex->m_size.y) * 0.5), tex->m_size.x, tex->m_size.y};
+  td.a = alpha;
+  td.clipRegion = CRegion{pill_px};
+  hc::addPass(ctx, makeUnique<CTexPassElement>(td));
+}
+
+}  // namespace
+
+void drawOutline(Render::CRenderContext& ctx, const PHLMONITOR& mon,
+                 const holodesk::canvas::Bounds& box_local, const outline::Outline& o,
+                 const Config::CGradientValueData& colours, float alpha, const CBox& clip_px) {
+  if (!mon || !g_pHyprRenderer || box_local.width <= 0.0 || box_local.height <= 0.0) return;
+  static auto PBORDERSIZE = CConfigValue<Config::INTEGER>("general:border_size");
+  const double scale = mon->m_scale;
+  const auto ring = outline::ringAround(o, box_local.x, box_local.y, box_local.width, box_local.height,
+                                        canvasCornerRadius());
+  const holodesk::canvas::Bounds ring_box{ring.x, ring.y, ring.w, ring.h};
+
+  // Hyprland draws a border outside its box, the box's rounding inside it. The stroke is in device
+  // px, though Hyprland's renderBorder scales the width by the monitor itself: a card's outline is
+  // twice as wide as configured on HiDPI (known, tracked separately).
+  CClippedBorderPassElement::SData bd;
+  bd.logical_box = CBox{ring_box.x, ring_box.y, ring_box.width, ring_box.height};
+  bd.pixel_box = toMonitorPxBox(ring_box, scale);
+  bd.clip_px = clip_px;
+  bd.grad = colours;
+  bd.border_size = outline::strokePx(o, static_cast<double>(*PBORDERSIZE), scale);
+  bd.round = std::max(0, static_cast<int>(std::llround(ring.radius * scale)));
+  bd.alpha = alpha;
+  hc::addPass(ctx, makeUnique<CClippedBorderPassElement>(std::move(bd)));
+
+  if (o.label) drawOutlineLabel(ctx, mon, box_local, *o.label, colours, alpha, clip_px);
+}
+
 void renderDotGroundPass(Render::CRenderContext& ctx, PHLMONITOR mon, const MonitorMapFrame& frame,
                          const CanvasTheme& theme) {
   if (!mon || !g_pHyprRenderer) return;
@@ -537,52 +630,17 @@ void renderCardChromeOver(Render::CRenderContext& ctx, PHLMONITOR mon,
   const CBox clip_px = toMonitorPxBox(draw_box_local, scale);
   const float alpha = static_cast<float>(std::clamp(card.opacity, 0.0, 1.0));
 
-  // Read live native Omarchy Hyprland border_size and active/inactive border gradients; the
-  // corners are the canvas rounding's. The selected card keeps the full border; the others get
-  // a hairline, half of it, at least one device pixel.
-  static auto PBORDERSIZE = CConfigValue<Config::INTEGER>("general:border_size");
-  static auto PACTIVEBORDER = CConfigValue<Config::IComplexConfigValue>("general:col.active_border");
-  static auto PINACTIVEBORDER =
-      CConfigValue<Config::IComplexConfigValue>("general:col.inactive_border");
-
-  // A window an agent has claimed wears the agent ring: full width, highlighted or not, in the
-  // window's own override colour (agent_claims.cpp sets the agent's there; a window rule or
-  // set_prop colour wins over it, as it does in working mode).
+  // The card's outline (outline::forCard): an agent's window wears its ring here too, in the
+  // window's own override colour, as in focus mode (window_outline.cpp sets it; a window rule or
+  // set_prop colour wins over it there and here alike).
   const agent::Claim* claim = agentClaims().claims().empty() ? nullptr : agentClaimOn(w);
-  const bool full = highlight || claim != nullptr;
-
-  // Device px, though Hyprland's renderBorder scales the width by the monitor itself: the card
-  // border is twice as wide as configured on HiDPI (known, tracked separately). The cursor below
-  // passes its stroke in logical px on purpose; don't change it to match.
-  const int border_px =
-      full ? std::max(1, static_cast<int>(std::llround(*PBORDERSIZE * scale)))
-           : std::max(1, static_cast<int>(std::floor(*PBORDERSIZE * scale / 2.0)));
-  const double radius = std::min({canvasCornerRadius(), card.bounds.width / 2.0, card.bounds.height / 2.0});
-  const int round_px = std::max(0, static_cast<int>(std::llround(radius * scale)));
-  const auto* grad_ptr = static_cast<const Config::CGradientValueData*>(
-      highlight ? PACTIVEBORDER.ptr() : PINACTIVEBORDER.ptr());
-  std::optional<Config::CGradientValueData> agent_grad;
-  if (claim && w->m_ruleApplicator && w->m_ruleApplicator->activeBorderColor().hasValue()) {
-    agent_grad = w->m_ruleApplicator->activeBorderColor().value();
-    grad_ptr = &*agent_grad;
-  }
-
-  if (grad_ptr) {
-    CClippedBorderPassElement::SData bd;
-    bd.logical_box =
-        CBox{card.bounds.x, card.bounds.y, card.bounds.width, card.bounds.height};
-    bd.pixel_box = toMonitorPxBox(card.bounds, scale);
-    bd.clip_px = clip_px;
-    bd.grad = *grad_ptr;
-    bd.border_size = border_px;
-    bd.round = round_px;
-    bd.alpha = alpha;
-    hc::addPass(ctx, makeUnique<CClippedBorderPassElement>(std::move(bd)));
-  }
+  const auto card_outline = outline::forCard(highlight, claim != nullptr);
+  const auto colours = outlineColours(card_outline, w);
+  if (colours) drawOutline(ctx, mon, card.bounds, card_outline, *colours, alpha, clip_px);
 
   // The agent's cursor: a ring where it last acted on the window, fading out (session.cpp keeps
   // damaging the Map while one shows), in the ring's colour.
-  if (!claim || !grad_ptr || !claim->mark || !claim->mark->point) return;
+  if (!claim || !colours || !claim->mark || !claim->mark->point) return;
   const double cursor_alpha = agent::markCursorAlpha(*claim, g_session.nowMs());
   if (!(cursor_alpha > 0.0)) return;
   const auto fit = cardFitForWindow(w, card.hits.content);
@@ -605,7 +663,7 @@ void renderCardChromeOver(Render::CRenderContext& ctx, PHLMONITOR mon,
   cd.logical_box = CBox{at.x - outer, at.y - outer, 2.0 * outer, 2.0 * outer};
   cd.pixel_box = CBox{cx - r, cy - r, 2.0 * r, 2.0 * r};
   cd.clip_px = card_clip;
-  cd.grad = *grad_ptr;
+  cd.grad = *colours;
   cd.border_size = static_cast<int>(agent::kCursorStroke);  // logical: Hyprland scales it
   cd.round = static_cast<int>(r);
   cd.alpha = alpha * static_cast<float>(cursor_alpha);
@@ -740,59 +798,13 @@ void renderIslandStrip(Render::CRenderContext& ctx, PHLMONITOR mon, const Monito
 void renderTourHighlight(Render::CRenderContext& ctx, PHLMONITOR mon,
                          const holodesk::canvas::Bounds& box_local, const std::string& label,
                          const tour::Rect& visible) {
-  if (!mon || !g_pHyprRenderer || box_local.width <= 0.0 || box_local.height <= 0.0) return;
-  static auto PACTIVEBORDER = CConfigValue<Config::IComplexConfigValue>("general:col.active_border");
-  const auto* grad = static_cast<const Config::CGradientValueData*>(PACTIVEBORDER.ptr());
-  if (!grad || grad->m_colors.empty()) return;
-  const double scale = mon->m_scale;
+  if (!mon || !g_pHyprRenderer) return;
+  const auto highlight = outline::forTour(label, visible);
+  const auto colours = outlineColours(highlight, nullptr);
+  if (!colours || colours->m_colors.empty()) return;
   const auto screen = mon->logicalBox();
-  const CBox clip_px = toMonitorPxBox({0, 0, screen.w, screen.h}, scale);
-
-  // An outline a little outside the window or card, in the active border's colours. Hyprland
-  // draws a border outside its box and scales its width itself.
-  constexpr double kGap = 4.0;
-  const holodesk::canvas::Bounds ring{box_local.x - kGap, box_local.y - kGap, box_local.width + 2 * kGap,
-                                      box_local.height + 2 * kGap};
-  CClippedBorderPassElement::SData bd;
-  bd.logical_box = CBox{ring.x, ring.y, ring.width, ring.height};
-  bd.pixel_box = toMonitorPxBox(ring, scale);
-  bd.clip_px = clip_px;
-  bd.grad = *grad;
-  bd.border_size = std::max(2, static_cast<int>(std::llround(3.0 * scale)));
-  bd.round = std::max(0, static_cast<int>(std::llround((canvasCornerRadius() + kGap) * scale)));
-  bd.alpha = 1.0f;
-  hc::addPass(ctx, makeUnique<CClippedBorderPassElement>(std::move(bd)));
-
-  if (label.empty()) return;
-  // The label on a pill in the border's first colour, in its top-left corner, with black or
-  // white text, whichever reads better on it.
-  const auto& fill = grad->m_colors.front();
-  const double luma = 0.2126 * fill.r + 0.7152 * fill.g + 0.0722 * fill.b;
-  const uint32_t ink = luma > 0.55 ? 0x000000FFu : 0xFFFFFFFFu;
-  constexpr int kPt = 20;
-  constexpr double kPillH = 40.0, kPad = 14.0, kInset = 12.0;
-  const double max_w = std::max(kPillH, box_local.width - 2 * kInset);
-  auto tex = g_text_lru.get(label, ink, std::max(6, static_cast<int>(std::llround(kPt * scale))),
-                            quantizeTextMaxWidthPx(max_w - 2 * kPad, scale));
-  if (!tex) return;
-  const double text_w = tex->m_size.x / scale;
-  // In the card's corner, but never off screen (or into the glasses' fade) when the card is.
-  const auto place = tour::pillPlace({box_local.x, box_local.y, box_local.width, box_local.height},
-                                     std::min(max_w, std::max(kPillH, text_w + 2 * kPad)), kPillH, kInset, visible);
-  if (!place) return;
-  const holodesk::canvas::Bounds pill{place->x, place->y, place->w, place->h};
-  CHyprColor solid = fill;
-  solid.a = 1.0;
-  emitRect(ctx, pill, clip_px, scale, solid,
-           static_cast<int>(std::llround(kPillH / 2.0 * scale)));
-  const CBox pill_px = toMonitorPxBox(pill, scale);
-  CTexPassElement::SRenderData td;
-  td.tex = tex;
-  td.box = CBox{pill_px.x + std::max(0.0, (pill_px.w - tex->m_size.x) * 0.5),
-                pill_px.y + std::max(0.0, (pill_px.h - tex->m_size.y) * 0.5), tex->m_size.x, tex->m_size.y};
-  td.a = 1.0f;
-  td.clipRegion = CRegion{pill_px};
-  hc::addPass(ctx, makeUnique<CTexPassElement>(td));
+  drawOutline(ctx, mon, box_local, highlight, *colours, 1.0f,
+              toMonitorPxBox({0, 0, screen.w, screen.h}, mon->m_scale));
 }
 
 void resetChromeCaches() noexcept {

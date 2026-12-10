@@ -21,6 +21,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <chrono>
 #include <cmath>
@@ -44,8 +45,33 @@ inline constexpr double kPidMarkMs = 30000.0;
 inline constexpr double kOpenFollowsActionMs = 8000.0;
 // An unused arrive-Map-only mark lapses after this (ArriveHiddenMarks).
 inline constexpr double kArriveHiddenMs = 1000.0;
-// The agent ring: deskpilot's colour for an unnamed agent, #7CF0B0, opaque.
-inline constexpr uint32_t kRingRgba = 0x7CF0B0FFu;
+// An agent's colours: its ring, bright, and the tab its name is on, a deep shade of it that white
+// text reads on at 5:1 or better.
+struct AgentColour {
+  uint32_t ring = 0;
+  uint32_t tab = 0;
+};
+
+// An agent with no name: deskpilot's mint (#7CF0B0, its logo's and its unnamed cursor's).
+inline constexpr AgentColour kUnnamedAgent{0x7CF0B0FFu, 0x1A7F4FFFu};
+// A named agent's, one each while they work at once: bright and far apart, none near the
+// unnamed mint (white on each tab: 6.4, 7.7, 6.5, 6.6, 6.5, 7.0, 6.3 to 1).
+inline constexpr std::array<AgentColour, 7> kAgentPalette{{
+    {0xFFD43BFFu, 0x7A5A00FFu},  // yellow
+    {0xB794F6FFu, 0x6236B8FFu},  // purple
+    {0xFF6B6BFFu, 0xB3261EFFu},  // red
+    {0x5CB8FFFFu, 0x1C5DA6FFu},  // blue
+    {0xFF9F43FFu, 0x9C4300FFu},  // orange
+    {0xFF7AC6FFu, 0xA3236BFFu},  // pink
+    {0x4DE1E8FFu, 0x0B6A70FFu},  // cyan
+}};
+
+// FNV-1a, so an agent alone on the desktop gets the same colour every time.
+inline uint32_t nameHash(std::string_view name) {
+  uint32_t h = 2166136261u;
+  for (const unsigned char c : name) h = (h ^ c) * 16777619u;
+  return h;
+}
 inline constexpr std::size_t kMaxAgentName = 64;
 
 inline constexpr std::string_view kUsage =
@@ -80,7 +106,13 @@ struct Claim {
   // Held (`hold`): no idle limit, so a page the agent opened for the user stays ringed and drawing
   // in the Map however long they take to look.
   bool held = false;
+  // The agent's colour: an index into kAgentPalette; none for an unnamed agent (kUnnamedAgent).
+  std::optional<std::size_t> colour;
 };
+
+inline const AgentColour& colourOf(const Claim& c) {
+  return c.colour && *c.colour < kAgentPalette.size() ? kAgentPalette[*c.colour] : kUnnamedAgent;
+}
 
 class ClaimStore {
  public:
@@ -93,7 +125,10 @@ class ClaimStore {
              std::optional<double> acted_ms = std::nullopt) {
     auto [it, added] = claims_.try_emplace(addr);
     if (added) it->second.claimed_ms = now_ms;
-    if (added || !agent.empty()) it->second.agent = std::string(agent);
+    if (added || !agent.empty()) {
+      it->second.agent = std::string(agent);
+      it->second.colour = colourFor(it->second.agent, addr);
+    }
     const double at = acted_ms ? std::min(*acted_ms, now_ms) : now_ms;
     it->second.last_action_ms = added ? at : std::max(it->second.last_action_ms, at);
     return added;
@@ -196,6 +231,25 @@ class ClaimStore {
   const std::map<int, PidMark>& pidMarks() const { return pid_marks_; }
 
  private:
+  // `agent`'s colour for its claim on `self`: the one its other windows have; else the first
+  // palette colour no other agent holding a window has, from its name's hash on. Past
+  // kAgentPalette.size() agents at once, colours repeat (their tabs still tell them apart).
+  std::optional<std::size_t> colourFor(std::string_view agent, Address self) const {
+    if (agent.empty()) return std::nullopt;
+    std::array<bool, kAgentPalette.size()> taken{};
+    for (const auto& [addr, c] : claims_) {
+      if (addr == self || !c.colour) continue;
+      if (c.agent == agent) return c.colour;
+      taken[*c.colour] = true;
+    }
+    const std::size_t start = nameHash(agent) % kAgentPalette.size();
+    for (std::size_t i = 0; i < kAgentPalette.size(); ++i) {
+      const std::size_t at = (start + i) % kAgentPalette.size();
+      if (!taken[at]) return at;
+    }
+    return start;
+  }
+
   std::map<Address, Claim> claims_;
   std::map<int, PidMark> pid_marks_;
 };

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Claimed windows and the agent ring (agent_claims.hpp).
 //
-// The ring is the window's own border: a claim gives the window the agent ring as its outline
-// (window_outline.cpp sets it as its active and inactive border colour), so Hyprland draws and
+// The ring is the window's own border: a claim gives the window its agent's ring and name as its
+// outline (window_outline.cpp sets the ring as its active and inactive border colour, and puts the
+// name on a tab above it; agent::ClaimStore gives each agent its colour), so Hyprland draws and
 // damages it like any border, in working mode and on every monitor. The claim also keeps the
 // window from taking focus when the agent's app activates it, and keeps it drawing frames while
 // it is hidden (an agent works in windows the user isn't looking at). All four go in tapestry's own override slot, PRIORITY_LAYOUT, which Hyprland
@@ -324,8 +325,9 @@ std::string agentClaimsJson() {
   std::string out = "[";
   for (const auto& [addr, c] : g_agent.store.claims()) {
     if (out.size() > 1) out += ',';
-    out += std::format("{{\"address\":\"0x{:x}\",\"agent\":\"{}\",\"age_s\":{:.1f},\"idle_s\":{:.1f},\"held\":{}}}",
-                       addr, jsonEscape(c.agent), (now - c.claimed_ms) / 1000.0,
+    out += std::format("{{\"address\":\"0x{:x}\",\"agent\":\"{}\",\"colour\":\"#{:06X}\",\"age_s\":{:.1f},"
+                       "\"idle_s\":{:.1f},\"held\":{}}}",
+                       addr, jsonEscape(c.agent), agent::colourOf(c).ring >> 8, (now - c.claimed_ms) / 1000.0,
                        (now - c.last_action_ms) / 1000.0, c.held ? "true" : "false");
   }
   return out + "]";

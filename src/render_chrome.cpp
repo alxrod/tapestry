@@ -514,7 +514,88 @@ void drawOutlineLabel(Render::CRenderContext& ctx, const PHLMONITOR& mon,
   hc::addPass(ctx, makeUnique<CTexPassElement>(td));
 }
 
+// The tabs' names, by name, size, room and ink: a handful of agents at most. Bold, unlike the
+// other chrome text (g_text_lru), as deskpilot's cursor tags are.
+struct TabText {
+  std::string text;
+  uint32_t ink = 0;
+  int pt_px = 0, max_w_px = 0;
+  SP<Render::ITexture> tex;
+};
+std::list<TabText> g_tab_text;
+
+SP<Render::ITexture> tabText(const std::string& text, uint32_t ink, int pt_px, int max_w_px) {
+  for (auto it = g_tab_text.begin(); it != g_tab_text.end(); ++it) {
+    if (it->text == text && it->ink == ink && it->pt_px == pt_px && it->max_w_px == max_w_px) {
+      g_tab_text.splice(g_tab_text.begin(), g_tab_text, it);
+      return it->tex;
+    }
+  }
+  if (!g_pHyprRenderer || max_w_px <= 0) return nullptr;
+  auto tex = g_pHyprRenderer->renderText(text, rgbaToHyprColor(ink), pt_px, false, "monospace", max_w_px, 600);
+  if (!tex) return nullptr;
+  g_tab_text.push_front({text, ink, pt_px, max_w_px, tex});
+  if (g_tab_text.size() > 16) g_tab_text.pop_back();
+  return tex;
+}
+
+// A rectangle of `box` (device px) with only its top corners rounded: Hyprland rounds all four or
+// none, so the rounded one runs on below and is clipped back.
+void topRoundedRect(Render::CRenderContext& ctx, const CBox& box, int round_px, const CHyprColor& c,
+                    const CBox& clip_px) {
+  if (box.w <= 0 || box.h <= 0) return;
+  CRectPassElement::SRectData rd;
+  rd.box = CBox{box.x, box.y, box.w, box.h + round_px};
+  rd.color = c;
+  rd.round = round_px;
+  rd.clipBox = clip_px.empty() ? box : box.intersection(clip_px);
+  if (rd.clipBox.empty()) return;
+  hc::addPass(ctx, makeUnique<CRectPassElement>(rd));
+}
+
 }  // namespace
+
+void drawOutlineTab(Render::CRenderContext& ctx, const PHLMONITOR& mon, const CBox& outer, double radius,
+                    const outline::Label& label, float alpha, const CBox& clip_px) {
+  if (!mon || label.text.empty() || !(alpha > 0.F) || !g_pHyprRenderer) return;
+  const double scale = mon->m_scale;
+  const outline::Rect ring{outer.x, outer.y, outer.w, outer.h};
+  const auto room = outline::tabTextRoom(ring, radius);
+  if (!room) return;
+  const int pt_px = std::max(6, static_cast<int>(std::lround(outline::kTabTextPt * scale)));
+  const auto tex = tabText(label.text, label.ink, pt_px, static_cast<int>(std::floor(*room * scale)));
+  if (!tex || tex->m_size.x <= 0 || tex->m_size.y <= 0) return;
+  const auto tab = outline::labelTab(ring, radius, tex->m_size.x / scale);
+  if (!tab) return;
+
+  const auto px = [scale](const outline::Rect& r) {
+    CBox b{r.x * scale, r.y * scale, r.w * scale, r.h * scale};
+    return b.round();
+  };
+  const CBox box = px(tab->box);
+  const int round_px = static_cast<int>(std::lround(outline::kTabCorner * scale));
+  const int edge_px = std::max(1, static_cast<int>(std::lround(outline::kTabEdge * scale)));
+
+  // The edge, then the fill inside it on the top and sides; the bottom stands on the ring.
+  topRoundedRect(ctx, box, round_px, rgbaToHyprColor(label.edge, alpha), clip_px);
+  topRoundedRect(ctx, CBox{box.x + edge_px, box.y + edge_px, box.w - 2.0 * edge_px, box.h - edge_px},
+                 std::max(0, round_px - edge_px), rgbaToHyprColor(label.fill, alpha), clip_px);
+
+  CRectPassElement::SRectData pip;
+  pip.box = px(tab->pip);
+  pip.color = rgbaToHyprColor(label.ink, alpha * 0.9F);
+  pip.round = static_cast<int>(pip.box.w / 2.0);
+  pip.clipBox = clip_px;
+  hc::addPass(ctx, makeUnique<CRectPassElement>(pip));
+
+  CTexPassElement::SRenderData td;
+  td.tex = tex;
+  td.box = CBox{std::round(tab->text_x * scale), std::round(box.y + (box.h - tex->m_size.y) / 2.0),
+                tex->m_size.x, tex->m_size.y};
+  td.a = alpha;
+  if (!clip_px.empty()) td.clipRegion = CRegion{clip_px};
+  hc::addPass(ctx, makeUnique<CTexPassElement>(td));
+}
 
 void drawOutline(Render::CRenderContext& ctx, const PHLMONITOR& mon,
                  const holodesk::canvas::Bounds& box_local, const outline::Outline& o,
@@ -536,10 +617,18 @@ void drawOutline(Render::CRenderContext& ctx, const PHLMONITOR& mon,
   bd.grad = colours;
   bd.border_size = outline::strokePx(o, static_cast<double>(*PBORDERSIZE), scale);
   bd.round = std::max(0, static_cast<int>(std::llround(ring.radius * scale)));
+  const int stroke = bd.border_size;
   bd.alpha = alpha;
   hc::addPass(ctx, makeUnique<CClippedBorderPassElement>(std::move(bd)));
 
-  if (o.label) drawOutlineLabel(ctx, mon, box_local, *o.label, colours, alpha, clip_px);
+  if (!o.label) return;
+  if (o.label->style == outline::LabelStyle::kTab) {
+    // On the ring's outer edge: Hyprland draws `stroke` (scaling it itself) outside the ring's box.
+    const CBox outer = CBox{ring_box.x, ring_box.y, ring_box.width, ring_box.height}.expand(stroke);
+    drawOutlineTab(ctx, mon, outer, ring.radius + stroke, *o.label, alpha, clip_px);
+  } else {
+    drawOutlineLabel(ctx, mon, box_local, *o.label, colours, alpha, clip_px);
+  }
 }
 
 void renderDotGroundPass(Render::CRenderContext& ctx, PHLMONITOR mon, const MonitorMapFrame& frame,
@@ -634,7 +723,7 @@ void renderCardChromeOver(Render::CRenderContext& ctx, PHLMONITOR mon,
   // window's own override colour, as in focus mode (window_outline.cpp sets it; a window rule or
   // set_prop colour wins over it there and here alike).
   const agent::Claim* claim = agentClaims().claims().empty() ? nullptr : agentClaimOn(w);
-  const auto card_outline = outline::forCard(highlight, claim != nullptr);
+  const auto card_outline = outline::forCard(highlight, claim);
   const auto colours = outlineColours(card_outline, w);
   if (colours) drawOutline(ctx, mon, card.bounds, card_outline, *colours, alpha, clip_px);
 
@@ -808,6 +897,7 @@ void renderTourHighlight(Render::CRenderContext& ctx, PHLMONITOR mon,
 }
 
 void resetChromeCaches() noexcept {
+  g_tab_text.clear();
   g_dot_cache.clear();
   for (auto& c : g_cap_cache) c.tex.reset();
   g_edge_fade = {};

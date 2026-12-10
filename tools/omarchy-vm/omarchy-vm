@@ -455,7 +455,10 @@ doctor() {
     Name=instance-state-name,Values=pending,running --query 'Reservations[].Instances[].[InstanceId,InstanceType,LaunchTime]' --output text)
   echo "machines running: ${running:-none}"
   if healthy && [[ -n $TOKEN ]]; then
-    echo "pool: $(pool_stopped "$(ws_json_all)") stopped machine(s) waiting (pool-*), up to $POOL_SIZE"
+    local all n
+    all=$(ws_json_all) || all='[]'
+    echo "pool: $(pool_stopped "$all") stopped machine(s) waiting (pool-*), up to $POOL_SIZE"
+    for n in $(stray_stopped "$all"); do echo "      stopped outside the pool: $n; \`omarchy-vm down $n\` puts it back"; done
   fi
   return "$bad"
 }
@@ -596,23 +599,36 @@ park_or_delete() {
   fi
   ws_delete "$name"
 }
-# Persistent machines left behind: their agent isn't connected and their last build (a start the
-# lifetime timer has since powered off, or a stop or failed build nobody followed with `down`) is
-# older than the lifetime. Parked here, so the pool gets them back, or deleted when it is full.
-# Pool machines themselves are never touched.
+# Persistent machines left behind: their agent isn't connected and their last build is older
+# than the lifetime: a start whose timer has since powered the machine off, or a failed build
+# nobody followed with `down`. Parked here, so the pool gets them back, or deleted when it is
+# full. A stopped one is left alone: between a claim's rename and its start the claimed machine
+# is exactly that, and a fresh start build is what makes it young again. A pool machine left
+# running is only stopped, keeping its name; a stopped pool machine is never touched.
 reclaim_abandoned() {
   local all cutoff n
   all=$(ws_json_all) || return 0
   cutoff=$(($(date -u +%s) - $(template_default max_hours) * 3600 - ABANDON_MARGIN_S))
-  for n in $(jq -r --argjson c "$cutoff" '.[] | select(.name | test("^pool-[0-9]+$") | not)
-      | select(.latest_build.status | IN("running", "stopped", "failed"))
+  for n in $(jq -r --argjson c "$cutoff" '.[]
+      | select(.latest_build.status == "running" or (.latest_build.status == "failed" and (.name | test("^pool-[0-9]+$") | not)))
       | select(all(.latest_build.resources[]?.agents[]?; .status != "connected"))
       | select((.latest_build.created_at // "" | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch null) as $t | $t != null and $t < $c)
       | .name' <<<"$all"); do
     persistent_ws "$all" "$n" || continue
+    if pool_name "$n"; then
+      say "pool machine $n was left running past its lifetime; stopping it"
+      coderc stop "$n" --yes </dev/null >"$home/logs/$n-stop.log" 2>&1 || say "stopping $n failed (log: $home/logs/$n-stop.log)"
+      continue
+    fi
     say "$n was left behind past its lifetime; reclaiming it"
     park_or_delete "$n" || say "leaving $n as it is"
   done
+}
+# Persistent machines stopped under a name outside the pool: nothing reclaims them (see above).
+stray_stopped() {
+  jq -r '.[] | select((.name | test("^pool-[0-9]+$") | not) and .latest_build.status == "stopped")
+    | select(([.latest_build.resources[]?.metadata[]? | {(.key): .value}] | add // {}) | .purpose == "test" and .market == "on-demand")
+    | .name' <<<"$1"
 }
 # Claims a stopped pool machine of TYPE as NAME. False when none could be claimed.
 pool_claim() {
@@ -627,7 +643,14 @@ pool_claim() {
       now="" && sleep 1
     done
     if [[ $now == "$name" ]]; then say "claimed $c as $name"; return 0; fi
-    say "another agent claimed $c at the same moment (it is now ${now:-unknown}); trying the next"
+    if [[ -z $now ]]; then
+      # Unconfirmed: give the machine its pool name back (if the rename lost, there's nothing to
+      # rename and this fails harmlessly).
+      say "couldn't confirm the claim of $c; renaming it back"
+      coder_rename "$name" "$c" || say "couldn't rename $name back to $c; \`omarchy-vm list\` shows it"
+      continue
+    fi
+    say "another agent claimed $c at the same moment (it is now $now); trying the next"
   done < <(jq -r '.[] | select((.name | test("^pool-[0-9]+$")) and .latest_build.status == "stopped") | "\(.name)\t\(.id)"' <<<"$all")
   return 1
 }
@@ -1056,7 +1079,8 @@ case $cmd in
     session
     all=$(ws_json_all)
     jq -r '.[] | "\(.name)\t\(.latest_build.status)\t\(.created_at[0:16])"' <<<"$all"
-    say "pool: $(pool_stopped "$all") stopped machine(s) ready (pool-*)" ;;
+    say "pool: $(pool_stopped "$all") stopped machine(s) ready (pool-*)"
+    for n in $(stray_stopped "$all"); do say "stopped outside the pool: $n; \`omarchy-vm down $n\` puts it back"; done ;;
   socks)
     name=${1:-}; [[ -n $name ]] || usage; valid_name "$name"; port=${2:-1080}
     [[ $port =~ ^[0-9]+$ ]] || die "socks: PORT is a number"

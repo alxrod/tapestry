@@ -65,7 +65,9 @@ case $1 in
       versions) echo '[{"TemplateVersion":{"name":"tmpl-000000000000"},"active":true}]' ;;
       list) echo '[{"Template":{"name":"omarchy-vm","id":"t-1"}}]' ;;
     esac ;;
-  list) if [[ -f $FAKE_DIR/list.json ]]; then cat "$FAKE_DIR/list.json"; else echo '[]'; fi ;;
+  list)
+    [[ ! -f $FAKE_DIR/list-fails ]] || { echo "Error: the server didn't answer" >&2; exit 1; }
+    if [[ -f $FAKE_DIR/list.json ]]; then cat "$FAKE_DIR/list.json"; else echo '[]'; fi ;;
   ssh)
     case $* in
       # The gate machine: its readiness check, then everything else runs for real in a scratch HOME
@@ -95,6 +97,8 @@ case $1 in
     # rename-race holds "OLD OTHER": another agent's rename of OLD to OTHER lands just after this
     # one, and both return success (coder renames by id, with no check on the old name).
     new=$3
+    # list-fails-after-rename: every list after this rename fails (the server went away).
+    [[ ! -f $FAKE_DIR/list-fails-after-rename ]] || { rm -f "$FAKE_DIR/list-fails-after-rename"; touch "$FAKE_DIR/list-fails"; }
     if [[ -f $FAKE_DIR/rename-race ]]; then
       read -r race_old race_new <"$FAKE_DIR/rename-race"
       [[ $race_old == "$2" ]] && new=$race_new
@@ -300,19 +304,37 @@ check "down parks a machine whose agent is gone without asking it anything (no r
   'grep -qx "rename tap-off pool-2" "$log" && ! grep -q "^ssh " "$log" && ! grep -q "^delete" "$log"'
 
 : >"$log"
-echo 'not json' >"$scratch/list.json"
+ws_json tap-unlisted running on-demand | jq -s . >"$scratch/list.json"
+touch "$scratch/list-fails"
 vm down tap-unlisted 2>/dev/null
+rm -f "$scratch/list-fails"
 check "down deletes when the workspaces can't be listed" 'grep -qx "delete tap-unlisted --yes" "$log"'
 
 : >"$log"
-{ ws_json my-old stopped on-demand none 2026-01-01T00:00:00Z; ws_json my-failed failed on-demand none 2026-01-01T00:00:00Z;
-  ws_json tap-live running on-demand connected 2026-01-01T00:00:00Z; ws_json pool-7 stopped on-demand disconnected 2026-01-01T00:00:00Z; } |
-  jq -s '(.[3].latest_build.resources[0].metadata[3].value) = "c7i.xlarge"' >"$scratch/list.json"
+{ ws_json my-claimed stopped on-demand none 2026-01-01T00:00:00Z; ws_json my-failed failed on-demand none 2026-01-01T00:00:00Z;
+  ws_json tap-live running on-demand connected 2026-01-01T00:00:00Z; ws_json pool-7 stopped on-demand disconnected 2026-01-01T00:00:00Z;
+  ws_json pool-8 running on-demand disconnected 2026-01-01T00:00:00Z; } |
+  jq -s '[.[] | if (.name | startswith("pool-")) then .latest_build.resources[0].metadata[3].value = "c7i.xlarge" else . end]' >"$scratch/list.json"
 vm up tap-new2 --checkout "$src" 2>/dev/null
-check "up parks old stopped or failed test machines whatever their name" \
-  'grep -qx "rename my-old pool-1" "$log" && grep -q "^stop my-failed" "$log" && grep -qx "rename my-failed pool-2" "$log"'
-check "an old build whose agent is still connected is never reclaimed, nor is a pool machine" \
+check "up parks an old failed test machine whatever its name" \
+  'grep -q "^stop my-failed" "$log" && grep -qx "rename my-failed pool-1" "$log"'
+check "a stopped machine outside the pool (another agent's claim between its rename and its start) is never reclaimed" \
+  '! grep -q "my-claimed" "$log"'
+check "an old build whose agent is still connected is never reclaimed, nor is a stopped pool machine" \
   '! grep -q "tap-live" "$log" && ! grep -qE "^(stop|delete|rename) pool-7" "$log"'
+check "a pool machine left running (old build, agent gone) is stopped and keeps its name" \
+  'grep -q "^stop pool-8" "$log" && ! grep -qE "^(rename|delete) pool-8" "$log"'
+vm list >/dev/null 2>"$scratch/list.err"
+check "list flags a stopped machine outside the pool and says how to put it back" \
+  'grep -q "stopped outside the pool: my-claimed.*omarchy-vm down my-claimed" "$scratch/list.err" && ! grep -q "outside the pool: pool-" "$scratch/list.err"'
+
+: >"$log"
+touch "$scratch/list-fails-after-rename"
+{ ws_json pool-1 stopped on-demand disconnected; } | jq -s . >"$scratch/list.json"
+vm up tap-blind --checkout "$src" 2>/dev/null
+rm -f "$scratch/list-fails" "$scratch/list-fails-after-rename"
+check "a claim it can't confirm (the server stops listing) is renamed back to its pool name" \
+  'grep -qx "rename pool-1 tap-blind" "$log" && grep -qx "rename tap-blind pool-1" "$log" && ! grep -q "^start tap-blind" "$log"'
 
 : >"$log"
 { ws_json tap-gone running on-demand disconnected 2026-01-01T00:00:00Z; ws_json pool-1 stopped on-demand; ws_json pool-2 stopped on-demand; ws_json pool-3 stopped on-demand; } |
@@ -349,6 +371,18 @@ check "template push lets workspaces be renamed (the pool's claim), keeping the 
 check "the template calls carry the token in curl's config on stdin, not in its arguments, with a time limit" \
   '! grep "^curl " "$log" | grep -q "Session-Token" && grep -q "^curl-config .*Coder-Session-Token: fake" "$log" &&
    [[ $(grep -c "^curl .*--max-time 30 .*/api/v2/templates/t-1" "$log") == 2 ]]'
+# fetch keeps the two images used last: prune_images, taken from omvm-host, on a scratch $VM.
+prune_dir=$scratch/prune
+for i in a b c d e; do mkdir -p "$prune_dir/images/$i"; done
+touch -t 202601010101 "$prune_dir/images/a/.used"; touch -t 202601020101 "$prune_dir/images/b/.used"
+touch -t 202601030101 "$prune_dir/images/c/.used"
+prune() { (VM=$prune_dir; eval "$(sed -n '/^prune_images() {/,/^}/p' "$tool/host/omvm-host")"; prune_images "$prune_dir/images/$1") 2>&1; }
+prune_out=$(prune a)
+check "fetch keeps the image it uses and the one used before it, and removes the rest ($prune_out)" \
+  '[[ $(cd "$prune_dir/images" && ls | tr "\n" " ") == "a c " ]]'
+rm -rf "$prune_dir" && mkdir -p "$prune_dir/images/only"
+prune_out=$(prune only)
+check "with a single image, fetch removes nothing ($prune_out)" '[[ -f $prune_dir/images/only/.used ]]'
 check "boot clears the videos earlier runs left (record stop has copied them out)" \
   'sed -n "/^cmd_boot() {/,/^}/p" "$tool/host/omvm-host" | grep -q "rm -rf .*\$VM/videos"'
 

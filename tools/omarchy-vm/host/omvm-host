@@ -202,7 +202,24 @@ cmd_fetch() {
     touch "$dir/.verified"
   fi
   ln -sfn "$dir" "$VM/image"
+  prune_images "$dir"
   echo "omvm-host: image $sha verified" >&2
+}
+
+# Marks DIR as the image used last and removes every image but the two used last. A pool machine
+# fetches whatever channel each run asks for, and edge changes nightly, so a parked disk would
+# otherwise fill with old images. One without a .used mark (an interrupted download) goes too.
+prune_images() {
+  local dir=$1 keep d
+  touch "$dir/.used"
+  # The names are sha256 hex, so ls's output is safe to read.
+  # shellcheck disable=SC2012
+  keep=$(ls -td "$VM"/images/*/.used 2>/dev/null | head -n 2)
+  for d in "$VM"/images/*/; do
+    d=${d%/}
+    [[ -d $d ]] || continue
+    grep -qxF "$d/.used" <<<"$keep" || rm -rf "$d"
+  done
 }
 
 # The VM named in $VM/state is running: the process in its qemu.pid is alive and is QEMU. (After

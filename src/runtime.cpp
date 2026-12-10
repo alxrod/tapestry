@@ -27,6 +27,7 @@
 #include "glasses_time.hpp"
 #include "hook_status.hpp"
 #include "load_log.hpp"
+#include "screen_cover.hpp"
 #include "xreal.hpp"
 
 #include "hypr_compat.hpp"
@@ -339,6 +340,7 @@ void PluginRuntime::install(HANDLE h) {
   installDispatch(handle);
   installMapInput(handle);
   installXreal(handle);
+  installScreenCover(handle);
   installGlassesRow(handle);
   installGlassesIsland(handle);
   installCanvasRounding(handle);
@@ -365,6 +367,7 @@ void PluginRuntime::uninstall() {
   removeCanvasRounding();
   removeGlassesIsland(handle);
   removeGlassesRow();
+  removeScreenCover(handle);
   removeXreal(handle);
   removeMapInput();
   removeDispatch(handle);

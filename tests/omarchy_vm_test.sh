@@ -73,6 +73,7 @@ case $1 in
       *'cat > "$HOME/vm/source.json"'*) cat >"$FAKE_DIR/source.json" ;;
       *'cat "$HOME/vm/source.json"'*) cat "$FAKE_DIR/source.json" ;;
       *'cat > "$HOME/bin/omvm-host"'*) cat >"$FAKE_DIR/omvm-host" ;;
+      *'cat > "$HOME/vm/timings.json"'*) cat >"$FAKE_DIR/timings.json" ;;
       *omvm-host*install*) cat >"$FAKE_DIR/src.tar.gz" ;;
       *omvm-host*probe*) cat >"$FAKE_DIR/capacity.tar.gz" ;;
       *omvm-host*record\ stop*) echo /home/coder/vm/videos/x.mp4 ;;
@@ -104,8 +105,15 @@ vm up tap-test --channel stable --on-demand --checkout "$src" 2>"$scratch/up.err
 check "up creates the workspace with the chosen size and pricing, for a test (coder prompts for it otherwise)" \
   'grep -q "^create tap-test --template omarchy-vm --parameter instance_type=c7i-flex.xlarge --parameter market=on-demand --parameter purpose=test --yes" "$log"'
 check "up copies omvm-host to the machine" 'cmp -s "$scratch/omvm-host" "$tool/host/omvm-host"'
-check "up fetches the chosen channel, then boots, then installs" \
-  '[[ $(grep -oE "omvm-host\" (fetch stable|boot|install)" "$log" | tr "\n" ,) == "omvm-host\" fetch stable,omvm-host\" boot,omvm-host\" install," ]]'
+check "up waits for the machine, fetches the chosen channel, then boots, then installs" \
+  '[[ $(grep -oE "omvm-host\" (ready|fetch stable|boot|install)" "$log" | tr "\n" ,) == "omvm-host\" ready,omvm-host\" fetch stable,omvm-host\" boot,omvm-host\" install," ]]'
+check "up keeps each phase's seconds on the machine, in order, with the total" \
+  'jq -e "keys_unsorted == [\"create\",\"host_setup\",\"fetch\",\"boot\",\"install\",\"total\"] and all(.[]; type == \"number\")" "$scratch/timings.json" >/dev/null'
+check "up prints the phases" 'grep -q "phases: create [0-9]*s, host_setup" "$scratch/up.err"'
+: >"$log"
+vm up tap-prompt --checkout "$src" 2>/dev/null </dev/null
+check "a test machine is created with its purpose spelled out, so coder never stops to ask" \
+  'grep -q "^create tap-prompt .*--parameter purpose=test --yes" "$log"'
 check "the source tarball includes untracked files" 'tar -tzf "$scratch/src.tar.gz" | grep -qx untracked.txt'
 check "the source record names the commit and the uncommitted changes" \
   'jq -e --arg head "$(git -C "$src" rev-parse HEAD)" ".commit == \$head and .uncommitted_changes == true and (.tree | length) == 40" "$scratch/source.json" >/dev/null'

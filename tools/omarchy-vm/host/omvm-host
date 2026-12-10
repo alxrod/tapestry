@@ -2,6 +2,7 @@
 # Runs on an omarchy-vm workspace machine (Ubuntu with /dev/kvm). `omarchy-vm` copies it there and
 # calls it over `coder ssh`; nothing here is meant to be typed by hand, though it can be.
 #
+#   omvm-host ready                 wait for the machine's own setup (cloud-init) to finish
 #   omvm-host fetch <stable|edge>   download Omarchy's sealed VM image, checked against its sha256
 #   omvm-host boot                  boot it with upstream vm-boot, wait for the desktop
 #   omvm-host install               read a source tarball on stdin; makepkg, pacman -U and
@@ -261,26 +262,34 @@ new_session() {
   dismiss_welcome
 }
 
+# Writes how long each step took to $VM/install-timings.json (seconds; the receipt carries it).
 cmd_install() {
-  local tmp loaded=false
+  local tmp t0 t_copy t_enable t_relogin build loaded=false
   plugin_loaded && loaded=true
   tmp=$(mktemp)
   cat >"$tmp"
   [[ -s $tmp ]] || die "install reads a source tarball on stdin"
+  t0=$SECONDS
   guest_in 'cat > /tmp/tapestry-src.tar.gz' <"$tmp"
   rm -f "$tmp"
-  guest_in "GUEST_PASSWORD=$GUEST_PASSWORD bash -s" <<'GUEST'
+  t_copy=$((SECONDS - t0))
+  # The guest prints its own steps' seconds as JSON on its last line of stdout.
+  build=$(guest_in "GUEST_PASSWORD=$GUEST_PASSWORD bash -s" <<'GUEST'
 set -euo pipefail
 sudo_() { printf '%s\n' "$GUEST_PASSWORD" | sudo -S -p '' "$@"; }
 rm -rf ~/tapestry && mkdir ~/tapestry && tar -xzf /tmp/tapestry-src.tar.gz -C ~/tapestry
+t=$(date +%s)
 deps=(base-devel cmake ninja pkgconf wf-recorder)
 sudo_ pacman -S --needed --noconfirm "${deps[@]}" >/tmp/pacman.log 2>&1 ||
   sudo_ pacman -Sy --needed --noconfirm "${deps[@]}" >>/tmp/pacman.log 2>&1 || { tail -n 20 /tmp/pacman.log >&2; exit 1; }
+t_deps=$(( $(date +%s) - t ))
 cd ~/tapestry/packaging
 rm -f ./*.pkg.tar.zst
-t0=$(date +%s)
+t=$(date +%s)
 makepkg -f --noconfirm >/tmp/makepkg.log 2>&1 || { tail -n 60 /tmp/makepkg.log >&2; exit 1; }
-echo "omvm-host: makepkg (with its tests) took $(( $(date +%s) - t0 ))s" >&2
+t_makepkg=$(( $(date +%s) - t ))
+echo "omvm-host: makepkg (with its tests) took ${t_makepkg}s" >&2
+t=$(date +%s)
 # passkey-push depends on cable-uhid-bridge, which this checkout doesn't build: take it from the
 # latest release, checked against the release's SHA256SUMS.
 if ! pacman -Q cable-uhid-bridge >/dev/null 2>&1; then
@@ -292,11 +301,27 @@ if ! pacman -Q cable-uhid-bridge >/dev/null 2>&1; then
   curl -fsSLO "$asset"
   curl -fsSL "$sums" | grep " ${asset##*/}\$" | sha256sum -c --quiet
 fi
+t_bridge=$(( $(date +%s) - t ))
+t=$(date +%s)
 sudo_ pacman -U --noconfirm ./*.pkg.tar.zst >/tmp/pacman-u.log 2>&1 || { tail -n 20 /tmp/pacman-u.log >&2; exit 1; }
+t_pacman=$(( $(date +%s) - t ))
 sha256sum ./*.pkg.tar.zst > /tmp/tapestry-packages.sha256
+printf '{"deps":%d,"makepkg":%d,"bridge":%d,"pacman_install":%d}\n' "$t_deps" "$t_makepkg" "$t_bridge" "$t_pacman"
 GUEST
-  [[ $loaded == false ]] || new_session
+  )
+  # Logging in again is its own step, timed only when it happens (a plugin was loaded before).
+  if [[ $loaded == true ]]; then
+    t0=$SECONDS
+    new_session
+    t_relogin=$((SECONDS - t0))
+  fi
+  t0=$SECONDS
   gsh 'tapestry enable >/tmp/tapestry-enable.log 2>&1 || { tail -n 30 /tmp/tapestry-enable.log >&2; exit 1; }; tapestry status' >&2
+  t_enable=$((SECONDS - t0))
+  jq -n --argjson copy "$t_copy" --argjson guest "$(tail -n 1 <<<"$build")" --argjson enable "$t_enable" \
+    --argjson relogin "${t_relogin:-null}" \
+    '{copy: $copy} + $guest + (if $relogin == null then {} else {relogin: $relogin} end) + {enable: $enable}' >"$VM/install-timings.json"
+  echo "omvm-host: install steps: $(jq -r 'to_entries | map("\(.key) \(.value)s") | join(", ")' "$VM/install-timings.json")" >&2
 }
 
 cmd_record() {
@@ -339,6 +364,8 @@ cmd_receipt() {
     --arg video_sha256 "$(sha256sum "$video" | cut -d' ' -f1)" \
     --arg seconds "$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$video")" \
     --arg resolution "$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "$video")" \
+    --argjson up "$(cat "$VM/timings.json" 2>/dev/null || echo null)" \
+    --argjson install "$(cat "$VM/install-timings.json" 2>/dev/null || echo null)" \
     '{
       omarchy: { channel: $manifest[0].channel, version: $manifest[0].version, omarchy_version: $manifest[0].omarchy_version,
                  image: $manifest[0].vm.url, image_sha256: $manifest[0].vm.sha256 },
@@ -348,7 +375,8 @@ cmd_receipt() {
       machine: { instance_type: $instance_type, market: $market, region: $region,
                  guest: "QEMU/KVM, 4 vCPU, 6 GiB, virtio-vga 1920x1200, virtio tablet and keyboard" },
       video: { sha256: $video_sha256, seconds: ($seconds | tonumber), resolution: $resolution,
-               recorder: "omarchy capture screenrecording --fullscreen" }
+               recorder: "omarchy capture screenrecording --fullscreen" },
+      timings: { up: $up, install: $install }
     }'
 }
 
@@ -388,6 +416,7 @@ cmd_probe() {
 cmd=${1:-}
 shift || true
 case $cmd in
+  ready) wait_ready ;;
   fetch) cmd_fetch "$@" ;;
   boot) cmd_boot ;;
   install) cmd_install ;;

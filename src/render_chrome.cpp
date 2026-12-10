@@ -29,7 +29,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
-#include <future>
+#include <atomic>
+#include <thread>
 #include <list>
 #include <mutex>
 #include <optional>
@@ -671,12 +672,15 @@ std::filesystem::path wallpaperLink() {
 
 // The wallpaper's brightness grid, read off the render thread: a new wallpaper (another file, or
 // the same one rewritten) is read once, and until it is the dots keep the last one's colors.
+// A plain thread, not std::async: a future's shared state touches thread-local storage, which
+// would make the plugin import the loader's __tls_get_addr.
 struct WallpaperLuma {
   std::mutex mutex;
   std::shared_ptr<const wallpaper::LumaGrid> grid;  // guarded by mutex
   std::string loaded_key;                           // path and mtime of the grid's file
   std::string pending_key;
-  std::future<void> pending;
+  std::thread pending;
+  std::atomic<bool> reading = false;
   double checked_ms = -1e18;
 };
 WallpaperLuma g_wallpaper;
@@ -684,8 +688,7 @@ WallpaperLuma g_wallpaper;
 std::shared_ptr<const wallpaper::LumaGrid> wallpaperLuma() {
   auto& w = g_wallpaper;
   const double now = nowMs();
-  if (now - w.checked_ms >= 1000.0 &&
-      (!w.pending.valid() || w.pending.wait_for(std::chrono::seconds(0)) == std::future_status::ready)) {
+  if (now - w.checked_ms >= 1000.0 && !w.reading.load()) {
     w.checked_ms = now;
     std::error_code ec;
     const auto path = std::filesystem::canonical(wallpaperLink(), ec);
@@ -696,7 +699,9 @@ std::shared_ptr<const wallpaper::LumaGrid> wallpaperLuma() {
     }
     if (!key.empty() && key != w.loaded_key && key != w.pending_key) {
       w.pending_key = key;
-      w.pending = std::async(std::launch::async, [path = path.string(), key]() {
+      if (w.pending.joinable()) w.pending.join();  // finished: `reading` is off
+      w.reading = true;
+      w.pending = std::thread([path = path.string(), key]() {
         Hyprgraphics::CImage image(path);
         std::shared_ptr<const wallpaper::LumaGrid> grid;
         if (image.success())
@@ -708,9 +713,12 @@ std::shared_ptr<const wallpaper::LumaGrid> wallpaperLuma() {
                 cairo_image_surface_get_data(s), cairo_image_surface_get_width(s),
                 cairo_image_surface_get_height(s), cairo_image_surface_get_stride(s), 2, 1, 0));
           }
-        std::lock_guard lock(g_wallpaper.mutex);
-        g_wallpaper.loaded_key = key;  // a file that won't decode isn't tried again until it changes
-        if (grid && grid->valid()) g_wallpaper.grid = std::move(grid);
+        {
+          std::lock_guard lock(g_wallpaper.mutex);
+          g_wallpaper.loaded_key = key;  // a file that won't decode isn't tried again until it changes
+          if (grid && grid->valid()) g_wallpaper.grid = std::move(grid);
+        }
+        g_wallpaper.reading = false;
       });
     }
   }
@@ -1112,7 +1120,7 @@ void resetChromeCaches() noexcept {
   g_tab_text.clear();
   g_dot_cache.clear();
   g_ground.clear();
-  if (g_wallpaper.pending.valid()) g_wallpaper.pending.wait();  // before the plugin's code goes
+  if (g_wallpaper.pending.joinable()) g_wallpaper.pending.join();  // before the plugin's code goes
   {
     std::lock_guard lock(g_wallpaper.mutex);
     g_wallpaper.grid.reset();

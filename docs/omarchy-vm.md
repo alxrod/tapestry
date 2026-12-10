@@ -30,10 +30,10 @@ your Mac/Linux box: omarchy-vm ──coder──▶ Coder server (t4g.small, one
   stopped and returns to the pool at the next `up`; a spot machine is terminated. `omarchy-vm
   down` ends it sooner.
 - **The pool.** `down` doesn't throw an on-demand machine away: it shuts the guest down, stops
-  the machine and renames it `pool-N`, keeping its disk and the Omarchy image on it (earlier
-  runs' videos are cleared at the next boot, and only the two images used last are kept). `up` takes a stopped `pool-N` of the same instance
-  type by renaming it to the new name and starts it; only when none waits does it create a
-  machine. Coder's rename doesn't check the old name, so two agents renaming the same machine can
+  the machine and renames it `pool-N`, keeping its disk, the Omarchy image and the build cache
+  on it (earlier runs' videos are cleared at the next boot, and only the two images used last
+  are kept). `up` takes a stopped `pool-N` of the same instance type by renaming it to the new
+  name and starts it; only when none waits does it create a machine. Coder's rename doesn't check the old name, so two agents renaming the same machine can
   both succeed: a claim lists the workspaces again a few seconds later and keeps the machine only
   if it still bears its name, and a lost claim tries the next one. A short window remains in
   which both could think they won. Up to 3 wait (`OMARCHY_VM_POOL_SIZE`); `down` deletes a
@@ -47,7 +47,15 @@ your Mac/Linux box: omarchy-vm ──coder──▶ Coder server (t4g.small, one
   claimed machine looks exactly like that): `omarchy-vm list` and `doctor` flag one, and
   `omarchy-vm down NAME` puts it back. `list` shows the pool; `omarchy-vm down pool-N` deletes a
   parked machine.
-  `template push` lets the template's workspaces be renamed, which the pool needs.
+  `template push` lets the template's workspaces be renamed, which the pool needs. A claim moves
+  a parked machine to the template's active version (`coder update` instead of `coder start`
+  when Coder marks it outdated), so a machine parked before a `template push` comes back on the
+  new template.
+- **The build cache.** Each test machine has a cache disk, a second virtual disk for the guest
+  outside the run overlay, holding ccache (capped at 8 GB). Every boot starts from the clean
+  Omarchy image, but the cache outlives it, so rebuilding a branch the machine has built before
+  takes seconds. Measured makepkg: 330 s cold, 20 s for the same source, 127 s for a branch that
+  changes three of the biggest files. The install prints `ccache: N hits, M misses`.
 
 ## Costs (us-east-2, December 2026)
 
@@ -82,8 +90,8 @@ template. Run it again after pulling changes to `server/`; it updates the stack 
 
 The stack includes an **operator** IAM user, and `server up` saves a key for it in
 `~/.config/tapestry/omarchy-vm/aws-operator` (mode 0600). Every command except `server up`,
-`server down` and `server rotate-key` runs as that user, and never reads your own AWS profiles or
-`AWS_*` environment variables. Those three commands need `--profile` every time; the admin
+`server down`, `server rotate-key` and `image bake` runs as that user, and never reads your own
+AWS profiles or `AWS_*` environment variables. Those four commands need `--profile` every time; the admin
 profile is never saved. So agents running tests never hold credentials that can change your
 account, even when your only profile is an admin one.
 
@@ -113,7 +121,7 @@ before the template's own limit does.
 
 ```sh
 vm=tools/omarchy-vm/omarchy-vm
-$vm up tap-mytopic                  # about 7 minutes
+$vm up tap-mytopic                  # about 3 minutes from the pool, 5 on a new machine
 $vm sh tap-mytopic tapestry status
 $vm record tap-mytopic start
 $vm key tap-mytopic super+e         # or: $vm play tap-mytopic steps.play
@@ -130,6 +138,45 @@ on the guest's `127.0.0.1:1080` that leaves from the machine you run it on, unti
 in the guest uses it unless told to; `tests/demo/browser.sh --proxy socks5://127.0.0.1:1080`
 starts a browser that does, DNS included. `tests/demo/README.md` has the demo harness built on
 this (live-site preflight, consent warm-up, the agent's setup and the omnibar trigger).
+
+## The baked image: `omarchy-vm image bake`
+
+A machine made from stock Ubuntu spends about a minute installing QEMU and the rest, then about
+a minute and a half downloading the Omarchy image, and its first build has a cold cache. New test
+machines (spot ones too) boot the newest image baked for the stack instead, when there is one:
+
+```sh
+vm=tools/omarchy-vm/omarchy-vm
+$vm up tap-bake --channel stable     # an on-demand machine, one build done
+$vm image bake tap-bake --profile <admin profile>
+$vm down tap-bake
+```
+
+The bake shuts the guest down, clears that run's files (the overlay, state, timings, source
+record, videos) and keeps the Omarchy images (the two used last), the cache disk with ccache and
+the installed packages. AWS reboots the machine to image its disk, so its guest is off
+afterwards and its lifetime timer has started over: `down` it now (it goes to the pool), or
+`down` and `up` again to keep testing. The image
+and its snapshot are tagged with the stack; older baked images and their snapshots are removed
+once the new one is available, never before, and `server down` removes them all. A stored image
+costs its snapshot, $0.05 per GiB-month of the blocks the disk has written (at most its 40 GiB,
+so at most $2 a month).
+
+- **When to bake:** each `up` still asks for its channel's latest image and downloads it unless
+  that exact image is already on the disk, so the baked one saves the download only while it is
+  the latest. Edge changes nightly and stable rarely: bake from a `--channel stable` run, and
+  again when stable changes or the template's packages do. Machines that already exist, parked
+  ones included, keep their own disks; only new machines boot the new image.
+- **Admin profile:** making and deleting images is beyond the operator key, which stays
+  read-only; the server's role only launches the image.
+- **The first read is slow.** A disk made from a snapshot fetches each block from S3 the first
+  time it is read, so the first boot of the Omarchy image and the first build on a new machine
+  read more slowly than on a warm one. Fast Snapshot Restore would avoid that but costs about
+  $0.75 an hour per zone while it is on, far more than it saves here; it is left off.
+- **Gate machines** still boot stock Ubuntu: they run Docker, not QEMU.
+- **One machine-id.** Machines made from the image share the source machine's
+  `/etc/machine-id`. That is harmless on AWS (addresses come from the instance, not the id);
+  clearing it before imaging needs root, which the bake doesn't have on the machine.
 
 ## The merge gate: `omarchy-vm gate`
 
@@ -244,8 +291,8 @@ tools/omarchy-vm/omarchy-vm server down --profile <admin profile>
 ```
 
 It deletes the workspaces, terminates any test machine still tagged
-`TapestryOmarchyVm=<stack>`, deletes their security groups, the server's SSM parameters and the
-operator's keys, then deletes the stack (the server, its disk, IAM role, security group, the
+`TapestryOmarchyVm=<stack>`, deletes their security groups, the baked images and their
+snapshots, the server's SSM parameters and the operator's keys, then deletes the stack (the server, its disk, IAM role, security group, the
 operator user and the budget). Your
 account is left as it was. `omarchy-vm server stop` only stops the server, if you'd rather keep
 it.

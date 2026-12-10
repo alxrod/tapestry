@@ -23,7 +23,7 @@ it (`makepkg`, so the plugin is built against that VM's exact Hyprland), install
 
 ```sh
 vm=tools/omarchy-vm/omarchy-vm
-$vm up tap-<topic>                 # ~7 min: machine, image download, boot, makepkg with tests, install
+$vm up tap-<topic>                 # ~3 min from the pool, ~5 min on a new machine: claim or create, boot, makepkg (ccache) with tests, install
 $vm sh tap-<topic> tapestry status # every check uses the product's own commands
 $vm shot tap-<topic> /tmp/before.png   # look at it (Read the PNG) to find pixel positions
 ```

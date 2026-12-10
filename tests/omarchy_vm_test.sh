@@ -107,10 +107,10 @@ case $1 in
       jq --arg o "$2" --arg n "$new" 'map(if .name == $o then .name = $n else . end)' "$FAKE_DIR/list.json" >"$FAKE_DIR/list.tmp" &&
         mv "$FAKE_DIR/list.tmp" "$FAKE_DIR/list.json"
     fi ;;
-  start | stop)
-    [[ $1 == start && -f $FAKE_DIR/start-fails ]] && { echo "Error: build failed" >&2; exit 1; }
+  start | stop | update)
+    [[ $1 != stop && -f $FAKE_DIR/start-fails ]] && { echo "Error: build failed" >&2; exit 1; }
     if [[ -f $FAKE_DIR/list.json ]]; then
-      st=$([[ $1 == start ]] && echo running || echo stopped)
+      st=$([[ $1 != stop ]] && echo running || echo stopped)
       jq --arg n "$2" --arg s "$st" 'map(if .name == $n then .latest_build.status = $s else . end)' "$FAKE_DIR/list.json" >"$FAKE_DIR/list.tmp" &&
         mv "$FAKE_DIR/list.tmp" "$FAKE_DIR/list.json"
     fi ;;
@@ -298,6 +298,24 @@ rc=$?
 rm -f "$scratch/start-fails"
 check "a claimed machine that won't start goes back to the pool, and up fails" \
   '[[ $rc != 0 ]] && grep -qx "rename pool-1 tap-nostart" "$log" && grep -qx "rename tap-nostart pool-1" "$log" && ! grep -q "^create " "$log"'
+
+: >"$log"
+{ ws_json pool-1 stopped on-demand disconnected; } | jq -s '.[0].outdated = true' >"$scratch/list.json"
+vm up tap-outdated --checkout "$src" 2>"$scratch/outdated.err"
+check "a claimed machine on an older template version is updated to the active one, not just started" \
+  'grep -qx "update tap-outdated" "$log" && ! grep -q "^start tap-outdated" "$log" && grep -q "updating pool machine tap-outdated" "$scratch/outdated.err"'
+: >"$log"
+{ ws_json pool-1 stopped on-demand disconnected; } | jq -s '.[0].outdated = false' >"$scratch/list.json"
+vm up tap-current --checkout "$src" 2>/dev/null
+check "a claimed machine on the active version is only started" 'grep -q "^start tap-current" "$log" && ! grep -q "^update " "$log"'
+: >"$log"
+touch "$scratch/start-fails"
+{ ws_json pool-1 stopped on-demand disconnected; } | jq -s '.[0].outdated = true' >"$scratch/list.json"
+vm up tap-noupdate --checkout "$src" 2>/dev/null
+rc=$?
+rm -f "$scratch/start-fails"
+check "a claimed machine whose update fails goes back to the pool, and up fails" \
+  '[[ $rc != 0 ]] && grep -qx "update tap-noupdate" "$log" && grep -qx "rename tap-noupdate pool-1" "$log" && ! grep -q "^create " "$log"'
 
 : >"$log"
 { ws_json tap-off running on-demand disconnected; ws_json pool-1 stopped on-demand disconnected; } | jq -s . >"$scratch/list.json"
@@ -554,6 +572,18 @@ check "tags are set at launch only (a rename changes the workspace name; the ser
 check "the machine reports its purpose and market as metadata, kept while it is stopped (pool code reads them)" \
   'grep -q "key *= *\"purpose\"" "$tool/template/main.tf" && grep -q "key *= *\"market\"" "$tool/template/main.tf" &&
    [[ $(grep -c "count *= *local.persistent ? 1 : data.coder_workspace.me.start_count" "$tool/template/main.tf") -ge 3 ]]'
+check "test machines boot the newest available baked image of this stack when there is one" \
+  'grep -q "data \"aws_ami_ids\" \"baked\"" "$tool/template/main.tf" &&
+   sed -n "/data \"aws_ami_ids\" \"baked\"/,/^}/p" "$tool/template/main.tf" | grep -q "OmarchyVmRole" &&
+   sed -n "/data \"aws_ami_ids\" \"baked\"/,/^}/p" "$tool/template/main.tf" | grep -q "values *= *\[\"available\"\]" &&
+   grep -q "ami *= *local.ami" "$tool/template/main.tf"'
+check "gate machines keep booting stock Ubuntu" \
+  'grep -q "ami *= *!local.gate && length(data.aws_ami_ids.baked.ids) > 0" "$tool/template/main.tf"'
+check "setup skips apt when the baked image already has the packages" \
+  'grep -q "dpkg -s" "$tool/template/setup.sh"'
+check "a machine from a baked image clears the baked ready mark only while its setup hasn't run on this instance" \
+  'grep -qF "[\"sh\", \"-c\", \"test -e /var/lib/cloud/instance/sem/config_scripts_user || rm -f /var/lib/omarchy-vm/ready\"]" "$tool/template/main.tf" &&
+   ! grep -q "cloud-init-per.*omarchy-vm/ready" "$tool/template/main.tf"'
 check "linux-check-container.sh keeps working without the gate's variables (both are optional)" \
   'grep -q "\${CCACHE_DIR:-}" "$root/ci/linux-check-container.sh" && grep -q "\${CI_OUT_OWNER:-}" "$root/ci/linux-check-container.sh"'
 
@@ -575,13 +605,25 @@ case $* in
   *list-access-keys*) printf 'AKIAOLDKEYONE\tAKIAOLDKEYTWO\n' ;;
   *create-access-key*) printf 'AKIANEWKEY\tnew-secret\n' ;;
   *get-parameter*) echo value ;;
+  *create-image*) echo ami-new ;;
+  # ami-state: the new image's states, one per poll (notfound: AWS doesn't know it yet); then available.
+  *describe-images*--image-ids\ ami-new*)
+    st=available
+    if [[ -s $FAKE_DIR/ami-state ]]; then
+      st=$(head -n 1 "$FAKE_DIR/ami-state") && tail -n +2 "$FAKE_DIR/ami-state" >"$FAKE_DIR/ami-state.tmp" && mv "$FAKE_DIR/ami-state.tmp" "$FAKE_DIR/ami-state"
+    fi
+    [[ $st != notfound ]] || { echo "An error occurred (InvalidAMIID.NotFound) when calling the DescribeImages operation" >&2; exit 254; }
+    echo "$st" ;;
+  *describe-images*--image-ids\ ami-old*) echo snap-old ;;
+  *describe-images*) echo ami-old ;;
+  *delete-snapshot*|*deregister-image*) [[ ! -f $FAKE_DIR/ec2-delete-fails ]] || { echo "An error occurred (InvalidSnapshot.InUse)" >&2; exit 254; } ;;
 esac
 EOF
 chmod +x "$bin/aws"
 ovm=$scratch/home/ovm
 mkdir -p "$ovm" && printf 'REGION=us-east-2\nSTACK=omarchy-vm\n' >"$ovm/config"
 vmaws() {
-  PATH=$bin:$PATH HOME=$scratch/home FAKE_AWS_LOG=$awslog OMARCHY_VM_HOME=$ovm \
+  PATH=$bin:$PATH HOME=$scratch/home FAKE_AWS_LOG=$awslog FAKE_DIR=$scratch OMARCHY_VM_HOME=$ovm \
     AWS_PROFILE=everyday AWS_ACCESS_KEY_ID=AKIAFROMENV "$tool/omarchy-vm" "$@"
 }
 
@@ -601,6 +643,58 @@ check "the operator key is saved mode 0600" \
 vmaws server password >/dev/null 2>&1
 check "everyday commands run as the operator key and ignore the user's AWS profile and environment" \
   '[[ -s $awslog ]] && ! grep -v "^$ovm/aws-operator|unset|unset|--profile omarchy-vm --region us-east-2 " "$awslog" | grep -q .'
+
+# image bake: admin profile, the coder fake for the machine, one log for both so order shows.
+bakelog=$scratch/bake.log
+vmbake() {
+  PATH=$bin:$PATH HOME=$scratch/home FAKE_LOG=$bakelog FAKE_AWS_LOG=$bakelog FAKE_DIR=$scratch OMARCHY_VM_HOME=$ovm \
+    OMARCHY_VM_CODER_URL=https://coder.invalid OMARCHY_VM_CODER_TOKEN=fake OMARCHY_VM_BAKE_POLL_S=0 "$tool/omarchy-vm" "$@"
+}
+{ ws_json tap-bake running on-demand; ws_json tap-spot running spot; ws_json tap-parked stopped on-demand disconnected; ws_json tap-off running on-demand disconnected; } | jq -s . >"$scratch/list.json"
+: >"$bakelog"
+check "image bake needs the admin profile" '! vmbake image bake tap-bake 2>&1 | grep -q "^omarchy-vm: baking" && ! grep -q "ec2 " "$bakelog"'
+check "image bake refuses a spot machine" '! vmbake image bake tap-spot --profile admin 2>/dev/null && ! grep -q create-image "$bakelog"'
+check "image bake refuses a machine whose agent is gone" '! vmbake image bake tap-off --profile admin 2>/dev/null && ! grep -q "ssh tap-off" "$bakelog" && ! grep -q create-image "$bakelog"'
+check "image bake refuses a stopped machine" '! vmbake image bake tap-parked --profile admin 2>/dev/null && ! grep -q create-image "$bakelog"'
+: >"$bakelog"
+vmbake image bake tap-bake --profile admin 2>"$scratch/bake.err"
+line() { grep -n -m1 -- "$1" "$bakelog" | cut -d: -f1; }
+check "image bake shuts the guest down, clears the run's state, then images the instance as the admin profile" \
+  '[[ -n $(line "omvm-host\" shutdown") && -n $(line "/run\"") && -n $(line create-image) ]] &&
+   (($(line "omvm-host\" shutdown") < $(line "/run\"") && $(line "/run\"") < $(line create-image))) &&
+   grep "create-image" "$bakelog" | grep -q "^unset|unset|unset|--profile admin --region us-east-2 ec2 create-image --instance-id i-1 "'
+check "the bake clears run state, timings, the source record and videos, but keeps the images and the cache disk" \
+  'prep=$(grep "rm -rf" "$bakelog") && [[ $prep == *v/run* && $prep == *v/state* && $prep == *v/timings.json* && $prep == *v/source.json* && $prep == *v/videos* && $prep != *images* && $prep != *cache.qcow2* ]]'
+check "the image and its snapshots carry the stack's tag and the base role" \
+  'grep create-image "$bakelog" | grep -q "ResourceType=image,Tags=\[{Key=TapestryOmarchyVm,Value=omarchy-vm},{Key=OmarchyVmRole,Value=base}\]" &&
+   grep create-image "$bakelog" | grep -q "ResourceType=snapshot,Tags=\[{Key=TapestryOmarchyVm,Value=omarchy-vm},{Key=OmarchyVmRole,Value=base}\]"'
+check "older baked images and their snapshots go only after the new one is available" \
+  '[[ -n $(line "image-ids ami-new") && -n $(line "deregister-image --image-id ami-old") && -n $(line "delete-snapshot --snapshot-id snap-old") ]] &&
+   (($(line "image-ids ami-new") < $(line "deregister-image --image-id ami-old"))) &&
+   ! grep -q "deregister-image --image-id ami-new" "$bakelog"'
+check "the bake says the source machine's guest is off and what to do with it" \
+  'grep -q "omarchy-vm down tap-bake" "$scratch/bake.err" && grep -q "lifetime timer" "$scratch/bake.err"'
+check "the bake removes only available older images (another bake's pending image stays)" \
+  'grep "describe-images --owners self" "$bakelog" | grep -q "Name=state,Values=available"'
+: >"$bakelog"
+printf "notfound\nNone\npending\n" >"$scratch/ami-state"
+check "the bake waits through AWS not knowing the new image yet, then pending, then available" \
+  'vmbake image bake tap-bake --profile admin 2>/dev/null && [[ $(grep -c "image-ids ami-new --query Images\[0\].State" "$bakelog") == 4 ]] &&
+   grep -q "deregister-image --image-id ami-old" "$bakelog"'
+: >"$bakelog"
+echo failed >"$scratch/ami-state"
+check "a failed image stops the bake before anything older is removed" \
+  '! vmbake image bake tap-bake --profile admin 2>/dev/null && ! grep -q deregister-image "$bakelog"'
+rm -f "$scratch/ami-state"
+
+: >"$awslog"
+vmaws server down --profile admin >/dev/null 2>&1
+check "server down removes the stack's baked images and their snapshots" \
+  'grep -q "deregister-image --image-id ami-old" "$awslog" && grep -q "delete-snapshot --snapshot-id snap-old" "$awslog"'
+printf 'REGION=us-east-2\nSTACK=omarchy-vm\n' >"$ovm/config" && : >"$awslog" && touch "$scratch/ec2-delete-fails"
+vmaws server down --profile admin >/dev/null 2>&1
+rm -f "$scratch/ec2-delete-fails"
+check "a baked image or snapshot that won't delete doesn't stop server down" 'grep -q "cloudformation delete-stack" "$awslog"'
 
 echo "omarchy-vm: $passed passed, $failed failed"
 ((failed == 0))

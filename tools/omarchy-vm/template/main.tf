@@ -126,6 +126,10 @@ locals {
   # the pool and a later `up` can start it again. Spot machines are one-time and can't be stopped;
   # gate machines keep their own lifecycle.
   persistent = !local.gate && data.coder_parameter.market.value == "on-demand"
+  # A test machine boots the newest image `omarchy-vm image bake` made for this stack (Ubuntu with
+  # QEMU and the rest installed, an Omarchy image fetched and the build cache warm), or stock
+  # Ubuntu when there is none. A gate machine always boots stock Ubuntu: it needs Docker, not QEMU.
+  ami = !local.gate && length(data.aws_ami_ids.baked.ids) > 0 ? data.aws_ami_ids.baked.ids[0] : data.aws_ssm_parameter.ubuntu.insecure_value
   tags = merge(var.extra_tags, {
     TapestryOmarchyVm = var.stack
     OmarchyVmRole     = "workspace"
@@ -135,8 +139,17 @@ locals {
   subnet_id = var.subnet_id != "" ? var.subnet_id : (length(data.aws_subnets.default.ids) > 0 ? sort(data.aws_subnets.default.ids)[0] : "")
   cloud_config = {
     # A gate machine's coder user runs docker, so the group must exist before the user and the agent do.
+    # A machine booted from a baked image carries the ready mark of the machine it was baked from.
+    # It is cleared while this instance's setup hasn't run yet: config_scripts_user is cloud-init's
+    # mark that the module running runcmd (setup.sh) has run on this instance, missing only on the
+    # first boot of an instance, so omvm-host then waits for this machine's own setup. Every
+    # instance that has run its setup keeps its mark, the machine baked from and machines launched
+    # before this line existed included (a once-per-instance command would run on those the first
+    # time they read the new user data, and their setup never runs again). bootcmd runs in
+    # cloud-init's network stage, before network-online.target, which the agent unit waits for.
     bootcmd = concat(
       [["cloud-init-per", "once", "coder-gid", "groupadd", "--gid", "2000", "coder"]],
+      [["sh", "-c", "test -e /var/lib/cloud/instance/sem/config_scripts_user || rm -f /var/lib/omarchy-vm/ready"]],
       local.gate ? [["cloud-init-per", "once", "docker-gid", "groupadd", "--system", "docker"]] : []
     )
     users = [{ name = "coder", uid = 2000, primary_group = "coder", groups = local.gate ? ["kvm", "docker"] : ["kvm"], shell = "/bin/bash", sudo = null }]
@@ -155,6 +168,24 @@ locals {
 
 data "aws_ssm_parameter" "ubuntu" {
   name = "/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id"
+}
+
+# The images `omarchy-vm image bake` made for this stack, newest first; only available ones (a bake
+# in progress has a pending image that can't be launched yet).
+data "aws_ami_ids" "baked" {
+  owners = ["self"]
+  filter {
+    name   = "tag:TapestryOmarchyVm"
+    values = [var.stack]
+  }
+  filter {
+    name   = "tag:OmarchyVmRole"
+    values = ["base"]
+  }
+  filter {
+    name   = "state"
+    values = ["available"]
+  }
 }
 
 data "aws_vpc" "default" {
@@ -231,7 +262,7 @@ resource "aws_security_group" "vm" {
 
 resource "aws_instance" "vm" {
   count                       = local.persistent ? 1 : data.coder_workspace.me.start_count
-  ami                         = data.aws_ssm_parameter.ubuntu.insecure_value
+  ami                         = local.ami
   instance_type               = local.instance_type
   subnet_id                   = local.subnet_id
   vpc_security_group_ids      = [aws_security_group.vm[0].id]
@@ -269,7 +300,7 @@ resource "aws_instance" "vm" {
   tags        = merge(local.tags, { Name = "omarchy-vm-${data.coder_workspace.me.name}" })
 
   lifecycle {
-    # ami: a newer Ubuntu image must not replace a parked machine.
+    # ami: a newer Ubuntu image or a new bake must not replace a parked machine.
     # associate_public_ip_address, subnet_id: both force replacement, and a stopped instance reads
     # back without its auto-assigned public address; the subnet choice can change when AWS adds a
     # zone. Neither may terminate a parked machine.

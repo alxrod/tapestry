@@ -5,6 +5,7 @@
 #   omvm-host ready                 wait for the machine's own setup (cloud-init) to finish
 #   omvm-host fetch <stable|edge>   download Omarchy's sealed VM image, checked against its sha256
 #   omvm-host boot                  boot it with upstream vm-boot, wait for the desktop
+#   omvm-host shutdown              power the guest off and wait for QEMU to exit
 #   omvm-host install               read a source tarball on stdin; makepkg, pacman -U and
 #                                   `tapestry enable` inside the guest
 #   omvm-host guest <cmd>           run <cmd> in the guest over SSH (no desktop environment)
@@ -201,14 +202,48 @@ cmd_fetch() {
     touch "$dir/.verified"
   fi
   ln -sfn "$dir" "$VM/image"
+  prune_images "$dir"
   echo "omvm-host: image $sha verified" >&2
+}
+
+# Marks DIR as the image used last and removes every image but the two used last. A pool machine
+# fetches whatever channel each run asks for, and edge changes nightly, so a parked disk would
+# otherwise fill with old images. One without a .used mark (an interrupted download) goes too.
+prune_images() {
+  local dir=$1 keep d
+  touch "$dir/.used"
+  # The names are sha256 hex, so ls's output is safe to read.
+  # shellcheck disable=SC2012
+  keep=$(ls -td "$VM"/images/*/.used 2>/dev/null | head -n 2)
+  for d in "$VM"/images/*/; do
+    d=${d%/}
+    [[ -d $d ]] || continue
+    grep -qxF "$d/.used" <<<"$keep" || rm -rf "$d"
+  done
+}
+
+# The VM named in $VM/state is running: the process in its qemu.pid is alive and is QEMU. (After
+# the machine was stopped and started again, the state file and its socket file are still there,
+# but no QEMU, and the recorded PID may by now belong to some other process. `comm` is cut to 15
+# characters, hence "qemu-system-x86".)
+vm_running() {
+  local st pid
+  [[ -s $VM/state ]] || return 1
+  st=$(cat "$VM/state")
+  [[ -s $st/qemu.pid ]] || return 1
+  pid=$(cat "$st/qemu.pid")
+  [[ $(ps -o comm= -p "$pid" 2>/dev/null) == qemu-system-x86* ]]
 }
 
 cmd_boot() {
   [[ -f $VM/image/.verified ]] || die "no image (fetch first)"
-  if [[ -s $VM/state ]] && [[ -S $(cat "$VM/state")/qmp.sock ]]; then die "a VM is already running"; fi
+  vm_running && die "a VM is already running"
+  # Earlier runs' overlays (several GB each) and state: every boot starts from the image as it is.
+  rm -rf "$VM"/run/vm.* "$VM/state"
+  # And earlier runs' videos: `record stop` has copied each one out, and a pool machine would
+  # otherwise keep every run's.
+  rm -rf "$VM/videos"
   mkdir -p "$VM/run"
-  rm -f "$VM/state"
   (
     cd "$VM/image"
     SMP=4 MEM=6G SSH_PORT=2222 VM_STATE_DIR=$VM/run \
@@ -413,12 +448,26 @@ cmd_probe() {
   gsh '"$HOME/capacity/probe" '"$(printf '%q ' "$@")"
 }
 
+# Powers the guest off cleanly (its cache disk is a filesystem) and waits for QEMU to exit; kills
+# QEMU after 60 seconds. Nothing to do when no VM runs.
+cmd_shutdown() {
+  vm_running || return 0
+  local st pid
+  st=$(cat "$VM/state")
+  pid=$(cat "$st/qemu.pid")
+  guest "sync; printf '%s\\n' '$GUEST_PASSWORD' | sudo -S -p '' systemctl poweroff" >/dev/null 2>&1 || true
+  for _ in $(seq 1 60); do kill -0 "$pid" 2>/dev/null || return 0; sleep 1; done
+  kill "$pid" 2>/dev/null || true
+  echo "omvm-host: the guest didn't power off in 60 s; stopped QEMU" >&2
+}
+
 cmd=${1:-}
 shift || true
 case $cmd in
   ready) wait_ready ;;
   fetch) cmd_fetch "$@" ;;
   boot) cmd_boot ;;
+  shutdown) cmd_shutdown ;;
   install) cmd_install ;;
   guest) guest "$@" ;;
   gsh) gsh "$@" ;;

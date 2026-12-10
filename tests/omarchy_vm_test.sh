@@ -14,11 +14,11 @@ scratch=$(mktemp -d)
 trap '[[ -n ${OMARCHY_VM_TEST_KEEP:-} ]] && echo "kept $scratch" || rm -rf "$scratch"' EXIT
 
 # --- lint and static checks --------------------------------------------------------------------
-for f in "$tool/omarchy-vm" "$tool/host/omvm-host" "$tool/host/omvm-gate" "$tool/server/bootstrap.sh" "$tool/template/setup.sh" "$tool/capacity/probe"; do
+for f in "$tool/omarchy-vm" "$tool/host/omvm-host" "$tool/host/omvm-gate" "$tool/server/bootstrap.sh" "$tool/template/setup.sh" "$tool/template/agent-start" "$tool/capacity/probe"; do
   check "bash -n ${f#"$root/"}" 'bash -n "$f"'
 done
 if command -v shellcheck >/dev/null; then
-  check "shellcheck" 'shellcheck "$tool/omarchy-vm" "$tool/host/omvm-host" "$tool/host/omvm-gate" "$tool/server/bootstrap.sh" "$tool/template/setup.sh" "$tool/capacity/probe"'
+  check "shellcheck" 'shellcheck "$tool/omarchy-vm" "$tool/host/omvm-host" "$tool/host/omvm-gate" "$tool/server/bootstrap.sh" "$tool/template/setup.sh" "$tool/template/agent-start" "$tool/capacity/probe"'
 else
   echo "(skipped shellcheck: not installed)"
 fi
@@ -60,13 +60,22 @@ cat >"$bin/coder" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$FAKE_LOG"
 case $1 in
-  templates) [[ $2 == versions ]] && echo '[{"TemplateVersion":{"name":"tmpl-000000000000"},"active":true}]' ;;
-  list) if [[ -f $FAKE_DIR/list.json ]]; then cat "$FAKE_DIR/list.json"; else echo '[]'; fi ;;
+  templates)
+    case $2 in
+      versions) echo '[{"TemplateVersion":{"name":"tmpl-000000000000"},"active":true}]' ;;
+      list) echo '[{"Template":{"name":"omarchy-vm","id":"t-1"}}]' ;;
+    esac ;;
+  list)
+    [[ ! -f $FAKE_DIR/list-fails ]] || { echo "Error: the server didn't answer" >&2; exit 1; }
+    if [[ -f $FAKE_DIR/list.json ]]; then cat "$FAKE_DIR/list.json"; else echo '[]'; fi ;;
   ssh)
     case $* in
       # The gate machine: its readiness check, then everything else runs for real in a scratch HOME
       # with a fake docker and an x86_64 uname first on PATH.
       *'/etc/omarchy-vm/purpose'*) exit "${FAKE_READY_RC:-0}" ;;
+      *'/var/lib/omarchy-vm/ready'*) [[ ! -f $FAKE_DIR/not-ready ]] ;;
+      *omvm-host*shutdown*) : ;;
+      *'omvm-host" ready'*) [[ ! -f $FAKE_DIR/setup-fails-once ]] || { rm -f "$FAKE_DIR/setup-fails-once"; exit 1; } ;;
       *gate/bin/omvm-gate* | *git-receive-pack*)
         cmd=$(printf '%s' "$4" | sed "s#/home/coder#$FAKE_DIR/vmhome#g")
         HOME=$FAKE_DIR/vmhome PATH=$FAKE_DIR/vmbin:$PATH bash -c "$cmd" ;;
@@ -80,9 +89,42 @@ case $1 in
       *omvm-host*receipt*) printf '{"video":{"sha256":"%s"}}' "$(shasum -a 256 "$FAKE_DIR/video" | cut -d' ' -f1)" ;;
       *'cat /home/coder/vm/videos/x.mp4'*) cat "$FAKE_DIR/video" ;;
     esac ;;
+  rename)
+    # Reads the confirmation (the old name) on stdin, like the real CLI.
+    read -r confirm || true
+    [[ $confirm == "$2" ]] || { echo "confirmation mismatch" >&2; exit 1; }
+    [[ -f $FAKE_DIR/rename-fails ]] && grep -qx "$2" "$FAKE_DIR/rename-fails" && { echo "Resource not found" >&2; exit 1; }
+    # rename-race holds "OLD OTHER": another agent's rename of OLD to OTHER lands just after this
+    # one, and both return success (coder renames by id, with no check on the old name).
+    new=$3
+    # list-fails-after-rename: every list after this rename fails (the server went away).
+    [[ ! -f $FAKE_DIR/list-fails-after-rename ]] || { rm -f "$FAKE_DIR/list-fails-after-rename"; touch "$FAKE_DIR/list-fails"; }
+    if [[ -f $FAKE_DIR/rename-race ]]; then
+      read -r race_old race_new <"$FAKE_DIR/rename-race"
+      [[ $race_old == "$2" ]] && new=$race_new
+    fi
+    if [[ -f $FAKE_DIR/list.json ]]; then
+      jq --arg o "$2" --arg n "$new" 'map(if .name == $o then .name = $n else . end)' "$FAKE_DIR/list.json" >"$FAKE_DIR/list.tmp" &&
+        mv "$FAKE_DIR/list.tmp" "$FAKE_DIR/list.json"
+    fi ;;
+  start | stop)
+    [[ $1 == start && -f $FAKE_DIR/start-fails ]] && { echo "Error: build failed" >&2; exit 1; }
+    if [[ -f $FAKE_DIR/list.json ]]; then
+      st=$([[ $1 == start ]] && echo running || echo stopped)
+      jq --arg n "$2" --arg s "$st" 'map(if .name == $n then .latest_build.status = $s else . end)' "$FAKE_DIR/list.json" >"$FAKE_DIR/list.tmp" &&
+        mv "$FAKE_DIR/list.tmp" "$FAKE_DIR/list.json"
+    fi ;;
 esac
 EOF
-printf '#!/usr/bin/env bash\nexit 0\n' >"$bin/curl"
+# Logs its arguments and the config it reads on stdin (-K-); a GET of a template answers with a
+# template's JSON, read-only fields included.
+cat >"$bin/curl" <<'EOF'
+#!/usr/bin/env bash
+printf 'curl %s\n' "$*" >>"$FAKE_LOG"
+[[ " $* " != *" -K- "* ]] || sed 's/^/curl-config /' >>"$FAKE_LOG"
+case $* in *-X\ PATCH*) ;; */api/v2/templates/*) echo '{"id":"t-1","created_at":"2026-01-01T00:00:00Z","name":"omarchy-vm","allow_user_autostart":true,"max_port_share_level":"owner","activity_bump_ms":null,"allow_workspace_renames":false}' ;; esac
+exit 0
+EOF
 chmod +x "$bin/coder" "$bin/curl"
 printf 'not really a video' >"$scratch/video"
 
@@ -97,11 +139,11 @@ echo "new file, not yet added" >"$src/untracked.txt"
 
 vm() {
   PATH=$bin:$PATH HOME=$scratch/home FAKE_LOG=$log FAKE_DIR=$scratch OMARCHY_VM_HOME=$scratch/home/omvm \
-    OMARCHY_VM_CODER_URL=https://coder.invalid OMARCHY_VM_CODER_TOKEN=fake "$tool/omarchy-vm" "$@"
+    OMARCHY_VM_CODER_URL=https://coder.invalid OMARCHY_VM_CODER_TOKEN=fake OMARCHY_VM_CLAIM_SETTLE_S=0 "$tool/omarchy-vm" "$@"
 }
 
 check "bad workspace names are refused" '! vm up Bad_Name 2>/dev/null'
-vm up tap-test --channel stable --on-demand --checkout "$src" 2>"$scratch/up.err"
+vm up tap-test --channel stable --checkout "$src" 2>"$scratch/up.err"
 check "up creates the workspace with the chosen size and pricing, for a test (coder prompts for it otherwise)" \
   'grep -q "^create tap-test --template omarchy-vm --parameter instance_type=c7i-flex.xlarge --parameter market=on-demand --parameter purpose=test --yes" "$log"'
 check "up copies omvm-host to the machine" 'cmp -s "$scratch/omvm-host" "$tool/host/omvm-host"'
@@ -145,6 +187,204 @@ check "the probe refuses a hidden frame rate that isn't a whole number" \
 : >"$log"
 vm down tap-test 2>/dev/null
 check "down deletes the workspace" 'grep -qx "delete tap-test --yes" "$log"'
+
+# --- the pool ----------------------------------------------------------------------------------
+# A workspace as `coder list -o json` shows it; $4 is the agent's status, $5 the build's age.
+ws_json() {
+  jq -n --arg n "$1" --arg s "$2" --arg m "$3" --arg a "${4:-connected}" --arg t "${5:-2026-01-01T00:00:00Z}" '
+    {id: "id-\($n)", name: $n, template_name: "omarchy-vm",
+     latest_build: {status: $s, created_at: $t,
+       resources: [{type: "aws_instance", name: "vm",
+         metadata: [{key: "instance", value: "i-1 (c7i-flex.xlarge, \($m))"}, {key: "purpose", value: "test"}, {key: "market", value: $m}, {key: "instance_type", value: "c7i-flex.xlarge"}],
+         agents: [{status: $a}]}]}}'
+}
+now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+
+: >"$log"
+{ ws_json pool-1 stopped on-demand disconnected; ws_json pool-2 stopped on-demand disconnected; } | jq -s . >"$scratch/list.json"
+vm up tap-warm --checkout "$src" 2>"$scratch/warm.err"
+check "up claims a stopped pool machine by renaming it, then starts it" \
+  'grep -qx "rename pool-1 tap-warm" "$log" && grep -q "^start tap-warm" "$log" && ! grep -q "^create " "$log"'
+check "a claimed up reports claim and start instead of create" \
+  'jq -e "has(\"claim\") and has(\"start\") and (has(\"create\") | not)" "$scratch/timings.json" >/dev/null'
+
+: >"$log"
+echo pool-1 >"$scratch/rename-fails"
+{ ws_json pool-1 stopped on-demand disconnected; ws_json pool-2 stopped on-demand disconnected; } | jq -s . >"$scratch/list.json"
+vm up tap-race --checkout "$src" 2>/dev/null
+rm -f "$scratch/rename-fails"
+check "when another agent took pool-1 first, up claims the next one" 'grep -qx "rename pool-2 tap-race" "$log"'
+
+: >"$log"
+{ ws_json pool-1 stopped on-demand disconnected; } | jq -s '(.[0].latest_build.resources[0].metadata[3].value) = "c7i.xlarge"' >"$scratch/list.json"
+vm up tap-big --checkout "$src" 2>/dev/null
+check "a pool machine of another instance type is not claimed" '! grep -q "^rename" "$log" && grep -q "^create tap-big " "$log"'
+
+: >"$log"
+echo '[]' >"$scratch/list.json"
+vm up tap-cold --checkout "$src" 2>/dev/null
+check "with no pool machine, up creates an on-demand machine" \
+  'grep -q "^create tap-cold .*--parameter market=on-demand --parameter purpose=test --yes" "$log"'
+check "a created up reports create, not claim" \
+  'jq -e "keys_unsorted == [\"create\",\"host_setup\",\"fetch\",\"boot\",\"install\",\"total\"]" "$scratch/timings.json" >/dev/null'
+
+: >"$log"
+vm up tap-spot --spot --checkout "$src" 2>/dev/null
+check "--spot creates a spot machine and never claims" 'grep -q "^create tap-spot .*--parameter market=spot " "$log" && ! grep -q "^rename" "$log"'
+check "--on-demand is refused with a pointer to the new default" '! vm up tap-x --on-demand 2>"$scratch/od.err" && grep -q "default now" "$scratch/od.err"'
+
+: >"$log"
+{ ws_json tap-done running on-demand; ws_json pool-1 stopped on-demand disconnected; } | jq -s . >"$scratch/list.json"
+vm down tap-done 2>/dev/null
+check "down parks a persistent machine: guest shut down, stopped, renamed to the lowest free pool-N" \
+  'grep -q "omvm-host\" shutdown" "$log" && grep -q "^stop tap-done" "$log" && grep -qx "rename tap-done pool-2" "$log" && ! grep -q "^delete" "$log"'
+
+: >"$log"
+{ ws_json tap-done running on-demand; ws_json pool-1 stopped on-demand; ws_json pool-2 stopped on-demand; ws_json pool-3 stopped on-demand; } | jq -s . >"$scratch/list.json"
+vm down tap-done 2>/dev/null
+check "down deletes instead when the pool is full" 'grep -qx "delete tap-done --yes" "$log" && ! grep -q "^rename" "$log"'
+
+: >"$log"
+touch "$scratch/not-ready"
+{ ws_json tap-half running on-demand; ws_json pool-1 stopped on-demand; } | jq -s . >"$scratch/list.json"
+vm down tap-half 2>/dev/null
+rm -f "$scratch/not-ready"
+check "down deletes a machine whose setup never finished instead of parking it" 'grep -qx "delete tap-half --yes" "$log" && ! grep -q "^rename" "$log"'
+
+: >"$log"
+ws_json tap-spot running spot | jq -s . >"$scratch/list.json"
+vm down tap-spot 2>/dev/null
+check "down deletes a spot machine" 'grep -qx "delete tap-spot --yes" "$log"'
+
+: >"$log"
+{ ws_json pool-2 stopped on-demand disconnected; } | jq -s . >"$scratch/list.json"
+vm down pool-2 2>/dev/null
+check "down of a pool machine deletes it (the pool shrinks)" 'grep -qx "delete pool-2 --yes" "$log" && ! grep -qE "^(rename|stop) " "$log"'
+
+: >"$log"
+jq -n '[{name: "tap-old", latest_build: {status: "running", resources: [{type: "aws_instance", agents: [{status: "connected"}]}]}}]' >"$scratch/list.json"
+vm down tap-old 2>/dev/null
+check "down deletes a machine from an older template (no metadata) without touching it first" \
+  '[[ $(grep -vE "^(list|curl) " "$log") == "delete tap-old --yes" ]]'
+
+: >"$log"
+echo tap-stuck >"$scratch/rename-fails"
+{ ws_json tap-stuck running on-demand; } | jq -s . >"$scratch/list.json"
+vm down tap-stuck 2>/dev/null
+rm -f "$scratch/rename-fails"
+check "down deletes a machine it couldn't rename into the pool" 'grep -qx "delete tap-stuck --yes" "$log"'
+
+: >"$log"
+echo "pool-1 tap-other" >"$scratch/rename-race"
+{ ws_json pool-1 stopped on-demand disconnected; ws_json pool-2 stopped on-demand disconnected; } | jq -s . >"$scratch/list.json"
+vm up tap-mine --checkout "$src" 2>"$scratch/race.err"
+rm -f "$scratch/rename-race"
+check "a claim another agent's rename overwrote is lost: up doesn't start it and claims the next" \
+  'grep -qx "rename pool-1 tap-mine" "$log" && grep -qx "rename pool-2 tap-mine" "$log" && ! grep -qE "^(start|stop|delete) tap-other" "$log" && grep -q "^start tap-mine" "$log"'
+
+: >"$log"
+{ ws_json pool-1 stopped on-demand disconnected; ws_json pool-2 stopped on-demand disconnected; } |
+  jq -s '(.[0].latest_build.resources[0].metadata[1].value) = "gate"' >"$scratch/list.json"
+vm up tap-nogate --checkout "$src" 2>/dev/null
+check "a stopped gate machine named pool-N is never claimed" '! grep -q "^rename pool-1" "$log" && grep -qx "rename pool-2 tap-nogate" "$log"'
+
+: >"$log"
+touch "$scratch/start-fails"
+{ ws_json pool-1 stopped on-demand disconnected; } | jq -s . >"$scratch/list.json"
+vm up tap-nostart --checkout "$src" 2>/dev/null
+rc=$?
+rm -f "$scratch/start-fails"
+check "a claimed machine that won't start goes back to the pool, and up fails" \
+  '[[ $rc != 0 ]] && grep -qx "rename pool-1 tap-nostart" "$log" && grep -qx "rename tap-nostart pool-1" "$log" && ! grep -q "^create " "$log"'
+
+: >"$log"
+{ ws_json tap-off running on-demand disconnected; ws_json pool-1 stopped on-demand disconnected; } | jq -s . >"$scratch/list.json"
+vm down tap-off 2>/dev/null
+check "down parks a machine whose agent is gone without asking it anything (no ready check, no shutdown)" \
+  'grep -qx "rename tap-off pool-2" "$log" && ! grep -q "^ssh " "$log" && ! grep -q "^delete" "$log"'
+
+: >"$log"
+ws_json tap-unlisted running on-demand | jq -s . >"$scratch/list.json"
+touch "$scratch/list-fails"
+vm down tap-unlisted 2>/dev/null
+rm -f "$scratch/list-fails"
+check "down deletes when the workspaces can't be listed" 'grep -qx "delete tap-unlisted --yes" "$log"'
+
+: >"$log"
+{ ws_json my-claimed stopped on-demand none 2026-01-01T00:00:00Z; ws_json my-failed failed on-demand none 2026-01-01T00:00:00Z;
+  ws_json tap-live running on-demand connected 2026-01-01T00:00:00Z; ws_json pool-7 stopped on-demand disconnected 2026-01-01T00:00:00Z;
+  ws_json pool-8 running on-demand disconnected 2026-01-01T00:00:00Z; } |
+  jq -s '[.[] | if (.name | startswith("pool-")) then .latest_build.resources[0].metadata[3].value = "c7i.xlarge" else . end]' >"$scratch/list.json"
+vm up tap-new2 --checkout "$src" 2>/dev/null
+check "up parks an old failed test machine whatever its name" \
+  'grep -q "^stop my-failed" "$log" && grep -qx "rename my-failed pool-1" "$log"'
+check "a stopped machine outside the pool (another agent's claim between its rename and its start) is never reclaimed" \
+  '! grep -q "my-claimed" "$log"'
+check "an old build whose agent is still connected is never reclaimed, nor is a stopped pool machine" \
+  '! grep -q "tap-live" "$log" && ! grep -qE "^(stop|delete|rename) pool-7" "$log"'
+check "a pool machine left running (old build, agent gone) is stopped and keeps its name" \
+  'grep -q "^stop pool-8" "$log" && ! grep -qE "^(rename|delete) pool-8" "$log"'
+vm list >/dev/null 2>"$scratch/list.err"
+check "list flags a stopped machine outside the pool and says how to put it back" \
+  'grep -q "stopped outside the pool: my-claimed.*omarchy-vm down my-claimed" "$scratch/list.err" && ! grep -q "outside the pool: pool-" "$scratch/list.err"'
+
+: >"$log"
+touch "$scratch/list-fails-after-rename"
+{ ws_json pool-1 stopped on-demand disconnected; } | jq -s . >"$scratch/list.json"
+vm up tap-blind --checkout "$src" 2>/dev/null
+rm -f "$scratch/list-fails" "$scratch/list-fails-after-rename"
+check "a claim it can't confirm (the server stops listing) is renamed back to its pool name" \
+  'grep -qx "rename pool-1 tap-blind" "$log" && grep -qx "rename tap-blind pool-1" "$log" && ! grep -q "^start tap-blind" "$log"'
+
+: >"$log"
+{ ws_json tap-gone running on-demand disconnected 2026-01-01T00:00:00Z; ws_json pool-1 stopped on-demand; ws_json pool-2 stopped on-demand; ws_json pool-3 stopped on-demand; } |
+  jq -s '[.[] | .latest_build.resources[0].metadata[3].value = (if .name == "tap-gone" then "c7i-flex.xlarge" else "c7i.xlarge" end)]' >"$scratch/list.json"
+vm up tap-full --checkout "$src" 2>/dev/null
+check "reclaim deletes an abandoned machine when the pool is full" \
+  'grep -qx "delete tap-gone --yes" "$log" && ! grep -q "^rename tap-gone" "$log" && grep -q "^create tap-full " "$log"'
+
+: >"$log"
+{ ws_json tap-gone running on-demand disconnected 2026-01-01T00:00:00Z; ws_json tap-busy running on-demand disconnected "$now"; ws_json tap-gate running on-demand disconnected 2026-01-01T00:00:00Z; } |
+  jq -s '(.[2].latest_build.resources[0].metadata[1].value) = "gate"' >"$scratch/list.json"
+vm up tap-new --checkout "$src" 2>/dev/null
+check "up parks an abandoned test machine (agent gone, build older than 4 h) before claiming" \
+  'grep -q "^stop tap-gone" "$log" && grep -qx "rename tap-gone pool-1" "$log"'
+check "a machine whose build is recent, or a gate machine, is never reclaimed" \
+  '! grep -q "tap-busy" "$log" && ! grep -q "tap-gate" "$log"'
+check "the reclaimed machine is then claimed" 'grep -qx "rename pool-1 tap-new" "$log"'
+
+: >"$log"
+touch "$scratch/setup-fails-once"
+{ ws_json pool-1 stopped on-demand disconnected; } | jq -s . >"$scratch/list.json"
+vm up tap-redo --checkout "$src" 2>/dev/null
+check "a claimed machine whose setup doesn't finish is deleted and replaced by a fresh one" \
+  'grep -qx "rename pool-1 tap-redo" "$log" && grep -qx "delete tap-redo --yes" "$log" && grep -q "^create tap-redo .*market=on-demand" "$log"'
+rm -f "$scratch/list.json"
+
+: >"$log"
+vm template push 2>/dev/null
+check "template push lets workspaces be renamed (the pool's claim), keeping the template's other settings" \
+  'grep "^curl .*-X PATCH .*/api/v2/templates/t-1" "$log" | grep -q "allow_workspace_renames\":true" &&
+   grep "^curl .*-X PATCH" "$log" | grep -q "allow_user_autostart\":true" &&
+   grep "^curl .*-X PATCH" "$log" | grep -q "max_port_share_level\":\"owner\"" &&
+   ! grep "^curl .*-X PATCH" "$log" | grep -qE "\"(id|created_at)\""'
+check "the template calls carry the token in curl's config on stdin, not in its arguments, with a time limit" \
+  '! grep "^curl " "$log" | grep -q "Session-Token" && grep -q "^curl-config .*Coder-Session-Token: fake" "$log" &&
+   [[ $(grep -c "^curl .*--max-time 30 .*/api/v2/templates/t-1" "$log") == 2 ]]'
+# fetch keeps the two images used last: prune_images, taken from omvm-host, on a scratch $VM.
+prune_dir=$scratch/prune
+for i in a b c d e; do mkdir -p "$prune_dir/images/$i"; done
+touch -t 202601010101 "$prune_dir/images/a/.used"; touch -t 202601020101 "$prune_dir/images/b/.used"
+touch -t 202601030101 "$prune_dir/images/c/.used"
+prune() { (VM=$prune_dir; eval "$(sed -n '/^prune_images() {/,/^}/p' "$tool/host/omvm-host")"; prune_images "$prune_dir/images/$1") 2>&1; }
+prune_out=$(prune a)
+check "fetch keeps the image it uses and the one used before it, and removes the rest ($prune_out)" \
+  '[[ $(cd "$prune_dir/images" && ls | tr "\n" " ") == "a c " ]]'
+rm -rf "$prune_dir" && mkdir -p "$prune_dir/images/only"
+prune_out=$(prune only)
+check "with a single image, fetch removes nothing ($prune_out)" '[[ -f $prune_dir/images/only/.used ]]'
+check "boot clears the videos earlier runs left (record stop has copied them out)" \
+  'sed -n "/^cmd_boot() {/,/^}/p" "$tool/host/omvm-host" | grep -q "rm -rf .*\$VM/videos"'
 
 # --- the merge gate ----------------------------------------------------------------------------------
 # omvm-gate runs for real here, in a scratch HOME standing in for the machine, with a fake docker.
@@ -295,6 +535,23 @@ check "no gate run deleted or stopped a machine" 'gate_forbidden'
 
 check "the template offers the gate purpose, with its own lifetime and no sudo for the coder user" \
   'grep -q "value = \"gate\"" "$tool/template/main.tf" && grep -q "gate_max_hours" "$tool/template/main.tf" && grep -q "sudo = null" "$tool/template/main.tf"'
+check "an on-demand test machine persists across a stop: its instance isn't counted by start_count" \
+  'grep -q "persistent *= *!local.gate && data.coder_parameter.market.value == \"on-demand\"" "$tool/template/main.tf" &&
+   grep -q "count *= *local.persistent ? 1 : data.coder_workspace.me.start_count" "$tool/template/main.tf"'
+check "its power follows the workspace through aws_ec2_instance_state" \
+  'grep -q "resource \"aws_ec2_instance_state\" \"vm\"" "$tool/template/main.tf" &&
+   grep -q "state *= *local.starting ? \"running\" : \"stopped\"" "$tool/template/main.tf"'
+check "the agent reads its init script from the current user data on every start (a pooled machine survives a new server address)" \
+  'grep -q "ExecStart=/usr/local/sbin/omarchy-vm-agent" "$tool/template/agent.service" && grep -q "latest/user-data" "$tool/template/agent-start" && ! grep -q "ignore_changes.*user_data" "$tool/template/main.tf"'
+check "the power state is re-driven after a user-data change (the provider starts the instance when it applies one)" \
+  'grep -q "replace_triggered_by *= *\[aws_instance.vm\[0\].user_data_base64\]" "$tool/template/main.tf"'
+check "a persistent machine stops, not terminates, when it powers itself off" \
+  'grep -q "instance_initiated_shutdown_behavior = local.persistent ? \"stop\"" "$tool/template/main.tf"'
+check "tags are set at launch only (a rename changes the workspace name; the server role can only tag at launch)" \
+  '[[ $(grep -c "ignore_changes *= *\[.*tags" "$tool/template/main.tf") -ge 2 ]]'
+check "the machine reports its purpose and market as metadata, kept while it is stopped (pool code reads them)" \
+  'grep -q "key *= *\"purpose\"" "$tool/template/main.tf" && grep -q "key *= *\"market\"" "$tool/template/main.tf" &&
+   [[ $(grep -c "count *= *local.persistent ? 1 : data.coder_workspace.me.start_count" "$tool/template/main.tf") -ge 3 ]]'
 check "linux-check-container.sh keeps working without the gate's variables (both are optional)" \
   'grep -q "\${CCACHE_DIR:-}" "$root/ci/linux-check-container.sh" && grep -q "\${CI_OUT_OWNER:-}" "$root/ci/linux-check-container.sh"'
 

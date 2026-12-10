@@ -1,0 +1,22 @@
+#!/bin/bash
+# Starts the Coder agent from the instance's CURRENT user data, on every start of the agent unit.
+# The agent's init script embeds the Coder access URL, and cloud-init's write_files runs only on
+# the first boot. A pooled machine is stopped between runs, and the server can come back on a
+# different address meanwhile, so the copy written at first boot may dial a dead address. Each
+# workspace build rewrites the instance's user data with the current init script; this reads it.
+set -euo pipefail
+
+token=$(curl -fsS -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 300' http://169.254.169.254/latest/api/token)
+init=${RUNTIME_DIRECTORY:?RUNTIME_DIRECTORY is not set (the unit needs RuntimeDirectory=)}/agent-init
+
+curl -fsS -H "X-aws-ec2-metadata-token: $token" http://169.254.169.254/latest/user-data | gunzip |
+  python3 -c '
+import sys, yaml
+for entry in yaml.safe_load(sys.stdin).get("write_files", []):
+    if entry.get("path") == "/etc/omarchy-vm/agent-init":
+        sys.stdout.write(entry["content"])
+        sys.exit(0)
+sys.exit("omarchy-vm-agent: user data has no /etc/omarchy-vm/agent-init entry")
+' >"$init"
+
+exec /bin/sh "$init"

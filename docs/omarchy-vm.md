@@ -24,9 +24,30 @@ your Mac/Linux box: omarchy-vm ──coder──▶ Coder server (t4g.small, one
   itself off after an hour with no test machine running, and `omarchy-vm` starts it again when
   needed (about a minute).
 - **Test machines** are Intel 7th-generation instances (the small sizes with nested
-  virtualization), spot priced by default. Each runs one Omarchy VM from
-  `nightly.omarchy.org` (edge by default, or stable), checked against its sha256. A machine
-  terminates itself 4 hours after boot whatever happens; `omarchy-vm down` ends it sooner.
+  virtualization), on-demand by default; `up --spot` makes a cheaper one-time spot machine. Each
+  runs one Omarchy VM from `nightly.omarchy.org` (edge by default, or stable), checked against its
+  sha256. A machine powers itself off 4 hours after each boot: an on-demand machine is then
+  stopped and returns to the pool at the next `up`; a spot machine is terminated. `omarchy-vm
+  down` ends it sooner.
+- **The pool.** `down` doesn't throw an on-demand machine away: it shuts the guest down, stops
+  the machine and renames it `pool-N`, keeping its disk and the Omarchy image on it (earlier
+  runs' videos are cleared at the next boot, and only the two images used last are kept). `up` takes a stopped `pool-N` of the same instance
+  type by renaming it to the new name and starts it; only when none waits does it create a
+  machine. Coder's rename doesn't check the old name, so two agents renaming the same machine can
+  both succeed: a claim lists the workspaces again a few seconds later and keeps the machine only
+  if it still bears its name, and a lost claim tries the next one. A short window remains in
+  which both could think they won. Up to 3 wait (`OMARCHY_VM_POOL_SIZE`); `down` deletes a
+  machine instead when the pool is full, when it is a spot machine, or when its first-boot setup
+  never finished. A claimed machine that fails to start goes back to the pool.
+  `up` also reclaims on-demand test machines left behind past their lifetime (the template's
+  `max_hours`, plus a margin), whatever their name, whose agent is gone: left running after their
+  timer powered them off, or failed with nobody to `down` them. They are parked, or deleted when
+  the pool is full. A `pool-N` left running is only stopped; gate machines are never touched.
+  A stopped machine outside the pool is left alone (between a claim's rename and its start, the
+  claimed machine looks exactly like that): `omarchy-vm list` and `doctor` flag one, and
+  `omarchy-vm down NAME` puts it back. `list` shows the pool; `omarchy-vm down pool-N` deletes a
+  parked machine.
+  `template push` lets the template's workspaces be renamed, which the pool needs.
 
 ## Costs (us-east-2, December 2026)
 
@@ -36,6 +57,7 @@ your Mac/Linux box: omarchy-vm ──coder──▶ Coder server (t4g.small, one
 | Server stopped | its 20 GiB disk, about $1.60/month |
 | Test machine, spot | about $0.07/hour |
 | Test machine, on-demand | $0.17/hour |
+| Pool machine, stopped | about $3.20/month each (40 GiB gp3), up to 3 |
 | Gate machine (on-demand c7i.xlarge, kept up) | about $0.18/hour, $4.30/day |
 | A typical 20-minute test | 2 to 6 cents |
 
@@ -269,7 +291,7 @@ and its hidden window stops drawing), so it samples the worst case: everything d
 
 ### Measured (December 2026)
 
-c7i-flex.xlarge spot (4 vCPU, 8 GiB), the default machine; the Omarchy VM has 4 vCPUs and 6 GiB,
+c7i-flex.xlarge spot (4 vCPU, 8 GiB), the default machine type; the Omarchy VM has 4 vCPUs and 6 GiB,
 and Omarchy's own zram swap (zstd, as large as RAM). Omarchy edge 2026.12.08, Hyprland 0.57.2,
 Google Chrome 158, node 26. Each row adds windows to the last, half of them real sites, with the
 node agent and the itinerary page on screen throughout; each sample was taken a minute after its
@@ -322,7 +344,8 @@ What this says:
 
 ### Settings for the demo
 
-- **The machine: keep the default** c7i-flex.xlarge spot, about $0.07/hour; the demo adds no cost.
+- **The machine: keep the default** c7i-flex.xlarge (on-demand, $0.17/hour; `--spot` about
+  $0.07/hour); the demo adds no cost.
 - **Hidden windows at 5 fps:** `omarchy-vm capacity <name> hidden-fps 5` after `up` (it lasts
   until Hyprland reloads). It changes what Tapestry does with hidden windows, so it is a demo
   setting, not the VM's default: a test VM should behave like a real machine.

@@ -1,6 +1,7 @@
-# omarchy-vm workspace: one throwaway EC2 machine with nested virtualization that runs one Omarchy
-# VM (tools/omarchy-vm/host/omvm-host does that part). Stopping or deleting the workspace
-# terminates the machine; nothing is kept between runs. Pushed by `omarchy-vm server up` and
+# omarchy-vm workspace: one throwaway or pooled EC2 machine with nested virtualization that runs one Omarchy
+# VM (tools/omarchy-vm/host/omvm-host does that part). A spot or gate machine is terminated by a
+# stop or a delete. An on-demand test machine is only stopped by a stop (it keeps its disk for the
+# pool) and terminated by a delete. Pushed by `omarchy-vm server up` and
 # `omarchy-vm template push`, with region and stack from the server's CloudFormation stack.
 terraform {
   required_version = ">= 1.9.0"
@@ -33,7 +34,7 @@ variable "max_running" {
 }
 
 variable "max_hours" {
-  description = "Each test machine powers itself off, and is terminated, this many hours after it boots."
+  description = "Each test machine powers itself off this many hours after it boots (a persistent on-demand machine is then stopped, any other is terminated)."
   type        = number
   default     = 4
 }
@@ -51,7 +52,7 @@ variable "subnet_id" {
 }
 
 variable "extra_tags" {
-  description = "More tags for every machine, volume and security group (for example a cost-allocation tag)."
+  description = "More tags for every machine, volume and security group (for example a cost-allocation tag). Tags are applied at launch only."
   type        = map(string)
   default     = {}
 }
@@ -120,6 +121,11 @@ locals {
   instance_type = data.coder_parameter.instance_type.value
   gate          = data.coder_parameter.purpose.value == "gate"
   max_hours     = local.gate ? var.gate_max_hours : var.max_hours
+  # An on-demand test machine outlives a Coder stop: stopping the workspace stops the instance
+  # and keeps its disk (the Omarchy image, the build cache), so `omarchy-vm down` can park it in
+  # the pool and a later `up` can start it again. Spot machines are one-time and can't be stopped;
+  # gate machines keep their own lifecycle.
+  persistent = !local.gate && data.coder_parameter.market.value == "on-demand"
   tags = merge(var.extra_tags, {
     TapestryOmarchyVm = var.stack
     OmarchyVmRole     = "workspace"
@@ -137,6 +143,7 @@ locals {
     write_files = [
       { path = "/etc/omarchy-vm/purpose", owner = "root:root", permissions = "0644", content = "${data.coder_parameter.purpose.value}\n" },
       { path = "/etc/omarchy-vm/agent-init", owner = "root:root", permissions = "0755", content = coder_agent.main.init_script },
+      { path = "/usr/local/sbin/omarchy-vm-agent", owner = "root:root", permissions = "0755", content = file("${path.module}/agent-start") },
       { path = "/etc/systemd/system/omarchy-vm-agent.service", owner = "root:root", permissions = "0644", content = file("${path.module}/agent.service") },
       { path = "/etc/systemd/system/omarchy-vm-hard-stop.service", owner = "root:root", permissions = "0644", content = file("${path.module}/hard-stop.service") },
       { path = "/etc/systemd/system/omarchy-vm-hard-stop.timer", owner = "root:root", permissions = "0644", content = replace(file("${path.module}/hard-stop.timer"), "@HOURS@", tostring(local.max_hours)) },
@@ -204,7 +211,7 @@ resource "coder_agent" "main" {
 }
 
 resource "aws_security_group" "vm" {
-  count       = data.coder_workspace.me.start_count
+  count       = local.persistent ? 1 : data.coder_workspace.me.start_count
   name_prefix = "omarchy-vm-"
   description = "omarchy-vm workspace: no inbound ports; Coder agent and downloads only"
   vpc_id      = data.aws_subnet.chosen[0].vpc_id
@@ -216,17 +223,22 @@ resource "aws_security_group" "vm" {
     cidr_blocks = ["0.0.0.0/0"]
   }
   tags = merge(local.tags, { Name = "omarchy-vm-${data.coder_workspace.me.name}" })
+
+  lifecycle {
+    ignore_changes = [tags]
+  }
 }
 
 resource "aws_instance" "vm" {
-  count                       = data.coder_workspace.me.start_count
+  count                       = local.persistent ? 1 : data.coder_workspace.me.start_count
   ami                         = data.aws_ssm_parameter.ubuntu.insecure_value
   instance_type               = local.instance_type
   subnet_id                   = local.subnet_id
   vpc_security_group_ids      = [aws_security_group.vm[0].id]
   associate_public_ip_address = true
+  # Persistent: powering off (the lifetime timer) stops the machine, which stays in the pool.
   # Spot: a one-time spot machine is terminated when it powers off, and AWS refuses this setting.
-  instance_initiated_shutdown_behavior = data.coder_parameter.market.value == "spot" ? null : "terminate"
+  instance_initiated_shutdown_behavior = local.persistent ? "stop" : (data.coder_parameter.market.value == "spot" ? null : "terminate")
   user_data_base64                     = base64gzip("#cloud-config\n${yamlencode(local.cloud_config)}")
 
   cpu_options {
@@ -257,7 +269,20 @@ resource "aws_instance" "vm" {
   tags        = merge(local.tags, { Name = "omarchy-vm-${data.coder_workspace.me.name}" })
 
   lifecycle {
-    ignore_changes = [ami, user_data_base64]
+    # ami: a newer Ubuntu image must not replace a parked machine.
+    # associate_public_ip_address, subnet_id: both force replacement, and a stopped instance reads
+    # back without its auto-assigned public address; the subnet choice can change when AWS adds a
+    # zone. Neither may terminate a parked machine.
+    # tags, volume_tags: set at launch only, because the server role may tag only at launch (its
+    # CreateTags is limited to ec2:CreateAction RunInstances) and a pool rename changes the
+    # workspace name.
+    # user_data_base64 is NOT ignored: each workspace build carries the current agent init script
+    # (the access URL can change while a machine is parked). When it changes, the provider applies
+    # it in place by stopping and starting the instance, and only then; the agent unit reads it
+    # from the instance metadata on every start (template/agent-start). A single start build over
+    # a running spot workspace with changed user data would try to stop a one-time spot instance
+    # and fail; the CLI never does that (it only starts stopped persistent machines).
+    ignore_changes = [ami, associate_public_ip_address, subnet_id, tags, volume_tags]
     precondition {
       condition     = local.subnet_id != ""
       error_message = "No default-VPC subnet is in a zone that offers ${local.instance_type}; set the template's subnet_id."
@@ -269,15 +294,43 @@ resource "aws_instance" "vm" {
   }
 }
 
+# A persistent machine's power follows the workspace: running while it is started, stopped while
+# it is stopped. (A counted instance is created and destroyed instead.)
+resource "aws_ec2_instance_state" "vm" {
+  count       = local.persistent ? 1 : 0
+  instance_id = aws_instance.vm[0].id
+  state       = local.starting ? "running" : "stopped"
+
+  # The provider applies a user-data change by stopping, modifying and STARTING the instance, even
+  # one that was stopped. Re-creating this resource after such a change makes it read the real
+  # power state again and drive it to the one the build wants.
+  lifecycle {
+    replace_triggered_by = [aws_instance.vm[0].user_data_base64]
+  }
+}
+
+# Kept while a persistent machine is stopped: pool code picks a stopped machine by these.
 resource "coder_metadata" "vm" {
-  count       = data.coder_workspace.me.start_count
+  count       = local.persistent ? 1 : data.coder_workspace.me.start_count
   resource_id = aws_instance.vm[0].id
   item {
     key   = "instance"
     value = "${aws_instance.vm[0].id} (${local.instance_type}, ${data.coder_parameter.market.value})"
   }
   item {
+    key   = "instance_type"
+    value = local.instance_type
+  }
+  item {
     key   = "zone"
     value = aws_instance.vm[0].availability_zone
+  }
+  item {
+    key   = "purpose"
+    value = data.coder_parameter.purpose.value
+  }
+  item {
+    key   = "market"
+    value = data.coder_parameter.market.value
   }
 }

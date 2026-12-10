@@ -12,7 +12,8 @@ Environment=HOME=/home/coder
 Environment=USER=coder
 Environment=LOGNAME=coder
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
-ExecStart=/bin/sh /etc/omarchy-vm/agent-init
+ExecStart=/usr/local/sbin/omarchy-vm-agent
+RuntimeDirectory=omarchy-vm-agent
 Restart=on-failure
 RestartSec=10
 

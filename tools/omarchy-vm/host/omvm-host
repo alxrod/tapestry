@@ -205,13 +205,17 @@ cmd_fetch() {
   echo "omvm-host: image $sha verified" >&2
 }
 
-# The VM named in $VM/state is running: its QEMU process is alive. (After the machine was stopped
-# and started again, the state file and its socket file are still there, but no QEMU.)
+# The VM named in $VM/state is running: the process in its qemu.pid is alive and is QEMU. (After
+# the machine was stopped and started again, the state file and its socket file are still there,
+# but no QEMU, and the recorded PID may by now belong to some other process. `comm` is cut to 15
+# characters, hence "qemu-system-x86".)
 vm_running() {
-  local st
+  local st pid
   [[ -s $VM/state ]] || return 1
   st=$(cat "$VM/state")
-  [[ -s $st/qemu.pid ]] && kill -0 "$(cat "$st/qemu.pid")" 2>/dev/null
+  [[ -s $st/qemu.pid ]] || return 1
+  pid=$(cat "$st/qemu.pid")
+  [[ $(ps -o comm= -p "$pid" 2>/dev/null) == qemu-system-x86* ]]
 }
 
 cmd_boot() {

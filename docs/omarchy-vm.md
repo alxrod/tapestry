@@ -147,7 +147,8 @@ $vm down tap-bake
 The bake shuts the guest down, clears that run's files (the overlay, state, timings, source
 record, videos) and keeps the Omarchy images (the two used last), the cache disk with ccache and
 the installed packages. AWS reboots the machine to image its disk, so its guest is off
-afterwards: `down` it (it goes to the pool), or `down` and `up` again to keep testing. The image
+afterwards and its lifetime timer has started over: `down` it now (it goes to the pool), or
+`down` and `up` again to keep testing. The image
 and its snapshot are tagged with the stack; older baked images and their snapshots are removed
 once the new one is available, never before, and `server down` removes them all. A stored image
 costs its snapshot, $0.05 per GiB-month of the blocks the disk has written (at most its 40 GiB,
@@ -165,6 +166,9 @@ so at most $2 a month).
   read more slowly than on a warm one. Fast Snapshot Restore would avoid that but costs about
   $0.75 an hour per zone while it is on, far more than it saves here; it is left off.
 - **Gate machines** still boot stock Ubuntu: they run Docker, not QEMU.
+- **One machine-id.** Machines made from the image share the source machine's
+  `/etc/machine-id`. That is harmless on AWS (addresses come from the instance, not the id);
+  clearing it before imaging needs root, which the bake doesn't have on the machine.
 
 ## The merge gate: `omarchy-vm gate`
 

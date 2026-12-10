@@ -1042,6 +1042,7 @@ ws_gate() {
 
 # How long a bake waits for AWS to finish the image (the first snapshot of a disk copies all of it).
 BAKE_WAIT_S=${OMARCHY_VM_BAKE_WAIT_S:-3600}
+BAKE_POLL_S=${OMARCHY_VM_BAKE_POLL_S:-15}
 
 # image bake <workspace> --profile ADMIN: an image of that machine, which must be a running
 # on-demand test machine `up` made (its Omarchy image fetched, ideally one build done). Its guest
@@ -1082,32 +1083,41 @@ image_bake() {
   say "imaging into $ami: AWS stops and restarts $name to snapshot its disk (several minutes, longer the first time)"
   t0=$SECONDS
   while :; do
-    state=$(adminc ec2 describe-images --image-ids "$ami" --query 'Images[0].State' --output text)
+    # Right after create-image, AWS may not know the image yet (InvalidAMIID.NotFound, or no
+    # image in the answer): that is still waiting.
+    state=$(adminc ec2 describe-images --image-ids "$ami" --query 'Images[0].State' --output text 2>/dev/null) || state=pending
     case $state in
       available) break ;;
-      pending) ;;
+      pending | None | "") ;;
       *) die "$ami is $state; the older baked images are untouched (deregister $ami with the admin profile)" ;;
     esac
     ((SECONDS - t0 < BAKE_WAIT_S)) || die "$ami still pending after $((BAKE_WAIT_S / 60)) minutes; the older baked images are untouched (run the bake again later to remove them)"
-    sleep 15
+    sleep "$BAKE_POLL_S"
   done
   remove_baked_images "$ami"
   say "baked $ami in $(((SECONDS - t0) / 60))m; new test machines boot it"
-  say "$name's guest is off and its run state is gone: \`omarchy-vm down $name\` parks it"
+  say "$name's guest is off and its run state is gone, and AWS's reboot restarted its lifetime timer: \`omarchy-vm down $name\` now parks it"
 }
 
-# Deregisters the stack's baked images, all but KEEP (all when it is empty), and deletes their
-# snapshots (only after the image is gone: AWS refuses to delete a snapshot an image uses).
+# Deregisters the stack's baked images and deletes their snapshots (only after the image is gone:
+# AWS refuses to delete a snapshot an image uses). With KEEP (a bake), every available one but
+# KEEP: another bake's pending image is left alone. Without (server down), every one, pending
+# included. One that won't go is reported and the rest carry on, so a teardown isn't stopped.
 remove_baked_images() {
-  local keep=$1 old snaps s
-  for old in $(adminc ec2 describe-images --owners self --filters "Name=tag:TapestryOmarchyVm,Values=$STACK" Name=tag:OmarchyVmRole,Values=base \
+  local keep=$1 filters old snaps s
+  filters=("Name=tag:TapestryOmarchyVm,Values=$STACK" "Name=tag:OmarchyVmRole,Values=base")
+  [[ -z $keep ]] || filters+=("Name=state,Values=available")
+  for old in $(adminc ec2 describe-images --owners self --filters "${filters[@]}" \
     --query "Images[?ImageId!='$keep'].ImageId" --output text); do
-    snaps=$(adminc ec2 describe-images --image-ids "$old" --query 'Images[0].BlockDeviceMappings[].Ebs.SnapshotId' --output text)
-    adminc ec2 deregister-image --image-id "$old" >/dev/null
+    snaps=$(adminc ec2 describe-images --image-ids "$old" --query 'Images[0].BlockDeviceMappings[].Ebs.SnapshotId' --output text) || snaps=""
+    if ! adminc ec2 deregister-image --image-id "$old" >/dev/null; then
+      say "couldn't deregister the baked image $old; its snapshots are kept"
+      continue
+    fi
     for s in $snaps; do
-      if [[ $s == snap-* ]]; then adminc ec2 delete-snapshot --snapshot-id "$s"; fi
+      if [[ $s == snap-* ]]; then adminc ec2 delete-snapshot --snapshot-id "$s" || say "couldn't delete snapshot $s (of the baked image $old)"; fi
     done
-    say "removed the baked image $old and its snapshots"
+    say "removed the baked image $old"
   done
 }
 

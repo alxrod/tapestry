@@ -587,16 +587,24 @@ case $* in
   *create-access-key*) printf 'AKIANEWKEY\tnew-secret\n' ;;
   *get-parameter*) echo value ;;
   *create-image*) echo ami-new ;;
-  *describe-images*--image-ids\ ami-new*) cat "$FAKE_DIR/ami-state" 2>/dev/null || echo available ;;
+  # ami-state: the new image's states, one per poll (notfound: AWS doesn't know it yet); then available.
+  *describe-images*--image-ids\ ami-new*)
+    st=available
+    if [[ -s $FAKE_DIR/ami-state ]]; then
+      st=$(head -n 1 "$FAKE_DIR/ami-state") && tail -n +2 "$FAKE_DIR/ami-state" >"$FAKE_DIR/ami-state.tmp" && mv "$FAKE_DIR/ami-state.tmp" "$FAKE_DIR/ami-state"
+    fi
+    [[ $st != notfound ]] || { echo "An error occurred (InvalidAMIID.NotFound) when calling the DescribeImages operation" >&2; exit 254; }
+    echo "$st" ;;
   *describe-images*--image-ids\ ami-old*) echo snap-old ;;
   *describe-images*) echo ami-old ;;
+  *delete-snapshot*|*deregister-image*) [[ ! -f $FAKE_DIR/ec2-delete-fails ]] || { echo "An error occurred (InvalidSnapshot.InUse)" >&2; exit 254; } ;;
 esac
 EOF
 chmod +x "$bin/aws"
 ovm=$scratch/home/ovm
 mkdir -p "$ovm" && printf 'REGION=us-east-2\nSTACK=omarchy-vm\n' >"$ovm/config"
 vmaws() {
-  PATH=$bin:$PATH HOME=$scratch/home FAKE_AWS_LOG=$awslog OMARCHY_VM_HOME=$ovm \
+  PATH=$bin:$PATH HOME=$scratch/home FAKE_AWS_LOG=$awslog FAKE_DIR=$scratch OMARCHY_VM_HOME=$ovm \
     AWS_PROFILE=everyday AWS_ACCESS_KEY_ID=AKIAFROMENV "$tool/omarchy-vm" "$@"
 }
 
@@ -621,7 +629,7 @@ check "everyday commands run as the operator key and ignore the user's AWS profi
 bakelog=$scratch/bake.log
 vmbake() {
   PATH=$bin:$PATH HOME=$scratch/home FAKE_LOG=$bakelog FAKE_AWS_LOG=$bakelog FAKE_DIR=$scratch OMARCHY_VM_HOME=$ovm \
-    OMARCHY_VM_CODER_URL=https://coder.invalid OMARCHY_VM_CODER_TOKEN=fake "$tool/omarchy-vm" "$@"
+    OMARCHY_VM_CODER_URL=https://coder.invalid OMARCHY_VM_CODER_TOKEN=fake OMARCHY_VM_BAKE_POLL_S=0 "$tool/omarchy-vm" "$@"
 }
 { ws_json tap-bake running on-demand; ws_json tap-spot running spot; ws_json tap-parked stopped on-demand disconnected; ws_json tap-off running on-demand disconnected; } | jq -s . >"$scratch/list.json"
 : >"$bakelog"
@@ -645,7 +653,15 @@ check "older baked images and their snapshots go only after the new one is avail
   '[[ -n $(line "image-ids ami-new") && -n $(line "deregister-image --image-id ami-old") && -n $(line "delete-snapshot --snapshot-id snap-old") ]] &&
    (($(line "image-ids ami-new") < $(line "deregister-image --image-id ami-old"))) &&
    ! grep -q "deregister-image --image-id ami-new" "$bakelog"'
-check "the bake says the source machine's guest is off and what to do with it" 'grep -q "omarchy-vm down tap-bake" "$scratch/bake.err"'
+check "the bake says the source machine's guest is off and what to do with it" \
+  'grep -q "omarchy-vm down tap-bake" "$scratch/bake.err" && grep -q "lifetime timer" "$scratch/bake.err"'
+check "the bake removes only available older images (another bake's pending image stays)" \
+  'grep "describe-images --owners self" "$bakelog" | grep -q "Name=state,Values=available"'
+: >"$bakelog"
+printf "notfound\nNone\npending\n" >"$scratch/ami-state"
+check "the bake waits through AWS not knowing the new image yet, then pending, then available" \
+  'vmbake image bake tap-bake --profile admin 2>/dev/null && [[ $(grep -c "image-ids ami-new --query Images\[0\].State" "$bakelog") == 4 ]] &&
+   grep -q "deregister-image --image-id ami-old" "$bakelog"'
 : >"$bakelog"
 echo failed >"$scratch/ami-state"
 check "a failed image stops the bake before anything older is removed" \
@@ -656,6 +672,10 @@ rm -f "$scratch/ami-state"
 vmaws server down --profile admin >/dev/null 2>&1
 check "server down removes the stack's baked images and their snapshots" \
   'grep -q "deregister-image --image-id ami-old" "$awslog" && grep -q "delete-snapshot --snapshot-id snap-old" "$awslog"'
+printf 'REGION=us-east-2\nSTACK=omarchy-vm\n' >"$ovm/config" && : >"$awslog" && touch "$scratch/ec2-delete-fails"
+vmaws server down --profile admin >/dev/null 2>&1
+rm -f "$scratch/ec2-delete-fails"
+check "a baked image or snapshot that won't delete doesn't stop server down" 'grep -q "cloudformation delete-stack" "$awslog"'
 
 echo "omarchy-vm: $passed passed, $failed failed"
 ((failed == 0))

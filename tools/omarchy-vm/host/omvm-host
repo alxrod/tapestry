@@ -230,8 +230,40 @@ dismiss_welcome() {
   gsh 'for s in "Set up your agent" "Learn Keybindings" "Try a different theme"; do omarchy-notification-dismiss "$s" >/dev/null 2>&1 || true; done' || true
 }
 
+# Hyprland takes a new tapestry plugin only in a new session, and `tapestry enable` counts a loaded
+# plugin of the same version as current: a reinstall alone leaves the desktop running the build
+# from before. So when one is loaded, the session ends and the user logs in again at Omarchy's
+# greeter, as a person would, and the new session must be running the build just installed (its
+# GNU build ID, as tapestry's load log records it).
+plugin_loaded() { gsh 'hyprctl plugin list -j 2>/dev/null | jq -e "any(.[]; .name? == \"tapestry\")" >/dev/null' 2>/dev/null; }
+last_load() { guest 'grep " load " ~/.local/state/tapestry/loads.log 2>/dev/null | tail -n 1' || true; }
+
+new_session() {
+  local before after want
+  before=$(last_load)
+  gsh 'setsid -f uwsm stop >/dev/null 2>&1' || true
+  for _ in $(seq 1 60); do guest 'pgrep -f splash/greeter >/dev/null' && break; sleep 1; done
+  guest 'pgrep -f splash/greeter >/dev/null' || die "the greeter didn't come up after logging out"
+  sleep 3
+  cmd_type "$GUEST_PASSWORD"
+  cmd_key return
+  for _ in $(seq 1 90); do
+    after=$(last_load)
+    [[ -n $after && $after != "$before" ]] && break
+    sleep 1
+  done
+  [[ -n $after && $after != "$before" ]] || die "the new session didn't load tapestry's plugin"
+  want=$(guest 'readelf -n /usr/lib/omarchy-tapestry/omarchy-tapestry.so | sed -n "s/.*Build ID: //p"')
+  [[ -n $want && $after == *"build_id=$want"* ]] ||
+    die "the new session runs plugin build ${after##*build_id=}, not the one installed (${want:-unknown})"
+  for _ in $(seq 1 30); do guest 'pgrep -xo quickshell >/dev/null' && break; sleep 1; done
+  echo "omvm-host: logged in again: the session runs the plugin just installed (build ${want:0:12})" >&2
+  dismiss_welcome
+}
+
 cmd_install() {
-  local tmp
+  local tmp loaded=false
+  plugin_loaded && loaded=true
   tmp=$(mktemp)
   cat >"$tmp"
   [[ -s $tmp ]] || die "install reads a source tarball on stdin"
@@ -263,6 +295,7 @@ fi
 sudo_ pacman -U --noconfirm ./*.pkg.tar.zst >/tmp/pacman-u.log 2>&1 || { tail -n 20 /tmp/pacman-u.log >&2; exit 1; }
 sha256sum ./*.pkg.tar.zst > /tmp/tapestry-packages.sha256
 GUEST
+  [[ $loaded == false ]] || new_session
   gsh 'tapestry enable >/tmp/tapestry-enable.log 2>&1 || { tail -n 30 /tmp/tapestry-enable.log >&2; exit 1; }; tapestry status' >&2
 }
 

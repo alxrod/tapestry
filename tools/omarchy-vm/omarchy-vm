@@ -779,7 +779,10 @@ case $cmd in
     name=${1:-}; [[ -n $name ]] || usage; valid_name "$name"; shift
     dir=$repo
     [[ ${1:-} == --checkout ]] && dir=$2
-    session; install_source "$name" "$dir" ;;
+    session
+    # This checkout's host script, so a fix to it reaches a machine already up.
+    coderc ssh "$name" -- 'mkdir -p "$HOME/bin" && cat > "$HOME/bin/omvm-host" && chmod +x "$HOME/bin/omvm-host"' <"$here/host/omvm-host"
+    install_source "$name" "$dir" ;;
   sh)
     (($# >= 2)) || usage
     name=$1; shift; valid_name "$name"; session; hostc "$name" gsh "$*" ;;

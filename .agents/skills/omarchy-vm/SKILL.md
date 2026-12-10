@@ -72,7 +72,8 @@ on (`tapestry status`, `hyprctl ...`) when that makes the proof clearer.
 `$vm list` shows what is still up.
 
 After changing the branch, `$vm reinstall tap-<topic>` rebuilds and reinstalls without a new
-machine.
+machine, then logs out and back in, because Hyprland loads a new plugin only in a new session; it
+fails if that session isn't running the build it just installed. Windows open before it close.
 
 ## Reporting
 

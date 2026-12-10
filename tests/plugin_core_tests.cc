@@ -1208,6 +1208,61 @@ void TestMapFollowsFourTileLayout() {
   }
 }
 
+// Closing a window in an open Map takes away its card and nothing else: the other cards stay where
+// they are and the Map stays scrolled where the user left it, even with the working set partly off
+// screen (where laying it out again would scroll back to it).
+void TestMapCloseMovesNothingElse() {
+  WorkspaceCanvasManager mgr;
+  auto* ws = &mgr.ensureState(1, {0, 26, 1280, 774});
+  const std::vector<std::pair<WindowId, Bounds>> tiles = {
+      {1, {12, 38, 306, 750}}, {2, {330, 38, 303, 750}}, {3, {647, 38, 621, 750}}};
+  for (const auto& [id, r] : tiles) CHECK(ws->admitWindow(id, true, 10.0 * id));
+  auto& e = ws->engine();
+  std::map<Id, NativeWindowConstraint> sizes;
+  for (const auto& [id, r] : tiles) {
+    CHECK(e.TrackNativeWindow(id));
+    NativeWindowConstraint c;
+    c.geometry.available = true;
+    c.geometry.extent = {r.width, r.height};
+    c.logical_to_world = 1.3;
+    sizes.emplace(id, c);
+  }
+  CHECK(e.PublishNativeGeometry({1, 1}, sizes, 1.0));
+  CHECK(ws->arrangeMapLikeTiles(tiles, 1.3, 100));
+  ws->setMapOpen(true);
+  // Scrolled so the first card is half off the left edge.
+  auto scrolled = e.layout();
+  scrolled.camera_x = WindowCard(scrolled, 1)->bounds.x + WindowCard(scrolled, 1)->bounds.width / 2;
+  CHECK(e.ObserveLayout(scrolled, 200, MotionReason::kSnap));
+  const double camera = e.layout().camera_x;
+  const Bounds first = WindowCard(e.layout(), 1)->bounds, second = WindowCard(e.layout(), 2)->bounds;
+
+  const std::map<WindowId, std::pair<double, double>> before = {
+      {1, {306, 750}}, {2, {303, 750}}, {3, {621, 750}}};
+  auto after = before;
+  after.erase(3);
+  // Window 3 unmapped for a moment but still here: not a window leaving.
+  CHECK(!ws->onlyWindowsLeft(before, after));
+
+  CHECK(ws->removeWindow(3, 300).removed);
+  CHECK(WindowCard(e.layout(), 3) == nullptr);
+  CHECK(e.layout().camera_x == camera);
+  CHECK(WindowCard(e.layout(), 1)->bounds == first);
+  CHECK(WindowCard(e.layout(), 2)->bounds == second);
+  // The sizes the session reads next differ only by the window that left: no other window resized,
+  // so nothing needs publishing again or laying out again.
+  CHECK(ws->onlyWindowsLeft(before, after));
+  CHECK(!ws->onlyWindowsLeft(before, before));
+  auto resized = after;
+  resized[2] = {303, 600};
+  CHECK(!ws->onlyWindowsLeft(before, resized));
+  auto arrived = after;
+  CHECK(ws->admitWindow(4, false, 400));
+  arrived[4] = {400, 300};
+  CHECK(!ws->onlyWindowsLeft(before, arrived));
+  for (double t : {400.0, 1000.0, 5000.0}) CHECK(e.Project(t).cards.size() == 3);
+}
+
 void TestElfBuildIdParser() {
   // Construct a minimal synthetic ELF64 LE image with one PT_NOTE containing NT_GNU_BUILD_ID.
   std::vector<uint8_t> elf(256, 0);
@@ -3951,6 +4006,7 @@ int main() {
   TestXrealSafeArea();
   TestXrealPanelWatch();
   TestMapFollowsFourTileLayout();
+  TestMapCloseMovesNothingElse();
   TestMapCardsFollowWindows();
   TestMapFollowsStackedTiling();
   TestArrangementFromTileRects();

@@ -465,6 +465,14 @@ void MapSession::publishNativeSizes(WorkspaceId ws_id, WorkspaceCanvasState& sta
   }
   auto& published = published_sizes_[ws_id];
   if (published.configuration != 0 && published.sizes == sizes) return;
+  // A window leaving an open Map (closed, moved away, floated) resizes no other window: the tiling
+  // is frozen while the Map is open, and removeWindow already took its card away. Publishing again
+  // would lay the working set out again (arrangeWorkingSet), which scrolls the Map back to it when
+  // the user had scrolled part of it off screen: the other cards and the scroll stay as they are.
+  if (state.mapOpen() && published.configuration != 0 && state.onlyWindowsLeft(published.sizes, sizes)) {
+    published.sizes = std::move(sizes);
+    return;
+  }
 
   auto& engine = state.engine();
   const double scale = mapCardScale(sizes, engine.policy());
@@ -1348,6 +1356,8 @@ void MapSession::damageNativeSurfaceInMap(PHLMONITOR mon, PHLWINDOW w,
 // the agent's on a Hyprland without agent support (kAgentSupported); there a window only tiles.
 void MapSession::onWindowOpenEarly(PHLWINDOW w) {
   if (!w || hc::overrideRedirect(w)) return;
+  // A window closed from the Map and mapped again before the next frame animates in as usual.
+  if (!quiet_closes_.empty()) endQuietCloses();
   // A window asked for by title (the onboarding tour's practice windows) goes straight to the Map
   // on its tapestry, as an agent's does, so it never shows tiled first. Elsewhere it opens as usual.
   if (!arrivals_.empty() && arrivals_.take(hc::title(w), nowMs())) {
@@ -1702,6 +1712,15 @@ void MapSession::finishBring() {
 
 void MapSession::onWindowClose(PHLWINDOW w) {
   if (!w) return;
+  // A window the Map draws as a card goes with its card, and nothing else shows: Hyprland's close
+  // animation would fade a snapshot of the window out where it tiles and at its tiled size, a
+  // rectangle over the Map larger than the card (and for a Map-only window, one the layout
+  // unhides as it leaves). Hyprland sends this event before it takes that snapshot
+  // (CWindow::unmapWindow), and takes none of a window with no animations.
+  if (const auto mon = w->m_monitor.lock(); mon && w->m_ruleApplicator && mapDrawsWindow(w, mon)) {
+    w->m_ruleApplicator->noAnim().set(true, Desktop::Types::PRIORITY_LAYOUT);
+    quiet_closes_.emplace_back(w);
+  }
   max_sizes_.forget(stableWindowId(w));
   // Hyprland keeps a window object across an unmap and maps it again (a long-lived portal that
   // shows one chooser window each time), and never clears its no-initial-focus flag: take
@@ -1733,6 +1752,16 @@ void MapSession::onWindowClose(PHLWINDOW w) {
   } else if (st->mapOpen()) {
     if (auto mon = w->m_monitor.lock()) damageMapViewport(mon);
   }
+}
+
+// Only tapestry's slot, so a window rule's or set_prop's no-anim stays. Hyprland keeps a window
+// object across an unmap and can map it again (a portal's chooser), which then animates as usual.
+void MapSession::endQuietCloses() {
+  for (const auto& ref : quiet_closes_) {
+    if (const auto w = ref.lock(); w && w->m_ruleApplicator)
+      w->m_ruleApplicator->noAnim().unset(Desktop::Types::PRIORITY_LAYOUT);
+  }
+  quiet_closes_.clear();
 }
 
 void MapSession::onWindowMoveToWorkspace(PHLWINDOW w, PHLWORKSPACE dst_ws) {
@@ -1996,6 +2025,9 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
   }
 
   if (event.stage == RENDER_PRE) {
+    // The windows closed since the last frame have unmapped, past the snapshot they had no
+    // animation for.
+    if (!quiet_closes_.empty()) endQuietCloses();
     pruneNonCanvasWorkspaces();
     // Before beginRender() takes this frame's damage: the tour's highlights where they moved.
     if (!tour_highlights_.empty() || tour_drawn_.contains(mon.get())) damageTourHighlights(mon);

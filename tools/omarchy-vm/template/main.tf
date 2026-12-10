@@ -276,9 +276,12 @@ resource "aws_instance" "vm" {
     # tags, volume_tags: set at launch only, because the server role may tag only at launch (its
     # CreateTags is limited to ec2:CreateAction RunInstances) and a pool rename changes the
     # workspace name.
-    # user_data_base64 is NOT ignored: each workspace build refreshes it in place with the current
-    # agent init script (the access URL can change while a machine is parked); the agent unit
-    # reads it from the instance metadata on every start (template/agent-start).
+    # user_data_base64 is NOT ignored: each workspace build carries the current agent init script
+    # (the access URL can change while a machine is parked). When it changes, the provider applies
+    # it in place by stopping and starting the instance, and only then; the agent unit reads it
+    # from the instance metadata on every start (template/agent-start). A single start build over
+    # a running spot workspace with changed user data would try to stop a one-time spot instance
+    # and fail; the CLI never does that (it only starts stopped persistent machines).
     ignore_changes = [ami, associate_public_ip_address, subnet_id, tags, volume_tags]
     precondition {
       condition     = local.subnet_id != ""
@@ -297,6 +300,13 @@ resource "aws_ec2_instance_state" "vm" {
   count       = local.persistent ? 1 : 0
   instance_id = aws_instance.vm[0].id
   state       = local.starting ? "running" : "stopped"
+
+  # The provider applies a user-data change by stopping, modifying and STARTING the instance, even
+  # one that was stopped. Re-creating this resource after such a change makes it read the real
+  # power state again and drive it to the one the build wants.
+  lifecycle {
+    replace_triggered_by = [aws_instance.vm[0].user_data_base64]
+  }
 }
 
 # Kept while a persistent machine is stopped: pool code picks a stopped machine by these.

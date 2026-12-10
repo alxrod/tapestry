@@ -303,6 +303,8 @@ check "its power follows the workspace through aws_ec2_instance_state" \
    grep -q "state *= *local.starting ? \"running\" : \"stopped\"" "$tool/template/main.tf"'
 check "the agent reads its init script from the current user data on every start (a pooled machine survives a new server address)" \
   'grep -q "ExecStart=/usr/local/sbin/omarchy-vm-agent" "$tool/template/agent.service" && grep -q "latest/user-data" "$tool/template/agent-start" && ! grep -q "ignore_changes.*user_data" "$tool/template/main.tf"'
+check "the power state is re-driven after a user-data change (the provider starts the instance when it applies one)" \
+  'grep -q "replace_triggered_by *= *\[aws_instance.vm\[0\].user_data_base64\]" "$tool/template/main.tf"'
 check "a persistent machine stops, not terminates, when it powers itself off" \
   'grep -q "instance_initiated_shutdown_behavior = local.persistent ? \"stop\"" "$tool/template/main.tf"'
 check "tags are set at launch only (a rename changes the workspace name; the server role can only tag at launch)" \

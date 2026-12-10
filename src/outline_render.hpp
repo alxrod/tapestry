@@ -27,4 +27,11 @@ void drawOutline(Render::CRenderContext& ctx, const PHLMONITOR& mon,
                  const holodesk::canvas::Bounds& box_local, const outline::Outline& o,
                  const Config::CGradientValueData& colours, float alpha, const CBox& clip_px);
 
+// Draws a kTab label on a ring whose outer edge is `outer` (monitor-local logical px), rounded
+// `radius` there, at `alpha`, clipped to `clip_px` (device px; empty: unclipped). Nothing when the
+// ring is too narrow for a tab. drawOutline calls it for a Map card's; a window's label
+// decoration for a window in focus mode (window_outline.cpp).
+void drawOutlineTab(Render::CRenderContext& ctx, const PHLMONITOR& mon, const CBox& outer, double radius,
+                    const outline::Label& label, float alpha, const CBox& clip_px = {});
+
 }  // namespace omarchy::canvas

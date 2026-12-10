@@ -636,8 +636,14 @@ for every window while the plugin is still running, so unloading the plugin touc
 
 ## Windows an agent is using
 
-A coding agent that works in an app window claims it, and the window gets the agent ring: a mint
-(`#7CF0B0`) border, focused or not. While it is claimed the window doesn't take focus when its app
+A coding agent that works in an app window claims it, and the window gets the agent's ring: a
+border in the agent's colour, focused or not, with the agent's name on a tab above its top-left
+corner. Each agent has its own colour while it works, shared by all its windows: yellow, purple,
+red, blue, orange, pink or cyan, from its name, and never one another agent working at the same
+time has (past seven at once, colours repeat; the tabs still tell them apart). An agent claiming
+with no name gets deskpilot's mint (`#7CF0B0`) and no tab. The tab is deep enough in each colour
+for its white text to read; it isn't drawn on a window too narrow for it, or in fullscreen.
+While it is claimed the window doesn't take focus when its app
 activates it, and keeps drawing while it is hidden, so the agent's work never pulls the user away.
 These are the plugin's requests; an agent uses them through `tapestry agent` (see [Agents](#agents)).
 Built for Hyprland 0.56 (Omarchy 4.5), the plugin refuses them all, as agent computer use is off there.
@@ -660,9 +666,11 @@ ends on `release`, when the window closes, or after two minutes without a `claim
 (a held one, `hold`, only on `release` or when the window closes); a `mark` on an unclaimed window claims it
 again. Ending a claim puts back only what tapestry set: window rules and `set_prop` values are
 never touched. Unloading the plugin ends every claim. `hyprctl tapestry-status` lists the claims
-under `agent_claims`, with each one's age and time since its last action.
+under `agent_claims`, with each one's ring colour (`"colour": "#FFD43B"`), its age and the time
+since its last action.
 
-- **In the Map** a claimed window's card wears the ring at full width, selected or not. A `mark`
+- **In the Map** a claimed window's card wears the ring and the name tab at full width, selected or
+  not. A `mark`
   with a point also shows the agent's cursor there: a small ring in the ring's colour that fades
   out over the 8 s after it. The point is in logical px from the top-left of the window's geometry
   (its content, without client-side shadows). A `mark` with no point, or a plain `claim`, shows the

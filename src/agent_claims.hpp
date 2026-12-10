@@ -36,7 +36,8 @@ PHLWINDOW windowAtAddress(agent::Address addr);
 // kAgentUnsupported.
 std::string agentCommand(std::string_view args);
 
-// The claims, for `hyprctl tapestry-status`: a JSON array of {address, agent, age_s, idle_s}.
+// The claims, for `hyprctl tapestry-status`: a JSON array of {address, agent, colour (its ring,
+// #RRGGBB), age_s, idle_s, held}.
 std::string agentClaimsJson();
 
 // The claim store, for the Map's cursor and placement to query (read-only).

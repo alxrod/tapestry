@@ -12,6 +12,7 @@
 
 #include "runtime.hpp"
 #include "agent_claims.hpp"
+#include "window_outline.hpp"
 #include "build_identity.hpp"
 #include "dispatch.hpp"
 #include "focus_borrow.hpp"
@@ -343,6 +344,7 @@ void PluginRuntime::install(HANDLE h) {
   installCanvasRounding(handle);
   installAspectLock(handle);
   installGlassesTime();
+  installWindowOutline(handle);
   installAgentClaims();
   installFocusBorrow(handle);
 
@@ -357,6 +359,7 @@ void PluginRuntime::uninstall() {
   // First, while the Map and the rest are still up: no window keeps the agent ring.
   removeFocusBorrow(handle);
   removeAgentClaims();
+  removeWindowOutline();  // after: the claims gave every window its outline back
   removeGlassesTime();
   removeAspectLock(handle);
   removeCanvasRounding();

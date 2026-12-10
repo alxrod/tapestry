@@ -3548,17 +3548,33 @@ void TestOutline() {
   using ol::Paint;
   // A Map card: selected full in the active colours, the rest a hairline in the inactive ones;
   // an agent's card as its window shows in focus mode, full, whether selected or not.
-  CHECK(ol::forCard(true, false).paint == Paint::kActive && ol::forCard(true, false).full);
-  CHECK(ol::forCard(false, false).paint == Paint::kInactive && !ol::forCard(false, false).full);
-  const auto agent_card = ol::forCard(false, true);
+  CHECK(ol::forCard(true, nullptr).paint == Paint::kActive && ol::forCard(true, nullptr).full);
+  CHECK(ol::forCard(false, nullptr).paint == Paint::kInactive && !ol::forCard(false, nullptr).full);
+  namespace ag = omarchy::canvas::agent;
+  ag::ClaimStore claims;
+  claims.claim(0x1, "", 0);
+  const ag::Claim& unnamed = *claims.find(0x1);
+  const auto agent_card = ol::forCard(false, &unnamed);
   CHECK(agent_card.paint == Paint::kWindow && agent_card.full && agent_card.fallback == Paint::kInactive);
-  CHECK(ol::forCard(true, true).fallback == Paint::kActive);
-  CHECK(!ol::forCard(true, true).label && ol::forCard(true, true).gap == 0.0);
+  CHECK(ol::forCard(true, &unnamed).fallback == Paint::kActive);
+  CHECK(!ol::forCard(true, nullptr).label && ol::forCard(true, nullptr).gap == 0.0);
+  CHECK(!agent_card.label);  // an unnamed agent: the ring, no name
 
-  // A window in focus mode: only an agent's is tapestry's to colour, in the agent ring.
-  CHECK(!ol::forWindow(false).has_value());
-  const auto ring = ol::forWindow(true);
-  CHECK(ring && ring->paint == Paint::kFixed && ring->rgba == omarchy::canvas::agent::kRingRgba && ring->full);
+  // A window in focus mode: only an agent's is tapestry's to colour, in its agent's ring.
+  CHECK(!ol::forWindow(nullptr).has_value());
+  const auto ring = ol::forWindow(&unnamed);
+  CHECK(ring && ring->paint == Paint::kFixed && ring->rgba == ag::kUnnamedAgent.ring && ring->full);
+  CHECK(!ring->label);
+
+  // A named agent's window and card carry its name on a tab in its colours, white on the deep shade.
+  claims.claim(0x2, "claude", 0);
+  const ag::Claim& named = *claims.find(0x2);
+  const auto named_ring = ol::forWindow(&named);
+  CHECK(named_ring->rgba == ag::colourOf(named).ring && named_ring->rgba != ag::kUnnamedAgent.ring);
+  CHECK(named_ring->label && named_ring->label->style == ol::LabelStyle::kTab);
+  CHECK(named_ring->label->text == "claude" && named_ring->label->fill == ag::colourOf(named).tab);
+  CHECK(named_ring->label->edge == ag::colourOf(named).ring && named_ring->label->ink == 0xFFFFFFFFu);
+  CHECK(ol::forCard(false, &named).label == named_ring->label);
 
   // The tour's: 4 px out, 3 px wide (2 device px at least), active colours, its label.
   const omarchy::canvas::tour::Rect screen{0, 0, 1920, 1200};
@@ -3571,9 +3587,9 @@ void TestOutline() {
   // floor(B * s / 2), the tour round(3 * s); never under one device px (two for the tour).
   for (const double scale : {0.5, 1.0, 1.25, 1.5, 2.0, 3.0}) {
     for (const double border : {0.0, 1.0, 2.0, 3.0, 5.0}) {
-      CHECK(ol::strokePx(ol::forCard(true, false), border, scale) ==
+      CHECK(ol::strokePx(ol::forCard(true, nullptr), border, scale) ==
             std::max(1, static_cast<int>(std::llround(border * scale))));
-      CHECK(ol::strokePx(ol::forCard(false, false), border, scale) ==
+      CHECK(ol::strokePx(ol::forCard(false, nullptr), border, scale) ==
             std::max(1, static_cast<int>(std::floor(border * scale / 2.0))));
       CHECK(ol::strokePx(tour, border, scale) == std::max(2, static_cast<int>(std::llround(3.0 * scale))));
     }
@@ -3581,13 +3597,93 @@ void TestOutline() {
 
   // The ring: a card's on its box, its corners the canvas rounding (no more than half a side);
   // the tour's grown by the gap, its corners by the gap too.
-  const auto card_ring = ol::ringAround(ol::forCard(true, false), 100, 50, 400, 300, 12);
+  const auto card_ring = ol::ringAround(ol::forCard(true, nullptr), 100, 50, 400, 300, 12);
   CHECK(near(card_ring.x, 100) && near(card_ring.y, 50) && near(card_ring.w, 400) && near(card_ring.h, 300));
   CHECK(near(card_ring.radius, 12));
-  CHECK(near(ol::ringAround(ol::forCard(true, false), 0, 0, 16, 10, 12).radius, 5));
+  CHECK(near(ol::ringAround(ol::forCard(true, nullptr), 0, 0, 16, 10, 12).radius, 5));
   const auto tour_ring = ol::ringAround(tour, 100, 50, 400, 300, 12);
   CHECK(near(tour_ring.x, 96) && near(tour_ring.y, 46) && near(tour_ring.w, 408) && near(tour_ring.h, 308));
   CHECK(near(tour_ring.radius, 16));
+  CHECK(ol::forTour("x", screen).label->style == ol::LabelStyle::kCornerPill);
+
+  // A tab stands on the ring's top edge, starting past the rounded corner, its bottom on the ring,
+  // as wide as the name plus the dot and padding.
+  const ol::Rect outer{100, 200, 400, 300};
+  const auto tab = ol::labelTab(outer, 12, 50);
+  CHECK(tab.has_value());
+  CHECK(near(tab->box.x, 112) && near(tab->box.y + tab->box.h, 200) && near(tab->box.h, ol::kTabHeight));
+  CHECK(near(tab->box.w, 2 * ol::kTabPadX + ol::kTabPip + ol::kTabPipGap + 50));
+  CHECK(near(tab->text_x, tab->pip.x + ol::kTabPip + ol::kTabPipGap));
+  CHECK(near(tab->pip.y + tab->pip.h / 2, tab->box.y + tab->box.h / 2));  // the dot is centred
+  CHECK(near(ol::labelTab(outer, 0, 50)->box.x, 100));                    // square corners: flush
+  // A long name is held to the straight top edge (and cut off with an ellipsis there).
+  const auto room = ol::tabTextRoom(outer, 12);
+  CHECK(room && near(*room, 400 - 24 - 2 * ol::kTabPadX - ol::kTabPip - ol::kTabPipGap));
+  const auto wide = ol::labelTab(outer, 12, 5000);
+  CHECK(near(wide->box.x + wide->box.w, 100 + 400 - 12) && near(wide->text_max_w, *room));
+  // A window too narrow for any of the name gets no tab.
+  CHECK(!ol::labelTab({0, 0, 40, 40}, 12, 30).has_value());
+}
+
+// Each agent its own colour (agent::ClaimStore): its windows share it, agents working at once
+// never do (up to the palette's size), and an agent alone gets the same one each time.
+void TestAgentColours() {
+  namespace ag = omarchy::canvas::agent;
+  // Every tab carries white text at 4.5:1 or better.
+  const auto lin = [](uint32_t c) {
+    const double v = c / 255.0;
+    return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+  };
+  const auto luminance = [&](uint32_t rgba) {
+    return 0.2126 * lin((rgba >> 24) & 0xFF) + 0.7152 * lin((rgba >> 16) & 0xFF) + 0.0722 * lin((rgba >> 8) & 0xFF);
+  };
+  CHECK(1.05 / (luminance(ag::kUnnamedAgent.tab) + 0.05) >= 4.5);
+  for (const auto& c : ag::kAgentPalette) CHECK(1.05 / (luminance(c.tab) + 0.05) >= 4.5);
+
+  ag::ClaimStore s;
+  s.claim(0x1, "claude", 0);
+  s.claim(0x2, "claude", 0);
+  s.claim(0x3, "claude", 0);
+  s.claim(0x4, "codex", 0);
+  s.claim(0x5, "research", 0);
+  s.claim(0x6, "", 0);
+  CHECK(s.find(0x1)->colour && s.find(0x1)->colour == s.find(0x2)->colour && s.find(0x2)->colour == s.find(0x3)->colour);
+  CHECK(s.find(0x4)->colour && s.find(0x4)->colour != s.find(0x1)->colour);
+  CHECK(s.find(0x5)->colour && s.find(0x5)->colour != s.find(0x1)->colour && s.find(0x5)->colour != s.find(0x4)->colour);
+  CHECK(!s.find(0x6)->colour && ag::colourOf(*s.find(0x6)).ring == ag::kUnnamedAgent.ring);
+  // A mark or a hold keeps the agent and its colour.
+  const auto before = s.find(0x4)->colour;
+  s.mark(0x4, ag::Point{1, 2}, 10);
+  s.hold(0x4, 10);
+  CHECK(s.find(0x4)->agent == "codex" && s.find(0x4)->colour == before);
+  // Renamed, a window takes its new agent's colour.
+  s.claim(0x3, "codex", 20);
+  CHECK(s.find(0x3)->colour == s.find(0x4)->colour);
+
+  // An agent alone gets its name's colour, every time.
+  ag::ClaimStore alone;
+  alone.claim(0x9, "claude", 0);
+  CHECK(alone.find(0x9)->colour == ag::nameHash("claude") % ag::kAgentPalette.size());
+  alone.release(0x9);
+  alone.claim(0xa, "claude", 50);
+  CHECK(alone.find(0xa)->colour == ag::nameHash("claude") % ag::kAgentPalette.size());
+
+  // As many agents as colours: all different. One more shares, and still has a colour.
+  ag::ClaimStore many;
+  std::set<std::size_t> seen;
+  for (std::size_t i = 0; i < ag::kAgentPalette.size(); ++i) {
+    many.claim(0x100 + i, "agent-" + std::to_string(i), 0);
+    seen.insert(*many.find(0x100 + i)->colour);
+  }
+  CHECK(seen.size() == ag::kAgentPalette.size());
+  many.claim(0x200, "one-more", 0);
+  CHECK(many.find(0x200)->colour.has_value());
+  // When an agent's last window goes, its colour is free for the next.
+  const auto freed = *many.find(0x100)->colour;
+  many.release(0x200);
+  many.release(0x100);
+  many.claim(0x300, "late", 0);
+  CHECK(many.find(0x300)->colour == freed);
 }
 
 // A dialog an agent's app opens, drawn on its Map-only window's card.
@@ -3816,6 +3912,7 @@ int main() {
   TestAgentWindowsArriveAtTheAgentsSize();
   TestAgentCursor();
   TestOutline();
+  TestAgentColours();
   TestAgentDialogOnCard();
   TestAgentDialogOnTile();
   TestHookStatus();

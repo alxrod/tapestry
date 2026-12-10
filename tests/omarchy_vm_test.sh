@@ -146,6 +146,8 @@ check "bad workspace names are refused" '! vm up Bad_Name 2>/dev/null'
 vm up tap-test --channel stable --checkout "$src" 2>"$scratch/up.err"
 check "up creates the workspace with the chosen size and pricing, for a test (coder prompts for it otherwise)" \
   'grep -q "^create tap-test --template omarchy-vm --parameter instance_type=c7i-flex.xlarge --parameter market=on-demand --parameter purpose=test --yes" "$log"'
+check "boot gives the guest a cache disk outside the run overlay, and install builds with ccache on it" \
+  'grep -q "serial=omvmcache" "$tool/host/omvm-host" && grep -q "CMAKE_CXX_COMPILER_LAUNCHER=ccache" "$tool/host/omvm-host" && grep -q "ccache_hits" "$tool/host/omvm-host"'
 check "up copies omvm-host to the machine" 'cmp -s "$scratch/omvm-host" "$tool/host/omvm-host"'
 check "up waits for the machine, fetches the chosen channel, then boots, then installs" \
   '[[ $(grep -oE "omvm-host\" (ready|fetch stable|boot|install)" "$log" | tr "\n" ,) == "omvm-host\" ready,omvm-host\" fetch stable,omvm-host\" boot,omvm-host\" install," ]]'

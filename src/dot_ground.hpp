@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Pure math for the scrolling black dotted Map ground.
+// Pure math for the scrolling dotted Map ground.
 // Mirrors HoloDesk's canvas_ground.cc pitch/scale/phase/radii contract.
 #pragma once
 
@@ -19,6 +19,15 @@ struct DotGroundTokens {
   static constexpr double kSecondStepBelowZoom = 0.25;
   static constexpr uint32_t kDefaultDeskRgba = 0x121110FFu;
   static constexpr uint32_t kDefaultDotRgba = 0x2F2B28FFu;
+  // Off the glasses the ground is the theme's wallpaper, sharp at rest and blurred (Hyprland's
+  // decoration:blur) while the camera moves. Its dots are a little bigger and further apart than on
+  // a plain ground, so they still read moving over a picture, and white or black, whichever stands
+  // out more against the wallpaper under them (wallpaper_contrast.hpp).
+  static constexpr double kWallpaperGridPitchDip = 32.0;
+  static constexpr double kWallpaperDotSolidRadiusDip = 1.25;
+  static constexpr double kWallpaperDotFadeRadiusDip = 1.9;
+  static constexpr uint32_t kWallpaperLightDotRgba = 0xFFFFFFFFu;
+  static constexpr uint32_t kWallpaperDarkDotRgba = 0x000000FFu;
   // On XREAL glasses black is unlit, see-through: the ground there is pure black, so it reads as
   // nothing at all, and its dots are brighter, bigger and further apart than the laptop's, so the
   // few that show hold the space without cluttering it.

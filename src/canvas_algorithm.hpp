@@ -157,8 +157,11 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
   // SUPER+F in the row: the focused window's column to full width, or back to its width before.
   // False when there is nothing here for it to do (not a row, no focused window in it).
   bool toggleFullWidth();
-  // Opening the Map ends SUPER+F: every full-width column goes back to the width it had before.
-  void endFullWidth();
+  // Opening the Map sets SUPER+F aside: every full-width column shows at the width it had before,
+  // and comes back full width when the Map closes (resumeFullWidth) or picks it again.
+  void setFullWidthAside();
+  // The window in the row's full-width column (the top one, in a stack), if there is one.
+  PHLWINDOW fullWidthWindow() const;
   // The focused window is taken as shown where it is: the row doesn't scroll to it, now or at the
   // next layout (focus that only followed the pointer).
   void keepPlaceForFocus();
@@ -281,10 +284,13 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
     parkHidden();
   }
 
+  // Frozen while the Map is open. Thawed as it closes, a window it set aside full width
+  // (setFullWidthAside) is full width again.
   void setFrozen(bool frozen) {
     if (m_frozen == frozen) return;
     m_frozen = frozen;
-    if (!frozen && m_recalcPending) {
+    if (frozen) return;
+    if (resumeFullWidth() || m_recalcPending) {
       m_recalcPending = false;
       recalculate();
     }
@@ -369,6 +375,8 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
   };
   void keepSize(const RowColumn& col);
   void restoreSize(RowColumn& col) const;
+  // The Map closed: full width back on the columns setFullWidthAside narrowed. True if any changed.
+  bool resumeFullWidth();
 
   bool rowContains(const SP<Layout::ITarget>& target) const;
   // `opened`: a window just opened, rather than one moved here or picked back from the Map.
@@ -476,6 +484,10 @@ class CCanvasAlgorithm final : public Layout::Tiled::CDwindleAlgorithm {
   std::vector<ParkSize> m_parkSizes;
   bool m_frozen = false;
   bool m_recalcPending = false;
+  // The row's scroll as the Map set full width aside, to scroll back to as it closes.
+  std::optional<double> m_offsetAsideFullWidth;
+  // The windows whose columns it narrowed.
+  std::vector<WP<Layout::ITarget>> m_asideFullWidth;
 
   bool m_row = false;
   bool m_syncing = false;

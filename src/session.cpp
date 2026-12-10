@@ -895,9 +895,10 @@ bool MapSession::openMap(PHLMONITOR mon) {
 
   setMapTitleReserve(workingAreaLocal(mon), st->engine().policy());
   st->engine().SetViewport(workingAreaLocal(mon), now);
-  // SUPER+F ends with the Map: a full-width window goes back to its width before, before the Map
-  // reads the windows' sizes (and is frozen), so its card is that size.
-  if (auto* algo = canvasAlgorithmFor(mon->m_activeWorkspace)) algo->endFullWidth();
+  // SUPER+F is set aside for the Map: a full-width window goes back to its width before, before
+  // the Map reads the windows' sizes (and is frozen), so its card is that size. It is full width
+  // again when the Map closes or picks it (setFrozen(false)).
+  if (auto* algo = canvasAlgorithmFor(mon->m_activeWorkspace)) algo->setFullWidthAside();
   publishNativeSizes(ws_id, *st, now);
   // Every card at its window's size, whatever resized it since (a repair, an earlier fit
   // canvas-core refused): the Map shows each window as Working mode left it.
@@ -990,6 +991,11 @@ bool MapSession::closeMap(PHLMONITOR mon) {
     if (dialog_focus && hc::mapped(dialog_focus) && !dialog_focus->isHidden()) {
       // Not a fallback, which an agent's window refuses (agent::refuseAgentFocus): the user had it.
       Desktop::focusState()->fullWindowFocus(dialog_focus, Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE);
+    } else if (auto* algo = canvasAlgorithmFor(mon->m_activeWorkspace);
+               algo && algo->fullWidthWindow() && hc::mapped(algo->fullWidthWindow())) {
+      // The window SUPER+F made full width, full width again (setFrozen(false) above), as
+      // restoreFullscreen focuses a window it puts back in fullscreen.
+      Desktop::focusState()->fullWindowFocus(algo->fullWidthWindow(), Desktop::FOCUS_REASON_NEW_WINDOW);
     } else if (!st->activeWindows().empty()) {
       if (auto w = findWindowById(*st->activeWindows().begin())) {
         Desktop::focusState()->fullWindowFocus(w, Desktop::FOCUS_REASON_NEW_WINDOW);

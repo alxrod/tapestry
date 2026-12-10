@@ -9,25 +9,31 @@
 #   omarchy-vm server status | start | stop | password
 #   omarchy-vm server down --profile ADMIN           remove everything omarchy-vm made in the account
 #   omarchy-vm server rotate-key --profile ADMIN     replace the operator key (old copies stop working)
-#   ADMIN is an AWS profile that can create IAM users, stacks and instances; only these three use
-#   it. Everything else runs as the stack's operator user, whose key is in ~/.config/tapestry/omarchy-vm.
+#   omarchy-vm image bake <workspace> --profile ADMIN   bake a warm machine into the image new
+#                                                    test machines boot (older ones are removed)
+#   ADMIN is an AWS profile that can create IAM users, stacks, instances and images; only these
+#   four use it. Everything else runs as the stack's operator user, whose key is in
+#   ~/.config/tapestry/omarchy-vm.
 #   omarchy-vm template push          push template/ after changing it
 #   omarchy-vm doctor                 check tools, account limits, the server and leftover machines
 #
 # Testing (agents):
-#   omarchy-vm up <name> [--channel edge|stable] [--on-demand] [--type c7i.xlarge] [--checkout DIR]
+#   omarchy-vm up <name> [--channel edge|stable] [--spot] [--type c7i.xlarge] [--checkout DIR]
+#                            claims a stopped machine from the pool (pool-N) when one of the type
+#                            waits, else creates an on-demand one; --spot makes a one-time spot machine
 #   omarchy-vm reinstall <name> [--checkout DIR]     rebuild and reinstall after changing the branch
 #   omarchy-vm sh <name> <command...>                run in the guest with the desktop session's env
 #   omarchy-vm key <name> <chord>...                 super+e, super+shift+return, esc, ...
 #   omarchy-vm type <name> <text>
-#   omarchy-vm mouse <name> move X Y | click X Y [right] | drag X1 Y1 X2 Y2 | wheel up|down [N]
+#   omarchy-vm mouse <name> move X Y | click X Y [right] | drag X1 Y1 X2 Y2 [right] | wheel up|down [N]
 #                            | hold KEY | release KEY
 #   omarchy-vm play <name> [FILE]                    run a script of key/type/mouse/sleep lines
 #   omarchy-vm shot <name> [OUT.png]
 #   omarchy-vm record <name> start | stop [--out DIR]   stop saves the mp4 and its receipt here
 #   omarchy-vm capacity <name> open N [--real] | agent | itinerary | hidden-fps N | measure | close
 #                                                    the demo-load probe (docs/omarchy-vm.md, Capacity)
-#   omarchy-vm down <name>                           delete the workspace (terminates the machine)
+#   omarchy-vm down <name>                           park an on-demand machine in the pool (stopped),
+#                                                    or delete it (a spot one, or when the pool is full)
 #   omarchy-vm list
 #   omarchy-vm host <name> [command...]              a shell on the workspace machine itself
 #   omarchy-vm socks <name> [PORT]                   until Ctrl-C: a SOCKS5 proxy on the guest's
@@ -74,8 +80,8 @@ save_config() {
 # Two AWS identities. Everyday commands run as the stack's operator user, whose key lives in
 # $home/aws-operator (mode 0600) and may only read the stack and its parameters, start or stop
 # the server, and read instances and quotas: the user's own AWS profiles and environment are never
-# read. `server up`, `server down` and `server rotate-key` run as the admin profile named with
-# --profile, and nothing else does; it is never saved.
+# read. `server up`, `server down`, `server rotate-key` and `image bake` run as the admin profile
+# named with --profile, and nothing else does; it is never saved.
 OPERATOR_FILE=$home/aws-operator
 need_operator() {
   [[ -f $OPERATOR_FILE ]] || die "no operator key in $OPERATOR_FILE; someone with admin access to the AWS account runs \`omarchy-vm server up --profile <admin profile>\`, or \`server rotate-key\` for a server that is already up"
@@ -202,15 +208,17 @@ wake_server() {
 # The cap on machines running at once, read from main.tf's default. A push passes it explicitly:
 # Coder keeps the previous version's value for any variable a push leaves out, so a new default
 # alone never takes effect on a server that already has the template.
-template_max_running() {
+template_max_running() { template_default max_running; }
+# A whole-number variable's default in main.tf.
+template_default() {
   local n
-  n=$(sed -n '/^variable "max_running"/,/^}/s/^ *default *= *\([0-9][0-9]*\) *$/\1/p' "$here/template/main.tf")
-  [[ $n =~ ^[0-9]+$ ]] || die "can't read max_running's default from $here/template/main.tf"
+  n=$(sed -n "/^variable \"$1\"/,/^}/s/^ *default *= *\([0-9][0-9]*\) *$/\1/p" "$here/template/main.tf")
+  [[ $n =~ ^[0-9]+$ ]] || die "can't read $1's default from $here/template/main.tf"
   echo "$n"
 }
 # The version name covers the files and the variables a push sets, so changing either pushes anew.
 template_hash() {
-  { (cd "$here/template" && cat main.tf .terraform.lock.hcl agent.service hard-stop.service hard-stop.timer setup.sh)
+  { (cd "$here/template" && cat main.tf .terraform.lock.hcl agent.service agent-start hard-stop.service hard-stop.timer setup.sh)
     echo "max_running=$(template_max_running)"; } | shasum -a 256 | cut -c1-12
 }
 active_template_name() {
@@ -222,6 +230,7 @@ template_push() {
   name=tmpl-$(template_hash)
   if coderc templates versions list "$TEMPLATE" -o json 2>/dev/null | jq -e --arg n "$name" 'any(.[]; .TemplateVersion.name == $n)' >/dev/null; then
     say "template $TEMPLATE $name is already pushed"
+    template_allow_renames
     return
   fi
   say "pushing template $TEMPLATE ($name)"
@@ -230,6 +239,29 @@ template_push() {
     --variable "region=$REGION" --variable "stack=$STACK" --variable "max_running=$(template_max_running)" \
     >"$home/logs/template-push.log" 2>&1 ||
     { grep -E 'Error|error' "$home/logs/template-push.log" | tail -n 5 >&2; die "template push failed (log: $home/logs/template-push.log)"; }
+  template_allow_renames
+}
+# Workspaces may be renamed: the pool's claim is a rename. The template's Terraform uses the name
+# only in tags, which are set at launch, so a rename changes nothing on the machine. Set on every
+# push so the setting lives here. Coder's PATCH sets plain fields it isn't given (such as
+# allow_user_autostart) to false or 0, which is why its own `templates edit` reads the template
+# first; so the update is built from the template as it is, with the one change. The token goes
+# to curl as config on stdin, not as an argument other users could read.
+TEMPLATE_UPDATE_KEYS='["name","display_name","description","icon","default_ttl_ms","activity_bump_ms",
+  "autostop_requirement","autostart_requirement","allow_user_autostart","allow_user_autostop",
+  "allow_user_cancel_workspace_jobs","failure_ttl_ms","time_til_dormant_ms","time_til_dormant_autodelete_ms",
+  "require_active_version","deprecation_message","max_port_share_level","use_classic_parameter_flow",
+  "disable_module_cache","cors_behavior"]'
+coder_api() { printf 'header = "Coder-Session-Token: %s"\n' "$TOKEN" | curl -K- -fsS --max-time 30 "$@"; }
+template_allow_renames() {
+  local id meta
+  id=$(coderc templates list -o json 2>/dev/null | jq -r --arg t "$TEMPLATE" '.[] | (.Template // .) | select(.name == $t) | .id' | head -n 1)
+  [[ -n $id ]] || { say "note: couldn't find template $TEMPLATE to allow renames"; return 0; }
+  meta=$(coder_api "$URL/api/v2/templates/$id" | jq -c --argjson keys "$TEMPLATE_UPDATE_KEYS" '
+    with_entries(select((.key | IN($keys[])) and .value != null)) + {allow_workspace_renames: true}') &&
+    [[ -n $meta ]] || die "couldn't read template $TEMPLATE"
+  coder_api -X PATCH -H 'Content-Type: application/json' --data "$meta" "$URL/api/v2/templates/$id" >/dev/null ||
+    die "couldn't allow renames on template $TEMPLATE"
 }
 
 server_up() {
@@ -372,6 +404,7 @@ server_down() {
     say "deleting leftover security group $sg"
     adminc ec2 delete-security-group --group-id "$sg" || true
   done
+  remove_baked_images ""
   local names
   names=$(adminc ssm get-parameters-by-path --path "/$STACK" --query 'Parameters[].Name' --output text)
   # shellcheck disable=SC2086
@@ -425,6 +458,12 @@ doctor() {
   running=$(awsc ec2 describe-instances --filters "Name=tag:TapestryOmarchyVm,Values=$STACK" Name=tag:OmarchyVmRole,Values=workspace \
     Name=instance-state-name,Values=pending,running --query 'Reservations[].Instances[].[InstanceId,InstanceType,LaunchTime]' --output text)
   echo "machines running: ${running:-none}"
+  if healthy && [[ -n $TOKEN ]]; then
+    local all n
+    all=$(ws_json_all) || all='[]'
+    echo "pool: $(pool_stopped "$all") stopped machine(s) waiting (pool-*), up to $POOL_SIZE"
+    for n in $(stray_stopped "$all"); do echo "      stopped outside the pool: $n; \`omarchy-vm down $n\` puts it back"; done
+  fi
   return "$bad"
 }
 
@@ -464,45 +503,293 @@ install_source() {
   git -C "$dir" archive --format=tar.gz "$SRC_TREE" | hostc "$name" install
 }
 
-# Creates the workspace for PURPOSE: test unless given (gate). It is always passed: `coder create`
-# asks for a parameter with options even when it has a default, and nobody answers that prompt.
+# The machine's agent is up once `coder create` returns; its own setup (cloud-init: apt, QEMU) may
+# still be running. omvm-host waits for that before anything else.
+host_setup() {
+  local name=$1
+  coderc ssh "$name" -- 'mkdir -p "$HOME/bin" "$HOME/vm" && cat > "$HOME/bin/omvm-host" && chmod +x "$HOME/bin/omvm-host"' <"$here/host/omvm-host" ||
+    return
+  hostc "$name" ready
+}
+
+# Creates the workspace for PURPOSE: test unless given (gate). Every parameter is passed and stdin
+# is closed: `coder create --yes` still asks for a parameter with options even when it has a
+# default (it did for purpose on about half of the creates), and a prompt nobody answers would
+# hang `up` for good.
 ws_create() {
   local name=$1 type=$2 market=$3 purpose=${4:-test}
   say "creating workspace $name ($type, $market$([[ $purpose == test ]] || echo ", $purpose"))"
   mkdir -p "$home/logs"
-  coderc create "$name" --template "$TEMPLATE" --parameter "instance_type=$type" --parameter "market=$market" --parameter "purpose=$purpose" --yes \
-    >"$home/logs/$name-create.log" 2>&1 || {
+  coderc create "$name" --template "$TEMPLATE" --parameter "instance_type=$type" --parameter "market=$market" \
+    --parameter "purpose=$purpose" --yes </dev/null >"$home/logs/$name-create.log" 2>&1 || {
     grep -E 'Error|error' "$home/logs/$name-create.log" | tail -n 5 >&2
     die "creating $name failed (log: $home/logs/$name-create.log); run \`omarchy-vm down $name\` before trying again"
   }
 }
 
+# --- the pool ----------------------------------------------------------------------------------
+# On-demand test machines are persistent (template/main.tf): `down` parks one, stopped, as pool-N,
+# and `up` claims a stopped one by renaming it to its own name. Up to POOL_SIZE machines wait
+# stopped; each costs only its disk (40 GiB gp3, about $3.20 a month). Three: up to three agents
+# record at once.
+POOL_SIZE=${OMARCHY_VM_POOL_SIZE:-3}
+# `coder rename` finds the workspace by its name, then renames it by id with no check on the old
+# name, so two agents claiming one machine can both succeed, the later write winning. A claim
+# waits this long (a few seconds covers two renames racing), lists again by id and keeps the
+# machine only if it still bears its name; a lost claim backs off and tries the next. A short
+# window remains: a rename that looked the machine up before another's rename but writes only
+# after the other's check has already passed would leave both agents thinking they won.
+CLAIM_SETTLE_S=${OMARCHY_VM_CLAIM_SETTLE_S:-3}
+# A build's created_at precedes the machine's boot, where its lifetime timer starts, by the build
+# itself (a few minutes): an old build must be this much older than the lifetime to be abandoned.
+ABANDON_MARGIN_S=900
+
+ws_json_all() { coderc list -o json </dev/null; }
+# A workspace's metadata value: meta <list-json> <name> <key>. The template keeps a persistent
+# machine's metadata while it is stopped; a machine from an older template has none.
+meta() {
+  jq -r --arg n "$2" --arg k "$3" \
+    '[.[] | select(.name == $n) | .latest_build.resources[]? | .metadata[]? | select(.key == $k) | .value][0] // ""' <<<"$1"
+}
+ws_build_status() { jq -r --arg n "$2" '[.[] | select(.name == $n) | .latest_build.status][0] // ""' <<<"$1"; }
+ws_agent_status() { jq -r --arg n "$2" '[.[] | select(.name == $n) | .latest_build.resources[]?.agents[]?.status][0] // "none"' <<<"$1"; }
+persistent_ws() { [[ $(meta "$1" "$2" purpose) == test && $(meta "$1" "$2" market) == on-demand ]]; }
+pool_name() { [[ $1 =~ ^pool-[0-9]+$ ]]; }
+pool_count() { jq '[.[] | select(.name | test("^pool-[0-9]+$"))] | length' <<<"$1"; }
+pool_stopped() { jq '[.[] | select((.name | test("^pool-[0-9]+$")) and .latest_build.status == "stopped")] | length' <<<"$1"; }
+# The lowest pool-N not taken.
+free_pool_name() {
+  local n=1
+  while jq -e --arg n "pool-$n" 'any(.[]; .name == $n)' <<<"$1" >/dev/null; do n=$((n + 1)); done
+  echo "pool-$n"
+}
+# `coder rename` asks for the old name to be typed, even with --yes.
+coder_rename() { coderc rename "$1" "$2" <<<"$1" >>"$home/logs/rename.log" 2>&1; }
+# False, having said why, when the delete failed.
+ws_delete() {
+  local name=$1
+  coderc delete "$name" --yes </dev/null >"$home/logs/$name-delete.log" 2>&1 ||
+    { tail -n 5 "$home/logs/$name-delete.log" >&2; say "deleting $name failed (log: $home/logs/$name-delete.log)"; return 1; }
+  say "deleted $name (its machine is terminated)"
+}
+# Stops a persistent machine and renames it to a free pool-N. False, having said why, when it
+# couldn't; the caller decides what then.
+park() {
+  local name=$1 all target
+  all=$(ws_json_all) || all='[]'
+  if [[ $(ws_build_status "$all" "$name") != stopped ]]; then
+    coderc stop "$name" --yes </dev/null >"$home/logs/$name-stop.log" 2>&1 ||
+      { tail -n 5 "$home/logs/$name-stop.log" >&2; say "stopping $name failed (log: $home/logs/$name-stop.log)"; return 1; }
+  fi
+  for _ in 1 2 3; do
+    all=$(ws_json_all) || all='[]'
+    target=$(free_pool_name "$all")
+    coder_rename "$name" "$target" && { say "parked $name as $target (stopped; \`up\` reuses it)"; return 0; }
+  done
+  say "couldn't rename $name into the pool (log: $home/logs/rename.log)"
+  return 1
+}
+# Parks a persistent machine, or deletes it when the pool is full or it can't be parked, so its
+# cost always ends. False only when the delete failed too.
+park_or_delete() {
+  local name=$1 all pooled
+  all=$(ws_json_all) || all='[]'
+  pooled=$(pool_count "$all")
+  if ((pooled >= POOL_SIZE)); then
+    say "the pool is full ($pooled of $POOL_SIZE)"
+  else
+    park "$name" && return 0
+    say "deleting $name instead"
+  fi
+  ws_delete "$name"
+}
+# Persistent machines left behind: their agent isn't connected and their last build is older
+# than the lifetime: a start whose timer has since powered the machine off, or a failed build
+# nobody followed with `down`. Parked here, so the pool gets them back, or deleted when it is
+# full. A stopped one is left alone: between a claim's rename and its start the claimed machine
+# is exactly that, and a fresh start build is what makes it young again. A pool machine left
+# running is only stopped, keeping its name; a stopped pool machine is never touched.
+reclaim_abandoned() {
+  local all cutoff n
+  all=$(ws_json_all) || return 0
+  cutoff=$(($(date -u +%s) - $(template_default max_hours) * 3600 - ABANDON_MARGIN_S))
+  for n in $(jq -r --argjson c "$cutoff" '.[]
+      | select(.latest_build.status == "running" or (.latest_build.status == "failed" and (.name | test("^pool-[0-9]+$") | not)))
+      | select(all(.latest_build.resources[]?.agents[]?; .status != "connected"))
+      | select((.latest_build.created_at // "" | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch null) as $t | $t != null and $t < $c)
+      | .name' <<<"$all"); do
+    persistent_ws "$all" "$n" || continue
+    if pool_name "$n"; then
+      say "pool machine $n was left running past its lifetime; stopping it"
+      coderc stop "$n" --yes </dev/null >"$home/logs/$n-stop.log" 2>&1 || say "stopping $n failed (log: $home/logs/$n-stop.log)"
+      continue
+    fi
+    say "$n was left behind past its lifetime; reclaiming it"
+    park_or_delete "$n" || say "leaving $n as it is"
+  done
+}
+# Persistent machines stopped under a name outside the pool: nothing reclaims them (see above).
+stray_stopped() {
+  jq -r '.[] | select((.name | test("^pool-[0-9]+$") | not) and .latest_build.status == "stopped")
+    | select(([.latest_build.resources[]?.metadata[]? | {(.key): .value}] | add // {}) | .purpose == "test" and .market == "on-demand")
+    | .name' <<<"$1"
+}
+# Claims a stopped pool machine of TYPE as NAME. False when none could be claimed.
+pool_claim() {
+  local name=$1 type=$2 all c id now
+  all=$(ws_json_all) || return 1
+  while IFS=$'\t' read -r c id; do
+    persistent_ws "$all" "$c" && [[ $(meta "$all" "$c" instance_type) == "$type" ]] || continue
+    coder_rename "$c" "$name" || continue
+    sleep "$CLAIM_SETTLE_S"
+    for _ in 1 2 3; do
+      now=$(ws_json_all | jq -r --arg id "$id" '[.[] | select(.id == $id) | .name][0] // ""') && break
+      now="" && sleep 1
+    done
+    if [[ $now == "$name" ]]; then say "claimed $c as $name"; return 0; fi
+    if [[ -z $now ]]; then
+      # Unconfirmed: give the machine its pool name back (if the rename lost, there's nothing to
+      # rename and this fails harmlessly).
+      say "couldn't confirm the claim of $c; renaming it back"
+      coder_rename "$name" "$c" || say "couldn't rename $name back to $c; \`omarchy-vm list\` shows it"
+      continue
+    fi
+    say "another agent claimed $c at the same moment (it is now $now); trying the next"
+  done < <(jq -r '.[] | select((.name | test("^pool-[0-9]+$")) and .latest_build.status == "stopped") | "\(.name)\t\(.id)"' <<<"$all")
+  return 1
+}
+# Starts a claimed pool machine. `coder start` keeps the version of the machine's last build, so a
+# machine parked before a `template push` would keep running the old template; when Coder marks it
+# outdated, `coder update` starts it on the template's active version instead. False, having said
+# why, when the start failed.
+ws_start() {
+  local name=$1 outdated
+  outdated=$(ws_json_all | jq -r --arg n "$name" '[.[] | select(.name == $n) | .outdated][0] // false') || outdated=false
+  if [[ $outdated == true ]]; then
+    say "updating pool machine $name to the template's active version"
+    coderc update "$name" </dev/null >"$home/logs/$name-start.log" 2>&1
+  else
+    say "starting $name"
+    coderc start "$name" --yes </dev/null >"$home/logs/$name-start.log" 2>&1
+  fi ||
+    { grep -E 'Error|error' "$home/logs/$name-start.log" | tail -n 5 >&2; say "starting $name failed (log: $home/logs/$name-start.log)"; return 1; }
+}
+# Parks a persistent machine in the pool, or deletes it: a spot or gate machine, one from an older
+# template, one whose first-boot setup never finished, a pool-N itself (that is how the pool
+# shrinks), or any when the pool is full or the workspaces can't be listed. A machine whose agent
+# isn't connected (stopped, or powered off by its timer) is parked without the setup check, as
+# reclaim_abandoned does; a pool machine that fails its setup is replaced at `up`.
+ws_down() {
+  local name=$1 all agent
+  [[ $POOL_SIZE =~ ^[0-9]+$ ]] || die "OMARCHY_VM_POOL_SIZE is a number"
+  mkdir -p "$home/logs"
+  all=$(ws_json_all) || all='[]'
+  if ! pool_name "$name" && persistent_ws "$all" "$name"; then
+    agent=$(ws_agent_status "$all" "$name")
+    if (($(pool_count "$all") >= POOL_SIZE)); then
+      say "the pool is full"
+    elif [[ $agent == connected ]] && ! coderc ssh "$name" -- 'test -f /var/lib/omarchy-vm/ready' </dev/null >/dev/null 2>&1; then
+      say "$name's first-boot setup didn't finish; it isn't kept"
+    else
+      [[ $agent != connected ]] || hostc "$name" shutdown </dev/null >&2 || true
+      park_or_delete "$name" || exit 1
+      return
+    fi
+  fi
+  ws_delete "$name" || exit 1
+}
+
+# Each phase of `up`, timed: PHASES in order and PHASE_S their seconds. They are printed when `up`
+# is ready and kept on the machine ($HOME/vm/timings.json), where the receipt picks them up.
+PHASES=()
+declare -A PHASE_S=()
+# A failing phase ends `up` (set -e), as any failing command does. Called as a condition
+# (`if phase claim ...`) it is timed and its status returned instead. The status is taken on the
+# next line, not with `||`, so the phase's own commands keep set -e when it isn't a condition.
+phase() {
+  local label=$1 t0=$SECONDS rc
+  shift
+  "$@"
+  rc=$?
+  PHASE_S[$label]=$((SECONDS - t0))
+  PHASES+=("$label")
+  return "$rc"
+}
+# Renames a timed phase, or forgets it when NEW is empty.
+phase_relabel() {
+  local old=$1 new=$2 i kept=()
+  for i in "${PHASES[@]}"; do
+    if [[ $i != "$old" ]]; then kept+=("$i"); elif [[ -n $new ]]; then kept+=("$new"); fi
+  done
+  [[ -z $new ]] || PHASE_S[$new]=${PHASE_S[$old]}
+  unset "PHASE_S[$old]"
+  PHASES=(${kept[@]+"${kept[@]}"})
+}
+phase_summary() {
+  local p out=""
+  for p in "${PHASES[@]}"; do out+="${out:+, }$p ${PHASE_S[$p]}s"; done
+  echo "$out"
+}
+phase_json() {
+  local p args=()
+  for p in "${PHASES[@]}"; do args+=(--argjson "$p" "${PHASE_S[$p]}"); done
+  jq -n "${args[@]}" '$ARGS.named'
+}
+
 ws_up() {
-  local name=${1:-} channel=edge market=spot type=c7i-flex.xlarge checkout=$repo
+  local name=${1:-} channel=edge market=on-demand type=c7i-flex.xlarge checkout=$repo
   [[ -n $name ]] || usage
   valid_name "$name"
+  ! pool_name "$name" || die "pool-N names belong to the pool; pick another name"
   shift
   while (($#)); do
     case $1 in
       --channel) channel=$2; shift 2 ;;
-      --on-demand) market=on-demand; shift ;;
+      --spot) market=spot; shift ;;
+      --on-demand) die "--on-demand is the default now; --spot asks for a spot machine" ;;
       --type) type=$2; shift 2 ;;
       --checkout) checkout=$2; shift 2 ;;
       *) die "up: unknown option $1" ;;
     esac
   done
   [[ $channel =~ ^(stable|edge)$ ]] || die "--channel is stable or edge"
-  need git
+  need git jq
   session
   local active want
   active=$(active_template_name || true) want=tmpl-$(template_hash)
   [[ $active == "$want" ]] || say "note: the server's template is ${active:-unknown}, this checkout's is $want (\`omarchy-vm template push\` if template/ changed)"
   local t0=$SECONDS
-  ws_create "$name" "$type" "$market"
-  coderc ssh "$name" -- 'mkdir -p "$HOME/bin" && cat > "$HOME/bin/omvm-host" && chmod +x "$HOME/bin/omvm-host"' <"$here/host/omvm-host"
-  hostc "$name" fetch "$channel"
-  hostc "$name" boot
-  install_source "$name" "$checkout"
+  [[ $POOL_SIZE =~ ^[0-9]+$ ]] || die "OMARCHY_VM_POOL_SIZE is a number"
+  mkdir -p "$home/logs"
+  [[ $market == spot ]] || reclaim_abandoned
+  if [[ $market == on-demand ]] && phase claim pool_claim "$name" "$type"; then
+    if ! phase start ws_start "$name"; then
+      say "putting $name back in the pool"
+      park_or_delete "$name" || true
+      die "starting the pool machine failed (log: $home/logs/$name-start.log)"
+    fi
+  else
+    # pool_claim's failed attempt was timed as "claim"; forget it.
+    [[ -z ${PHASE_S[claim]:-} ]] || phase_relabel claim ""
+    phase create ws_create "$name" "$type" "$market"
+  fi
+  if ! phase host_setup host_setup "$name"; then
+    [[ -n ${PHASE_S[claim]:-} ]] ||
+      die "$name's setup didn't finish (omarchy-vm host $name -- tail /var/log/cloud-init-output.log; then omarchy-vm down $name)"
+    # Setup runs once per instance, so a pool machine whose first setup was cut short never
+    # finishes it: replace it. Its attempt is kept in the timings as pool_setup.
+    say "$name (a pool machine) didn't finish its setup; replacing it with a fresh machine"
+    phase_relabel host_setup pool_setup
+    ws_delete "$name" || exit 1
+    phase create ws_create "$name" "$type" "$market"
+    phase host_setup host_setup "$name"
+  fi
+  phase fetch hostc "$name" fetch "$channel"
+  phase boot hostc "$name" boot
+  phase install install_source "$name" "$checkout"
+  PHASE_S[total]=$((SECONDS - t0)) && PHASES+=(total)
+  phase_json | coderc ssh "$name" -- 'cat > "$HOME/vm/timings.json"'
+  say "phases: $(phase_summary)"
   say "ready in $(((SECONDS - t0) / 60))m$(((SECONDS - t0) % 60))s: omarchy-vm record $name start, then key/type/mouse/play, then record $name stop"
 }
 
@@ -755,6 +1042,94 @@ ws_gate() {
   fi
 }
 
+# --- the baked image ---------------------------------------------------------------------------
+# New test machines boot the newest image baked for the stack (template/main.tf): QEMU and the
+# rest installed, an Omarchy image fetched and the build cache warm, so a machine made when the
+# pool is empty skips the package installs and the download. The admin profile makes and removes
+# images: the operator key stays read-only, and the server's role, which only launches them,
+# gains nothing.
+
+# How long a bake waits for AWS to finish the image (the first snapshot of a disk copies all of it).
+BAKE_WAIT_S=${OMARCHY_VM_BAKE_WAIT_S:-3600}
+BAKE_POLL_S=${OMARCHY_VM_BAKE_POLL_S:-15}
+
+# image bake <workspace> --profile ADMIN: an image of that machine, which must be a running
+# on-demand test machine `up` made (its Omarchy image fetched, ideally one build done). Its guest
+# is shut down and this run's state cleared first; the Omarchy images and the cache disk stay.
+# AWS reboots the machine to image it, so its guest is off afterwards. Older baked images of the
+# stack and their snapshots are removed once the new one is available, never before.
+image_bake() {
+  load_config
+  need aws jq
+  admin_profile "$@"
+  set -- ${ARGS[@]+"${ARGS[@]}"}
+  local name=${1:-} all inst ami state t0
+  [[ -n $name && $# == 1 ]] || die "usage: omarchy-vm image bake <workspace> --profile ADMIN"
+  valid_name "$name"
+  [[ -n $REGION ]] || die "no server set up here (omarchy-vm server up)"
+  session
+  all=$(ws_json_all)
+  persistent_ws "$all" "$name" && [[ $(ws_build_status "$all" "$name") == running ]] ||
+    die "$name isn't a running on-demand test machine (bake one that \`up\` made)"
+  [[ $(ws_agent_status "$all" "$name") == connected ]] || die "$name's agent isn't connected (its lifetime timer may have powered it off)"
+  inst=$(meta "$all" "$name" instance)
+  inst=${inst%% *}
+  [[ $inst == i-* ]] || die "can't find $name's instance"
+  coderc ssh "$name" -- 'test -f "$HOME/vm/image/.verified"' </dev/null ||
+    die "$name has no Omarchy image fetched; bake a machine that \`up\` finished on"
+  say "baking $name ($inst): shutting the guest down and clearing this run's state"
+  hostc "$name" shutdown </dev/null
+  # Per-run files only. Kept: $HOME/vm/images and the image link, cache.qcow2 (ccache), and
+  # $HOME/bin/omvm-host (`up` copies the current one anyway). The ready mark stays too: a new
+  # machine clears it before its agent starts (template/main.tf), and this one still needs it.
+  coderc ssh "$name" -- 'v=$HOME/vm; rm -rf "$v/run" "$v/state" "$v/boot.log" "$v/timings.json" "$v/install-timings.json" "$v/source.json" "$v/videos" && sync' </dev/null
+  ami=$(adminc ec2 create-image --instance-id "$inst" --name "$STACK-base-$(date -u +%Y%m%d-%H%M%S)" \
+    --description "omarchy-vm base: QEMU, an Omarchy image and a warm build cache" \
+    --tag-specifications "ResourceType=image,Tags=[{Key=TapestryOmarchyVm,Value=$STACK},{Key=OmarchyVmRole,Value=base}]" \
+    "ResourceType=snapshot,Tags=[{Key=TapestryOmarchyVm,Value=$STACK},{Key=OmarchyVmRole,Value=base}]" \
+    --query ImageId --output text)
+  [[ $ami == ami-* ]] || die "create-image returned no image id"
+  say "imaging into $ami: AWS stops and restarts $name to snapshot its disk (several minutes, longer the first time)"
+  t0=$SECONDS
+  while :; do
+    # Right after create-image, AWS may not know the image yet (InvalidAMIID.NotFound, or no
+    # image in the answer): that is still waiting.
+    state=$(adminc ec2 describe-images --image-ids "$ami" --query 'Images[0].State' --output text 2>/dev/null) || state=pending
+    case $state in
+      available) break ;;
+      pending | None | "") ;;
+      *) die "$ami is $state; the older baked images are untouched (deregister $ami with the admin profile)" ;;
+    esac
+    ((SECONDS - t0 < BAKE_WAIT_S)) || die "$ami still pending after $((BAKE_WAIT_S / 60)) minutes; the older baked images are untouched (run the bake again later to remove them)"
+    sleep "$BAKE_POLL_S"
+  done
+  remove_baked_images "$ami"
+  say "baked $ami in $(((SECONDS - t0) / 60))m; new test machines boot it"
+  say "$name's guest is off and its run state is gone, and AWS's reboot restarted its lifetime timer: \`omarchy-vm down $name\` now parks it"
+}
+
+# Deregisters the stack's baked images and deletes their snapshots (only after the image is gone:
+# AWS refuses to delete a snapshot an image uses). With KEEP (a bake), every available one but
+# KEEP: another bake's pending image is left alone. Without (server down), every one, pending
+# included. One that won't go is reported and the rest carry on, so a teardown isn't stopped.
+remove_baked_images() {
+  local keep=$1 filters old snaps s
+  filters=("Name=tag:TapestryOmarchyVm,Values=$STACK" "Name=tag:OmarchyVmRole,Values=base")
+  [[ -z $keep ]] || filters+=("Name=state,Values=available")
+  for old in $(adminc ec2 describe-images --owners self --filters "${filters[@]}" \
+    --query "Images[?ImageId!='$keep'].ImageId" --output text); do
+    snaps=$(adminc ec2 describe-images --image-ids "$old" --query 'Images[0].BlockDeviceMappings[].Ebs.SnapshotId' --output text) || snaps=""
+    if ! adminc ec2 deregister-image --image-id "$old" >/dev/null; then
+      say "couldn't deregister the baked image $old; its snapshots are kept"
+      continue
+    fi
+    for s in $snaps; do
+      if [[ $s == snap-* ]]; then adminc ec2 delete-snapshot --snapshot-id "$s" || say "couldn't delete snapshot $s (of the baked image $old)"; fi
+    done
+    say "removed the baked image $old"
+  done
+}
+
 cmd=${1:-}
 shift || true
 case $cmd in
@@ -773,6 +1148,9 @@ case $cmd in
   template)
     [[ ${1:-} == push ]] || usage
     session; template_push ;;
+  image)
+    [[ ${1:-} == bake ]] || usage
+    shift; image_bake "$@" ;;
   doctor) doctor ;;
   up) ws_up "$@" ;;
   reinstall)
@@ -798,15 +1176,15 @@ case $cmd in
     if [[ -n ${2:-} ]]; then hostc "$name" play <"$2"; else hostc "$name" play; fi ;;
   shot) name=${1:-}; [[ -n $name ]] || usage; valid_name "$name"; session; ws_shot "$@" ;;
   record) (($# >= 2)) || usage; valid_name "$1"; session; ws_record "$@" ;;
-  down)
-    name=${1:-}; [[ -n $name ]] || usage; valid_name "$name"; session
-    mkdir -p "$home/logs"
-    coderc delete "$name" --yes >"$home/logs/$name-delete.log" 2>&1 ||
-      { tail -n 5 "$home/logs/$name-delete.log" >&2; die "deleting $name failed (log: $home/logs/$name-delete.log)"; }
-    say "deleted $name (its machine is terminated)" ;;
+  down) name=${1:-}; [[ -n $name ]] || usage; valid_name "$name"; need jq; session; ws_down "$name" ;;
   gate) ws_gate "$@" ;;
   _git-ssh) session; gate_git_ssh "$@" ;;
-  list) session; coderc list -o json | jq -r '.[] | "\(.name)\t\(.latest_build.status)\t\(.created_at[0:16])"' ;;
+  list)
+    session
+    all=$(ws_json_all)
+    jq -r '.[] | "\(.name)\t\(.latest_build.status)\t\(.created_at[0:16])"' <<<"$all"
+    say "pool: $(pool_stopped "$all") stopped machine(s) ready (pool-*)"
+    for n in $(stray_stopped "$all"); do say "stopped outside the pool: $n; \`omarchy-vm down $n\` puts it back"; done ;;
   socks)
     name=${1:-}; [[ -n $name ]] || usage; valid_name "$name"; port=${2:-1080}
     [[ $port =~ ^[0-9]+$ ]] || die "socks: PORT is a number"

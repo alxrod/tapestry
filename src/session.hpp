@@ -468,6 +468,10 @@ class MapSession {
   void finishBring();
   // Windows tapestry gave no initial focus (an agent's; hc::setNoInitialFocus), to take it back on unmap.
   std::vector<PHLWINDOWREF> agent_no_initial_focus_;
+  // Windows the Map was drawing as they closed, which tapestry closed without Hyprland's close
+  // animation (onWindowClose). endQuietCloses takes that back once the close is over.
+  std::vector<PHLWINDOWREF> quiet_closes_;
+  void endQuietCloses();
 
   // Resolved via HyprlandAPI::findFunctionsByName (0 hooks) for polite X11 WM_DELETE_WINDOW close.
   void* xwm_window_for_xid_ = nullptr;

@@ -2068,16 +2068,20 @@ bool CanvasEngine::PointerDown(Point p, int button, int clicks, double now,
   gesture_.committed_before=committed;
   gesture_.world_start =
       ToWorld(p, viewport_, layout_.camera_x, layout_.camera_y);
-  // A middle drag pans Map from anywhere on it, over windows too: the mouse's
-  // pan, now that a primary drag on empty canvas selects.
+  gesture_.button = button;
+  // A middle drag pans Map from anywhere on it, over windows too. A mouse's
+  // primary drag pans from the ground and window bodies (SetPrimaryDragPans).
   if (button == 2 && layout_.mode == Mode::kMap && host_viewport_.contains(p)) {
     spread_card_ = 0;
     gesture_.kind = GestureKind::kMapPan;
     return true;
   }
-  // A secondary press (a right click, or a two-finger trackpad click) is the
-  // platform's own; it starts no Map gesture.
-  if (button != 1) return false;
+  // A secondary press (a right click, or a two-finger trackpad click) on the
+  // Map draws the selection rectangle from where a primary drag would: the
+  // bare ground or a window's body. Anywhere else, and outside the Map, it is
+  // the platform's own and starts no gesture.
+  const bool secondary = button == 3;
+  if (button != 1 && !(secondary && layout_.mode == Mode::kMap)) return false;
   const auto input_frame=CaptureMotion(now).frame;
   const auto presented = ProjectInputFrame(input_frame);
   if (StaleNativeInputHit(presented, p)) return false;
@@ -2102,6 +2106,7 @@ bool CanvasEngine::PointerDown(Point p, int button, int clicks, double now,
     if (spread.gathering) {
       for (const auto& member : spread.members)
         if (spread.clip.contains(p) && member.frame.contains(p)) {
+          if (secondary) return false;
           layout_.active = gesture_.before.active = gesture_.committed_before.active =
               spread.card;
           ToggleStackSpread(spread.card, now);
@@ -2110,6 +2115,7 @@ bool CanvasEngine::PointerDown(Point p, int button, int clicks, double now,
     } else {
       // Track reach wins over the member strips, including outside the view.
       if (spread.track_hit.contains(p)) {
+        if (secondary) return false;
         gesture_.kind = GestureKind::kStackScroll;
         gesture_.card = spread.card;
         ScrubSpread(spread, p, now);
@@ -2119,11 +2125,13 @@ bool CanvasEngine::PointerDown(Point p, int button, int clicks, double now,
       // reordered, wherever the opening has the top member; any other member
       // promotes.
       if (spread.count_hit.contains(p)) {
+        if (secondary) return false;
         spread_card_ = 0;
         return true;
       }
       for (const auto& member : spread.members)
         if (member.bounds.contains(p)) {
+          if (secondary) return false;
           gesture_.kind = GestureKind::kStackDrag;
           gesture_.card = spread.card;
           gesture_.window = member.window;
@@ -2138,14 +2146,18 @@ bool CanvasEngine::PointerDown(Point p, int button, int clicks, double now,
     if (it->clip.contains(p))
       for (const auto& member : it->members)
         if (member.frame.contains(p)) {
+          if (secondary) return false;
           layout_.active = gesture_.before.active = gesture_.committed_before.active = it->card;
           ToggleStackSpread(it->card, now);
           return true;
         }
   const Id old_spread = spread_card_;
-  spread_card_ = 0;
+  // A primary press past the spread gathers it; a secondary one only once it
+  // starts the selection rectangle, below.
+  if (!secondary) spread_card_ = 0;
   for (const auto& control : presented.unlink_controls)
     if (control.bounds.contains(p)) {
+      if (secondary) return false;
       auto draft = layout_;
       if (UnlinkMapDock(draft, control.dock, policy_)) {
         Remember(layout_);
@@ -2157,6 +2169,7 @@ bool CanvasEngine::PointerDown(Point p, int button, int clicks, double now,
     }
   for (const auto& control : presented.link_controls)
     if (control.bounds.contains(p)) {
+      if (secondary) return false;
       auto draft = layout_;
       std::vector<Id> selected;
       if (draft.tree) {
@@ -2196,6 +2209,7 @@ bool CanvasEngine::PointerDown(Point p, int button, int clicks, double now,
     if (!control)
       for (const auto& d : presented.dividers)
         if (d.hit.contains(p)) {
+          if (secondary) return false;
           gesture_.kind = GestureKind::kDockDivider;
           gesture_.node = d.node;
           return true;
@@ -2233,6 +2247,7 @@ bool CanvasEngine::PointerDown(Point p, int button, int clicks, double now,
     }
   }
   if (const Id stack = VisibleStackSheetAt(presented, layout_.mode, policy_, p)) {
+    if (secondary) return false;
     layout_.active = gesture_.before.active = gesture_.committed_before.active = stack;
     if (old_spread != stack) ToggleStackSpread(stack, now);
     return true;
@@ -2265,8 +2280,15 @@ bool CanvasEngine::PointerDown(Point p, int button, int clicks, double now,
     const auto h = it->hits;
     if (policy_.live_map && layout_.mode == Mode::kMap &&
         corner == ResizeCorner::kNone && h.content.contains(p)) {
+      spread_card_ = 0;
       gesture_.kind = GestureKind::kMapOpen;
       return true;
+    }
+    // A secondary press on a window's title bar, corner or controls starts
+    // nothing and selects nothing.
+    if (secondary) {
+      gesture_.card = gesture_.window = 0;
+      return false;
     }
     layout_.active = it->card;
     gesture_.before.active = it->card;
@@ -2308,12 +2330,17 @@ bool CanvasEngine::PointerDown(Point p, int button, int clicks, double now,
     return true;
   }
   if (live_front_body) return false;
-  // A primary drag on empty Map canvas draws the selection rectangle.
+  // A drag on empty Map canvas draws the selection rectangle (a mouse's
+  // primary drag pans instead: PointerMove).
   if (layout_.mode == Mode::kMap && host_viewport_.contains(p)) {
+    spread_card_ = 0;
     gesture_.kind = GestureKind::kSelection;
     return true;
   }
   return false;
+}
+void CanvasEngine::SetPrimaryDragPans(bool pans) {
+  if (!gesture_.moved) gesture_.primary_drag_pans = pans;
 }
 void CanvasEngine::PointerMove(Point p, double now) {
   const auto sync = SyncOnReturn(now);
@@ -2339,13 +2366,17 @@ void CanvasEngine::PointerMove(Point p, double now) {
   }
   const double dx = p.x - gesture_.start.x, dy = p.y - gesture_.start.y;
   if (std::hypot(dx, dy) < policy_.drag_threshold && !gesture_.moved) return;
-  if (gesture_.kind == GestureKind::kMapPan && !gesture_.moved) pan_velocity_ = {};
-  // A press on a Map window's content opens it on release; dragged instead,
-  // it draws the selection rectangle, as on empty canvas.
-  if (gesture_.kind == GestureKind::kMapOpen) {
-    gesture_.kind = GestureKind::kSelection;
+  // A press on the bare ground or a Map window's content (which opens it on
+  // release) that is dragged instead: a mouse's primary drag pans the Map; a
+  // trackpad's, or a secondary drag from either, draws the selection rectangle.
+  if (!gesture_.moved && (gesture_.kind == GestureKind::kMapOpen ||
+                          gesture_.kind == GestureKind::kSelection)) {
+    gesture_.kind = gesture_.button == 1 && gesture_.primary_drag_pans
+                        ? GestureKind::kMapPan
+                        : GestureKind::kSelection;
     gesture_.card = gesture_.window = 0;
   }
+  if (gesture_.kind == GestureKind::kMapPan && !gesture_.moved) pan_velocity_ = {};
   gesture_.moved = true;
   if (gesture_.kind == GestureKind::kStackDrag) {
     // Past the drag threshold the member detaches: the spread gathers and the

@@ -2,15 +2,17 @@
 # Runs on an omarchy-vm workspace machine (Ubuntu with /dev/kvm). `omarchy-vm` copies it there and
 # calls it over `coder ssh`; nothing here is meant to be typed by hand, though it can be.
 #
+#   omvm-host ready                 wait for the machine's own setup (cloud-init) to finish
 #   omvm-host fetch <stable|edge>   download Omarchy's sealed VM image, checked against its sha256
 #   omvm-host boot                  boot it with upstream vm-boot, wait for the desktop
+#   omvm-host shutdown              power the guest off and wait for QEMU to exit
 #   omvm-host install               read a source tarball on stdin; makepkg, pacman -U and
 #                                   `tapestry enable` inside the guest
 #   omvm-host guest <cmd>           run <cmd> in the guest over SSH (no desktop environment)
 #   omvm-host gsh <cmd>             run <cmd> in the guest with the desktop session's environment
 #   omvm-host key <chord>...        press chords: super+e, super+shift+return, esc, ...
 #   omvm-host type <text>           type text on the virtual keyboard (US layout)
-#   omvm-host mouse move X Y | click X Y [left|right|middle] | drag X1 Y1 X2 Y2
+#   omvm-host mouse move X Y | click X Y [left|right|middle] | drag X1 Y1 X2 Y2 [left|right|middle]
 #                   | wheel up|down [N] | hold KEY | release KEY
 #   omvm-host shot                  a PNG of the screen on stdout
 #   omvm-host record start|stop     Omarchy's own screen recorder; stop prints the video's path
@@ -143,9 +145,11 @@ cmd_mouse() {
       qmp "$(abs "$2" "$3")" "$(btn "$b" true)" "$(btn "$b" false)" ;;
     drag)
       num "$2"; num "$3"; num "$4"; num "$5"
-      cmds=("$(abs "$2" "$3")" "$(btn left true)")
+      local b=${6:-left}
+      [[ $b =~ ^(left|right|middle)$ ]] || die "button is left, right or middle"
+      cmds=("$(abs "$2" "$3")" "$(btn "$b" true)")
       for i in $(seq 1 25); do cmds+=("$(abs $(($2 + ($4 - $2) * i / 25)) $(($3 + ($5 - $3) * i / 25)))"); done
-      cmds+=("$(btn left false)")
+      cmds+=("$(btn "$b" false)")
       qmp "${cmds[@]}" ;;
     wheel)
       [[ ${2:-} =~ ^(up|down)$ ]] || die "usage: mouse wheel up|down [N]"
@@ -200,18 +204,55 @@ cmd_fetch() {
     touch "$dir/.verified"
   fi
   ln -sfn "$dir" "$VM/image"
+  prune_images "$dir"
   echo "omvm-host: image $sha verified" >&2
+}
+
+# Marks DIR as the image used last and removes every image but the two used last. A pool machine
+# fetches whatever channel each run asks for, and edge changes nightly, so a parked disk would
+# otherwise fill with old images. One without a .used mark (an interrupted download) goes too.
+prune_images() {
+  local dir=$1 keep d
+  touch "$dir/.used"
+  # The names are sha256 hex, so ls's output is safe to read.
+  # shellcheck disable=SC2012
+  keep=$(ls -td "$VM"/images/*/.used 2>/dev/null | head -n 2)
+  for d in "$VM"/images/*/; do
+    d=${d%/}
+    [[ -d $d ]] || continue
+    grep -qxF "$d/.used" <<<"$keep" || rm -rf "$d"
+  done
+}
+
+# The VM named in $VM/state is running: the process in its qemu.pid is alive and is QEMU. (After
+# the machine was stopped and started again, the state file and its socket file are still there,
+# but no QEMU, and the recorded PID may by now belong to some other process. `comm` is cut to 15
+# characters, hence "qemu-system-x86".)
+vm_running() {
+  local st pid
+  [[ -s $VM/state ]] || return 1
+  st=$(cat "$VM/state")
+  [[ -s $st/qemu.pid ]] || return 1
+  pid=$(cat "$st/qemu.pid")
+  [[ $(ps -o comm= -p "$pid" 2>/dev/null) == qemu-system-x86* ]]
 }
 
 cmd_boot() {
   [[ -f $VM/image/.verified ]] || die "no image (fetch first)"
-  if [[ -s $VM/state ]] && [[ -S $(cat "$VM/state")/qmp.sock ]]; then die "a VM is already running"; fi
+  vm_running && die "a VM is already running"
+  # Earlier runs' overlays (several GB each) and state: every boot starts from the image as it is.
+  rm -rf "$VM"/run/vm.* "$VM/state"
+  # And earlier runs' videos: `record stop` has copied each one out, and a pool machine would
+  # otherwise keep every run's.
+  rm -rf "$VM/videos"
   mkdir -p "$VM/run"
-  rm -f "$VM/state"
+  # The build cache's disk: outside the run overlay, so it outlives every boot on this machine.
+  # Sparse; ccache keeps itself under 8 GB on it.
+  [[ -f $VM/cache.qcow2 ]] || qemu-img create -q -f qcow2 "$VM/cache.qcow2" 16G
   (
     cd "$VM/image"
     SMP=4 MEM=6G SSH_PORT=2222 VM_STATE_DIR=$VM/run \
-      QEMU_EXTRA="-global virtio-vga.xres=$W -global virtio-vga.yres=$H -device virtio-tablet-pci -device virtio-keyboard-pci" \
+      QEMU_EXTRA="-global virtio-vga.xres=$W -global virtio-vga.yres=$H -device virtio-tablet-pci -device virtio-keyboard-pci -drive file=$VM/cache.qcow2,format=qcow2,if=none,id=c0 -device virtio-blk-pci,drive=c0,serial=omvmcache" \
       setsid nohup ./vm-boot "$VM/image/base.qcow2" >"$VM/boot.log" 2>&1 </dev/null &
   )
   for _ in $(seq 1 300); do grep -q 'ssh up' "$VM/boot.log" 2>/dev/null && break; sleep 1; done
@@ -261,26 +302,51 @@ new_session() {
   dismiss_welcome
 }
 
+# Writes how long each step took to $VM/install-timings.json (seconds; the receipt carries it).
 cmd_install() {
-  local tmp loaded=false
+  local tmp t0 t_copy t_enable t_relogin build loaded=false
   plugin_loaded && loaded=true
   tmp=$(mktemp)
   cat >"$tmp"
   [[ -s $tmp ]] || die "install reads a source tarball on stdin"
+  t0=$SECONDS
   guest_in 'cat > /tmp/tapestry-src.tar.gz' <"$tmp"
   rm -f "$tmp"
-  guest_in "GUEST_PASSWORD=$GUEST_PASSWORD bash -s" <<'GUEST'
+  t_copy=$((SECONDS - t0))
+  # The guest prints its own steps' seconds as JSON on its last line of stdout.
+  build=$(guest_in "GUEST_PASSWORD=$GUEST_PASSWORD bash -s" <<'GUEST'
 set -euo pipefail
 sudo_() { printf '%s\n' "$GUEST_PASSWORD" | sudo -S -p '' "$@"; }
 rm -rf ~/tapestry && mkdir ~/tapestry && tar -xzf /tmp/tapestry-src.tar.gz -C ~/tapestry
-deps=(base-devel cmake ninja pkgconf wf-recorder)
+t=$(date +%s)
+# The cache disk (omvm-host boot): ext4, made the first time, mounted for ccache. makepkg doesn't
+# clear the environment for build(), so exporting the launcher variables reaches CMake.
+cache_dev=/dev/disk/by-id/virtio-omvmcache
+if [[ -b $cache_dev ]]; then
+  sudo_ blkid "$cache_dev" >/dev/null 2>&1 || sudo_ mkfs.ext4 -q -L omvmcache "$cache_dev"
+  sudo_ mkdir -p /var/cache/omvm
+  mountpoint -q /var/cache/omvm || sudo_ mount "$cache_dev" /var/cache/omvm
+  sudo_ install -d -o "$(id -u)" -g "$(id -g)" /var/cache/omvm/ccache
+  export CCACHE_DIR=/var/cache/omvm/ccache CMAKE_C_COMPILER_LAUNCHER=ccache CMAKE_CXX_COMPILER_LAUNCHER=ccache
+fi
+deps=(base-devel cmake ninja pkgconf wf-recorder ccache)
 sudo_ pacman -S --needed --noconfirm "${deps[@]}" >/tmp/pacman.log 2>&1 ||
   sudo_ pacman -Sy --needed --noconfirm "${deps[@]}" >>/tmp/pacman.log 2>&1 || { tail -n 20 /tmp/pacman.log >&2; exit 1; }
+t_deps=$(( $(date +%s) - t ))
+if [[ -n ${CCACHE_DIR:-} ]]; then ccache -M 8G >/dev/null; ccache -z >/dev/null; fi
 cd ~/tapestry/packaging
 rm -f ./*.pkg.tar.zst
-t0=$(date +%s)
+t=$(date +%s)
 makepkg -f --noconfirm >/tmp/makepkg.log 2>&1 || { tail -n 60 /tmp/makepkg.log >&2; exit 1; }
-echo "omvm-host: makepkg (with its tests) took $(( $(date +%s) - t0 ))s" >&2
+t_makepkg=$(( $(date +%s) - t ))
+hits=0 misses=0
+if [[ -n ${CCACHE_DIR:-} ]]; then
+  stats=$(ccache --print-stats)
+  hits=$(awk -F'\t' '$1 == "direct_cache_hit" || $1 == "preprocessed_cache_hit" { s += $2 } END { print s + 0 }' <<<"$stats")
+  misses=$(awk -F'\t' '$1 == "cache_miss" { print $2 + 0 }' <<<"$stats")
+fi
+echo "omvm-host: makepkg (with its tests) took ${t_makepkg}s" >&2
+t=$(date +%s)
 # passkey-push depends on cable-uhid-bridge, which this checkout doesn't build: take it from the
 # latest release, checked against the release's SHA256SUMS.
 if ! pacman -Q cable-uhid-bridge >/dev/null 2>&1; then
@@ -292,11 +358,29 @@ if ! pacman -Q cable-uhid-bridge >/dev/null 2>&1; then
   curl -fsSLO "$asset"
   curl -fsSL "$sums" | grep " ${asset##*/}\$" | sha256sum -c --quiet
 fi
+t_bridge=$(( $(date +%s) - t ))
+t=$(date +%s)
 sudo_ pacman -U --noconfirm ./*.pkg.tar.zst >/tmp/pacman-u.log 2>&1 || { tail -n 20 /tmp/pacman-u.log >&2; exit 1; }
+t_pacman=$(( $(date +%s) - t ))
 sha256sum ./*.pkg.tar.zst > /tmp/tapestry-packages.sha256
+printf '{"deps":%d,"makepkg":%d,"bridge":%d,"pacman_install":%d,"ccache_hits":%d,"ccache_misses":%d}\n' \
+  "$t_deps" "$t_makepkg" "$t_bridge" "$t_pacman" "$hits" "${misses:-0}"
 GUEST
-  [[ $loaded == false ]] || new_session
+  )
+  # Logging in again is its own step, timed only when it happens (a plugin was loaded before).
+  if [[ $loaded == true ]]; then
+    t0=$SECONDS
+    new_session
+    t_relogin=$((SECONDS - t0))
+  fi
+  t0=$SECONDS
   gsh 'tapestry enable >/tmp/tapestry-enable.log 2>&1 || { tail -n 30 /tmp/tapestry-enable.log >&2; exit 1; }; tapestry status' >&2
+  t_enable=$((SECONDS - t0))
+  jq -n --argjson copy "$t_copy" --argjson guest "$(tail -n 1 <<<"$build")" --argjson enable "$t_enable" \
+    --argjson relogin "${t_relogin:-null}" \
+    '{copy: $copy} + $guest + (if $relogin == null then {} else {relogin: $relogin} end) + {enable: $enable}' >"$VM/install-timings.json"
+  echo "omvm-host: install steps: $(jq -r 'to_entries | map(select(.key | startswith("ccache_") | not)) | map("\(.key) \(.value)s") | join(", ")' "$VM/install-timings.json")" >&2
+  echo "omvm-host: ccache: $(jq -r '"\(.ccache_hits // 0) hits, \(.ccache_misses // 0) misses"' "$VM/install-timings.json")" >&2
 }
 
 cmd_record() {
@@ -339,6 +423,8 @@ cmd_receipt() {
     --arg video_sha256 "$(sha256sum "$video" | cut -d' ' -f1)" \
     --arg seconds "$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$video")" \
     --arg resolution "$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "$video")" \
+    --argjson up "$(cat "$VM/timings.json" 2>/dev/null || echo null)" \
+    --argjson install "$(cat "$VM/install-timings.json" 2>/dev/null || echo null)" \
     '{
       omarchy: { channel: $manifest[0].channel, version: $manifest[0].version, omarchy_version: $manifest[0].omarchy_version,
                  image: $manifest[0].vm.url, image_sha256: $manifest[0].vm.sha256 },
@@ -348,7 +434,8 @@ cmd_receipt() {
       machine: { instance_type: $instance_type, market: $market, region: $region,
                  guest: "QEMU/KVM, 4 vCPU, 6 GiB, virtio-vga 1920x1200, virtio tablet and keyboard" },
       video: { sha256: $video_sha256, seconds: ($seconds | tonumber), resolution: $resolution,
-               recorder: "omarchy capture screenrecording --fullscreen" }
+               recorder: "omarchy capture screenrecording --fullscreen" },
+      timings: { up: $up, install: $install }
     }'
 }
 
@@ -385,11 +472,26 @@ cmd_probe() {
   gsh '"$HOME/capacity/probe" '"$(printf '%q ' "$@")"
 }
 
+# Powers the guest off cleanly (its cache disk is a filesystem) and waits for QEMU to exit; kills
+# QEMU after 60 seconds. Nothing to do when no VM runs.
+cmd_shutdown() {
+  vm_running || return 0
+  local st pid
+  st=$(cat "$VM/state")
+  pid=$(cat "$st/qemu.pid")
+  guest "sync; printf '%s\\n' '$GUEST_PASSWORD' | sudo -S -p '' systemctl poweroff" >/dev/null 2>&1 || true
+  for _ in $(seq 1 60); do kill -0 "$pid" 2>/dev/null || return 0; sleep 1; done
+  kill "$pid" 2>/dev/null || true
+  echo "omvm-host: the guest didn't power off in 60 s; stopped QEMU" >&2
+}
+
 cmd=${1:-}
 shift || true
 case $cmd in
+  ready) wait_ready ;;
   fetch) cmd_fetch "$@" ;;
   boot) cmd_boot ;;
+  shutdown) cmd_shutdown ;;
   install) cmd_install ;;
   guest) guest "$@" ;;
   gsh) gsh "$@" ;;

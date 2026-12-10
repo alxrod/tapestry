@@ -473,9 +473,19 @@ void MapSession::publishNativeSizes(WorkspaceId ws_id, WorkspaceCanvasState& sta
     sizes[wid] = {std::round(size.x), std::round(size.y)};
   }
   auto& published = published_sizes_[ws_id];
-  if (published.configuration != 0 && published.levels_generation == state.levelsGeneration() &&
-      published.sizes == sizes)
-    return;
+  if (published.configuration != 0 && published.levels_generation == state.levelsGeneration()) {
+    if (published.sizes == sizes) return;
+    // A window leaving an open Map (closed, moved away, floated) resizes no other window: the
+    // tiling is frozen while the Map is open, and removeWindow already took its card away.
+    // Publishing again would lay the working set out again (arrangeWorkingSet), which scrolls the
+    // Map back to it when the user had scrolled part of it off screen: the other cards, their
+    // scale and the scroll stay as they are. Only while no card moved between levels
+    // (levelsGeneration): a level switch, a group op, or a group emptied by the close republishes.
+    if (state.mapOpen() && state.onlyWindowsLeft(published.sizes, sizes)) {
+      published.sizes = std::move(sizes);
+      return;
+    }
+  }
   // Whether a window's size is new: one sized for the first time, or not the size it was last
   // published at in whichever level's Map. A level switch or a group op alone republishes the
   // same sizes, which moves no card and must not snap hand-dragged working-set cards back.
@@ -924,9 +934,10 @@ bool MapSession::openMap(PHLMONITOR mon) {
   st->openOnTiledLevel(now);
   setMapTitleReserve(workingAreaLocal(mon), st->engine().policy());
   st->engine().SetViewport(workingAreaLocal(mon), now);
-  // SUPER+F ends with the Map: a full-width window goes back to its width before, before the Map
-  // reads the windows' sizes (and is frozen), so its card is that size.
-  if (auto* algo = canvasAlgorithmFor(mon->m_activeWorkspace)) algo->endFullWidth();
+  // SUPER+F is set aside for the Map: a full-width window goes back to its width before, before
+  // the Map reads the windows' sizes (and is frozen), so its card is that size. It is full width
+  // again when the Map closes or picks it (setFrozen(false)).
+  if (auto* algo = canvasAlgorithmFor(mon->m_activeWorkspace)) algo->setFullWidthAside();
   publishNativeSizes(ws_id, *st, now);
   // Every card at its window's size, whatever resized it since (a repair, an earlier fit
   // canvas-core refused): the Map shows each window as Working mode left it.
@@ -1015,6 +1026,12 @@ void MapSession::finishMapClose(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanv
     if (dialog_focus && hc::mapped(dialog_focus) && !dialog_focus->isHidden()) {
       // Not a fallback, which an agent's window refuses (agent::refuseAgentFocus): the user had it.
       Desktop::focusState()->fullWindowFocus(dialog_focus, Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE);
+    } else if (auto* algo = canvasAlgorithmFor(mon->m_activeWorkspace);
+               algo && algo->fullWidthWindow() && hc::mapped(algo->fullWidthWindow())) {
+      // The window SUPER+F made full width, full width again (setFrozen(false) above), as
+      // restoreFullscreen focuses a window it puts back in fullscreen. One a group op took out of
+      // the tiled level was hidden above, which took it out of the row.
+      Desktop::focusState()->fullWindowFocus(algo->fullWidthWindow(), Desktop::FOCUS_REASON_NEW_WINDOW);
     } else if (!st.activeWindows().empty()) {
       if (auto w = findWindowById(*st.activeWindows().begin())) {
         Desktop::focusState()->fullWindowFocus(w, Desktop::FOCUS_REASON_NEW_WINDOW);
@@ -1566,6 +1583,8 @@ void MapSession::damageNativeSurfaceInMap(PHLMONITOR mon, PHLWINDOW w,
 // the agent's on a Hyprland without agent support (kAgentSupported); there a window only tiles.
 void MapSession::onWindowOpenEarly(PHLWINDOW w) {
   if (!w || hc::overrideRedirect(w)) return;
+  // A window closed from the Map and mapped again before the next frame animates in as usual.
+  if (!quiet_closes_.empty()) endQuietCloses();
   // A window asked for by title (the onboarding tour's practice windows) goes straight to the Map
   // on its tapestry, as an agent's does, so it never shows tiled first. Elsewhere it opens as usual.
   if (!arrivals_.empty() && arrivals_.take(hc::title(w), nowMs())) {
@@ -1929,6 +1948,15 @@ void MapSession::finishBring() {
 
 void MapSession::onWindowClose(PHLWINDOW w) {
   if (!w) return;
+  // A window the Map draws as a card goes with its card, and nothing else shows: Hyprland's close
+  // animation would fade a snapshot of the window out where it tiles and at its tiled size, a
+  // rectangle over the Map larger than the card (and for a Map-only window, one the layout
+  // unhides as it leaves). Hyprland sends this event before it takes that snapshot
+  // (CWindow::unmapWindow), and takes none of a window with no animations.
+  if (const auto mon = w->m_monitor.lock(); mon && w->m_ruleApplicator && mapDrawsWindow(w, mon)) {
+    w->m_ruleApplicator->noAnim().set(true, Desktop::Types::PRIORITY_LAYOUT);
+    quiet_closes_.emplace_back(w);
+  }
   max_sizes_.forget(stableWindowId(w));
   // Hyprland keeps a window object across an unmap and maps it again (a long-lived portal that
   // shows one chooser window each time), and never clears its no-initial-focus flag: take
@@ -1961,6 +1989,16 @@ void MapSession::onWindowClose(PHLWINDOW w) {
     followViewChange(*owning, *st, outcome);
     if (auto mon = w->m_monitor.lock()) damageMapViewport(mon);
   }
+}
+
+// Only tapestry's slot, so a window rule's or set_prop's no-anim stays. Hyprland keeps a window
+// object across an unmap and can map it again (a portal's chooser), which then animates as usual.
+void MapSession::endQuietCloses() {
+  for (const auto& ref : quiet_closes_) {
+    if (const auto w = ref.lock(); w && w->m_ruleApplicator)
+      w->m_ruleApplicator->noAnim().unset(Desktop::Types::PRIORITY_LAYOUT);
+  }
+  quiet_closes_.clear();
 }
 
 void MapSession::onWindowMoveToWorkspace(PHLWINDOW w, PHLWORKSPACE dst_ws) {
@@ -2240,6 +2278,9 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
   }
 
   if (event.stage == RENDER_PRE) {
+    // The windows closed since the last frame have unmapped, past the snapshot they had no
+    // animation for.
+    if (!quiet_closes_.empty()) endQuietCloses();
     pruneNonCanvasWorkspaces();
     // Before beginRender() takes this frame's damage: the tour's highlights where they moved.
     if (!tour_highlights_.empty() || tour_drawn_.contains(mon.get())) damageTourHighlights(mon);

@@ -23,7 +23,7 @@ it (`makepkg`, so the plugin is built against that VM's exact Hyprland), install
 
 ```sh
 vm=tools/omarchy-vm/omarchy-vm
-$vm up tap-<topic>                 # ~7 min: machine, image download, boot, makepkg with tests, install
+$vm up tap-<topic>                 # ~3 min from the pool, ~5 min on a new machine: claim or create, boot, makepkg (ccache) with tests, install
 $vm sh tap-<topic> tapestry status # every check uses the product's own commands
 $vm shot tap-<topic> /tmp/before.png   # look at it (Read the PNG) to find pixel positions
 ```
@@ -69,7 +69,9 @@ on (`tapestry status`, `hyprctl ...`) when that makes the proof clearer.
 (wrong coordinates, a notification in the way), fix the script and record again.
 
 **Always `down`**, also after a failure: a machine left up costs money until its 4-hour limit.
-`$vm list` shows what is still up.
+`down` parks an on-demand machine, stopped, as `pool-N` for the next `up` to reuse (or deletes it
+when the pool is full); `$vm list` shows what is still up and what waits in the pool. Don't name
+your own workspace `pool-N`, and leave the `pool-N` machines alone.
 
 After changing the branch, `$vm reinstall tap-<topic>` rebuilds and reinstalls without a new
 machine, then logs out and back in, because Hyprland loads a new plugin only in a new session; it
@@ -96,8 +98,8 @@ fails if that session isn't running the build it just installed. Windows open be
   `omarchy-*` commands work. The guest's sudo password is `omarchy`.
 - `--channel stable` tests Omarchy's stable image; the default is edge (Omarchy's nightly).
 - The scroll wheel doesn't pan the Map through the virtual mouse yet; show panning another way.
-- Spot machines can be interrupted. If `up` or a command fails because the machine is gone,
-  `down` and `up` again (`--on-demand` avoids it).
+- Machines are on-demand by default. A `--spot` machine is cheaper but can be interrupted; if
+  `up` or a command fails because it is gone, `down` and `up` again.
 
 ## The merge gate
 

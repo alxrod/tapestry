@@ -4,10 +4,9 @@
 #
 #   tapestry enable          Load the tapestry plugin, bind SUPER+E / SUPER+L, add the menu row
 #                            and the shell plugins (dock, notifications, menu, island, welcome);
-#                            link the agent skills into Claude Code's, Codex's and ~/.agents'
-#                            skills;
-#                            ready agent computer use (hypruse, deskpilot's plugin built) and
-#                            make Claude Code Omarchy's default agent when none is chosen
+#                            link the agent skills wherever Omarchy links its own (each agent's
+#                            skills folder);
+#                            ready agent computer use (hypruse, deskpilot's plugin built)
 #   tapestry enable --reopen-welcome  The same, then reopen the welcome window (its Turn on)
 #   tapestry disable         Undo enable: tapestries tile, Omarchy's plugins come back, the plugin
 #                            is unloaded
@@ -167,11 +166,11 @@ GLASSES_TIME_DIR="$HOME/.config/omarchy/plugins/tapestry.glasses-time"
 SKILLS_SRC=${OMARCHY_CANVAS_SKILLS:-/usr/share/omarchy-tapestry/skills}
 read -ra SKILLS <<<"${OMARCHY_CANVAS_SKILL_NAMES:-tapestry-agent tapestry-present}"
 SKILLS_CHECKOUT_DIR=agents/skills
-# Claude Code (~/.claude), Omarchy's default agent, always gets them: its skills folder is made
-# when it is missing, as Omarchy's own skill linker does, so a Claude Code installed after enable
-# finds them. Codex and ~/.agents only when their own folder is there.
-SKILL_CLAUDE_DIR="$HOME/.claude"
-SKILL_AGENT_DIRS=("$SKILL_CLAUDE_DIR" "$HOME/.codex" "$HOME/.agents")
+# The agent folders are the ones Omarchy's own skill linker (omarchy-agent-skills-link) links its
+# skills into, each made when missing as Omarchy makes them, so whichever agent Omarchy runs reads
+# Tapestry's skills where it reads Omarchy's, with nothing for the user to choose. Hermes' profiles
+# too, those that are there.
+SKILL_AGENT_DIRS=("$HOME/.agents" "$HOME/.claude" "$HOME/.codex" "$HOME/.pi/agent" "$HOME/.gemini/config" "$HOME/.hermes")
 # Agent computer use (every `tapestry agent` verb, and the skill that teaches it) needs Hyprland
 # 0.57, which Omarchy 4.6 ships: deskpilot's Hyprland plugin, which carries an agent's clicks and
 # keys, doesn't build against 0.56 (Omarchy 4.5). There the verbs refuse, the skill isn't linked,
@@ -715,16 +714,18 @@ skill_link_ours() { # skill_link_ours LINK NAME
   [[ $target == "$SKILLS_SRC/$2" || $target == */"$SKILLS_CHECKOUT_DIR/$2" ]]
 }
 
-# The agent folders that get the skills: Claude Code's always, the others when they are there.
+# The agent folders that get the skills: Omarchy's list, and each Hermes profile there.
 skill_agent_dirs() {
   local dir
-  for dir in "${SKILL_AGENT_DIRS[@]}"; do
-    [[ $dir == "$SKILL_CLAUDE_DIR" || -d $dir ]] && echo "$dir"
+  printf '%s\n' "${SKILL_AGENT_DIRS[@]}"
+  for dir in "$HOME"/.hermes/profiles/*/; do
+    if [[ -d $dir ]]; then echo "${dir%/}"; fi
   done
 }
 
-# Links each skill into the skills folder of each agent (skill_agent_dirs), replacing a link of
-# ours that points elsewhere; an agent installed later gets them at the next refresh. Anything else
+# Links each skill into the skills folder of each agent (skill_agent_dirs), making it when missing
+# (as Omarchy does), replacing a link of ours that points elsewhere; a Hermes profile added later
+# gets them at the next refresh. Anything else
 # already there is the user's and stays (said so with --say, from enable). Never fatal: a link that
 # can't be made is a note on stderr.
 skill_link() {
@@ -749,7 +750,8 @@ skill_link() {
 skill_unlink() {
   local name dir link
   for name in "${SKILLS[@]}"; do
-    for dir in "${SKILL_AGENT_DIRS[@]}"; do
+    for dir in "${SKILL_AGENT_DIRS[@]}" "$HOME"/.hermes/profiles/*/; do
+      dir=${dir%/}
       link=$dir/skills/$name
       if skill_link_ours "$link" "$name" && ! rm -f "$link" 2>/dev/null; then
         echo "tapestry: couldn't remove the $name skill's link at $link" >&2
@@ -882,25 +884,6 @@ skill_sync() {
   fi
 }
 
-# Omarchy's default coding agent (`omarchy default agent`, what Omarchy's agent launcher and the
-# omnibar open): Claude Code when none is chosen and Claude Code is installed, by Omarchy's own
-# command, so Omarchy adds its launcher as when picked in the menu. One already chosen is never
-# changed. Without Claude Code, the one command that installs it and makes it the default. Nothing
-# on an Omarchy without the command. --installed and --select (set it without opening the agent)
-# are Omarchy's own flags.
-default_agent_setup() {
-  command -v omarchy-default-agent >/dev/null 2>&1 || return 0
-  [[ -z $(omarchy-default-agent 2>/dev/null) ]] || return 0
-  if omarchy-default-agent --installed claude >/dev/null 2>&1; then
-    if omarchy-default-agent --select claude >/dev/null 2>&1; then
-      echo "tapestry: Claude Code is now Omarchy's default agent (none was chosen; 'omarchy default agent' changes it)"
-    else
-      echo "tapestry: couldn't make Claude Code Omarchy's default agent: run 'omarchy default agent claude'" >&2
-    fi
-  else
-    echo "tapestry: Omarchy has no default agent: 'omarchy default agent claude' installs Claude Code and makes it the default" >&2
-  fi
-}
 
 # prebuilt or source (install.sh), aur (yay lists it as foreign) or manual (built by hand).
 install_source() {
@@ -1096,7 +1079,6 @@ cmd_enable() {
   reload
   load_plugin
   refresh_shell
-  default_agent_setup
   agent_tools_prepare
   # A session that already ran an older plugin keeps it: Hyprland doesn't load a path twice.
   plugin_state
@@ -1236,7 +1218,7 @@ agent_status() {
   if command -v omarchy-default-agent >/dev/null 2>&1; then
     local agent
     agent=$(omarchy-default-agent 2>/dev/null || true)
-    [[ -n $agent ]] || agent="none ('omarchy default agent claude' picks Claude Code)"
+    [[ -n $agent ]] || agent="none (choose one in Omarchy's Agents panel, or 'omarchy default agent NAME')"
     echo "default agent: $agent"
   fi
   skill_wanted || return 0
@@ -1882,7 +1864,7 @@ cmd_dev() {
 
 # --- Agents ---------------------------------------------------------------------------------
 #
-# `tapestry agent ...`: a coding agent (Claude Code or Codex in a terminal, a T3 Code thread)
+# `tapestry agent ...`: a coding agent (Omarchy's default agent in a terminal, a T3 Code thread)
 # started from a tapestry workspace acts on app windows there through deskpilot's Hyprland plugin,
 # which sends input to the target window's own pointer and keyboard: the user's cursor and focus
 # never move. The tapestry plugin shows the agent's ring on the windows it claims and marks
@@ -4136,7 +4118,7 @@ cmd_agent() {
   case $verb in
     home | window | open | cards | place | present | stow | close | arrange | claim | release | click | type | hypruse)
       agent_require_hyprland
-      # First-run check: skills missing from an agent's folder emptied since enable (Claude Code
+      # First-run check: skills missing from an agent's folder emptied since enable (an agent
       # removed and installed again, say) are linked again, quietly, as refresh would. Before the
       # home's check, which exits for an agent not started from a tapestry; inside a sandbox the
       # links can't be made, and the next run outside it makes them.
@@ -4315,110 +4297,102 @@ onboarding_row() {
       fix: {label: $fix, argv: $ARGS.positional, detached: $detached}}' --args -- "$@"
 }
 
-# The welcome window's setup checklist. States: done, todo, optional, unavailable. The wear row
-# is a setting: a switch, not a state. tapestry_here says whether the focused workspace is a
-# tapestry (the tour runs only on one), decided as welcome --auto decides it.
+# Each checklist row's subtitle, shown done or not: what Tapestry does for that thing.
+ONBOARDING_SUBTITLES=$(jq -cn '{
+  tapestry: "A Hyprland plugin draws the layout and the Map. Shell plugins coordinate the windows, dock, and notification placement when wearing glasses",
+  computer: "Agents see your windows with hypruse (window lists, screenshots, controls by name) and click and type through deskpilot'"'"'s Hyprland plugin, straight into the window, so your pointer and keyboard stay yours",
+  wear: "With XREAL glasses, the laptop screen takes over while the glasses are off your head",
+  passkey: "Pair your phone so passkeys push notifications straight to your phone and don'"'"'t require scanning a QR code when you'"'"'re in the glasses"
+}')
+# The default layout's label and subtitle follow its switch, one line each.
+DEFAULT_ON_SUBTITLE="Every new workspace opens as a tapestry: its windows on one canvas, seen whole in the Map"
+DEFAULT_OFF_SUBTITLE="New workspaces open in Omarchy's tiling; SUPER+L makes any one a tapestry"
+
+# The welcome window's setup checklist: only what the user can act on. One row says whether
+# Tapestry is on and up to date, with the one button that gets it there: Turn on (not enabled, or
+# enabled but not loaded), Update (Hyprland changed since the plugin was built), or Refresh (shell
+# plugin copies older than the package, or an agent's skills folder missing the Tapestry skill).
+# Then the steps a user takes, done or not: Tapestry as the default layout (a switch; off runs
+# `tapestry default dwindle`, Omarchy's own default) and agent computer use (on an Omarchy new
+# enough for it). The coding agent is Omarchy's to choose, and the skills are linked wherever
+# Omarchy links its own, so neither asks anything. Rows with "section": "optional" are the optional
+# features: wear detection (a switch) and a phone for passkeys (when passkey-push is installed).
+# Nothing the user can't change is listed. States: done, todo, optional, and off; a switch is done
+# when on and off when off, which the window shows as a check or a cross. Every row has a subtitle
+# (ONBOARDING_SUBTITLES; the default layout's label and subtitle follow its switch), shown done or
+# not; a row's detail says what's missing. plugin_on says whether the plugin is loaded and
+# map_available whether the Map runs here (the tour needs one and its text uses the other);
+# tapestry_here whether the focused workspace is a tapestry (the tour runs only on one), decided as
+# welcome --auto decides it.
 cmd_onboarding() {
   [[ ${1:-} == --json ]] || usage 1
-  local rows=() loaded=no features default_mode wear_on=false show=true here=false
+  local rows=() loaded=no features default_mode wear_on=false show=true here=false map=false on=false
+  local stale_shell=no skills_missing=no
   plugin_loaded && loaded=yes
+  [[ -f $STUB && $loaded == yes ]] && on=true
+  sync_copies check && stale_shell=yes
+  if skill_wanted && [[ -f $STUB ]] && ! skills_linked; then skills_missing=yes; fi
 
-  if [[ -f $STUB && $loaded == yes ]]; then
-    rows+=("$(onboarding_row enabled "Tapestry is on" "done" "The layout, the Map and the shell plugins are running")")
+  if [[ ! -f $STUB ]]; then
+    rows+=("$(onboarding_row tapestry "Tapestry is up to date" todo "Tapestry is off: turn it on to load the layout, the Map and the shell plugins" "Turn on~" tapestry enable --reopen-welcome)")
+  elif [[ $(hyprland_match) == no ]]; then
+    rows+=("$(onboarding_row tapestry "Tapestry is up to date" todo "Hyprland changed since the plugin was built, so it won't load until it's updated" "Update~" omarchy-launch-floating-terminal-with-presentation "tapestry update")")
+  elif [[ $loaded != yes ]]; then
+    rows+=("$(onboarding_row tapestry "Tapestry is up to date" todo "The plugin isn't loaded" "Turn on~" tapestry enable --reopen-welcome)")
+  elif [[ $stale_shell == yes ]]; then
+    rows+=("$(onboarding_row tapestry "Tapestry is up to date" todo "Some shell plugins are older than the package" "Refresh~" tapestry refresh --restart-shell)")
+  elif [[ $skills_missing == yes ]]; then
+    rows+=("$(onboarding_row tapestry "Tapestry is up to date" todo "An agent's skills folder lacks the Tapestry skill" "Refresh" tapestry refresh)")
   else
-    rows+=("$(onboarding_row enabled "Tapestry is on" todo "Load the plugin and add the shell plugins and menu rows" "Turn on~" tapestry enable --reopen-welcome)")
-  fi
-
-  case $(hyprland_match) in
-    yes) rows+=("$(onboarding_row hyprland "Built for this Hyprland" "done" "The plugin matches the Hyprland installed now")") ;;
-    no) rows+=("$(onboarding_row hyprland "Built for this Hyprland" todo "Hyprland changed since the plugin was built, so it won't load until it's updated" "Update~" omarchy-launch-floating-terminal-with-presentation "tapestry update")") ;;
-    missing) rows+=("$(onboarding_row hyprland "Built for this Hyprland" unavailable "The tapestry plugin isn't installed")") ;;
-    *) rows+=("$(onboarding_row hyprland "Built for this Hyprland" unavailable "Couldn't read Hyprland's build ID")") ;;
-  esac
-
-  if sync_copies check; then
-    rows+=("$(onboarding_row shell "Shell plugins up to date" todo "Some copied shell plugins are older than the package" "Refresh~" tapestry refresh --restart-shell)")
-  else
-    rows+=("$(onboarding_row shell "Shell plugins up to date" "done" "The copied shell plugins match the package")")
+    rows+=("$(onboarding_row tapestry "Tapestry is up to date" "done" "On, and the plugin, shell plugins and agent skill match this install")")
   fi
 
   features=$([[ -s $DISABLED_FEATURES ]] && sed -n 's/^features=//p' "$DISABLED_FEATURES" | head -n 1 || true)
-  if [[ $loaded != yes ]]; then
-    rows+=("$(onboarding_row map "Map available" unavailable "Turn Tapestry on first")")
-  elif [[ -n $features ]]; then
-    rows+=("$(onboarding_row map "Map available" unavailable "Off on this machine: $features")")
-  else
-    rows+=("$(onboarding_row map "Map available" "done" "SUPER+E or three fingers up opens it")")
-  fi
+  [[ $loaded == yes && -z $features ]] && map=true
 
   default_mode=$(omarchy-hyprland-workspace-layout-default 2>/dev/null || echo unknown)
+  local default_on=false default_label="Tapestry isn't the default layout" default_sub=$DEFAULT_OFF_SUBTITLE
   if [[ $default_mode == tapestry ]]; then
-    rows+=("$(onboarding_row default "Tapestry is the default layout" "done" "New workspaces open as tapestries")")
-  else
-    rows+=("$(onboarding_row default "Tapestry is the default layout" optional "New workspaces open as $default_mode; SUPER+L makes any one a tapestry" "Make default" tapestry default tapestry)")
+    default_on=true default_label="Tapestry is the default layout" default_sub=$DEFAULT_ON_SUBTITLE
   fi
+  rows+=("$(jq -cn --argjson on "$default_on" --arg label "$default_label" --arg sub "$default_sub" '{id: "default",
+    label: $label, subtitle: $sub, state: (if $on then "done" else "off" end),
+    toggle: {on: $on, on_argv: ["tapestry", "default", "tapestry"], off_argv: ["tapestry", "default", "dwindle"]}}')")
 
-  [[ $(wear_state) == on ]] && wear_on=true
-  rows+=("$(jq -cn --argjson on "$wear_on" '{id: "wear", label: "XREAL wear detection",
-    detail: "The laptop takes over while the glasses are off your head",
-    toggle: {on: $on, on_argv: ["tapestry", "wear", "on"], off_argv: ["tapestry", "wear", "off"]}}')")
-
-  if ! command -v "$PASSKEY_PUSH" >/dev/null 2>&1; then
-    rows+=("$(onboarding_row passkey "Phone connected for passkeys" unavailable "passkey-push isn't installed")")
-  elif [[ -s $PASSKEY_CONNECTED ]]; then
-    rows+=("$(onboarding_row passkey "Phone connected for passkeys" "done" "Passkey sign-ins arrive on your phone")")
-  else
-    rows+=("$(onboarding_row passkey "Phone connected for passkeys" todo "Sign in with your phone's passkeys without scanning a QR code" "Connect phone~" "$PASSKEY_PUSH" pair --menu)")
-  fi
-
-  # What a coding agent started from a tapestry needs (tapestry status says the same): Omarchy's
-  # default agent, a dictation backend to talk to it, the agent skills' links, and agent computer
-  # use (hypruse, deskpilot and its plugin built).
-  if command -v omarchy-default-agent >/dev/null 2>&1; then
-    local agent
-    agent=$(omarchy-default-agent 2>/dev/null || true)
-    if [[ -n $agent ]]; then
-      rows+=("$(onboarding_row agent "Default coding agent" "done" "Omarchy's agent launcher opens $agent")")
-    elif omarchy-default-agent --installed claude >/dev/null 2>&1; then
-      rows+=("$(onboarding_row agent "Default coding agent" todo "None is chosen; Claude Code is installed" "Use Claude Code" omarchy-default-agent --select claude)")
-    else
-      rows+=("$(onboarding_row agent "Default coding agent" todo "None is chosen: install Claude Code and make it the default" "Install~" omarchy-launch-floating-terminal-with-presentation "omarchy-default-agent --install claude")")
-    fi
-  fi
-  if command -v omarchy-default-dictation >/dev/null 2>&1; then
-    local dictation
-    if dictation=$(omarchy-default-dictation 2>/dev/null) && [[ -n $dictation ]]; then
-      rows+=("$(onboarding_row dictation "Dictation" "done" "ALT+SPACE, or holding Right Alt, dictates through $dictation")")
-    else
-      rows+=("$(onboarding_row dictation "Dictation" optional "No dictation backend: pick one in Omarchy's Setup > Defaults > Dictation")")
-    fi
-  fi
-  if ! skill_wanted; then
-    rows+=("$(onboarding_row skills "Agent skill linked" unavailable "$AGENT_UNSUPPORTED")")
-    rows+=("$(onboarding_row computer "Agent computer use ready" unavailable "$AGENT_UNSUPPORTED")")
-  else
-    if [[ ! -f $STUB ]]; then
-      rows+=("$(onboarding_row skills "Agent skill linked" unavailable "Turn Tapestry on first")")
-    elif skills_linked; then
-      rows+=("$(onboarding_row skills "Agent skill linked" "done" "Claude Code and your other agents know tapestry agent")")
-    else
-      rows+=("$(onboarding_row skills "Agent skill linked" todo "An agent's skills folder lacks the Tapestry skill" "Link" tapestry refresh)")
-    fi
-    local missing
+  # Agent computer use (hypruse, deskpilot and its plugin built). The skills' links are part of the
+  # first row; the coding agent is Omarchy's to choose, so it has no row.
+  if skill_wanted; then
+    local missing computer
     missing=$(agent_needs_missing)
     if [[ -n $missing ]]; then
-      rows+=("$(onboarding_row computer "Agent computer use ready" todo "Needs $missing from Arch's repositories" "Install~" omarchy-launch-floating-terminal-with-presentation "sudo pacman -S --needed $missing && tapestry refresh")")
+      computer=$(onboarding_row computer "Agent computer use ready" todo "Needs $missing from Arch's repositories" "Install~" omarchy-launch-floating-terminal-with-presentation "sudo pacman -S --needed $missing && tapestry refresh")
     elif [[ -n $(hypruse_cmd) ]] && grep -qsF "$DESKPILOT_PIN" "$(uv tool dir 2>/dev/null)/deskpilot/uv-receipt.toml" && deskpilot_built; then
-      rows+=("$(onboarding_row computer "Agent computer use ready" "done" "hypruse and deskpilot are installed, deskpilot's plugin is built")")
+      computer=$(onboarding_row computer "Agent computer use ready" "done" "hypruse and deskpilot are installed, deskpilot's plugin is built")
     else
-      rows+=("$(onboarding_row computer "Agent computer use ready" todo "Install hypruse and deskpilot and build deskpilot's plugin (a minute or two)" "Prepare~" omarchy-launch-floating-terminal-with-presentation "tapestry refresh")")
+      computer=$(onboarding_row computer "Agent computer use ready" todo "Install hypruse and deskpilot and build deskpilot's plugin (a minute or two)" "Prepare~" omarchy-launch-floating-terminal-with-presentation "tapestry refresh")
+    fi
+    rows+=("$computer")
+  fi
+
+  # The optional features.
+  [[ $(wear_state) == on ]] && wear_on=true
+  rows+=("$(jq -cn --argjson on "$wear_on" '{id: "wear", section: "optional", label: "XREAL wear detection",
+    state: (if $on then "done" else "off" end),
+    toggle: {on: $on, on_argv: ["tapestry", "wear", "on"], off_argv: ["tapestry", "wear", "off"]}}')")
+  if command -v "$PASSKEY_PUSH" >/dev/null 2>&1; then
+    if [[ -s $PASSKEY_CONNECTED ]]; then
+      rows+=("$(onboarding_row passkey "Phone connected for passkeys" "done" "Passkey sign-ins arrive on your phone" | jq -c '.section = "optional"')")
+    else
+      rows+=("$(onboarding_row passkey "Phone connected for passkeys" todo "No phone connected yet" "Connect phone~" "$PASSKEY_PUSH" pair --menu | jq -c '.section = "optional"')")
     fi
   fi
 
   [[ -f $WELCOME_OFF ]] && show=false
   if active_tapestry; then here=true; fi
-  printf '%s\n' "${rows[@]}" | jq -cs --argjson show "$show" --argjson here "$here" \
-    '{show_when_empty: $show, tapestry_here: $here, rows: .}'
+  printf '%s\n' "${rows[@]}" | jq -cs --argjson show "$show" --argjson here "$here" --argjson map "$map" \
+    --argjson on "$on" --argjson subtitles "$ONBOARDING_SUBTITLES" \
+    '{show_when_empty: $show, tapestry_here: $here, plugin_on: $on, map_available: $map,
+      rows: map(if $subtitles[.id] then .subtitle = $subtitles[.id] else . end)}'
 }
 
 case ${1:-} in

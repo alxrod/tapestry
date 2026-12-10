@@ -15,8 +15,10 @@ inline constexpr double kDoubleClickMs = 400.0;
 
 // A press ends (`button` let go) with the engine's gesture `g`: the group a plain click on a
 // group's card body enters, or 0. canvas-core makes a press on a card's body a kMapOpen gesture
-// and turns it into a marquee once it moves, so one still kMapOpen when the primary button lifts
-// never moved. (A press on the title bar is kMapMove: it drags the group's card like any other.)
+// and turns it into a pan (a mouse's primary drag) or a marquee once it moves, so one still
+// kMapOpen when the primary button lifts never moved. A secondary press there is kMapOpen too
+// until it moves, and enters nothing. (A press on the title bar is kMapMove: it drags the group's
+// card like any other.)
 inline GroupId groupBodyClick(const holodesk::canvas::Gesture& g, int button) noexcept {
   if (button != 1 || g.kind != holodesk::canvas::GestureKind::kMapOpen || g.moved) return 0;
   return groupOfCard(g.window);

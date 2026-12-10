@@ -164,21 +164,21 @@ check("highlights: only the windows known so far", T.highlights(partial) === "b=
 check("highlights: none in a step that points at nothing", T.highlights(inStep("fullscreen")) === "")
 check("highlights: none without a tour", T.highlights(null) === "")
 
-// The welcome window's size: about two thirds of the width, the screen's height less a margin.
+// The welcome window's size: about two thirds of the width and of the height, so it stays inside
+// a row under the bar.
 const none = { left: 0, top: 0, right: 0, bottom: 0 }
-let z = T.windowSize(1280, 800, none, 12)
-check("size: a laptop at 1.5x (1280x800 logical): 832 wide, 776 tall (the row gives it what it has, ~750)",
-  z.width === 832 && z.height === 776)
-check("size: wider than half the screen, and taller than the 610 it got before",
-  z.width > 640 && z.height > 610)
-z = T.windowSize(1920, 1200, none, 12)
-check("size: a tall screen stops at 900", z.width === 1248 && z.height === 900)
-z = T.windowSize(3072, 864, { left: 81, top: 53, right: 81, bottom: 53 }, 12)
-check("size: inside the glasses' safe area", z.width === Math.round((3072 - 162) * 0.65) && z.height === 864 - 106 - 24)
-z = T.windowSize(500, 300, none, 12)
+let z = T.windowSize(1280, 800, none)
+check("size: a laptop at 1.5x (1280x800 logical): 832 x 560", z.width === 832 && z.height === 560)
+check("size: shorter than the laptop's row under the bar (750), unlike the 776 before", z.height < 750)
+z = T.windowSize(1920, 1200, none)
+check("size: a tall screen stops at 600", z.width === 1248 && z.height === 600)
+z = T.windowSize(3072, 864, { left: 81, top: 53, right: 81, bottom: 53 })
+check("size: inside the glasses' safe area",
+  z.width === Math.round((3072 - 162) * 0.65) && z.height === Math.round((864 - 106) * 0.7))
+z = T.windowSize(500, 300, none)
 check("size: never under 420 x 360", z.width === 420 && z.height === 360)
-z = T.windowSize(1280, 800, null, 12)
-check("size: no safe area known", z.width === 832 && z.height === 776)
+z = T.windowSize(1280, 800, null)
+check("size: no safe area known", z.width === 832 && z.height === 560)
 
 // The welcome window shows while its panel is open, never during the tour, and once loaded.
 check("shown: open and loaded", T.windowShown(true, false, true, false))

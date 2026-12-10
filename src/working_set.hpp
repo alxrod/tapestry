@@ -301,6 +301,34 @@ struct WindowRemoveOutcome {
   bool view_changed = false;
 };
 
+// What the plugin does after the user moves between levels in the Map (WorkspaceCanvasState::up,
+// down, enter, escape, focusFromOutside). The model has already done its part; this says what is
+// left for Hyprland's side.
+enum class NavAction {
+  // Nothing: refused (the Map isn't open, the top has no level above it), or the Map stays as it
+  // was (a level holding only groups has nothing to show in focus mode).
+  kNone,
+  // The Map stays open, now on viewedLevel(): give the swapped-in engine the work area
+  // (SetViewport), publish the windows' sizes again (its cards have only what they had when it
+  // was left) and redraw.
+  kSwitchedLevel,
+  // Close the Map as today. The model has closed it already (setMapOpen(false)); first hide
+  // diff.to_hide, windows still tiled that are no longer in the tiled level (moved out by a group
+  // op while the Map was open), which focus mode no longer shows. diff.selection_committed is false.
+  kCloseMap,
+  // Leave the Map with diff, exactly as with consumeMapSelectionIfReady's (or selectOnly's): the
+  // model closed the Map; apply diff, markArranged(*diff.arrangement), restore fullscreen.
+  kCommitted,
+};
+
+struct NavResult {
+  NavAction action = NavAction::kNone;
+  // viewedLevel() is not what it was before the call: whatever the action, the engine changed
+  // (levelsGeneration() moved too). For kCloseMap and kCommitted the Map is closing anyway.
+  bool level_changed = false;
+  WorkingSetDiff diff;  // kCloseMap and kCommitted
+};
+
 class WorkspaceCanvasState {
  public:
   explicit WorkspaceCanvasState(holodesk::canvas::Bounds viewport = {0, 0, 1920, 1080})
@@ -406,11 +434,15 @@ class WorkspaceCanvasState {
   // A window joins this workspace's Map: in the working set (`tiled`), or Map-only. A Map-only
   // window's card goes beside the working set where the Map opens (mapOnlyCardBounds), at
   // `card_size` (world units) when it is known; any other new card where canvas-core puts a new
-  // window. A new window's card goes in the level being viewed; one this workspace already has
-  // keeps its card, in whichever level holds it.
+  // window. A new window's card goes in the tiled level (whose windows focus mode shows, and where
+  // the Map opens), except a Map-only one arriving while the Map is open, which goes in the level
+  // viewed. A window the user launches while the Map views a nested level belongs in that level
+  // however it arrives, but from here a launch looks like an agent's window arriving tiled: the
+  // plugin's launch path says so with admitWindowToLevel(viewedLevel(), ...). One this workspace
+  // already has keeps its card, in whichever level holds it.
   bool admitWindow(WindowId id, bool tiled, double now,
                    std::optional<std::pair<double, double>> card_size = std::nullopt) {
-    return admitWindowToLevel(viewed_, id, tiled, now, card_size);
+    return admitWindowToLevel(map_open_ && !tiled ? viewed_ : tiled_, id, tiled, now, card_size);
   }
 
   // admitWindow, a new window's card going in `level`'s Map (which needn't be the one viewed).
@@ -730,13 +762,17 @@ class WorkspaceCanvasState {
     arranged_windows_ = {windows.begin(), windows.end()};
   }
 
-  // Leaving Map with nothing picked: make `id` the whole working set, like a double-click.
+  // Leaving Map with nothing picked: make `id` the whole working set, like a double-click. Its
+  // level becomes the tiled level (focus mode shows one level's windows), and the closed Map views
+  // it.
   WorkingSetDiff selectOnly(WindowId id, double now) {
     WorkingSetDiff diff;
     if (!ownsWindow(id)) return diff;
+    tiledLevelBecomes(levelOf(id).value_or(tiled_));
     engine_.Cancel(now);
     engine_.Deactivate(now);
     setMapOpen(false);
+    viewTiledLevelWhileClosed(now);
     diff.selection_committed = true;
     diff.selected = {id};
     WorkingArrangement leaf;
@@ -792,8 +828,8 @@ class WorkspaceCanvasState {
     return holodesk::canvas::Point{b->x + b->width / 2, b->y + b->height / 2};
   }
 
-  // Where the last closed tiled window's card was, in its level's Map; leaving an empty Map picks
-  // nearest to it (nearestHiddenWindow(last_closed_centre, last_closed_level)).
+  // Where the last closed tiled window's card was, in its level's Map; leaving the Map with nothing
+  // tiled picks the window nearest it (escape).
   std::optional<holodesk::canvas::Point> last_closed_centre;
   LevelId last_closed_level = kTopLevel;
 
@@ -819,6 +855,7 @@ class WorkspaceCanvasState {
     }
     // The last window out of a group leaves it empty: it goes, and so may the groups above it.
     removeEmptyGroups(level, now);
+    followTreeChange({}, now);
     out.view_changed = viewed_ != viewed_before;
     keepCardsUnstacked(now);
     // R2': never strand a canvas workspace looking empty while hidden windows remain.
@@ -888,8 +925,13 @@ class WorkspaceCanvasState {
     if (groups_only) return diff;
     setMapOpen(false);
 
-    if (diff.selected.empty()) return diff;
+    if (diff.selected.empty()) {
+      viewTiledLevelWhileClosed(now);
+      return diff;
+    }
     diff.selection_committed = true;
+    // What was picked is in the level viewed, which is now the tiled one.
+    tiledLevelBecomes(viewed_);
 
     const std::set<WindowId> desired(diff.selected.begin(), diff.selected.end());
     for (WindowId w : active_) {
@@ -988,6 +1030,7 @@ class WorkspaceCanvasState {
     if (!(engine_.viewport() == view)) engine_.SetViewport(host, now);
     picked_.clear();
     ++levels_generation_;
+    keepTrailAbove();
     return true;
   }
 
@@ -1114,66 +1157,14 @@ class WorkspaceCanvasState {
   // group's own Map starts at x = 0, its camera on them. Returns the group, or 0 when an item
   // isn't in `level` (or is named twice) or there are none. Any number of items makes a group;
   // how many the user must pick is the caller's rule.
+  //
+  // Every group op here keeps the navigator in step (followTreeChange): if it moved every tiled
+  // window into one level, that level is the tiled one now; a level it removed is replaced by the
+  // nearest one above it.
   GroupId createGroup(LevelId level, const std::vector<WindowId>& items, double now) {
-    using holodesk::canvas::Bounds;
-    auto* eng = engineFor(level);
-    if (!eng || items.empty()) return 0;
-    const std::set<WindowId> unique(items.begin(), items.end());
-    if (unique.size() != items.size()) return 0;
-    for (const WindowId item : items)
-      if (levelOf(item) != level) return 0;
-    if (level == viewed_ && eng->gesture().kind != holodesk::canvas::GestureKind::kIdle) eng->Cancel(now);
-
-    // The members' cards, in the order the Map has them, and the box around them; the footprints
-    // of the cards staying.
-    std::vector<holodesk::canvas::Card> members;
-    std::vector<Bounds> others;
-    double x0 = 0, x1 = 0, y0 = 0, y1 = 0;
-    for (const auto& c : eng->layout().cards) {
-      if (!unique.contains(holodesk::canvas::Top(c))) {
-        others.push_back(holodesk::canvas::MapCollisionFootprint(c));
-        continue;
-      }
-      const bool first = members.empty();
-      x0 = first ? c.bounds.x : std::min(x0, c.bounds.x);
-      x1 = first ? c.bounds.right() : std::max(x1, c.bounds.right());
-      y0 = first ? c.bounds.y : std::min(y0, c.bounds.y);
-      y1 = first ? c.bounds.bottom() : std::max(y1, c.bounds.bottom());
-      members.push_back(c);
-    }
-    holodesk::canvas::Layout inner;
-    for (const auto& c : members)
-      inner.cards.push_back({inner.next_id++, {c.bounds.x - x0, c.bounds.y, c.bounds.width, c.bounds.height}, c.windows});
-    const auto view = engine_.viewport();  // the screen's now, not a waiting level's last
-    const double zoom = holodesk::canvas::MapScale(view);
-    if (zoom > 0) inner.camera_x = (x1 - x0) / 2 - view.width / 2 / zoom;
-    inner.active = inner.cards.front().id;
-
-    const GroupId g = next_group_++;
-    Level lv;
-    lv.parent = level;
-    lv.engine.emplace(std::move(inner), omarchyMapPolicy());
-    lv.engine->SetViewport(hostViewport(), now);
-    lv.engine->Deactivate(now);
-    levels_.emplace(g, std::move(lv));
-
-    // The group's card where they were, clear of the cards staying, in the same change that takes
-    // theirs out: if the Map refuses it, nothing has moved.
-    const double gap = eng->policy().map_gap;
-    const Bounds size{0, 0, kGroupCardWidth, kGroupCardHeight};
-    const double fh = holodesk::canvas::MapCollisionFootprint({0, size, {groupCardId(g)}}).height;
-    const double cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
-    const auto spot = nearestFreeSpot(others, cx - kGroupCardWidth / 2, cy - kGroupCardHeight / 2,
-                                      kGroupCardWidth, kGroupCardHeight, fh, gap);
-    if (!attachCards(level, {{groupCardId(g), spot.value_or(Bounds{x1 + gap, y0, kGroupCardWidth, kGroupCardHeight})}},
-                     /*push_aside=*/false, now, items)) {
-      levels_.erase(g);
-      return 0;
-    }
-    for (const WindowId item : items) moveIndex(item, g);
-    settle(level, now);
-    keepCardsUnstacked(now);
-    ++levels_generation_;
+    const auto before = tiledWindowsInTiledLevel();
+    const GroupId g = createGroupHere(level, items, now);
+    followTreeChange(before, now);
     return g;
   }
 
@@ -1188,17 +1179,17 @@ class WorkspaceCanvasState {
   // beside its rightmost card: how a window in another level comes into the one tiled. The level
   // it left goes if that left it empty.
   bool moveToLevel(WindowId item, LevelId level, double now) {
-    const auto* eng = engineFor(level);
-    if (!eng) return false;
-    std::optional<holodesk::canvas::Bounds> anchor;
-    for (const bool working_only : {true, false}) {
-      for (const auto& c : eng->layout().cards) {
-        if (working_only && !active_.contains(holodesk::canvas::Top(c))) continue;
-        if (!anchor || c.bounds.right() > anchor->right()) anchor = c.bounds;
-      }
-      if (anchor) break;
-    }
-    return moveItem(item, level, anchor, now);
+    const auto before = tiledWindowsInTiledLevel();
+    const bool moved = moveToLevelHere(item, level, now);
+    followTreeChange(before, now);
+    return moved;
+  }
+
+  // An agent presents `window`, which is in another level's Map: it joins the tiled level first,
+  // so focus mode keeps showing one level's windows. True when it is in the tiled level now.
+  bool joinTiledLevel(WindowId window, double now) {
+    if (isGroupCard(window) || !ownsWindow(window)) return false;
+    return levelOf(window) == tiled_ || moveToLevel(window, tiled_, now);
   }
 
   // The minus on a card in a group: `item` goes up to the group's parent level, beside the group's
@@ -1206,39 +1197,137 @@ class WorkspaceCanvasState {
   bool liftItem(WindowId item, double now) {
     const auto from = levelOf(item);
     if (!from || *from == kTopLevel) return false;
+    const auto before = tiledWindowsInTiledLevel();
     const LevelId parent = levels_.at(*from).parent;
-    return moveItem(item, parent, itemBounds(groupCardId(*from)), now);
+    const bool moved = moveItem(item, parent, itemBounds(groupCardId(*from)), now);
+    followTreeChange(before, now);
+    return moved;
   }
 
   // `group` comes apart: its cards go to its parent's Map where its card was (their left edge at
   // the card's, each keeping its place relative to the others) and the cards there move aside for
   // them. The product does this only to a group at the top level; any group can be dissolved.
   bool dissolveGroup(GroupId group, double now) {
-    if (group == kTopLevel || !levels_.contains(group)) return false;
-    const LevelId parent = levels_.at(group).parent;
-    const auto card = itemBounds(groupCardId(group));
-    const auto inner = engineFor(group)->layout();
-    std::vector<std::pair<WindowId, holodesk::canvas::Bounds>> members;
-    double left = 0;
-    bool first = true;
-    for (const auto& c : inner.cards) {
-      left = first ? c.bounds.x : std::min(left, c.bounds.x);
-      first = false;
+    const auto before = tiledWindowsInTiledLevel();
+    const bool done = dissolveGroupHere(group, now);
+    followTreeChange(before, now);
+    return done;
+  }
+
+  // ---- Moving between levels ---------------------------------------------------------------
+  //
+  // Two levels matter at once. The tiled level is the one whose windows focus mode shows: active_
+  // holds only its windows whenever the Map is closed, and the Map opens on it. The viewed level is
+  // the one whose Map is in engine_. Climbing out of a group or clicking into one changes only the
+  // viewed level; nothing is tiled or hidden while the Map is open. Hyprland's tiling is frozen
+  // while the Map is up, and applying a working-set diff moves the keyboard focus, so re-tiling on
+  // every level change would leave Esc an undo to do. Instead the tiled level changes only when the
+  // Map is left with a selection (consumeMapSelectionIfReady, selectOnly), and every other way out
+  // (escape, down at the tiled level) goes back to the tiled level's Map and closes it as before.
+  //
+  // The trail is the levels climbed out of with up(), the latest last: down() retraces it back to
+  // where the user was before going into focus mode, so up, up, down, down ends where it started.
+  // Clicking into a group (enter) or leaving the Map with a selection starts a new path and clears
+  // it; a level on it that goes is dropped from it.
+  //
+  // Each level remembers the windows focus mode last showed from it (levelFocusSet), saved as the
+  // tiled level moves elsewhere, so going back down into it shows them again.
+
+  LevelId tiledLevel() const noexcept { return tiled_; }
+  const std::vector<LevelId>& trail() const noexcept { return trail_; }
+
+  // The Map opens (before its engine is sized, laid out and drawn): it shows the tiled level, with
+  // no trail. True when that swapped engines (the plugin publishes the windows' sizes again).
+  // Every close already leaves the tiled level viewed (checkGroupTree holds it), so this is only a
+  // guard against a raw swapToLevel or setMapOpen(false) made while the Map was closed.
+  bool openOnTiledLevel(double now) {
+    trail_.clear();
+    const LevelId before = viewed_;
+    swapToLevel(tiled_, now);
+    return viewed_ != before;
+  }
+
+  // SUPER+E or a swipe straight up in a group's Map: its parent's Map, scrolled to the group's card.
+  // Nothing at the top (kNone).
+  NavResult up(double now) {
+    NavResult r;
+    if (!map_open_ || viewed_ == kTopLevel || !levels_.contains(viewed_)) return r;
+    const LevelId child = viewed_;
+    if (!swapToLevel(levels_.at(child).parent, now)) return r;
+    trail_.push_back(child);
+    engine_.FrameWindow(groupCardId(child), now);
+    r.action = NavAction::kSwitchedLevel;
+    r.level_changed = true;
+    return r;
+  }
+
+  // SUPER+SHIFT+E or a swipe straight down: back down the trail one level; with no trail, toward
+  // focus mode. Above the tiled level (a group op made a group of the tiled windows from here, or
+  // the trail was cut), one level down the path to it, so down, down reaches its focus mode as if
+  // the user had climbed out of it. At the tiled level, closing the Map as Esc does. At any other
+  // level (one clicked into) its windows go to focus mode: the ones focus mode last showed from
+  // it, else its window nearest the middle of the view, through the same commit as a Ctrl pick. A
+  // level holding only groups has nothing to show: the Map stays (kNone).
+  NavResult down(double now) {
+    if (!map_open_) return {};
+    if (!trail_.empty()) {
+      const LevelId back = trail_.back();
+      trail_.pop_back();
+      return viewLevel(back, now);
     }
-    for (const auto& c : inner.cards) {
-      auto b = c.bounds;
-      b.x += (card ? card->x : 0) - left;
-      for (const WindowId item : c.windows) members.emplace_back(item, b);
+    if (viewed_ == tiled_) return closeOnTiledLevel(now);
+    if (isAncestorOrSelf(viewed_, tiled_)) {
+      LevelId next = tiled_;
+      while (levels_.at(next).parent != viewed_) next = levels_.at(next).parent;
+      return viewLevel(next, now);
     }
-    // The members in and the group's card out in one change: if the Map refuses it, nothing moved.
-    if (!attachCards(parent, members, /*push_aside=*/true, now, {groupCardId(group)})) return false;
-    if (viewed_ == group) swapToLevel(parent, now);
-    for (const auto& [item, b] : members) moveIndex(item, parent);
-    dropLevel(group);
-    settle(parent, now);
-    keepCardsUnstacked(now);
-    ++levels_generation_;
-    return true;
+    const auto own = levelWindows(viewed_);
+    std::vector<WindowId> show;
+    for (const WindowId w : levelFocusSet(viewed_))
+      if (std::ranges::find(own, w) != own.end() && std::ranges::find(show, w) == show.end()) show.push_back(w);
+    if (show.empty())
+      if (const auto w = nearestWindowIn(viewed_, levelViewCentre(viewed_), /*descend=*/false)) show = {*w};
+    if (show.empty()) return {};
+    return commitWindows(show, now);
+  }
+
+  // A click on a group's card body: its Map, as a new path (the trail cleared). Any level may be
+  // entered (the plugin's jump to a window in another level enters that window's level).
+  NavResult enter(LevelId level, double now) {
+    if (!map_open_ || !levels_.contains(level)) return {};
+    trail_.clear();
+    return viewLevel(level, now);
+  }
+
+  // Esc, and every other plain close of the Map: back to the tiled level's Map, then close it as
+  // today (kCloseMap). A window a group op took out of the tiled level while the Map was open is
+  // hidden. With nothing tiled, leaving would show an empty desktop: the tiled level's window
+  // nearest the one closed last goes to focus mode alone (kCommitted); failing one there, the
+  // nearest in the groups inside it, then in the levels above it. With no windows at all, the Map
+  // stays (kNone): no Esc ever leaves the user on an empty desktop or a Map that won't close
+  // while windows remain.
+  NavResult escape(double now) {
+    if (!map_open_) return {};
+    trail_.clear();
+    const LevelId before = viewed_;
+    swapToLevel(tiled_, now);
+    auto r = closeOnTiledLevel(now);
+    r.level_changed = viewed_ != before;
+    return r;
+  }
+
+  // Focus came from outside the Map (alt-tab, a notification, focuswindow) to `window`. One in
+  // another level than the tiled one is shown alone and its level becomes the tiled one, as
+  // selectOnly (kCommitted, the Map closed if it was open). One in the tiled level, or not this
+  // workspace's, is the caller's as today (kNone).
+  NavResult focusFromOutside(WindowId window, double now) {
+    NavResult r;
+    if (isGroupCard(window) || !ownsWindow(window) || levelOf(window) == tiled_) return r;
+    const LevelId before = viewed_;
+    r.diff = selectOnly(window, now);
+    r.level_changed = viewed_ != before;
+    if (r.diff.selection_committed) r.action = NavAction::kCommitted;
+    return r;
   }
 
   // What is wrong with the group tree, or empty when it is whole: every window this workspace
@@ -1251,6 +1340,17 @@ class WorkspaceCanvasState {
     };
     if (!levels_.contains(kTopLevel)) return "no top level";
     if (!levels_.contains(viewed_)) return "the viewed level " + std::to_string(viewed_) + " is gone";
+    if (!levels_.contains(tiled_)) return "the tiled level " + std::to_string(tiled_) + " is gone";
+    if (!map_open_ && viewed_ != tiled_)
+      return "the closed Map views level " + std::to_string(viewed_) + ", not the tiled level " + std::to_string(tiled_);
+    {
+      LevelId above = viewed_;
+      for (auto it = trail_.rbegin(); it != trail_.rend(); above = *it++) {
+        if (!levels_.contains(*it)) return "level " + std::to_string(*it) + " on the trail is gone";
+        if (*it == above || !isAncestorOrSelf(above, *it))
+          return "level " + std::to_string(*it) + " on the trail isn't inside level " + std::to_string(above);
+      }
+    }
     std::map<WindowId, std::vector<LevelId>> seen;
     for (const auto& [level, lv] : levels_) {
       if ((level == viewed_) != !lv.engine) return "level " + std::to_string(level) + "'s engine is misplaced";
@@ -1340,6 +1440,271 @@ class WorkspaceCanvasState {
       return card && isGroupCard(holodesk::canvas::Top(*card));
     }
     return std::ranges::any_of(node.children, [&](const auto& c) { return treeHoldsGroupCard(c, layout); });
+  }
+
+  // ---- The navigator's own steps ----
+
+  // The windows focus mode shows from the tiled level now.
+  std::vector<WindowId> tiledWindowsInTiledLevel() const {
+    std::vector<WindowId> out;
+    for (const WindowId w : active_)
+      if (levelOf(w) == tiled_) out.push_back(w);
+    return out;
+  }
+
+  // The tiled level changes to `level` (a selection there, or a group op that moved every tiled
+  // window there): the level left remembers what focus mode showed from it.
+  void retile(LevelId level) {
+    if (level == tiled_) return;
+    if (levels_.contains(tiled_)) setLevelFocusSet(tiled_, tiledWindowsInTiledLevel());
+    tiled_ = level;
+  }
+
+  // Leaving the Map with a selection in `level`: it is the tiled level, and the path down is done.
+  void tiledLevelBecomes(LevelId level) {
+    trail_.clear();
+    retile(level);
+  }
+
+  // After a group op or a window closing. `tiled_before` was tiledWindowsInTiledLevel() before
+  // it. Every one of those windows now in one other level: that level is the tiled one (so making
+  // a group of all the tiled windows tiles the group; some of them only, and the ones moved are
+  // hidden as the Map closes, closeOnTiledLevel). Then any level that went is replaced by the
+  // nearest one above it that is still here; the view already was (removeEmptyGroups, dissolve).
+  // A closed Map follows the tiled level.
+  void followTreeChange(const std::vector<WindowId>& tiled_before, double now) {
+    std::optional<LevelId> moved_to;
+    bool one_level = !tiled_before.empty();
+    for (const WindowId w : tiled_before) {
+      const auto l = levelOf(w);
+      if (!l) continue;  // closed
+      if (moved_to && *moved_to != *l) one_level = false;
+      moved_to = l;
+    }
+    if (one_level && moved_to && *moved_to != tiled_) retile(*moved_to);
+    tiled_ = survivingLevel(tiled_);
+    keepTrailAbove();
+    viewTiledLevelWhileClosed(now);
+  }
+
+  // The closed Map always views the tiled level, the one it opens on: every close ends here.
+  void viewTiledLevelWhileClosed(double now) {
+    if (!map_open_ && viewed_ != tiled_) swapToLevel(tiled_, now);
+  }
+
+  // The trail holds levels that are here, each inside the level after it and the last inside the
+  // one viewed. A group op that moved a group on it elsewhere breaks the path there: the levels
+  // below the break go from it.
+  void keepTrailAbove() {
+    std::erase_if(trail_, [&](LevelId l) { return !levels_.contains(l); });
+    LevelId above = viewed_;
+    for (std::size_t i = trail_.size(); i-- > 0;) {
+      if (trail_[i] == above || !isAncestorOrSelf(above, trail_[i])) {
+        trail_.erase(trail_.begin(), trail_.begin() + static_cast<std::ptrdiff_t>(i) + 1);
+        return;
+      }
+      above = trail_[i];
+    }
+  }
+
+  // The Map stays open, now on `level`.
+  NavResult viewLevel(LevelId level, double now) {
+    NavResult r;
+    const LevelId before = viewed_;
+    if (!swapToLevel(level, now)) return r;
+    r.level_changed = viewed_ != before;
+    if (r.level_changed) r.action = NavAction::kSwitchedLevel;
+    return r;
+  }
+
+  // Close the Map, viewing the tiled level (escape).
+  NavResult closeOnTiledLevel(double now) {
+    NavResult r;
+    std::vector<WindowId> strays;
+    for (const WindowId w : active_)
+      if (levelOf(w) != tiled_) strays.push_back(w);
+    if (strays.size() == active_.size()) {
+      // Nothing tiled from the tiled level.
+      const auto near = last_closed_level == tiled_ && last_closed_centre ? last_closed_centre : levelViewCentre(tiled_);
+      std::optional<WindowId> pick = nearestWindowIn(tiled_, near, /*descend=*/true);
+      for (LevelId l = tiled_; !pick && l != kTopLevel && levels_.contains(l);) {
+        l = levels_.at(l).parent;
+        pick = nearestWindowIn(l, levelViewCentre(l), /*descend=*/true);
+      }
+      if (!pick) return r;
+      r.diff = selectOnly(*pick, now);
+      if (r.diff.selection_committed) r.action = NavAction::kCommitted;
+      return r;
+    }
+    engine_.Cancel(now);
+    engine_.Deactivate(now);
+    setMapOpen(false);
+    for (const WindowId w : strays) {
+      active_.erase(w);
+      hidden_.insert(w);
+    }
+    r.diff.to_hide = std::move(strays);
+    r.action = NavAction::kCloseMap;
+    return r;
+  }
+
+  // Leave the Map with `windows` (in the level viewed) as through a Ctrl pick; if they can't share
+  // the screen, the first of them alone.
+  NavResult commitWindows(const std::vector<WindowId>& windows, double now) {
+    NavResult r;
+    picked_ = windows;
+    if (!commitPick(now)) {
+      picked_ = {windows.front()};
+      if (!commitPick(now)) return r;
+    }
+    r.diff = consumeMapSelectionIfReady(now);
+    if (r.diff.selection_committed) r.action = NavAction::kCommitted;
+    return r;
+  }
+
+  // The middle of what `level`'s Map shows, in its world coordinates (at the screen's zoom now).
+  std::optional<holodesk::canvas::Point> levelViewCentre(LevelId level) const {
+    const auto* eng = engineFor(level);
+    const double zoom = holodesk::canvas::MapScale(engine_.viewport());
+    if (!eng || !(zoom > 0)) return std::nullopt;
+    return holodesk::canvas::Point{eng->layout().camera_x + engine_.viewport().width / 2 / zoom,
+                                   holodesk::canvas::kBandHeight / 2};
+  }
+
+  // `level`'s window whose card is nearest `near` (any, without it). With none there and
+  // `descend`, a window inside its group cards, the nearest group first, at any depth.
+  std::optional<WindowId> nearestWindowIn(LevelId level, std::optional<holodesk::canvas::Point> near,
+                                          bool descend) const {
+    const auto* eng = engineFor(level);
+    if (!eng) return std::nullopt;
+    std::vector<std::pair<double, WindowId>> windows, groups;
+    for (const auto& card : eng->layout().cards) {
+      const WindowId top = holodesk::canvas::Top(card);
+      if (!top) continue;
+      double d = 0;
+      if (near) {
+        const double dx = card.bounds.x + card.bounds.width / 2 - near->x;
+        const double dy = card.bounds.y + card.bounds.height / 2 - near->y;
+        d = dx * dx + dy * dy;
+      }
+      if (isGroupCard(top)) groups.emplace_back(d, top);
+      else if (ownsWindow(top)) windows.emplace_back(d, top);
+    }
+    if (!windows.empty()) return std::ranges::min(windows).second;
+    if (!descend) return std::nullopt;
+    std::ranges::sort(groups);
+    for (const auto& [d, card] : groups) {
+      const LevelId inner = groupOfCard(card);
+      if (const auto w = nearestWindowIn(inner, levelViewCentre(inner), true)) return w;
+    }
+    return std::nullopt;
+  }
+
+  // The group ops themselves (createGroup, moveToLevel, dissolveGroup), before the navigator
+  // follows what they did.
+  GroupId createGroupHere(LevelId level, const std::vector<WindowId>& items, double now) {
+    using holodesk::canvas::Bounds;
+    auto* eng = engineFor(level);
+    if (!eng || items.empty()) return 0;
+    const std::set<WindowId> unique(items.begin(), items.end());
+    if (unique.size() != items.size()) return 0;
+    for (const WindowId item : items)
+      if (levelOf(item) != level) return 0;
+    if (level == viewed_ && eng->gesture().kind != holodesk::canvas::GestureKind::kIdle) eng->Cancel(now);
+
+    // The members' cards, in the order the Map has them, and the box around them; the footprints
+    // of the cards staying.
+    std::vector<holodesk::canvas::Card> members;
+    std::vector<Bounds> others;
+    double x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+    for (const auto& c : eng->layout().cards) {
+      if (!unique.contains(holodesk::canvas::Top(c))) {
+        others.push_back(holodesk::canvas::MapCollisionFootprint(c));
+        continue;
+      }
+      const bool first = members.empty();
+      x0 = first ? c.bounds.x : std::min(x0, c.bounds.x);
+      x1 = first ? c.bounds.right() : std::max(x1, c.bounds.right());
+      y0 = first ? c.bounds.y : std::min(y0, c.bounds.y);
+      y1 = first ? c.bounds.bottom() : std::max(y1, c.bounds.bottom());
+      members.push_back(c);
+    }
+    holodesk::canvas::Layout inner;
+    for (const auto& c : members)
+      inner.cards.push_back({inner.next_id++, {c.bounds.x - x0, c.bounds.y, c.bounds.width, c.bounds.height}, c.windows});
+    const auto view = engine_.viewport();  // the screen's now, not a waiting level's last
+    const double zoom = holodesk::canvas::MapScale(view);
+    if (zoom > 0) inner.camera_x = (x1 - x0) / 2 - view.width / 2 / zoom;
+    inner.active = inner.cards.front().id;
+
+    const GroupId g = next_group_++;
+    Level lv;
+    lv.parent = level;
+    lv.engine.emplace(std::move(inner), omarchyMapPolicy());
+    lv.engine->SetViewport(hostViewport(), now);
+    lv.engine->Deactivate(now);
+    levels_.emplace(g, std::move(lv));
+
+    // The group's card where they were, clear of the cards staying, in the same change that takes
+    // theirs out: if the Map refuses it, nothing has moved.
+    const double gap = eng->policy().map_gap;
+    const Bounds size{0, 0, kGroupCardWidth, kGroupCardHeight};
+    const double fh = holodesk::canvas::MapCollisionFootprint({0, size, {groupCardId(g)}}).height;
+    const double cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    const auto spot = nearestFreeSpot(others, cx - kGroupCardWidth / 2, cy - kGroupCardHeight / 2,
+                                      kGroupCardWidth, kGroupCardHeight, fh, gap);
+    if (!attachCards(level, {{groupCardId(g), spot.value_or(Bounds{x1 + gap, y0, kGroupCardWidth, kGroupCardHeight})}},
+                     /*push_aside=*/false, now, items)) {
+      levels_.erase(g);
+      return 0;
+    }
+    for (const WindowId item : items) moveIndex(item, g);
+    settle(level, now);
+    keepCardsUnstacked(now);
+    ++levels_generation_;
+    return g;
+  }
+
+  bool moveToLevelHere(WindowId item, LevelId level, double now) {
+    const auto* eng = engineFor(level);
+    if (!eng) return false;
+    std::optional<holodesk::canvas::Bounds> anchor;
+    for (const bool working_only : {true, false}) {
+      for (const auto& c : eng->layout().cards) {
+        if (working_only && !active_.contains(holodesk::canvas::Top(c))) continue;
+        if (!anchor || c.bounds.right() > anchor->right()) anchor = c.bounds;
+      }
+      if (anchor) break;
+    }
+    return moveItem(item, level, anchor, now);
+  }
+
+  bool dissolveGroupHere(GroupId group, double now) {
+    if (group == kTopLevel || !levels_.contains(group)) return false;
+    const LevelId parent = levels_.at(group).parent;
+    const auto card = itemBounds(groupCardId(group));
+    const auto inner = engineFor(group)->layout();
+    std::vector<std::pair<WindowId, holodesk::canvas::Bounds>> members;
+    double left = 0;
+    bool first = true;
+    for (const auto& c : inner.cards) {
+      left = first ? c.bounds.x : std::min(left, c.bounds.x);
+      first = false;
+    }
+    for (const auto& c : inner.cards) {
+      auto b = c.bounds;
+      b.x += (card ? card->x : 0) - left;
+      for (const WindowId item : c.windows) members.emplace_back(item, b);
+    }
+    // The members in and the group's card out in one change: if the Map refuses it, nothing moved.
+    if (!attachCards(parent, members, /*push_aside=*/true, now, {groupCardId(group)})) return false;
+    if (viewed_ == group) swapToLevel(parent, now);
+    for (const auto& [item, b] : members) moveIndex(item, parent);
+    dropLevel(group);
+    settle(parent, now);
+    keepCardsUnstacked(now);
+    ++levels_generation_;
+    return true;
   }
 
   // `item`'s card is now in `level`'s Map. Where an agent placed it, and the pick it was in, were
@@ -1469,6 +1834,9 @@ class WorkspaceCanvasState {
   // The group tree. levels_ always holds kTopLevel; viewed_ is the level whose Map is in engine_.
   std::map<LevelId, Level> levels_;
   LevelId viewed_ = kTopLevel;
+  // The navigator: the level focus mode shows, and the levels climbed out of (the latest last).
+  LevelId tiled_ = kTopLevel;
+  std::vector<LevelId> trail_;
   GroupId next_group_ = 1;
   std::map<WindowId, LevelId> window_level_;   // every owned window's level
   std::map<GroupId, LevelId> removed_parent_;  // a removed group's parent then (survivingLevel)

@@ -4098,7 +4098,7 @@ void TestJoinGroup() {
   // moveToLevel takes a window from any level to any other, the top one included.
   CHECK(ws.moveToLevel(4201, kTopLevel, 80));
   CHECK(ws.levelOf(4201) == std::optional<LevelId>(kTopLevel));
-  CHECK(holodesk::canvas::WindowCard(ws.engine().layout(), 4201) != nullptr);
+  CHECK(holodesk::canvas::WindowCard(ws.engineFor(kTopLevel)->layout(), 4201) != nullptr);
   CHECK_TREE(ws);
 }
 
@@ -4348,12 +4348,14 @@ void TestRefusedGroupMovesChangeNothing() {
   const GroupId g = ws.createGroup(kTopLevel, {4801, 4802}, 20);
   CHECK(g != 0);
   WindowId next = 4900;
-  while (ws.admitWindow(next, /*tiled=*/false, 30)) ++next;
+  // The top level's Map, full (new windows would go into the group: it holds every tiled one, so it
+  // is the tiled level now, and the one the closed Map views).
+  while (ws.admitWindowToLevel(kTopLevel, next, /*tiled=*/false, 30)) ++next;
   const auto cap = ws.engine().policy().max_cards;
-  CHECK(cap > 0 && ws.engine().layout().cards.size() == cap);
+  CHECK(cap > 0 && ws.engineFor(kTopLevel)->layout().cards.size() == cap);
   CHECK_TREE(ws);
   const auto gen = ws.levelsGeneration();
-  const auto top = ws.engine().layout();
+  const auto top = ws.engineFor(kTopLevel)->layout();
   const auto inside = ws.engineFor(g)->layout();
 
   CHECK(!ws.liftItem(4801, 40));
@@ -4362,7 +4364,7 @@ void TestRefusedGroupMovesChangeNothing() {
   CHECK_TREE(ws);
   CHECK(ws.levelOf(4801) == std::optional<LevelId>(g) && ws.levelOf(4802) == std::optional<LevelId>(g));
   CHECK(ws.hasLevel(g) && ws.groupParent(g) == std::optional<LevelId>(kTopLevel));
-  CHECK(ws.engine().layout().cards == top.cards);
+  CHECK(ws.engineFor(kTopLevel)->layout().cards == top.cards);
   CHECK(ws.engineFor(g)->layout().cards == inside.cards);
   CHECK(ws.levelsGeneration() == gen);
   // Into the group still works: it has room.
@@ -4395,12 +4397,16 @@ void TestGroupTreeStaysWhole() {
         for (const auto i : ws.levelItems(l)) out.push_back(i);
       return out;
     };
-    for (int step = 0; step < 120; ++step, now += 10) {
+    for (int step = 0; step < 180; ++step, now += 10) {
       const auto items = all_items();
       const auto lv = levels();
       std::vector<WindowId> hidden(ws.hiddenWindows().begin(), ws.hiddenWindows().end());
       std::vector<WindowId> tiled(ws.activeWindows().begin(), ws.activeWindows().end());
-      switch (pick(15)) {
+      // A way out of the Map leaves focus mode showing the tiled level's windows only, exactly the
+      // ones its diff says.
+      bool left_map = false;
+      WorkingSetDiff exit_diff;
+      switch (pick(21)) {
         case 0:
           ws.admitWindow(next_window++, pick(2) == 0, now);
           break;
@@ -4440,9 +4446,9 @@ void TestGroupTreeStaysWhole() {
             ++done["dissolve"];
           }
           break;
-        case 6:
+        case 6:  // a raw swap, only while the Map is open: a closed Map views the tiled level
+          ws.setMapOpen(true);
           CHECK(ws.swapToLevel(lv[pick(lv.size())], now));
-          ws.setMapOpen(pick(2) == 0);
           break;
         case 7:
           if (!items.empty()) done["move"] += ws.moveToLevel(items[pick(items.size())], lv[pick(lv.size())], now);
@@ -4475,6 +4481,58 @@ void TestGroupTreeStaysWhole() {
             done["pick"] += ws.togglePick(items[pick(items.size())]);
           }
           break;
+        case 15:
+          ws.openOnTiledLevel(now);
+          ws.setMapOpen(true);
+          done["up"] += ws.up(now).action == NavAction::kSwitchedLevel;
+          break;
+        case 16: {
+          const auto r = ws.down(now);
+          done["down"] += r.action != NavAction::kNone;
+          left_map = r.action == NavAction::kCloseMap || r.action == NavAction::kCommitted;
+          exit_diff = r.diff;
+          break;
+        }
+        case 17:
+          ws.setMapOpen(true);
+          done["enter"] += ws.enter(lv[pick(lv.size())], now).action == NavAction::kSwitchedLevel;
+          break;
+        case 18: {
+          const auto r = ws.escape(now);
+          done["escape"] += r.action != NavAction::kNone;
+          left_map = r.action == NavAction::kCloseMap || r.action == NavAction::kCommitted;
+          exit_diff = r.diff;
+          break;
+        }
+        case 19:
+          if (!hidden.empty()) {
+            const auto r = ws.focusFromOutside(hidden[pick(hidden.size())], now);
+            left_map = r.action == NavAction::kCommitted;
+            done["focus from outside"] += left_map;
+            exit_diff = r.diff;
+          }
+          break;
+        case 20: {
+          if (ws.commitPick(now)) {
+            exit_diff = ws.consumeMapSelectionIfReady(now);
+            left_map = exit_diff.selection_committed;
+            done["commit"] += left_map;
+          }
+          break;
+        }
+      }
+      if (left_map) {
+        CHECK(!ws.mapOpen());
+        for (const WindowId w : ws.activeWindows()) CHECK(ws.levelOf(w) == std::optional<LevelId>(ws.tiledLevel()));
+        std::set<WindowId> expect(tiled.begin(), tiled.end());
+        for (const WindowId w : exit_diff.to_hide) {
+          CHECK(expect.contains(w));  // only a tiled window is hidden
+          expect.erase(w);
+        }
+        expect.insert(exit_diff.to_show.begin(), exit_diff.to_show.end());
+        CHECK(ws.activeWindows() == expect);
+        // Never an empty desktop while a window is left.
+        CHECK(!ws.activeWindows().empty() || ws.hiddenWindows().empty());
       }
       for (const auto g : ws.groups()) {
         int depth = 0;
@@ -4495,11 +4553,437 @@ void TestGroupTreeStaysWhole() {
     }
   }
   for (const char* op : {"create", "join", "refused cycle", "lift", "dissolve", "move", "place", "stow",
-                         "admit to level", "pick"}) {
+                         "admit to level", "pick", "up", "down", "enter", "escape", "focus from outside",
+                         "commit"}) {
     if (done[op] < 20) std::fprintf(stderr, "group ops: %s only %d times\n", op, done[op]);
     CHECK(done[op] >= 20);
   }
   CHECK(deepest >= 3);
+}
+
+// ---- Window groups: moving between levels ------------------------------------------------------
+
+// The windows a diff picked, as a set.
+std::set<WindowId> Selected(const WorkingSetDiff& d) { return {d.selected.begin(), d.selected.end()}; }
+
+// The owner's walk: group A at the top holds group B; in B's focus mode with b1, b2 tiled. Up three
+// times reaches the top (the third does nothing), down three times comes back to exactly that
+// focus mode, through the same Maps.
+void TestNavigatorUpAndBackDown() {
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  const WindowId b1 = 5101, b2 = 5102, b3 = 5103, a1 = 5104, t1 = 5105;
+  for (WindowId w : {b1, b2}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
+  for (WindowId w : {b3, a1, t1}) CHECK(ws.admitWindow(w, /*tiled=*/false, 10));
+  CHECK(ws.tiledLevel() == kTopLevel);
+  const GroupId B = ws.createGroup(kTopLevel, {b1, b2, b3}, 20);
+  // Every tiled window went into B: B's windows are what focus mode shows now.
+  CHECK(ws.tiledLevel() == B);
+  const GroupId A = ws.createGroup(kTopLevel, {groupCardId(B), a1}, 30);
+  CHECK(A != 0 && ws.groupParent(B) == std::optional<LevelId>(A));
+  CHECK(ws.tiledLevel() == B);  // no window moved
+  CHECK_TREE(ws);
+
+  // Closed, nothing moves between levels.
+  CHECK(ws.up(35).action == NavAction::kNone && ws.down(35).action == NavAction::kNone);
+  // The closed Map follows the tiled level, so it opens there.
+  CHECK(ws.viewedLevel() == B);
+  CHECK(!ws.openOnTiledLevel(40));
+  CHECK(ws.viewedLevel() == B && ws.trail().empty());
+  ws.setMapOpen(true);
+
+  auto r = ws.up(50);
+  CHECK(r.action == NavAction::kSwitchedLevel && r.level_changed);
+  CHECK(ws.viewedLevel() == A && ws.trail() == std::vector<LevelId>{B});
+  // A's Map is scrolled to B's card.
+  {
+    const auto card = *ws.itemBounds(groupCardId(B));
+    const double zoom = MapScale(ws.engine().viewport());
+    const double left = ws.engine().layout().camera_x, right = left + ws.engine().viewport().width / zoom;
+    CHECK(card.x >= left && card.right() <= right);
+  }
+  CHECK_TREE(ws);
+  r = ws.up(60);
+  CHECK(r.action == NavAction::kSwitchedLevel && ws.viewedLevel() == kTopLevel);
+  CHECK(ws.trail() == std::vector<LevelId>({B, A}));
+  r = ws.up(70);  // the top: nothing, and the Map stays open
+  CHECK(r.action == NavAction::kNone && !r.level_changed && ws.mapOpen());
+  CHECK(ws.viewedLevel() == kTopLevel && ws.trail() == std::vector<LevelId>({B, A}));
+  CHECK_TREE(ws);
+
+  r = ws.down(80);
+  CHECK(r.action == NavAction::kSwitchedLevel && r.level_changed && ws.viewedLevel() == A);
+  CHECK(ws.trail() == std::vector<LevelId>{B});
+  r = ws.down(90);
+  CHECK(r.action == NavAction::kSwitchedLevel && ws.viewedLevel() == B && ws.trail().empty());
+  CHECK_TREE(ws);
+  // Nothing was tiled or hidden on the way.
+  CHECK(ws.activeWindows() == std::set<WindowId>({b1, b2}));
+  r = ws.down(100);
+  CHECK(r.action == NavAction::kCloseMap && !r.level_changed);
+  CHECK(r.diff.to_hide.empty() && r.diff.to_show.empty() && !r.diff.selection_committed);
+  CHECK(!ws.mapOpen());
+  CHECK(ws.activeWindows() == std::set<WindowId>({b1, b2}));
+  CHECK(ws.isHiddenWindow(b3) && ws.isHiddenWindow(a1) && ws.isHiddenWindow(t1));
+  CHECK(ws.tiledLevel() == B && ws.viewedLevel() == B);
+  CHECK(!ws.openOnTiledLevel(110));  // already there
+  CHECK_TREE(ws);
+}
+
+// Up out of the tiled group, then a click into another group and down: that group's windows go to
+// focus mode and it is the tiled level; the group left remembers its windows, which down shows
+// again from inside it.
+void TestNavigatorDownIntoAnotherGroup() {
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  const WindowId b1 = 5201, b2 = 5202, c1 = 5203, c2 = 5204;
+  for (WindowId w : {b1, b2}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
+  for (WindowId w : {c1, c2}) CHECK(ws.admitWindow(w, /*tiled=*/false, 10));
+  const GroupId B = ws.createGroup(kTopLevel, {b1, b2}, 20);
+  const GroupId C = ws.createGroup(kTopLevel, {c1, c2}, 30);
+  CHECK(ws.tiledLevel() == B);
+  ws.openOnTiledLevel(40);
+  ws.setMapOpen(true);
+  CHECK(ws.up(50).action == NavAction::kSwitchedLevel);
+  CHECK(ws.trail() == std::vector<LevelId>{B});
+  auto r = ws.enter(C, 60);
+  CHECK(r.action == NavAction::kSwitchedLevel && ws.viewedLevel() == C && ws.trail().empty());
+  CHECK(ws.enter(C, 65).action == NavAction::kNone);  // already there
+  CHECK(ws.enter(99, 65).action == NavAction::kNone);
+  // C never was tiled: its window nearest the middle of the view goes to focus mode alone.
+  WindowId nearest = 0;
+  {
+    const double zoom = MapScale(ws.engine().viewport());
+    const double mx = ws.engine().layout().camera_x + ws.engine().viewport().width / 2 / zoom, my = kBandHeight / 2;
+    double best = 0;
+    for (WindowId w : {c1, c2}) {
+      const auto c = *ws.cardCentre(w);
+      const double d = (c.x - mx) * (c.x - mx) + (c.y - my) * (c.y - my);
+      if (!nearest || d < best) nearest = w, best = d;
+    }
+  }
+  r = ws.down(70);
+  CHECK(r.action == NavAction::kCommitted && r.diff.selection_committed);
+  CHECK(r.diff.selected == std::vector<WindowId>{nearest});
+  CHECK(std::set<WindowId>(r.diff.to_hide.begin(), r.diff.to_hide.end()) == std::set<WindowId>({b1, b2}));
+  CHECK(r.diff.to_show == std::vector<WindowId>{nearest});
+  CHECK(!ws.mapOpen() && ws.activeWindows() == std::set<WindowId>{nearest});
+  CHECK(ws.tiledLevel() == C && ws.trail().empty());
+  CHECK(ws.levelFocusSet(B) == std::vector<WindowId>({b1, b2}));
+  CHECK_TREE(ws);
+
+  // Back into B from the top and down: b1 and b2 again, tiled together.
+  CHECK(!ws.openOnTiledLevel(80));
+  ws.setMapOpen(true);
+  CHECK(ws.up(90).action == NavAction::kSwitchedLevel);
+  CHECK(ws.enter(B, 100).action == NavAction::kSwitchedLevel);
+  r = ws.down(110);
+  CHECK(r.action == NavAction::kCommitted && Selected(r.diff) == std::set<WindowId>({b1, b2}));
+  CHECK(r.diff.arrangement && !r.diff.arrangement->leaf());
+  CHECK(r.diff.to_hide == std::vector<WindowId>{nearest});
+  CHECK(ws.activeWindows() == std::set<WindowId>({b1, b2}) && ws.tiledLevel() == B);
+  CHECK(ws.levelFocusSet(C) == std::vector<WindowId>{nearest});
+  CHECK_TREE(ws);
+}
+
+// A Ctrl pick in another level's Map leaves the Map with it, and that level is the tiled one; the
+// level tiled before remembers what it showed.
+void TestNavigatorCtrlPickAtAnotherLevel() {
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  const WindowId t1 = 5301, t2 = 5302, g1 = 5303, g2 = 5304, g3 = 5305;
+  for (WindowId w : {t1, t2}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
+  for (WindowId w : {g1, g2, g3}) CHECK(ws.admitWindow(w, /*tiled=*/false, 10));
+  const GroupId G = ws.createGroup(kTopLevel, {g1, g2, g3}, 20);
+  CHECK(ws.tiledLevel() == kTopLevel);
+  ws.setMapOpen(true);
+  CHECK(ws.enter(G, 30).action == NavAction::kSwitchedLevel);
+  CHECK(!ws.togglePick(t1));  // not in the Map shown
+  CHECK(ws.togglePick(g1) && ws.togglePick(g3));
+  CHECK(ws.commitPick(40));
+  const auto diff = ws.consumeMapSelectionIfReady(50);
+  CHECK(diff.selection_committed && Selected(diff) == std::set<WindowId>({g1, g3}));
+  CHECK(ws.activeWindows() == std::set<WindowId>({g1, g3}));
+  CHECK(ws.tiledLevel() == G && ws.viewedLevel() == G);
+  CHECK(ws.levelFocusSet(kTopLevel) == std::vector<WindowId>({t1, t2}));
+  CHECK_TREE(ws);
+
+  // The top level is above the tiled one: down from it goes back down to G, then to its focus mode.
+  CHECK(!ws.openOnTiledLevel(60));
+  ws.setMapOpen(true);
+  CHECK(ws.enter(kTopLevel, 70).action == NavAction::kSwitchedLevel);
+  auto r = ws.down(80);
+  CHECK(r.action == NavAction::kSwitchedLevel && ws.viewedLevel() == G);
+  r = ws.down(90);
+  CHECK(r.action == NavAction::kCloseMap && r.diff.to_hide.empty());
+  CHECK(ws.tiledLevel() == G && ws.activeWindows() == std::set<WindowId>({g1, g3}));
+  CHECK_TREE(ws);
+}
+
+// Down with no trail above the tiled level goes down the path to it: Shift-grouping the tiled
+// windows at the top, then down, down, is that group's Map, then its focus mode.
+void TestNavigatorDownTowardTheTiledLevel() {
+  {
+    WorkspaceCanvasManager mgr;
+    auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+    const WindowId b1 = 5351, b2 = 5352, h = 5353;
+    for (WindowId w : {b1, b2}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
+    CHECK(ws.admitWindow(h, /*tiled=*/false, 10));
+    ws.setMapOpen(true);
+    const GroupId G = ws.createGroup(kTopLevel, {b1, b2}, 20);
+    CHECK(ws.tiledLevel() == G && ws.viewedLevel() == kTopLevel && ws.trail().empty());
+    auto r = ws.down(30);
+    CHECK(r.action == NavAction::kSwitchedLevel && r.level_changed && ws.viewedLevel() == G);
+    CHECK(ws.mapOpen() && ws.activeWindows() == std::set<WindowId>({b1, b2}));
+    r = ws.down(40);
+    CHECK(r.action == NavAction::kCloseMap && !r.level_changed && r.diff.to_hide.empty());
+    CHECK(!ws.mapOpen() && ws.activeWindows() == std::set<WindowId>({b1, b2}) && ws.isHiddenWindow(h));
+    CHECK_TREE(ws);
+  }
+  {  // Two deep: the tiled group B inside A, viewed from the top with no trail.
+    WorkspaceCanvasManager mgr;
+    auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+    const WindowId b1 = 5361, b2 = 5362, a1 = 5363;
+    for (WindowId w : {b1, b2}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
+    CHECK(ws.admitWindow(a1, /*tiled=*/false, 10));
+    ws.setMapOpen(true);
+    const GroupId B = ws.createGroup(kTopLevel, {b1, b2}, 20);
+    const GroupId A = ws.createGroup(kTopLevel, {groupCardId(B), a1}, 30);
+    CHECK(ws.tiledLevel() == B && ws.viewedLevel() == kTopLevel && ws.trail().empty());
+    auto r = ws.down(40);
+    CHECK(r.action == NavAction::kSwitchedLevel && ws.viewedLevel() == A);
+    r = ws.down(50);
+    CHECK(r.action == NavAction::kSwitchedLevel && ws.viewedLevel() == B);
+    r = ws.down(60);
+    CHECK(r.action == NavAction::kCloseMap && r.diff.to_hide.empty());
+    CHECK(!ws.mapOpen() && ws.activeWindows() == std::set<WindowId>({b1, b2}));
+    CHECK_TREE(ws);
+  }
+}
+
+// Esc anywhere goes back to the tiled level's Map and closes it with what was tiled.
+void TestNavigatorEscapeFromANestedLevel() {
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  const WindowId t1 = 5401, t2 = 5402, g1 = 5403, g2 = 5404;
+  for (WindowId w : {t1, t2}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
+  for (WindowId w : {g1, g2}) CHECK(ws.admitWindow(w, /*tiled=*/false, 10));
+  const GroupId inner = ws.createGroup(kTopLevel, {g2}, 20);
+  const GroupId outer = ws.createGroup(kTopLevel, {groupCardId(inner), g1}, 30);
+  CHECK(ws.escape(35).action == NavAction::kNone);  // the Map is closed
+  CHECK(!ws.openOnTiledLevel(40));
+  ws.setMapOpen(true);
+  CHECK(ws.enter(outer, 50).action == NavAction::kSwitchedLevel);
+  CHECK(ws.enter(inner, 60).action == NavAction::kSwitchedLevel);
+  CHECK(ws.up(70).action == NavAction::kSwitchedLevel && ws.trail() == std::vector<LevelId>{inner});
+  const auto r = ws.escape(80);
+  CHECK(r.action == NavAction::kCloseMap && r.level_changed);
+  CHECK(r.diff.to_hide.empty() && !r.diff.selection_committed);
+  CHECK(!ws.mapOpen() && ws.viewedLevel() == kTopLevel && ws.trail().empty());
+  CHECK(ws.activeWindows() == std::set<WindowId>({t1, t2}) && ws.tiledLevel() == kTopLevel);
+  CHECK_TREE(ws);
+  // Esc at the tiled level itself: as today.
+  ws.setMapOpen(true);
+  const auto plain = ws.escape(90);
+  CHECK(plain.action == NavAction::kCloseMap && !plain.level_changed && !ws.mapOpen());
+}
+
+// A group op that takes tiled windows out of the tiled level while the Map is open. All of them,
+// into one level: that level is tiled now. Only some: they stay tiled until the Map closes, which
+// hides them, as focus mode shows one level's windows.
+void TestNavigatorGroupOpsMoveTheTiledLevel() {
+  {  // Shift-group every tiled window: the new group is the tiled level.
+    WorkspaceCanvasManager mgr;
+    auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+    for (WindowId w : {5501, 5502}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
+    CHECK(ws.admitWindow(5503, /*tiled=*/false, 10));
+    ws.setMapOpen(true);
+    const GroupId g = ws.createGroup(kTopLevel, {5501, 5502}, 20);
+    CHECK(ws.tiledLevel() == g && ws.viewedLevel() == kTopLevel);
+    CHECK(ws.levelFocusSet(kTopLevel).empty());  // none of its windows is tiled now
+    const auto r = ws.escape(30);
+    CHECK(r.action == NavAction::kCloseMap && r.level_changed && r.diff.to_hide.empty());
+    CHECK(ws.viewedLevel() == g && ws.activeWindows() == std::set<WindowId>({5501, 5502}));
+    CHECK_TREE(ws);
+    // Its only tiled window lifted out: the level it went to is tiled.
+    ws.setMapOpen(true);
+    CHECK(ws.joinGroup(5503, g, 40));
+    CHECK(ws.liftItem(5501, 50));
+    CHECK(ws.tiledLevel() == g);  // 5502 is still in g
+    CHECK(ws.liftItem(5502, 60));
+    CHECK(ws.tiledLevel() == kTopLevel);
+    // Dissolving the tiled group moves every tiled window to its parent.
+    const GroupId h = ws.createGroup(kTopLevel, {5501, 5502}, 70);
+    CHECK(ws.tiledLevel() == h);
+    CHECK(ws.dissolveGroup(h, 80) && ws.tiledLevel() == kTopLevel);
+    CHECK_TREE(ws);
+  }
+  {  // Some of them: hidden as the Map closes; one moved back stays tiled.
+    WorkspaceCanvasManager mgr;
+    auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+    for (WindowId w : {5511, 5512, 5513}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
+    for (WindowId w : {5514, 5515}) CHECK(ws.admitWindow(w, /*tiled=*/false, 10));
+    ws.setMapOpen(true);
+    const GroupId g = ws.createGroup(kTopLevel, {5511, 5514}, 20);
+    const GroupId k = ws.createGroup(kTopLevel, {5512, 5515}, 25);
+    CHECK(g != 0 && k != 0 && ws.tiledLevel() == kTopLevel);
+    // Nothing changes on screen while the Map is open.
+    CHECK(ws.activeWindows() == std::set<WindowId>({5511, 5512, 5513}));
+    CHECK(ws.liftItem(5512, 30));  // back into the tiled level
+    const auto r = ws.escape(40);
+    CHECK(r.action == NavAction::kCloseMap && !r.level_changed);
+    CHECK(r.diff.to_hide == std::vector<WindowId>{5511});
+    CHECK(ws.activeWindows() == std::set<WindowId>({5512, 5513}) && ws.isHiddenWindow(5511));
+    CHECK_TREE(ws);
+  }
+}
+
+// Focus from outside the Map to a window in another level: it is shown alone, and its level is
+// the tiled one. One in the tiled level is the plugin's to handle as today.
+void TestNavigatorFocusFromOutside() {
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  const WindowId t1 = 5601, t2 = 5602, g1 = 5603, g2 = 5604;
+  CHECK(ws.admitWindow(t1, /*tiled=*/true, 10));
+  for (WindowId w : {t2, g1, g2}) CHECK(ws.admitWindow(w, /*tiled=*/false, 10));
+  const GroupId G = ws.createGroup(kTopLevel, {g1, g2}, 20);
+  CHECK(ws.focusFromOutside(t2, 30).action == NavAction::kNone);
+  CHECK(ws.focusFromOutside(9999, 30).action == NavAction::kNone);
+  CHECK(ws.focusFromOutside(groupCardId(G), 30).action == NavAction::kNone);
+  CHECK(ws.isHiddenWindow(t2));
+  auto r = ws.focusFromOutside(g1, 40);
+  CHECK(r.action == NavAction::kCommitted && r.diff.selected == std::vector<WindowId>{g1});
+  CHECK(r.diff.to_show == std::vector<WindowId>{g1} && r.diff.to_hide == std::vector<WindowId>{t1});
+  CHECK(ws.tiledLevel() == G && ws.activeWindows() == std::set<WindowId>{g1});
+  CHECK(ws.levelFocusSet(kTopLevel) == std::vector<WindowId>{t1});
+  // The closed Map views G, where it opens.
+  CHECK(r.level_changed && ws.viewedLevel() == G);
+  CHECK(!ws.openOnTiledLevel(50) && ws.viewedLevel() == G);
+  CHECK_TREE(ws);
+  // With the Map open: it closes.
+  ws.setMapOpen(true);
+  r = ws.focusFromOutside(t1, 60);
+  CHECK(r.action == NavAction::kCommitted && !ws.mapOpen());
+  CHECK(ws.tiledLevel() == kTopLevel && ws.activeWindows() == std::set<WindowId>{t1});
+  CHECK_TREE(ws);
+}
+
+// Down with nothing to show: a level holding only groups keeps the Map open. Esc with nothing tiled
+// never sticks while a window is left anywhere.
+void TestNavigatorNothingToShow() {
+  {  // A level holding only a group.
+    WorkspaceCanvasManager mgr;
+    auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+    CHECK(ws.admitWindow(5701, /*tiled=*/true, 10));
+    CHECK(ws.admitWindow(5702, /*tiled=*/false, 10));
+    const GroupId inner = ws.createGroup(kTopLevel, {5702}, 20);
+    const GroupId outer = ws.createGroup(kTopLevel, {groupCardId(inner)}, 30);
+    ws.setMapOpen(true);
+    CHECK(ws.enter(outer, 40).action == NavAction::kSwitchedLevel);
+    const auto r = ws.down(50);
+    CHECK(r.action == NavAction::kNone && ws.mapOpen() && ws.viewedLevel() == outer);
+    CHECK(ws.activeWindows() == std::set<WindowId>{5701});
+  }
+  {  // The tiled window closed: the hidden one nearest it.
+    WorkspaceCanvasManager mgr;
+    auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+    CHECK(ws.admitWindow(5711, /*tiled=*/true, 10));
+    for (WindowId w : {5712, 5713}) CHECK(ws.admitWindow(w, /*tiled=*/false, 10));
+    ws.setMapOpen(true);
+    const auto expect = ws.nearestHiddenWindow(ws.cardCentre(5711));
+    CHECK(ws.removeWindow(5711, 20).removed && ws.activeWindows().empty());
+    const auto r = ws.escape(30);
+    CHECK(r.action == NavAction::kCommitted && expect && r.diff.selected == std::vector<WindowId>{*expect});
+    CHECK(!ws.mapOpen());
+  }
+  {  // Only groups at the tiled level: a window inside one.
+    WorkspaceCanvasManager mgr;
+    auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+    CHECK(ws.admitWindow(5721, /*tiled=*/true, 10));
+    for (WindowId w : {5722, 5723}) CHECK(ws.admitWindow(w, /*tiled=*/false, 10));
+    const GroupId g = ws.createGroup(kTopLevel, {5722, 5723}, 20);
+    ws.setMapOpen(true);
+    CHECK(ws.removeWindow(5721, 30).removed);
+    const auto r = ws.escape(40);
+    CHECK(r.action == NavAction::kCommitted && r.diff.selected.size() == 1);
+    CHECK(!ws.mapOpen() && ws.tiledLevel() == g);
+    CHECK(ws.activeWindows().size() == 1 && ws.levelOf(*ws.activeWindows().begin()) == std::optional<LevelId>(g));
+    CHECK_TREE(ws);
+  }
+  {  // No windows at all: the Map stays.
+    WorkspaceCanvasManager mgr;
+    auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+    ws.setMapOpen(true);
+    CHECK(ws.escape(10).action == NavAction::kNone && ws.mapOpen());
+    CHECK(ws.down(10).action == NavAction::kNone && ws.mapOpen());
+  }
+}
+
+// A level that goes (its last window closed) while it is viewed, tiled or on the trail: each
+// becomes the nearest level above it still here.
+void TestNavigatorLevelsThatGo() {
+  {  // Viewed: B inside A, b1 the only window in either.
+    WorkspaceCanvasManager mgr;
+    auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+    CHECK(ws.admitWindow(5801, /*tiled=*/true, 10));
+    CHECK(ws.admitWindow(5802, /*tiled=*/false, 10));
+    const GroupId B = ws.createGroup(kTopLevel, {5802}, 20);
+    const GroupId A = ws.createGroup(kTopLevel, {groupCardId(B)}, 30);
+    ws.setMapOpen(true);
+    ws.enter(A, 40);
+    ws.enter(B, 50);
+    const auto out = ws.removeWindow(5802, 60);
+    CHECK(out.view_changed && ws.viewedLevel() == kTopLevel);
+    CHECK(!ws.hasLevel(A) && !ws.hasLevel(B) && ws.tiledLevel() == kTopLevel && ws.trail().empty());
+    CHECK_TREE(ws);
+    CHECK(ws.down(70).action == NavAction::kCloseMap);
+  }
+  {  // Tiled and on the trail: B (b1, b2 tiled) inside A (a1).
+    WorkspaceCanvasManager mgr;
+    auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+    for (WindowId w : {5811, 5812}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
+    CHECK(ws.admitWindow(5813, /*tiled=*/false, 10));
+    const GroupId B = ws.createGroup(kTopLevel, {5811, 5812}, 20);
+    const GroupId A = ws.createGroup(kTopLevel, {groupCardId(B), 5813}, 30);
+    CHECK(ws.tiledLevel() == B);
+    ws.openOnTiledLevel(40);
+    ws.setMapOpen(true);
+    CHECK(ws.up(50).action == NavAction::kSwitchedLevel);
+    CHECK(ws.up(60).action == NavAction::kSwitchedLevel);
+    CHECK(ws.trail() == std::vector<LevelId>({B, A}));
+    CHECK(!ws.removeWindow(5811, 70).view_changed);
+    CHECK(!ws.removeWindow(5812, 80).view_changed);
+    CHECK(!ws.hasLevel(B) && ws.tiledLevel() == A && ws.trail() == std::vector<LevelId>{A});
+    CHECK_TREE(ws);
+    CHECK(ws.down(90).action == NavAction::kSwitchedLevel && ws.viewedLevel() == A);
+    // Nothing is tiled any more: down at the tiled level shows A's window rather than stick.
+    const auto r = ws.down(100);
+    CHECK(r.action == NavAction::kCommitted && r.diff.selected == std::vector<WindowId>{5813});
+    CHECK(!ws.mapOpen() && ws.tiledLevel() == A);
+    CHECK_TREE(ws);
+  }
+  {  // A group op breaks the path: B lifted out of A, which the trail went through.
+    WorkspaceCanvasManager mgr;
+    auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+    CHECK(ws.admitWindow(5821, /*tiled=*/true, 10));
+    for (WindowId w : {5822, 5823}) CHECK(ws.admitWindow(w, /*tiled=*/false, 10));
+    const GroupId B = ws.createGroup(kTopLevel, {5821}, 20);
+    const GroupId A = ws.createGroup(kTopLevel, {groupCardId(B), 5822}, 30);
+    ws.openOnTiledLevel(40);
+    ws.setMapOpen(true);
+    ws.up(50);
+    ws.up(60);
+    CHECK(ws.trail() == std::vector<LevelId>({B, A}));
+    ws.enter(A, 70);  // a new path: the trail is gone
+    CHECK(ws.trail().empty());
+    ws.enter(B, 75);
+    ws.up(80);
+    ws.up(85);
+    CHECK(ws.trail() == std::vector<LevelId>({B, A}));
+    CHECK(ws.liftItem(groupCardId(B), 90));  // B now sits at the top, beside A
+    CHECK(ws.trail() == std::vector<LevelId>{A});
+    CHECK_TREE(ws);
+  }
 }
 
 // Group thumbnails: one uniformly scaled, aspect-true rect per card, inside the body, apart, in order.
@@ -4720,6 +5204,15 @@ int main() {
   TestGroupTreeStaysWhole();
   TestLevelsGeneration();
   TestRefusedGroupMovesChangeNothing();
+  TestNavigatorUpAndBackDown();
+  TestNavigatorDownIntoAnotherGroup();
+  TestNavigatorCtrlPickAtAnotherLevel();
+  TestNavigatorDownTowardTheTiledLevel();
+  TestNavigatorEscapeFromANestedLevel();
+  TestNavigatorGroupOpsMoveTheTiledLevel();
+  TestNavigatorFocusFromOutside();
+  TestNavigatorNothingToShow();
+  TestNavigatorLevelsThatGo();
   TestRowMaxSize();
   TestRowMaxSizeWatch();
   TestRowMinWidths();

@@ -464,17 +464,49 @@ install_source() {
   git -C "$dir" archive --format=tar.gz "$SRC_TREE" | hostc "$name" install
 }
 
-# Creates the workspace for PURPOSE: test unless given (gate). It is always passed: `coder create`
-# asks for a parameter with options even when it has a default, and nobody answers that prompt.
+# The machine's agent is up once `coder create` returns; its own setup (cloud-init: apt, QEMU) may
+# still be running. omvm-host waits for that before anything else.
+host_setup() {
+  local name=$1
+  coderc ssh "$name" -- 'mkdir -p "$HOME/bin" "$HOME/vm" && cat > "$HOME/bin/omvm-host" && chmod +x "$HOME/bin/omvm-host"' <"$here/host/omvm-host"
+  hostc "$name" ready
+}
+
+# Creates the workspace for PURPOSE: test unless given (gate). Every parameter is passed and stdin
+# is closed: `coder create --yes` still asks for a parameter with options even when it has a
+# default (it did for purpose on about half of the creates), and a prompt nobody answers would
+# hang `up` for good.
 ws_create() {
   local name=$1 type=$2 market=$3 purpose=${4:-test}
   say "creating workspace $name ($type, $market$([[ $purpose == test ]] || echo ", $purpose"))"
   mkdir -p "$home/logs"
-  coderc create "$name" --template "$TEMPLATE" --parameter "instance_type=$type" --parameter "market=$market" --parameter "purpose=$purpose" --yes \
-    >"$home/logs/$name-create.log" 2>&1 || {
+  coderc create "$name" --template "$TEMPLATE" --parameter "instance_type=$type" --parameter "market=$market" \
+    --parameter "purpose=$purpose" --yes </dev/null >"$home/logs/$name-create.log" 2>&1 || {
     grep -E 'Error|error' "$home/logs/$name-create.log" | tail -n 5 >&2
     die "creating $name failed (log: $home/logs/$name-create.log); run \`omarchy-vm down $name\` before trying again"
   }
+}
+
+# Each phase of `up`, timed: PHASES in order and PHASE_S their seconds. They are printed when `up`
+# is ready and kept on the machine ($HOME/vm/timings.json), where the receipt picks them up.
+PHASES=()
+declare -A PHASE_S=()
+phase() {
+  local label=$1 t0=$SECONDS
+  shift
+  "$@"
+  PHASE_S[$label]=$((SECONDS - t0))
+  PHASES+=("$label")
+}
+phase_summary() {
+  local p out=""
+  for p in "${PHASES[@]}"; do out+="${out:+, }$p ${PHASE_S[$p]}s"; done
+  echo "$out"
+}
+phase_json() {
+  local p args=()
+  for p in "${PHASES[@]}"; do args+=(--argjson "$p" "${PHASE_S[$p]}"); done
+  jq -n "${args[@]}" '$ARGS.named'
 }
 
 ws_up() {
@@ -498,11 +530,14 @@ ws_up() {
   active=$(active_template_name || true) want=tmpl-$(template_hash)
   [[ $active == "$want" ]] || say "note: the server's template is ${active:-unknown}, this checkout's is $want (\`omarchy-vm template push\` if template/ changed)"
   local t0=$SECONDS
-  ws_create "$name" "$type" "$market"
-  coderc ssh "$name" -- 'mkdir -p "$HOME/bin" && cat > "$HOME/bin/omvm-host" && chmod +x "$HOME/bin/omvm-host"' <"$here/host/omvm-host"
-  hostc "$name" fetch "$channel"
-  hostc "$name" boot
-  install_source "$name" "$checkout"
+  phase create ws_create "$name" "$type" "$market"
+  phase host_setup host_setup "$name"
+  phase fetch hostc "$name" fetch "$channel"
+  phase boot hostc "$name" boot
+  phase install install_source "$name" "$checkout"
+  PHASE_S[total]=$((SECONDS - t0)) && PHASES+=(total)
+  phase_json | coderc ssh "$name" -- 'cat > "$HOME/vm/timings.json"'
+  say "phases: $(phase_summary)"
   say "ready in $(((SECONDS - t0) / 60))m$(((SECONDS - t0) % 60))s: omarchy-vm record $name start, then key/type/mouse/play, then record $name stop"
 }
 

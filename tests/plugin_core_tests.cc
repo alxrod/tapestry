@@ -1111,6 +1111,61 @@ void TestMapCardsFollowWindows() {
   for (const auto& pc : frame.cards) CHECK(pc.hits.resize.width == 0 && pc.hits.resize_left.width == 0);
 }
 
+// A workspace renumbered (a monitor going: 2 becomes 12) keeps its engine, and the count of the
+// sizes published to it goes with it. When the count stayed with the old number, the engine
+// refused every later publication as not newer than its last. Windows tracked since then had no
+// size, so canvas-core drew no card for them, though each card was still there to click: the Map
+// showed only the windows it had sizes for from before.
+void TestMapSizesFollowRenumberedWorkspace() {
+  const auto presented = [](CanvasEngine& engine, Id window) {
+    const auto frame = engine.Project(1000);
+    return std::ranges::any_of(frame.cards, [&](const PresentedCard& c) { return c.window == window; });
+  };
+  using Published = WorkspaceCanvasState::Publication;
+  WorkspaceCanvasManager mgr;
+  auto* ws = &mgr.ensureState(2, {0, 26, 1280, 774});
+  CHECK(ws->admitWindow(1, false, 10));  // T3, put away
+  CHECK(ws->admitWindow(2, false, 20));  // Chromium, put away
+  ws->setMapOpen(true);
+  std::map<WindowId, std::pair<double, double>> sizes{{1, {1256, 750}}, {2, {621, 750}}};
+  CHECK(ws->publishNativeSizes(sizes, 1.3) == Published::kPublished);
+  CHECK(ws->publishNativeSizes(sizes, 1.3) == Published::kUnchanged);
+  sizes[2] = {620, 750};
+  CHECK(ws->publishNativeSizes(sizes, 1.3) == Published::kPublished);
+  CHECK(ws->publishedSizes().configuration == 2);
+
+  // Another workspace already numbered 12 with sizes of its own, published more often.
+  auto* other = &mgr.ensureState(12, {0, 26, 1280, 774});
+  CHECK(other->admitWindow(7, true, 10));
+  for (double w = 600; w < 605; ++w)
+    CHECK(other->publishNativeSizes({{7, {w, 750}}}, 1.3) == Published::kPublished);
+
+  // 2 becomes 12, replacing it: the count is still 2's, with 2's engine.
+  CHECK(mgr.renameWorkspace(2, 12));
+  ws = mgr.findState(12);
+  CHECK(ws && ws->publishedSizes().configuration == 2);
+
+  // A terminal opens there and is tiled: its size is taken, and its card is drawn at it.
+  CHECK(ws->admitWindow(3, true, 30));
+  sizes[3] = {1256, 750};
+  CHECK(ws->publishNativeSizes(sizes, 1.3) == Published::kPublished);
+  CHECK(ws->publishedSizes().refusals == 0);
+  CHECK(presented(ws->engine(), 3));
+  CHECK(std::abs(WindowCard(ws->engine().layout(), 3)->bounds.width - 1256 * 1.3) < 0.01);
+  // The windows it had sizes for before still show, at their new sizes.
+  CHECK(presented(ws->engine(), 1) && presented(ws->engine(), 2));
+  CHECK(std::abs(WindowCard(ws->engine().layout(), 2)->bounds.width - 620 * 1.3) < 0.01);
+
+  // A new state for a number starts the count again with its new engine.
+  mgr.eraseWorkspace(12);
+  ws = &mgr.ensureState(12, {0, 26, 1280, 774});
+  CHECK(ws->publishedSizes().configuration == 0 && ws->publishedSizes().scale == 0);
+  CHECK(ws->admitWindow(3, true, 40));
+  ws->setMapOpen(true);
+  CHECK(ws->publishNativeSizes({{3, {1256, 750}}}, 1.3) == Published::kPublished);
+  CHECK(presented(ws->engine(), 3));
+}
+
 void TestMapFollowsStackedTiling() {
   WorkspaceCanvasManager mgr;
   auto* ws = &mgr.ensureState(1, {0, 26, 1280, 774});
@@ -4008,6 +4063,7 @@ int main() {
   TestMapFollowsFourTileLayout();
   TestMapCloseMovesNothingElse();
   TestMapCardsFollowWindows();
+  TestMapSizesFollowRenumberedWorkspace();
   TestMapFollowsStackedTiling();
   TestArrangementFromTileRects();
   TestMapFollowsTiling();

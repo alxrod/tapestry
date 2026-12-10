@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Portable per-workspace CanvasEngine and working-set state: which windows dwindle tiles
-// and which the canvas layout hides.
+// and which the canvas layout hides; and the window-group tree, one CanvasEngine per level.
 #pragma once
+
+#include "canvas_groups.hpp"
 
 #include "canvas_core/canvas_engine.h"
 #include "canvas_core/map_push.h"
@@ -109,6 +111,81 @@ inline holodesk::canvas::Bounds mapOnlyCardBounds(const holodesk::canvas::Layout
   return r;
 }
 
+// The free spot nearest top-left (`x`, `y`) for a card `w` x `h` whose collision footprint is `fh`
+// tall (its bounds plus any title or stack reserve below): never over a footprint in `others` or
+// closer than `gap` to one, and within the band. Candidates sit beside or aligned with the others,
+// and past the rightmost of them, which is always free.
+inline std::optional<holodesk::canvas::Bounds> nearestFreeSpot(const std::vector<holodesk::canvas::Bounds>& others,
+                                                               double x, double y, double w, double h,
+                                                               double fh, double gap) {
+  using holodesk::canvas::Bounds;
+  const double max_y = std::max(0.0, holodesk::canvas::kBandHeight - fh);
+  const double want_y = std::clamp(y, 0.0, max_y);
+  std::vector<double> xs{x}, ys{want_y, 0.0, max_y};
+  double rightmost = x;
+  for (const auto& o : others) {
+    xs.insert(xs.end(), {o.right() + gap, o.x - gap - w});
+    ys.insert(ys.end(), {o.bottom() + gap, o.y - gap - fh});
+    rightmost = std::max(rightmost, o.right() + gap);
+  }
+  xs.push_back(rightmost);  // past every card: always free
+  std::optional<Bounds> best;
+  double best_d = 0;
+  for (const double cx : xs)
+    for (const double cy : ys) {
+      if (cy < 0 || cy > max_y) continue;
+      const Bounds fp{cx, cy, w, fh};
+      if (std::ranges::any_of(others, [&](const Bounds& o) { return holodesk::canvas::Intersects(fp, o, gap - 1e-6); }))
+        continue;
+      const double d = std::hypot(cx - x, cy - want_y);
+      if (!best || d < best_d) {
+        best = Bounds{cx, cy, w, h};
+        best_d = d;
+      }
+    }
+  return best;
+}
+
+// Make room for a run of cards (`run`, by card id) put down among the others, like inserting
+// into a row: cards overlapping the run's rows that start at or after its left edge move right past
+// it; ones that start before it move left. Then canvas-core's repair is the safety net for anything
+// still closer than the Map gap (a card keeps its own width, which can be wider than the room it
+// was given): row by row first, which keeps the order, else the general repair, which always
+// clears every pair, `anchor` staying put.
+inline void pushAsideForCards(holodesk::canvas::Layout& draft, const std::set<holodesk::canvas::Id>& run,
+                              holodesk::canvas::Id anchor, double gap) {
+  double gx0 = 0, gx1 = 0, gy0 = 0, gy1 = 0;
+  bool first = true;
+  for (const auto& c : draft.cards) {
+    if (!run.contains(c.id)) continue;
+    gx0 = first ? c.bounds.x : std::min(gx0, c.bounds.x);
+    gx1 = first ? c.bounds.right() : std::max(gx1, c.bounds.right());
+    gy0 = first ? c.bounds.y : std::min(gy0, c.bounds.y);
+    gy1 = first ? c.bounds.bottom() : std::max(gy1, c.bounds.bottom());
+    first = false;
+  }
+  if (first) return;
+  double push_right = 0, push_left = 0;
+  for (const auto& c : draft.cards) {
+    if (run.contains(c.id)) continue;
+    if (c.bounds.bottom() <= gy0 || c.bounds.y >= gy1) continue;  // other rows
+    if (c.bounds.right() <= gx0 - gap || c.bounds.x >= gx1 + gap) continue;  // already clear
+    if (c.bounds.x >= gx0) push_right = std::max(push_right, gx1 + gap - c.bounds.x);
+    else push_left = std::max(push_left, c.bounds.right() + gap - gx0);
+  }
+  for (auto& c : draft.cards) {
+    if (run.contains(c.id) || c.bounds.bottom() <= gy0 || c.bounds.y >= gy1) continue;
+    if (c.bounds.x >= gx0) c.bounds.x += push_right;
+    else c.bounds.x -= push_left;
+  }
+  if (holodesk::canvas::MapCardsCrowded(draft.cards, gap)) {
+    if (auto repaired = holodesk::canvas::RepairMapGroupsOnAxis(draft, holodesk::canvas::Axis::kAcross, gap))
+      draft.cards = std::move(*repaired);
+    if (holodesk::canvas::MapCardsCrowded(draft.cards, gap))
+      draft.cards = holodesk::canvas::RepairMapGroups(draft, anchor, gap);
+  }
+}
+
 // How the windows picked in Map sit relative to each other, as a binary split tree. Working
 // mode builds dwindle's tree from it so the tiles keep the Map arrangement.
 struct WorkingArrangement {
@@ -132,13 +209,14 @@ struct WorkingArrangement {
   }
 
   // canvas-core Tile tree -> arrangement over each card's top window. Leaves without a
-  // window drop out; a split left with one child collapses into it.
+  // window drop out, and so do group cards, which are no windows to tile; a split left with one
+  // child collapses into it.
   static std::optional<WorkingArrangement> fromTile(const holodesk::canvas::Tile& node,
                                                     const holodesk::canvas::Layout& layout) {
     if (node.leaf()) {
       const auto* card = holodesk::canvas::FindCard(layout, node.card);
       const WindowId top = card ? holodesk::canvas::Top(*card) : 0;
-      if (!top) return std::nullopt;
+      if (!top || isGroupCard(top)) return std::nullopt;
       WorkingArrangement leaf;
       leaf.window = top;
       return leaf;
@@ -218,6 +296,9 @@ struct WorkingSetDiff {
 struct WindowRemoveOutcome {
   bool removed = false;
   bool should_auto_open_map = false;
+  // The window was the last in the group being viewed, which went: the view is now its parent's
+  // Map (WorkspaceCanvasState::viewedLevel).
+  bool view_changed = false;
 };
 
 class WorkspaceCanvasState {
@@ -226,6 +307,7 @@ class WorkspaceCanvasState {
       : engine_(holodesk::canvas::Layout{}, omarchyMapPolicy()) {
     setMapTitleReserve(viewport, engine_.policy());
     engine_.SetViewport(viewport, 0.0);
+    levels_.emplace(kTopLevel, Level{});
   }
 
   holodesk::canvas::CanvasEngine& engine() noexcept { return engine_; }
@@ -249,7 +331,8 @@ class WorkspaceCanvasState {
   // Add `id` to the pick, or take it back out if it is already there. Returns whether it is
   // picked now.
   bool togglePick(WindowId id) {
-    if (!map_open_ || !ownsWindow(id)) return false;
+    // Only a window whose card is in the Map shown.
+    if (!map_open_ || !ownsWindow(id) || levelOf(id) != viewed_) return false;
     if (const auto it = std::find(picked_.begin(), picked_.end(), id); it != picked_.end()) {
       picked_.erase(it);
       return false;
@@ -268,7 +351,8 @@ class WorkspaceCanvasState {
     for (const auto card_id : cards) {
       const auto* card = holodesk::canvas::FindCard(engine_.layout(), card_id);
       const WindowId top = card ? holodesk::canvas::Top(*card) : 0;
-      if (top && ownsWindow(top) && !isPicked(top)) picked_.push_back(top);
+      // A group's card is no window to tile (ownsWindow says so too).
+      if (top && !isGroupCard(top) && ownsWindow(top) && !isPicked(top)) picked_.push_back(top);
     }
     return true;
   }
@@ -292,7 +376,8 @@ class WorkspaceCanvasState {
   bool closeWindowAt(holodesk::canvas::Point p, double now) {
     if (!map_open_) return false;
     const WindowId win = windowAt(p, now);
-    return win && engine_.PerformForWindow(win, holodesk::canvas::Action::kClose, now);
+    // A group's card closes nothing: it is no window.
+    return win && !isGroupCard(win) && engine_.PerformForWindow(win, holodesk::canvas::Action::kClose, now);
   }
 
   // Turn the pick into the Map's selection, as if it had been marqueed: one window focuses it,
@@ -301,7 +386,7 @@ class WorkspaceCanvasState {
   // false when nothing usable was picked or the windows can't share the screen.
   bool commitPick(double now) {
     auto picked = std::exchange(picked_, {});
-    std::erase_if(picked, [&](WindowId w) { return !ownsWindow(w); });
+    std::erase_if(picked, [&](WindowId w) { return isGroupCard(w) || !ownsWindow(w); });
     if (!map_open_ || picked.empty()) return false;
     engine_.Cancel(now);
     if (picked.size() == 1)
@@ -321,10 +406,17 @@ class WorkspaceCanvasState {
   // A window joins this workspace's Map: in the working set (`tiled`), or Map-only. A Map-only
   // window's card goes beside the working set where the Map opens (mapOnlyCardBounds), at
   // `card_size` (world units) when it is known; any other new card where canvas-core puts a new
-  // window.
+  // window. A new window's card goes in the level being viewed; one this workspace already has
+  // keeps its card, in whichever level holds it.
   bool admitWindow(WindowId id, bool tiled, double now,
                    std::optional<std::pair<double, double>> card_size = std::nullopt) {
-    if (!id) return false;
+    return admitWindowToLevel(viewed_, id, tiled, now, card_size);
+  }
+
+  // admitWindow, a new window's card going in `level`'s Map (which needn't be the one viewed).
+  bool admitWindowToLevel(LevelId level, WindowId id, bool tiled, double now,
+                          std::optional<std::pair<double, double>> card_size = std::nullopt) {
+    if (!id || isGroupCard(id)) return false;
     if (ownsWindow(id)) {
       if (tiled) {
         hidden_.erase(id);
@@ -335,8 +427,13 @@ class WorkspaceCanvasState {
       }
       return true;
     }
-    auto draft = engine_.layout();
-    auto bounds = holodesk::canvas::NewWindowBounds(draft, engine_.viewport(), engine_.policy());
+    auto* eng = engineFor(level);
+    if (!eng) return false;
+    auto draft = eng->layout();
+    // The view is the viewed engine's: a waiting level's Map was last sized when it was shown, and
+    // the screen may have changed since.
+    const auto view = engine_.viewport();
+    auto bounds = holodesk::canvas::NewWindowBounds(draft, view, eng->policy());
     if (!tiled) {
       std::vector<holodesk::canvas::Bounds> working;
       std::set<holodesk::canvas::Id> seen;
@@ -344,24 +441,24 @@ class WorkspaceCanvasState {
         const auto* card = holodesk::canvas::WindowCard(draft, wid);
         if (card && seen.insert(card->id).second) working.push_back(card->bounds);
       }
-      const auto view = engine_.viewport();
       const double zoom = holodesk::canvas::MapScale(view);
       if (!working.empty() && zoom > 0) {
         const double w = card_size && card_size->first > 0 ? card_size->first : holodesk::canvas::kNewWindowWidth;
         const double h = card_size && card_size->second > 0 ? card_size->second : holodesk::canvas::kNewWindowHeight;
-        bounds = mapOnlyCardBounds(draft, working, view.width / zoom, w, h, engine_.policy().map_gap);
+        bounds = mapOnlyCardBounds(draft, working, view.width / zoom, w, h, eng->policy().map_gap);
       }
     }
-    if (!holodesk::canvas::AdmitLayoutWindow(draft, id, 0, /*background=*/true, bounds, engine_.policy(),
+    if (!holodesk::canvas::AdmitLayoutWindow(draft, id, 0, /*background=*/true, bounds, eng->policy(),
                                              holodesk::canvas::AdmissionPlacement::kSeparateCard)) {
       return false;
     }
-    if (!engine_.ObserveMembership(draft, now)) return false;
-    if (!map_open_) engine_.Deactivate(now);
+    if (!eng->ObserveMembership(draft, now)) return false;
+    settle(level, now);
     if (tiled)
       active_.insert(id);
     else
       hidden_.insert(id);
+    window_level_[id] = level;
     keepCardsUnstacked(now);
     return true;
   }
@@ -433,45 +530,14 @@ class WorkspaceCanvasState {
           if (holodesk::canvas::Top(c) == wid) c.bounds.y += shift;
       }
     }
-    // Push aside like inserting into a row: cards overlapping the group's rows that start at
-    // or after its left edge move right past it; ones that start before it move left.
-    std::set<holodesk::canvas::Id> group;
-    double gx0 = 0, gx1 = 0, gy0 = 0, gy1 = 0;
-    first = true;
+    // Push the other cards aside for the tiles' cards, as for any run put down among them.
+    std::set<holodesk::canvas::Id> run;
     for (const auto& c : draft.cards) {
       bool member = false;
       for (const auto& t : tiles) member |= holodesk::canvas::Top(c) == t.first;
-      if (!member) continue;
-      group.insert(c.id);
-      gx0 = first ? c.bounds.x : std::min(gx0, c.bounds.x);
-      gx1 = first ? c.bounds.right() : std::max(gx1, c.bounds.right());
-      gy0 = first ? c.bounds.y : std::min(gy0, c.bounds.y);
-      gy1 = first ? c.bounds.bottom() : std::max(gy1, c.bounds.bottom());
-      first = false;
+      if (member) run.insert(c.id);
     }
-    const double gap = engine_.policy().map_gap;
-    double push_right = 0, push_left = 0;
-    for (const auto& c : draft.cards) {
-      if (group.contains(c.id)) continue;
-      if (c.bounds.bottom() <= gy0 || c.bounds.y >= gy1) continue;  // other rows
-      if (c.bounds.right() <= gx0 - gap || c.bounds.x >= gx1 + gap) continue;  // already clear
-      if (c.bounds.x >= gx0) push_right = std::max(push_right, gx1 + gap - c.bounds.x);
-      else push_left = std::max(push_left, c.bounds.right() + gap - gx0);
-    }
-    for (auto& c : draft.cards) {
-      if (group.contains(c.id) || c.bounds.bottom() <= gy0 || c.bounds.y >= gy1) continue;
-      if (c.bounds.x >= gx0) c.bounds.x += push_right;
-      else c.bounds.x -= push_left;
-    }
-    // canvas-core's repair is the safety net for anything still closer than the Map gap (a card
-    // keeps its own width, which can be wider than its tile): row by row first, which keeps the
-    // tiles' order, else the general repair, which always clears every pair.
-    if (holodesk::canvas::MapCardsCrowded(draft.cards, gap)) {
-      if (auto repaired = holodesk::canvas::RepairMapGroupsOnAxis(draft, holodesk::canvas::Axis::kAcross, gap))
-        draft.cards = std::move(*repaired);
-      if (holodesk::canvas::MapCardsCrowded(draft.cards, gap))
-        draft.cards = holodesk::canvas::RepairMapGroups(draft, anchor_card_id, gap);
-    }
+    pushAsideForCards(draft, run, anchor_card_id, engine_.policy().map_gap);
     // Keep the working set in view: if it isn't all on screen where the camera is, centre it.
     // (canvas-core's Map projection: screen x = view.x + (world x - camera_x) * MapScale(view).)
     {
@@ -480,7 +546,7 @@ class WorkspaceCanvasState {
       double lo = 0, hi = 0;
       bool any = false;
       for (const auto& c : draft.cards) {
-        if (!group.contains(c.id)) continue;
+        if (!run.contains(c.id)) continue;
         lo = any ? std::min(lo, c.bounds.x) : c.bounds.x;
         hi = any ? std::max(hi, c.bounds.right()) : c.bounds.right();
         any = true;
@@ -544,55 +610,35 @@ class WorkspaceCanvasState {
   // place`): there, or at the free spot nearest it, never over another card or closer than the
   // Map gap to one, and within the band. The card is placed from then on: the Map's tidying on
   // opening leaves it and the ground beside it (openOnWorkingSet), until the user drags it
-  // (userMovedCard). Its bounds where it went; none for a window that isn't Map-only here.
+  // (userMovedCard). Its bounds where it went; none for a window that isn't Map-only here. `x`, `y`
+  // are in the Map of the level the window's card is in.
   std::optional<holodesk::canvas::Bounds> placeCard(WindowId id, double x, double y, double now) {
     using holodesk::canvas::Bounds;
     if (!hidden_.contains(id) || !std::isfinite(x) || !std::isfinite(y)) return std::nullopt;
-    auto draft = engine_.layout();
+    const LevelId level = levelOf(id).value_or(viewed_);
+    auto* eng = engineFor(level);
+    if (!eng) return std::nullopt;
+    auto draft = eng->layout();
     holodesk::canvas::Card* card = nullptr;
     for (auto& c : draft.cards) {
       if (holodesk::canvas::Top(c) == id) card = &c;
     }
     if (!card) return std::nullopt;
-    const double gap = engine_.policy().map_gap;
-    const double w = card->bounds.width, h = card->bounds.height;
     // Its collision footprint is taller than its bounds by any stack reserve.
     const double fh = holodesk::canvas::MapCollisionFootprint(*card).height;
-    const double max_y = std::max(0.0, holodesk::canvas::kBandHeight - fh);
     std::vector<Bounds> others;
     for (const auto& c : draft.cards) {
       if (c.id != card->id) others.push_back(holodesk::canvas::MapCollisionFootprint(c));
     }
-    const double want_y = std::clamp(y, 0.0, max_y);
-    std::vector<double> xs{x}, ys{want_y, 0.0, max_y};
-    double rightmost = x;
-    for (const auto& o : others) {
-      xs.insert(xs.end(), {o.right() + gap, o.x - gap - w});
-      ys.insert(ys.end(), {o.bottom() + gap, o.y - gap - fh});
-      rightmost = std::max(rightmost, o.right() + gap);
-    }
-    xs.push_back(rightmost);  // past every card: always free
-    std::optional<Bounds> best;
-    double best_d = 0;
-    for (const double cx : xs)
-      for (const double cy : ys) {
-        if (cy < 0 || cy > max_y) continue;
-        const Bounds fp{cx, cy, w, fh};
-        if (std::ranges::any_of(others, [&](const Bounds& o) { return holodesk::canvas::Intersects(fp, o, gap - 1e-6); }))
-          continue;
-        const double d = std::hypot(cx - x, cy - want_y);
-        if (!best || d < best_d) {
-          best = Bounds{cx, cy, w, h};
-          best_d = d;
-        }
-      }
+    const auto best = nearestFreeSpot(others, x, y, card->bounds.width, card->bounds.height, fh,
+                                      eng->policy().map_gap);
     if (!best) return std::nullopt;
     card->bounds = *best;
-    if (!(draft == engine_.layout()) &&
-        !engine_.ObserveLayout(std::move(draft), now, holodesk::canvas::MotionReason::kTile))
+    if (!(draft == eng->layout()) &&
+        !eng->ObserveLayout(std::move(draft), now, holodesk::canvas::MotionReason::kTile))
       return std::nullopt;
-    if (!map_open_) engine_.Deactivate(now);
-    const auto* placed = holodesk::canvas::WindowCard(engine_.layout(), id);
+    settle(level, now);
+    const auto* placed = holodesk::canvas::WindowCard(eng->layout(), id);
     if (!placed) return std::nullopt;
     placed_[id] = Placement{{x, y}, placed->bounds};
     return placed->bounds;
@@ -618,9 +664,9 @@ class WorkspaceCanvasState {
     std::ranges::sort(wanted, {}, [](const auto& e) { return e.second.x; });
     bool moved = false;
     for (const auto& [id, want] : wanted) {
-      const auto* card = holodesk::canvas::WindowCard(engine_.layout(), id);
-      if (!card || (card->bounds.x == want.x && card->bounds.y == want.y)) continue;
-      const auto before = card->bounds;
+      const auto at = itemBounds(id);
+      if (!at || (at->x == want.x && at->y == want.y)) continue;
+      const auto before = *at;
       if (const auto now_at = placeCard(id, want.x, want.y, now); now_at && !(*now_at == before)) moved = true;
     }
     return moved;
@@ -638,9 +684,13 @@ class WorkspaceCanvasState {
       (void)placeCard(id, placed->x, placed->y, now);
       return true;
     }
-    auto draft = engine_.layout();
+    // In the level its card is in, beside that level's working-set cards.
+    const LevelId level = levelOf(id).value_or(viewed_);
+    auto* eng = engineFor(level);
+    if (!eng) return true;
+    auto draft = eng->layout();
     const auto* own = holodesk::canvas::WindowCard(draft, id);
-    const auto view = engine_.viewport();
+    const auto view = engine_.viewport();  // the screen's now, not the waiting level's last
     const double zoom = holodesk::canvas::MapScale(view);
     if (!own || active_.empty() || !(zoom > 0)) return true;
     const auto own_id = own->id;
@@ -654,17 +704,18 @@ class WorkspaceCanvasState {
       if (card && seen.insert(card->id).second) working.push_back(card->bounds);
     }
     if (working.empty()) return true;
-    const auto bounds = mapOnlyCardBounds(others, working, view.width / zoom, w, h, engine_.policy().map_gap);
+    const auto bounds = mapOnlyCardBounds(others, working, view.width / zoom, w, h, eng->policy().map_gap);
     for (auto& c : draft.cards)
       if (c.id == own_id) c.bounds = bounds;
-    if (!(draft == engine_.layout())) {
-      engine_.ObserveLayout(std::move(draft), now, holodesk::canvas::MotionReason::kTile);
-      if (!map_open_) engine_.Deactivate(now);
+    if (!(draft == eng->layout())) {
+      eng->ObserveLayout(std::move(draft), now, holodesk::canvas::MotionReason::kTile);
+      settle(level, now);
     }
     return true;
   }
 
   // The user dragged card `card` in the Map: its windows are no longer where an agent placed them.
+  // A card id names a card in one engine only; the user drags in the Map shown, the viewed level's.
   void userMovedCard(holodesk::canvas::Id card) {
     const auto* c = holodesk::canvas::FindCard(engine_.layout(), card);
     if (!c) return;
@@ -704,11 +755,19 @@ class WorkspaceCanvasState {
     return diff;
   }
 
-  // The hidden window whose card is nearest `world` (a closed card's centre), if any.
+  // The hidden window whose card is nearest `world` (a closed card's centre), if any, in the level
+  // viewed.
   std::optional<WindowId> nearestHiddenWindow(std::optional<holodesk::canvas::Point> world) const {
+    return nearestHiddenWindow(world, viewed_);
+  }
+
+  // The same in `level`'s Map (`world` in its coordinates).
+  std::optional<WindowId> nearestHiddenWindow(std::optional<holodesk::canvas::Point> world, LevelId level) const {
+    const auto* eng = engineFor(level);
+    if (!eng) return std::nullopt;
     std::optional<WindowId> best;
     double best_d = 0;
-    for (const auto& card : engine_.layout().cards) {
+    for (const auto& card : eng->layout().cards) {
       const WindowId top = holodesk::canvas::Top(card);
       if (!top || !hidden_.contains(top)) continue;
       double d = 0;
@@ -725,29 +784,43 @@ class WorkspaceCanvasState {
     return best;
   }
 
-  // World centre of the card holding `id`, if it has one.
+  // World centre of the card holding `id` (a window, or a group's card), if it has one, in the
+  // Map of the level it is in.
   std::optional<holodesk::canvas::Point> cardCentre(WindowId id) const {
-    const auto* card = holodesk::canvas::WindowCard(engine_.layout(), id);
-    if (!card) return std::nullopt;
-    return holodesk::canvas::Point{card->bounds.x + card->bounds.width / 2,
-                                   card->bounds.y + card->bounds.height / 2};
+    const auto b = itemBounds(id);
+    if (!b) return std::nullopt;
+    return holodesk::canvas::Point{b->x + b->width / 2, b->y + b->height / 2};
   }
 
-  // Where the last closed tiled window's card was; leaving an empty Map picks nearest to it.
+  // Where the last closed tiled window's card was, in its level's Map; leaving an empty Map picks
+  // nearest to it (nearestHiddenWindow(last_closed_centre, last_closed_level)).
   std::optional<holodesk::canvas::Point> last_closed_centre;
+  LevelId last_closed_level = kTopLevel;
 
   WindowRemoveOutcome removeWindow(WindowId id, double now) {
     WindowRemoveOutcome out;
     if (!ownsWindow(id)) return out;
     out.removed = true;
-    if (active_.contains(id)) last_closed_centre = cardCentre(id);
+    const LevelId level = levelOf(id).value_or(viewed_);
+    if (active_.contains(id)) {
+      last_closed_centre = cardCentre(id);
+      last_closed_level = level;
+    }
+    const LevelId viewed_before = viewed_;
     active_.erase(id);
     hidden_.erase(id);
     placed_.erase(id);
     std::erase(picked_, id);
-    engine_.ClosedWindow(id, /*approved=*/true, now);
+    window_level_.erase(id);
+    for (auto& [l, lv] : levels_) std::erase(lv.focus_set, id);
+    if (auto* eng = engineFor(level)) {
+      eng->ClosedWindow(id, /*approved=*/true, now);
+      settle(level, now);
+    }
+    // The last window out of a group leaves it empty: it goes, and so may the groups above it.
+    removeEmptyGroups(level, now);
+    out.view_changed = viewed_ != viewed_before;
     keepCardsUnstacked(now);
-    if (!map_open_) engine_.Deactivate(now);
     // R2': never strand a canvas workspace looking empty while hidden windows remain.
     if (!map_open_ && active_.empty() && !hidden_.empty()) {
       out.should_auto_open_map = true;
@@ -790,8 +863,12 @@ class WorkspaceCanvasState {
     const auto& l = engine_.layout();
     if (l.mode == holodesk::canvas::Mode::kMap) return diff;
 
+    // Group cards are no windows to tile: they drop out of the selection (fromTile drops them).
+    bool groups_only = false;
     if (l.mode == holodesk::canvas::Mode::kFocus) {
-      if (const WindowId active = engine_.active_window()) {
+      const WindowId active = engine_.active_window();
+      groups_only = isGroupCard(active);
+      if (active && !groups_only) {
         diff.selected.push_back(active);
         WorkingArrangement leaf;
         leaf.window = active;
@@ -800,12 +877,15 @@ class WorkspaceCanvasState {
     } else if (l.mode == holodesk::canvas::Mode::kMultitask && l.tree) {
       diff.arrangement = WorkingArrangement::fromTile(*l.tree, l);
       if (diff.arrangement) diff.arrangement->collectWindows(diff.selected);
+      groups_only = diff.selected.empty() && treeHoldsGroupCard(*l.tree, l);
     }
     diff.map_center_x = mapCenterX(diff.selected);
 
     // Always settle back to Mode::kMap cleanly so re-opening Map has zero phantom zoom.
     engine_.Perform(holodesk::canvas::Action::kMap, now);
     engine_.Deactivate(now);
+    // Only groups selected: there is nothing to leave the Map with, so it stays open.
+    if (groups_only) return diff;
     setMapOpen(false);
 
     if (diff.selected.empty()) return diff;
@@ -847,10 +927,14 @@ class WorkspaceCanvasState {
     return diff;
   }
 
+  // The windows the Map asked to close, the ones asked in a level's Map before it was left included.
   std::vector<WindowId> takeCloseEffects() {
     std::vector<WindowId> closes;
-    for (const auto& eff : engine_.TakeEffects()) {
-      if (eff.kind == holodesk::canvas::EffectKind::kCloseWindow && eff.window != 0) {
+    auto effects = std::exchange(pending_effects_, {});
+    for (auto& eff : engine_.TakeEffects()) effects.push_back(std::move(eff));
+    for (const auto& eff : effects) {
+      // A group's card closes nothing: it is no window.
+      if (eff.kind == holodesk::canvas::EffectKind::kCloseWindow && eff.window != 0 && !isGroupCard(eff.window)) {
         closes.push_back(eff.window);
       }
     }
@@ -864,15 +948,503 @@ class WorkspaceCanvasState {
     setMapOpen(false);
     return result;
   }
+  // ---- Levels and window groups ------------------------------------------------------------
+  //
+  // Every group is a level with its own Map: its own CanvasEngine. engine_ always holds the Map of
+  // the level being viewed; every other level's engine waits in the level table, and viewing
+  // another level swaps the engines (swapToLevel). Only the engine changes: a level's cards keep
+  // their own layout, camera and history, and collision and push-apart run over one level's cards
+  // as they do over the workspace's today. active_ and hidden_ stay the workspace's, as they mirror
+  // what Hyprland tiles and hides, whatever level a window's card is in, so ownsWindow and every
+  // reader of them is unchanged. A window's card is in exactly one level (levelOf); a group's card
+  // is in its parent level's Map.
+
+  LevelId viewedLevel() const noexcept { return viewed_; }
+  bool hasLevel(LevelId level) const { return levels_.contains(level); }
+
+  // Counts every change of which engine is viewed (swapToLevel, asked for or forced by a group
+  // going) and of which engine a card is in (the group ops). A card moved to another engine has
+  // none of the native geometry the plugin gave it in the one it left, and a swapped-in engine has
+  // only what it had when it was left: the plugin publishes window sizes again when this changes.
+  std::uint64_t levelsGeneration() const noexcept { return levels_generation_; }
+
+  // View `level`'s Map: a gesture under way in the Map left is cancelled and the engines swap.
+  // The pick is dropped: it was made among the cards of the level left. False for no such level.
+  bool swapToLevel(LevelId level, double now) {
+    const auto it = levels_.find(level);
+    if (it == levels_.end()) return false;
+    if (level == viewed_) return true;
+    if (engine_.gesture().kind != holodesk::canvas::GestureKind::kIdle) engine_.Cancel(now);
+    engine_.Deactivate(now);
+    // A close the Map asked for and the plugin hasn't taken yet still happens (takeCloseEffects).
+    for (auto& eff : engine_.TakeEffects()) pending_effects_.push_back(std::move(eff));
+    const auto view = engine_.viewport();
+    const auto host = hostViewport();
+    std::swap(engine_, *it->second.engine);
+    levels_.at(viewed_).engine = std::move(it->second.engine);
+    it->second.engine.reset();
+    viewed_ = level;
+    // The Map is on the screen the level left was on (the plugin sets the exact work area again).
+    if (!(engine_.viewport() == view)) engine_.SetViewport(host, now);
+    picked_.clear();
+    ++levels_generation_;
+    return true;
+  }
+
+  // `level`'s Map: the engine viewed for the level viewed, else the one waiting in the table.
+  holodesk::canvas::CanvasEngine* engineFor(LevelId level) {
+    if (level == viewed_) return &engine_;
+    const auto it = levels_.find(level);
+    return it == levels_.end() || !it->second.engine ? nullptr : &*it->second.engine;
+  }
+  const holodesk::canvas::CanvasEngine* engineFor(LevelId level) const {
+    return const_cast<WorkspaceCanvasState*>(this)->engineFor(level);
+  }
+
+  // The level whose Map holds `item`'s card: a window's, or a group's card (its parent level).
+  std::optional<LevelId> levelOf(WindowId item) const {
+    if (isGroupCard(item)) {
+      const GroupId g = groupOfCard(item);
+      const auto it = levels_.find(g);
+      if (g == kTopLevel || it == levels_.end()) return std::nullopt;
+      return it->second.parent;
+    }
+    const auto it = window_level_.find(item);
+    if (it == window_level_.end()) return std::nullopt;
+    return it->second;
+  }
+
+  // What `level`'s Map holds, windows and group cards, in its cards' order.
+  std::vector<WindowId> levelItems(LevelId level) const {
+    std::vector<WindowId> out;
+    if (const auto* eng = engineFor(level))
+      for (const auto& card : eng->layout().cards) out.insert(out.end(), card.windows.begin(), card.windows.end());
+    return out;
+  }
+  // Only its windows.
+  std::vector<WindowId> levelWindows(LevelId level) const {
+    auto out = levelItems(level);
+    std::erase_if(out, [](WindowId w) { return isGroupCard(w); });
+    return out;
+  }
+
+  // `item`'s card (a window's, or a group's) in the Map of the level it is in.
+  std::optional<holodesk::canvas::Bounds> itemBounds(WindowId item) const {
+    const auto level = levelOf(item);
+    const auto* eng = level ? engineFor(*level) : nullptr;
+    const auto* card = eng ? holodesk::canvas::WindowCard(eng->layout(), item) : nullptr;
+    if (!card) return std::nullopt;
+    return card->bounds;
+  }
+
+  // Every level's cards, the top level first, then the groups in the order they were made:
+  // `visit(level, card)`. For the agents' `cards`, which list every window wherever it is.
+  template <class Visit>
+  void visitLevelCards(Visit&& visit) const {
+    for (const auto& [level, lv] : levels_)
+      if (const auto* eng = engineFor(level))
+        for (const auto& card : eng->layout().cards) visit(level, card);
+  }
+
+  // The groups, in the order they were made; the ones whose cards are in `level`'s Map.
+  std::vector<GroupId> groups() const {
+    std::vector<GroupId> out;
+    for (const auto& [level, lv] : levels_)
+      if (level != kTopLevel) out.push_back(level);
+    return out;
+  }
+  std::vector<GroupId> groupsAt(LevelId level) const {
+    std::vector<GroupId> out;
+    for (const auto& [g, lv] : levels_)
+      if (g != kTopLevel && lv.parent == level) out.push_back(g);
+    return out;
+  }
+  std::optional<LevelId> groupParent(GroupId group) const { return levelOf(groupCardId(group)); }
+  std::vector<WindowId> groupMembers(GroupId group) const {
+    return group == kTopLevel ? std::vector<WindowId>{} : levelItems(group);
+  }
+  // Whether `level` is `group` or inside it, at any depth.
+  bool isAncestorOrSelf(GroupId group, LevelId level) const {
+    for (std::size_t hops = 0; hops <= levels_.size(); ++hops) {
+      if (level == group) return true;
+      if (level == kTopLevel) return false;
+      const auto it = levels_.find(level);
+      if (it == levels_.end()) return false;
+      level = it->second.parent;
+    }
+    return false;
+  }
+  // `level`, or once it is gone (its group emptied or dissolved) the nearest level above it that
+  // is still here.
+  LevelId survivingLevel(LevelId level) const {
+    while (level != kTopLevel && !levels_.contains(level)) {
+      const auto it = removed_parent_.find(level);
+      if (it == removed_parent_.end()) return kTopLevel;
+      level = it->second;
+    }
+    return level;
+  }
+
+  // A group's title, empty when it has none (it shows as kUntitledGroupTitle).
+  std::string groupTitle(GroupId group) const {
+    const auto it = levels_.find(group);
+    return group == kTopLevel || it == levels_.end() ? std::string{} : it->second.title;
+  }
+  bool renameGroup(GroupId group, std::string title) {
+    const auto it = levels_.find(group);
+    if (group == kTopLevel || it == levels_.end()) return false;
+    it->second.title = std::move(title);
+    return true;
+  }
+
+  // The windows focus mode last showed from `level`, in order, which it shows again when the
+  // level is tiled once more. Kept as given; whoever restores it keeps only the level's own windows.
+  const std::vector<WindowId>& levelFocusSet(LevelId level) const {
+    static const std::vector<WindowId> none;
+    const auto it = levels_.find(level);
+    return it == levels_.end() ? none : it->second.focus_set;
+  }
+  void setLevelFocusSet(LevelId level, std::vector<WindowId> windows) {
+    if (const auto it = levels_.find(level); it != levels_.end()) it->second.focus_set = std::move(windows);
+  }
+
+  // `items` (windows and group cards, all in `level`'s Map) become a new group inside `level`. Its
+  // card takes their place: at the free spot nearest their bounding box's centre, at the fixed
+  // group-card size. Inside, they keep where they sit relative to each other, shifted so the
+  // group's own Map starts at x = 0, its camera on them. Returns the group, or 0 when an item
+  // isn't in `level` (or is named twice) or there are none. Any number of items makes a group;
+  // how many the user must pick is the caller's rule.
+  GroupId createGroup(LevelId level, const std::vector<WindowId>& items, double now) {
+    using holodesk::canvas::Bounds;
+    auto* eng = engineFor(level);
+    if (!eng || items.empty()) return 0;
+    const std::set<WindowId> unique(items.begin(), items.end());
+    if (unique.size() != items.size()) return 0;
+    for (const WindowId item : items)
+      if (levelOf(item) != level) return 0;
+    if (level == viewed_ && eng->gesture().kind != holodesk::canvas::GestureKind::kIdle) eng->Cancel(now);
+
+    // The members' cards, in the order the Map has them, and the box around them; the footprints
+    // of the cards staying.
+    std::vector<holodesk::canvas::Card> members;
+    std::vector<Bounds> others;
+    double x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+    for (const auto& c : eng->layout().cards) {
+      if (!unique.contains(holodesk::canvas::Top(c))) {
+        others.push_back(holodesk::canvas::MapCollisionFootprint(c));
+        continue;
+      }
+      const bool first = members.empty();
+      x0 = first ? c.bounds.x : std::min(x0, c.bounds.x);
+      x1 = first ? c.bounds.right() : std::max(x1, c.bounds.right());
+      y0 = first ? c.bounds.y : std::min(y0, c.bounds.y);
+      y1 = first ? c.bounds.bottom() : std::max(y1, c.bounds.bottom());
+      members.push_back(c);
+    }
+    holodesk::canvas::Layout inner;
+    for (const auto& c : members)
+      inner.cards.push_back({inner.next_id++, {c.bounds.x - x0, c.bounds.y, c.bounds.width, c.bounds.height}, c.windows});
+    const auto view = engine_.viewport();  // the screen's now, not a waiting level's last
+    const double zoom = holodesk::canvas::MapScale(view);
+    if (zoom > 0) inner.camera_x = (x1 - x0) / 2 - view.width / 2 / zoom;
+    inner.active = inner.cards.front().id;
+
+    const GroupId g = next_group_++;
+    Level lv;
+    lv.parent = level;
+    lv.engine.emplace(std::move(inner), omarchyMapPolicy());
+    lv.engine->SetViewport(hostViewport(), now);
+    lv.engine->Deactivate(now);
+    levels_.emplace(g, std::move(lv));
+
+    // The group's card where they were, clear of the cards staying, in the same change that takes
+    // theirs out: if the Map refuses it, nothing has moved.
+    const double gap = eng->policy().map_gap;
+    const Bounds size{0, 0, kGroupCardWidth, kGroupCardHeight};
+    const double fh = holodesk::canvas::MapCollisionFootprint({0, size, {groupCardId(g)}}).height;
+    const double cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    const auto spot = nearestFreeSpot(others, cx - kGroupCardWidth / 2, cy - kGroupCardHeight / 2,
+                                      kGroupCardWidth, kGroupCardHeight, fh, gap);
+    if (!attachCards(level, {{groupCardId(g), spot.value_or(Bounds{x1 + gap, y0, kGroupCardWidth, kGroupCardHeight})}},
+                     /*push_aside=*/false, now, items)) {
+      levels_.erase(g);
+      return 0;
+    }
+    for (const WindowId item : items) moveIndex(item, g);
+    settle(level, now);
+    keepCardsUnstacked(now);
+    ++levels_generation_;
+    return g;
+  }
+
+  // `item` (a window, or a group's card) goes into `group`, beside the cards already there. Never
+  // a group into itself or into a group inside it. False when refused or already there.
+  bool joinGroup(WindowId item, GroupId group, double now) {
+    if (group == kTopLevel) return false;
+    return moveToLevel(item, group, now);
+  }
+
+  // `item` goes into `level`'s Map (the top level's included), beside its working-set cards, else
+  // beside its rightmost card: how a window in another level comes into the one tiled. The level
+  // it left goes if that left it empty.
+  bool moveToLevel(WindowId item, LevelId level, double now) {
+    const auto* eng = engineFor(level);
+    if (!eng) return false;
+    std::optional<holodesk::canvas::Bounds> anchor;
+    for (const bool working_only : {true, false}) {
+      for (const auto& c : eng->layout().cards) {
+        if (working_only && !active_.contains(holodesk::canvas::Top(c))) continue;
+        if (!anchor || c.bounds.right() > anchor->right()) anchor = c.bounds;
+      }
+      if (anchor) break;
+    }
+    return moveItem(item, level, anchor, now);
+  }
+
+  // The minus on a card in a group: `item` goes up to the group's parent level, beside the group's
+  // card. The group goes if that emptied it. False at the top level (there, a group dissolves).
+  bool liftItem(WindowId item, double now) {
+    const auto from = levelOf(item);
+    if (!from || *from == kTopLevel) return false;
+    const LevelId parent = levels_.at(*from).parent;
+    return moveItem(item, parent, itemBounds(groupCardId(*from)), now);
+  }
+
+  // `group` comes apart: its cards go to its parent's Map where its card was (their left edge at
+  // the card's, each keeping its place relative to the others) and the cards there move aside for
+  // them. The product does this only to a group at the top level; any group can be dissolved.
+  bool dissolveGroup(GroupId group, double now) {
+    if (group == kTopLevel || !levels_.contains(group)) return false;
+    const LevelId parent = levels_.at(group).parent;
+    const auto card = itemBounds(groupCardId(group));
+    const auto inner = engineFor(group)->layout();
+    std::vector<std::pair<WindowId, holodesk::canvas::Bounds>> members;
+    double left = 0;
+    bool first = true;
+    for (const auto& c : inner.cards) {
+      left = first ? c.bounds.x : std::min(left, c.bounds.x);
+      first = false;
+    }
+    for (const auto& c : inner.cards) {
+      auto b = c.bounds;
+      b.x += (card ? card->x : 0) - left;
+      for (const WindowId item : c.windows) members.emplace_back(item, b);
+    }
+    // The members in and the group's card out in one change: if the Map refuses it, nothing moved.
+    if (!attachCards(parent, members, /*push_aside=*/true, now, {groupCardId(group)})) return false;
+    if (viewed_ == group) swapToLevel(parent, now);
+    for (const auto& [item, b] : members) moveIndex(item, parent);
+    dropLevel(group);
+    settle(parent, now);
+    keepCardsUnstacked(now);
+    ++levels_generation_;
+    return true;
+  }
+
+  // What is wrong with the group tree, or empty when it is whole: every window this workspace
+  // owns has one card, in the level the index says; every group has one card, in its parent's
+  // Map, and something inside it; every chain of parents reaches the top; no card is anything else.
+  // For tests.
+  std::string checkGroupTree() const {
+    const auto name = [](WindowId id) {
+      return isGroupCard(id) ? "group " + std::to_string(groupOfCard(id)) : "window " + std::to_string(id);
+    };
+    if (!levels_.contains(kTopLevel)) return "no top level";
+    if (!levels_.contains(viewed_)) return "the viewed level " + std::to_string(viewed_) + " is gone";
+    std::map<WindowId, std::vector<LevelId>> seen;
+    for (const auto& [level, lv] : levels_) {
+      if ((level == viewed_) != !lv.engine) return "level " + std::to_string(level) + "'s engine is misplaced";
+      for (const auto& card : engineFor(level)->layout().cards) {
+        if (card.windows.size() != 1) return "a card in level " + std::to_string(level) + " stacks";
+        for (const WindowId w : card.windows) seen[w].push_back(level);
+      }
+    }
+    for (const WindowId w : active_)
+      if (hidden_.contains(w)) return name(w) + " is both tiled and hidden";
+    std::set<WindowId> owned(active_.begin(), active_.end());
+    owned.insert(hidden_.begin(), hidden_.end());
+    for (const WindowId w : owned) {
+      const auto it = window_level_.find(w);
+      if (it == window_level_.end()) return name(w) + " has no level";
+      if (seen[w] != std::vector<LevelId>{it->second})
+        return name(w) + " has " + std::to_string(seen[w].size()) + " card(s), not one in level " +
+               std::to_string(it->second);
+    }
+    for (const auto& [w, level] : window_level_)
+      if (!owned.contains(w)) return name(w) + " is indexed but not owned";
+    // A placement outlives a stay in the working set (stowWindow puts the card back), not the window.
+    for (const auto& [w, placement] : placed_)
+      if (!owned.contains(w)) return name(w) + " is placed but not owned";
+    for (const WindowId w : picked_)
+      if (levelOf(w) != viewed_) return name(w) + " is picked outside the level viewed";
+    for (const auto& [g, lv] : levels_) {
+      if (g == kTopLevel) continue;
+      if (!levels_.contains(lv.parent)) return name(groupCardId(g)) + "'s parent is gone";
+      if (seen[groupCardId(g)] != std::vector<LevelId>{lv.parent})
+        return name(groupCardId(g)) + " has " + std::to_string(seen[groupCardId(g)].size()) +
+               " card(s), not one in level " + std::to_string(lv.parent);
+      if (!isAncestorOrSelf(kTopLevel, g)) return name(groupCardId(g)) + "'s parents never reach the top";
+      if (levelItems(g).empty()) return name(groupCardId(g)) + " is empty";
+    }
+    for (const auto& [w, levels] : seen) {
+      const bool known = isGroupCard(w) ? levels_.contains(groupOfCard(w)) && groupOfCard(w) != kTopLevel
+                                        : owned.contains(w);
+      if (!known) return "a card for " + name(w) + ", which isn't here";
+    }
+    return {};
+  }
 
  private:
+  // One level of the group tree: the top level, or a group.
+  struct Level {
+    // Its Map, while another level's is viewed; empty while it is viewed (engine_ holds it then).
+    std::optional<holodesk::canvas::CanvasEngine> engine;
+    LevelId parent = kTopLevel;  // a group's: the level whose Map holds its card
+    std::string title;           // a group's; empty shows kUntitledGroupTitle
+    std::vector<WindowId> focus_set;
+  };
+
   // Map cards don't stack: canvas-core merges two cards only when their windows share a stack
-  // context, so each window gets one of its own. Cards still swap places.
+  // context, so each window gets one of its own. Cards still swap places. Every level's Map gets
+  // them, group cards included: an engine with no contexts at all lets any two cards merge.
   void keepCardsUnstacked(double now) {
     holodesk::canvas::StackContexts contexts;
     for (WindowId w : active_) contexts.emplace(w, std::to_string(w));
     for (WindowId w : hidden_) contexts.emplace(w, std::to_string(w));
+    for (const auto& [g, lv] : levels_)
+      if (g != kTopLevel) contexts.emplace(groupCardId(g), "group " + std::to_string(g));
+    for (auto& [level, lv] : levels_)
+      if (lv.engine) lv.engine->SetStackContexts(contexts, now);
     engine_.SetStackContexts(std::move(contexts), now);
+  }
+
+  // After a change to `level`'s Map: a Map not on screen (another level's, or any while the Map is
+  // closed) has no motion to play, so it settles at once.
+  void settle(LevelId level, double now) {
+    if (level == viewed_ && map_open_) return;
+    if (auto* eng = engineFor(level)) eng->Deactivate(now);
+  }
+
+  // The work area the viewed engine was given (SetViewport): its Map band less the margins
+  // canvas-core keeps above and below it (AllocateCanvasViewport). New levels' Maps get it.
+  holodesk::canvas::Bounds hostViewport() const {
+    const auto v = engine_.viewport();
+    if (engine_.layout().mode != holodesk::canvas::Mode::kMap) return v;
+    const double h = v.height / (1 - 2 * holodesk::canvas::kMapCanvasMargin);
+    return {v.x, v.y - holodesk::canvas::kMapCanvasMargin * h, v.width, h};
+  }
+
+  static bool treeHoldsGroupCard(const holodesk::canvas::Tile& node, const holodesk::canvas::Layout& layout) {
+    if (node.leaf()) {
+      const auto* card = holodesk::canvas::FindCard(layout, node.card);
+      return card && isGroupCard(holodesk::canvas::Top(*card));
+    }
+    return std::ranges::any_of(node.children, [&](const auto& c) { return treeHoldsGroupCard(c, layout); });
+  }
+
+  // `item`'s card is now in `level`'s Map. Where an agent placed it, and the pick it was in, were
+  // in the level it left.
+  void moveIndex(WindowId item, LevelId level) {
+    if (isGroupCard(item))
+      levels_.at(groupOfCard(item)).parent = level;
+    else
+      window_level_[item] = level;
+    placed_.erase(item);
+    std::erase(picked_, item);
+  }
+
+  // A group's level is gone (emptied or dissolved); survivingLevel finds the way up from it.
+  void dropLevel(GroupId group) {
+    auto& lv = levels_.at(group);
+    if (lv.engine)
+      for (auto& eff : lv.engine->TakeEffects()) pending_effects_.push_back(std::move(eff));
+    removed_parent_[group] = lv.parent;
+    levels_.erase(group);
+  }
+
+  // Put cards for `cards` (item, bounds) into `level`'s Map, taking `remove`'s cards out of it in the
+  // same change. Pushing aside, the others make room for the new cards as a run
+  // (pushAsideForCards); otherwise they are expected at free spots. False, and the Map unchanged,
+  // when canvas-core refuses the result (more cards than a Map may hold, say).
+  bool attachCards(LevelId level, const std::vector<std::pair<WindowId, holodesk::canvas::Bounds>>& cards,
+                   bool push_aside, double now, const std::vector<WindowId>& remove = {}) {
+    auto* eng = engineFor(level);
+    if (!eng || cards.empty()) return false;
+    auto draft = eng->layout();
+    for (const WindowId item : remove) holodesk::canvas::PruneLayoutWindow(draft, item);
+    std::set<holodesk::canvas::Id> added;
+    for (const auto& [item, b] : cards) {
+      const holodesk::canvas::Id id = draft.next_id++;
+      draft.cards.push_back({id, holodesk::canvas::ClampMap(b), {item}});
+      added.insert(id);
+    }
+    // A Map its last card left has no active card, which a Map with cards must have.
+    if (!holodesk::canvas::FindCard(draft, draft.active)) draft.active = *added.begin();
+    const double gap = eng->policy().map_gap;
+    if (push_aside)
+      pushAsideForCards(draft, added, *added.begin(), gap);
+    else if (holodesk::canvas::MapCardsCrowded(draft.cards, gap))
+      draft.cards = holodesk::canvas::RepairMapGroups(draft, *added.begin(), gap);
+    if (!eng->ObserveMembership(draft, now)) return false;
+    // What left the Map leaves its native geometry and history too, as for a window that closed.
+    for (const WindowId item : remove) eng->ClosedWindow(item, /*approved=*/true, now);
+    // Membership takes in the new cards; every card then goes where the draft has it.
+    std::map<WindowId, holodesk::canvas::Bounds> wanted;
+    for (const auto& c : draft.cards) wanted[holodesk::canvas::Top(c)] = c.bounds;
+    auto exact = eng->layout();
+    for (auto& c : exact.cards)
+      if (const auto it = wanted.find(holodesk::canvas::Top(c)); it != wanted.end()) c.bounds = it->second;
+    if (!(exact == eng->layout()))
+      eng->ObserveLayout(std::move(exact), now, holodesk::canvas::MotionReason::kTile);
+    return true;
+  }
+
+  // `item` from its level to `target`'s Map, at the free spot nearest the right of `anchor` (the
+  // left of the Map without one), at its own size. Its card goes into `target`'s Map first and
+  // leaves its own only once that took: a refused move changes nothing.
+  bool moveItem(WindowId item, LevelId target, std::optional<holodesk::canvas::Bounds> anchor, double now) {
+    const auto from = levelOf(item);
+    if (!from || *from == target || !levels_.contains(target)) return false;
+    if (isGroupCard(item) && isAncestorOrSelf(groupOfCard(item), target)) return false;
+    auto* src = engineFor(*from);
+    const auto* card = src ? holodesk::canvas::WindowCard(src->layout(), item) : nullptr;
+    if (!card) return false;
+    const auto b = card->bounds;
+    const double fh = holodesk::canvas::MapCollisionFootprint(*card).height;
+    auto* dst = engineFor(target);
+    const double gap = dst->policy().map_gap;
+    std::vector<holodesk::canvas::Bounds> others;
+    for (const auto& c : dst->layout().cards) others.push_back(holodesk::canvas::MapCollisionFootprint(c));
+    const double x = anchor ? anchor->right() + gap : 0, y = anchor ? anchor->y : b.y;
+    const auto spot = nearestFreeSpot(others, x, y, b.width, b.height, fh, gap);
+    if (!attachCards(target, {{item, spot.value_or(holodesk::canvas::Bounds{x, y, b.width, b.height})}},
+                     /*push_aside=*/false, now))
+      return false;
+    settle(target, now);
+    src->ClosedWindow(item, /*approved=*/true, now);
+    settle(*from, now);
+    moveIndex(item, target);
+    removeEmptyGroups(*from, now);
+    keepCardsUnstacked(now);
+    ++levels_generation_;
+    return true;
+  }
+
+  // Groups left with nothing in them go, from `level` up: each one's card leaves its parent's
+  // Map. One being viewed hands the view to its parent first.
+  void removeEmptyGroups(LevelId level, double now) {
+    while (level != kTopLevel && levels_.contains(level) && levelItems(level).empty()) {
+      const LevelId parent = levels_.at(level).parent;
+      if (viewed_ == level) swapToLevel(parent, now);
+      if (auto* eng = engineFor(parent)) {
+        eng->ClosedWindow(groupCardId(level), /*approved=*/true, now);
+        settle(parent, now);
+      }
+      std::erase(picked_, groupCardId(level));
+      dropLevel(level);
+      ++levels_generation_;
+      level = parent;
+    }
   }
 
   static std::string arrangementSignature(const WorkingArrangement& a) {
@@ -894,6 +1466,15 @@ class WorkspaceCanvasState {
   std::map<WindowId, Placement> placed_;
   std::vector<WindowId> picked_;
   bool map_open_ = false;
+  // The group tree. levels_ always holds kTopLevel; viewed_ is the level whose Map is in engine_.
+  std::map<LevelId, Level> levels_;
+  LevelId viewed_ = kTopLevel;
+  GroupId next_group_ = 1;
+  std::map<WindowId, LevelId> window_level_;   // every owned window's level
+  std::map<GroupId, LevelId> removed_parent_;  // a removed group's parent then (survivingLevel)
+  std::uint64_t levels_generation_ = 0;
+  // Effects a level's engine raised before it was left or removed (takeCloseEffects).
+  std::vector<holodesk::canvas::Effect> pending_effects_;
 };
 
 class WorkspaceCanvasManager {

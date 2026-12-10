@@ -32,6 +32,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <random>
 #include <set>
 #include <span>
 #include <string>
@@ -3895,7 +3896,622 @@ void TestRowMaxSize() {
   CHECK(near(p.x, 0) && near(p.w, 1000) && near(p.y, 200) && near(p.h, 400));
 }
 
+// ---- Window groups: levels and the group tree --------------------------------------------------
+
+// The tree is whole: every window and group in exactly one level, the parents acyclic, no empty
+// group. Reports what is wrong, so a failure says which op broke it.
+void CheckTree(const WorkspaceCanvasState& ws, int line) {
+  const auto problem = ws.checkGroupTree();
+  if (!problem.empty()) std::fprintf(stderr, "group tree (line %d): %s\n", line, problem.c_str());
+  check(problem.empty(), "checkGroupTree().empty()", line);
+}
+#define CHECK_TREE(ws) CheckTree(ws, __LINE__)
+
+void TestGroupCardIds() {
+  CHECK(!isGroupCard(1) && !isGroupCard(0xEFFF'FFFF'FFFF'FFFFULL));
+  CHECK(isGroupCard(groupCardId(1)) && isGroupCard(kGroupCardBase));
+  CHECK(groupOfCard(groupCardId(7)) == 7);
+  CHECK(groupOfCard(4001) == 0);
+  CHECK(groupDisplayTitle("") == "Untitled group");
+  CHECK(groupDisplayTitle("Reading") == "Reading");
+}
+
+// Four windows; the two on the left become a group. The group's card takes their place at a fixed
+// size, they keep their arrangement inside the group's own Map, and the top level's Map is still
+// the one shown.
+void TestCreateGroup() {
+  using holodesk::canvas::Bounds;
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  for (WindowId w : {4001, 4002, 4003, 4004}) CHECK(ws.admitWindow(w, /*tiled=*/w != 4004, 10));
+  CHECK(ws.viewedLevel() == kTopLevel);
+  CHECK(ws.levelOf(4001) == std::optional<LevelId>(kTopLevel));
+  const Bounds a = *ws.itemBounds(4001), b = *ws.itemBounds(4002);
+  const double gap = ws.engine().policy().map_gap;
+
+  // Nothing to group, or items that aren't at that level: no group.
+  CHECK(ws.createGroup(kTopLevel, {}, 20) == 0);
+  CHECK(ws.createGroup(kTopLevel, {9999}, 20) == 0);
+  CHECK(ws.createGroup(5, {4001}, 20) == 0);
+  CHECK(ws.groups().empty());
+
+  const GroupId g = ws.createGroup(kTopLevel, {4001, 4002}, 30);
+  CHECK(g == 1);
+  CHECK_TREE(ws);
+  CHECK(ws.viewedLevel() == kTopLevel);
+  CHECK(ws.groups() == std::vector<GroupId>{g});
+  CHECK(ws.groupParent(g) == std::optional<LevelId>(kTopLevel));
+  CHECK(ws.groupsAt(kTopLevel) == std::vector<GroupId>{g});
+  CHECK(ws.groupTitle(g).empty());
+  CHECK(ws.levelOf(4001) == std::optional<LevelId>(g) && ws.levelOf(4002) == std::optional<LevelId>(g));
+  CHECK(ws.levelOf(groupCardId(g)) == std::optional<LevelId>(kTopLevel));
+  // The windows stay what Hyprland tiles and hides.
+  CHECK(ws.ownsWindow(4001) && ws.activeWindows().contains(4001) && ws.isHiddenWindow(4004));
+  // The top level's Map: the group's card and the two windows left, no card for a grouped window.
+  CHECK(holodesk::canvas::WindowCard(ws.engine().layout(), 4001) == nullptr);
+  const auto top = ws.levelItems(kTopLevel);
+  CHECK(std::set<WindowId>(top.begin(), top.end()) == std::set<WindowId>({4003, 4004, groupCardId(g)}));
+  const auto members = ws.groupMembers(g);
+  CHECK(std::set<WindowId>(members.begin(), members.end()) == std::set<WindowId>({4001, 4002}));
+  CHECK(ws.levelWindows(kTopLevel) == std::vector<WindowId>({4003, 4004}) ||
+        ws.levelWindows(kTopLevel) == std::vector<WindowId>({4004, 4003}));
+
+  // The group's card: fixed size, clear of every card, near where its members were.
+  const Bounds gc = *ws.itemBounds(groupCardId(g));
+  CHECK(gc.width == kGroupCardWidth && gc.height == kGroupCardHeight);
+  for (WindowId w : {4003, 4004})
+    CHECK(!holodesk::canvas::Intersects(gc, *ws.itemBounds(w), gap - 1e-6));
+  // Exactly the free spot nearest the middle of where they were, among the cards that stayed.
+  {
+    std::vector<Bounds> others;
+    for (WindowId w : {4003, 4004})
+      others.push_back(holodesk::canvas::MapCollisionFootprint(*holodesk::canvas::WindowCard(ws.engine().layout(), w)));
+    const double x0 = std::min(a.x, b.x), x1 = std::max(a.right(), b.right());
+    const double y0 = std::min(a.y, b.y), y1 = std::max(a.bottom(), b.bottom());
+    const double fh = holodesk::canvas::MapCollisionFootprint({0, gc, {groupCardId(g)}}).height;
+    const auto want = nearestFreeSpot(others, (x0 + x1) / 2 - kGroupCardWidth / 2, (y0 + y1) / 2 - kGroupCardHeight / 2,
+                                      kGroupCardWidth, kGroupCardHeight, fh, gap);
+    CHECK(want && gc == *want);
+    // Which is within a card's width of the box around them.
+    CHECK(gc.x >= x0 - kGroupCardWidth && gc.right() <= x1 + kGroupCardWidth);
+  }
+
+  // Inside: the same arrangement, its left edge at x = 0.
+  const Bounds ia = *ws.itemBounds(4001), ib = *ws.itemBounds(4002);
+  CHECK(ia.width == a.width && ia.height == a.height && ib.width == b.width);
+  CHECK(std::abs((ib.x - ia.x) - (b.x - a.x)) < 1e-6 && std::abs((ib.y - ia.y) - (b.y - a.y)) < 1e-6);
+  CHECK(std::abs(std::min(ia.x, ib.x)) < 1e-6);
+  const auto* inner = ws.engineFor(g);
+  CHECK(inner && inner != &ws.engine());
+  CHECK(inner && inner->layout().cards.size() == 2);
+  // Grouping asks nothing to close.
+  CHECK(ws.takeCloseEffects().empty());
+
+  // Groups nest: the group and a window, grouped again.
+  const GroupId outer = ws.createGroup(kTopLevel, {groupCardId(g), 4003}, 40);
+  CHECK(outer == 2);
+  CHECK_TREE(ws);
+  CHECK(ws.groupParent(g) == std::optional<LevelId>(outer));
+  CHECK(ws.groupParent(outer) == std::optional<LevelId>(kTopLevel));
+  CHECK(ws.levelOf(groupCardId(g)) == std::optional<LevelId>(outer));
+  CHECK(ws.isAncestorOrSelf(outer, g) && ws.isAncestorOrSelf(g, g) && !ws.isAncestorOrSelf(g, outer));
+  // Items from two levels at once: refused.
+  CHECK(ws.createGroup(kTopLevel, {4004, 4001}, 50) == 0);
+  CHECK_TREE(ws);
+
+  // Every level's cards, for the agents' `cards`.
+  std::map<WindowId, LevelId> seen;
+  ws.visitLevelCards([&](LevelId level, const holodesk::canvas::Card& card) {
+    for (const auto w : card.windows) seen[w] = level;
+  });
+  CHECK(seen == (std::map<WindowId, LevelId>{{4001, g}, {4002, g}, {4003, outer}, {groupCardId(g), outer},
+                                             {4004, kTopLevel}, {groupCardId(outer), kTopLevel}}));
+
+  CHECK(ws.renameGroup(g, "Reading"));
+  CHECK(ws.groupTitle(g) == "Reading");
+  CHECK(!ws.renameGroup(99, "x"));
+}
+
+// Viewing a group's level swaps its Map into the engine; the working set and hidden windows stay
+// the workspace's.
+void TestSwapToLevel() {
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  for (WindowId w : {4101, 4102, 4103}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
+  const GroupId g = ws.createGroup(kTopLevel, {4101, 4102}, 20);
+  ws.setMapOpen(true);
+  CHECK(ws.togglePick(4103));
+  CHECK(!ws.swapToLevel(42, 30));
+  CHECK(ws.picking());
+  // Its Map keeps cards unstacked like the top level's: an engine with no stack contexts lets
+  // any two cards merge.
+  CHECK(ws.engineFor(g)->stack_contexts().contains(4101));
+  CHECK(ws.engineFor(g)->stack_contexts().contains(groupCardId(g)));
+  CHECK(ws.swapToLevel(g, 30));
+  CHECK_TREE(ws);
+  CHECK(ws.viewedLevel() == g);
+  CHECK(!ws.picking());  // a pick belongs to the level it was made on
+  CHECK(ws.engineFor(g) == &ws.engine());
+  CHECK(holodesk::canvas::WindowCard(ws.engine().layout(), 4101) != nullptr);
+  CHECK(holodesk::canvas::WindowCard(ws.engine().layout(), 4103) == nullptr);
+  CHECK(ws.activeWindows() == std::set<WindowId>({4101, 4102, 4103}));
+  CHECK(ws.engine().viewport() == ws.engineFor(kTopLevel)->viewport());
+  // A drag under way in the level left is cancelled, not carried along.
+  const auto view = ws.engine().Project(40);
+  CHECK(!view.cards.empty());
+  if (!view.cards.empty()) {
+    const auto& c = view.cards.front();
+    CHECK(ws.engine().PointerDown({c.hits.title.x + 20, c.hits.title.y + 10}, 1, 1, 50));
+    ws.engine().PointerMove({c.hits.title.x + 200, c.hits.title.y + 10}, 60);
+  }
+  CHECK(ws.swapToLevel(kTopLevel, 70));
+  CHECK(ws.engineFor(g)->gesture().kind == GestureKind::kIdle);
+  CHECK(ws.viewedLevel() == kTopLevel);
+  CHECK(holodesk::canvas::WindowCard(ws.engine().layout(), 4103) != nullptr);
+  CHECK_TREE(ws);
+  // New windows join the level being viewed.
+  CHECK(ws.swapToLevel(g, 80));
+  CHECK(ws.admitWindow(4104, /*tiled=*/false, 90));
+  CHECK(ws.levelOf(4104) == std::optional<LevelId>(g));
+  CHECK(holodesk::canvas::WindowCard(ws.engine().layout(), 4104) != nullptr);
+  // A window already in some level is never given a second card.
+  CHECK(ws.swapToLevel(kTopLevel, 100));
+  CHECK(ws.admitWindow(4101, /*tiled=*/false, 110));
+  CHECK(ws.isHiddenWindow(4101) && ws.levelOf(4101) == std::optional<LevelId>(g));
+  CHECK(holodesk::canvas::WindowCard(ws.engine().layout(), 4101) == nullptr);
+  // Or straight into a named level.
+  CHECK(ws.admitWindowToLevel(g, 4105, /*tiled=*/false, 120));
+  CHECK(ws.levelOf(4105) == std::optional<LevelId>(g));
+  CHECK(!ws.admitWindowToLevel(77, 4106, /*tiled=*/false, 130));
+  CHECK(!ws.ownsWindow(4106));
+  CHECK_TREE(ws);
+}
+
+// A card joins a group; never a group into itself or into one inside it.
+void TestJoinGroup() {
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  for (WindowId w : {4201, 4202, 4203, 4204, 4205}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
+  const GroupId inner = ws.createGroup(kTopLevel, {4201, 4202}, 20);
+  const GroupId outer = ws.createGroup(kTopLevel, {groupCardId(inner), 4203}, 30);
+  const double gap = ws.engine().policy().map_gap;
+
+  CHECK(ws.joinGroup(4204, inner, 40));
+  CHECK_TREE(ws);
+  CHECK(ws.levelOf(4204) == std::optional<LevelId>(inner));
+  // Clear of the members already there.
+  for (WindowId w : {4201, 4202})
+    CHECK(!holodesk::canvas::Intersects(*ws.itemBounds(4204), *ws.itemBounds(w), gap - 1e-6));
+  CHECK(!ws.joinGroup(4204, inner, 50));               // already in it
+  CHECK(!ws.joinGroup(groupCardId(outer), outer, 50));  // itself
+  CHECK(!ws.joinGroup(groupCardId(outer), inner, 50));  // a group inside it
+  CHECK(!ws.joinGroup(4205, 99, 50));                   // no such group
+  CHECK(!ws.joinGroup(9999, inner, 50));                // no such window
+  CHECK_TREE(ws);
+  // A group joins a sibling group.
+  const GroupId side = ws.createGroup(kTopLevel, {4205}, 60);
+  CHECK(side != 0 && ws.joinGroup(groupCardId(side), outer, 70));
+  CHECK(ws.groupParent(side) == std::optional<LevelId>(outer));
+  CHECK_TREE(ws);
+  // moveToLevel takes a window from any level to any other, the top one included.
+  CHECK(ws.moveToLevel(4201, kTopLevel, 80));
+  CHECK(ws.levelOf(4201) == std::optional<LevelId>(kTopLevel));
+  CHECK(holodesk::canvas::WindowCard(ws.engine().layout(), 4201) != nullptr);
+  CHECK_TREE(ws);
+}
+
+// The minus on a card in a group: up a level, beside the group's card. The last one out leaves
+// an empty group, which goes.
+void TestLiftItem() {
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  for (WindowId w : {4301, 4302, 4303, 4304}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
+  const GroupId inner = ws.createGroup(kTopLevel, {4301, 4302}, 20);
+  const GroupId outer = ws.createGroup(kTopLevel, {groupCardId(inner), 4303}, 30);
+  const double gap = ws.engine().policy().map_gap;
+
+  CHECK(!ws.liftItem(4304, 40));  // already at the top
+  CHECK(!ws.liftItem(groupCardId(outer), 40));
+  CHECK(ws.liftItem(4301, 40));
+  CHECK_TREE(ws);
+  CHECK(ws.levelOf(4301) == std::optional<LevelId>(outer));
+  const auto card = *ws.itemBounds(groupCardId(inner)), lifted = *ws.itemBounds(4301);
+  CHECK(lifted.x >= card.right());  // beside the group's card
+  CHECK(!holodesk::canvas::Intersects(lifted, card, gap - 1e-6));
+  CHECK(!holodesk::canvas::Intersects(lifted, *ws.itemBounds(4303), gap - 1e-6));
+
+  // A group goes up too.
+  CHECK(ws.liftItem(groupCardId(inner), 50));
+  CHECK(ws.groupParent(inner) == std::optional<LevelId>(kTopLevel));
+  CHECK_TREE(ws);
+
+  // The last member out of a group being viewed: the group goes, and the view goes to its parent.
+  CHECK(ws.swapToLevel(inner, 60));
+  CHECK(ws.liftItem(4302, 70));
+  CHECK(!ws.hasLevel(inner));
+  CHECK(ws.groupsAt(kTopLevel) == std::vector<GroupId>{outer});
+  CHECK(ws.viewedLevel() == kTopLevel);
+  CHECK(ws.survivingLevel(inner) == kTopLevel);
+  CHECK(ws.levelOf(groupCardId(inner)) == std::nullopt);
+  CHECK(holodesk::canvas::WindowCard(ws.engine().layout(), groupCardId(inner)) == nullptr);
+  CHECK_TREE(ws);
+}
+
+// The minus on a group at the top: its members land where it sat, the Map pushed aside for them.
+void TestDissolveGroup() {
+  using holodesk::canvas::Bounds;
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  for (WindowId w : {4401, 4402, 4403, 4404}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
+  const GroupId g = ws.createGroup(kTopLevel, {4402, 4403}, 20);
+  const GroupId nested = ws.createGroup(g, {4403}, 25);
+  CHECK(nested != 0);
+  const Bounds card = *ws.itemBounds(groupCardId(g));
+  const Bounds a = *ws.itemBounds(4402), b = *ws.itemBounds(groupCardId(nested));
+  const double gap = ws.engine().policy().map_gap;
+
+  CHECK(!ws.dissolveGroup(kTopLevel, 30));
+  CHECK(!ws.dissolveGroup(99, 30));
+  CHECK(ws.dissolveGroup(g, 30));
+  CHECK_TREE(ws);
+  CHECK(!ws.hasLevel(g));
+  CHECK(ws.levelOf(4402) == std::optional<LevelId>(kTopLevel));
+  CHECK(ws.groupParent(nested) == std::optional<LevelId>(kTopLevel));
+  // Their left edge where the group's card was; their arrangement kept.
+  const Bounds a2 = *ws.itemBounds(4402), b2 = *ws.itemBounds(groupCardId(nested));
+  CHECK(std::abs(std::min(a2.x, b2.x) - card.x) < 1e-6);
+  CHECK(std::abs((b2.x - a2.x) - (b.x - a.x)) < 1e-6 && std::abs(a2.y - a.y) < 1e-6);
+  // Nothing overlaps or crowds.
+  CHECK(!holodesk::canvas::MapCardsCrowded(ws.engine().layout().cards, gap - 1e-6));
+  CHECK(ws.engine().layout().cards.size() == 4);
+
+  // A group being viewed: the view goes to the parent first.
+  const GroupId v = ws.createGroup(kTopLevel, {4401, 4404}, 40);
+  CHECK(ws.swapToLevel(v, 50));
+  CHECK(ws.dissolveGroup(v, 60));
+  CHECK(ws.viewedLevel() == kTopLevel);
+  CHECK(ws.survivingLevel(v) == kTopLevel);
+  CHECK_TREE(ws);
+}
+
+// Lookups by window reach the level its card is in, while another level's Map is shown.
+void TestGroupedWindowsRoute() {
+  using holodesk::canvas::Bounds;
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  CHECK(ws.admitWindow(4501, /*tiled=*/true, 10));
+  for (WindowId w : {4502, 4503, 4504}) CHECK(ws.admitWindow(w, /*tiled=*/false, 10, std::pair{900.0, 600.0}));
+  CHECK(ws.admitWindow(4505, /*tiled=*/true, 10));
+  const GroupId g = ws.createGroup(kTopLevel, {4502, 4503, 4505}, 20);
+  const double gap = ws.engine().policy().map_gap;
+
+  // An agent places a grouped Map-only card: in the group's own Map, clear of its members.
+  const auto placed = ws.placeCard(4502, 50000, 100, 30);
+  CHECK(placed && placed->x == 50000 && ws.isPlaced(4502));
+  CHECK(ws.itemBounds(4502) == placed);
+  CHECK(ws.cardCentre(4502) &&
+        std::abs(ws.cardCentre(4502)->x - (placed->x + placed->width / 2)) < 1e-6);
+  CHECK(holodesk::canvas::WindowCard(ws.engine().layout(), 4502) == nullptr);
+  CHECK(ws.reapplyPlacements(40) == false);
+
+  // The nearest hidden window, in a named level.
+  CHECK(ws.nearestHiddenWindow(holodesk::canvas::Point{placed->x, placed->y}, g) == std::optional<WindowId>(4502));
+  CHECK(ws.nearestHiddenWindow(std::nullopt, kTopLevel) == std::optional<WindowId>(4504));
+  CHECK(ws.nearestHiddenWindow(std::nullopt) == std::optional<WindowId>(4504));  // the level viewed
+
+  // Stowing a grouped working-set window: beside the working set in its own level.
+  CHECK(ws.stowWindow(4505, 50));
+  CHECK(ws.isHiddenWindow(4505) && ws.levelOf(4505) == std::optional<LevelId>(g));
+  CHECK(!holodesk::canvas::Intersects(*ws.itemBounds(4505), *ws.itemBounds(4502), gap - 1e-6));
+  CHECK_TREE(ws);
+
+  // A grouped window closing: its card goes from the group's Map, wherever the view is.
+  const auto out = ws.removeWindow(4503, 60);
+  CHECK(out.removed);
+  CHECK(!ws.levelOf(4503));
+  CHECK(holodesk::canvas::WindowCard(ws.engineFor(g)->layout(), 4503) == nullptr);
+  CHECK_TREE(ws);
+  // Last ones out: the group goes, its card with it, up the chain.
+  const GroupId outer = ws.createGroup(kTopLevel, {groupCardId(g)}, 70);
+  CHECK(outer != 0);
+  CHECK(ws.removeWindow(4502, 80).removed);
+  CHECK(ws.hasLevel(g) && ws.hasLevel(outer));
+  ws.setLevelFocusSet(g, {4505});
+  CHECK(ws.levelFocusSet(g) == std::vector<WindowId>{4505});
+  CHECK(ws.swapToLevel(g, 85));
+  CHECK(ws.removeWindow(4505, 90).removed);
+  CHECK(!ws.hasLevel(g) && !ws.hasLevel(outer));
+  CHECK(ws.viewedLevel() == kTopLevel);
+  CHECK(ws.survivingLevel(g) == kTopLevel);
+  CHECK(ws.levelItems(kTopLevel) == std::vector<WindowId>({4501, 4504}) ||
+        ws.levelItems(kTopLevel) == std::vector<WindowId>({4504, 4501}));
+  CHECK(ws.groups().empty());
+  CHECK_TREE(ws);
+}
+
+// A group's card is never a window to tile, pick, focus or close.
+void TestGroupCardsAreNotWindows() {
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  for (WindowId w : {4601, 4602, 4603}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
+  const GroupId g = ws.createGroup(kTopLevel, {4601, 4602}, 20);
+  const WindowId gc = groupCardId(g);
+  ws.setMapOpen(true);
+  CHECK(!ws.togglePick(gc));
+
+  const auto view = ws.engine().Project(100);
+  const PresentedCard* group = nullptr;
+  const PresentedCard* win = nullptr;
+  for (const auto& c : view.cards) {
+    if (c.window == gc) group = &c;
+    if (c.window == 4603) win = &c;
+  }
+  CHECK(group && win);
+  if (!group || !win) return;
+  const auto centre = [](const Bounds& b) { return Point{b.x + b.width / 2, b.y + b.height / 2}; };
+
+  // SUPER+Q over a group's card closes nothing; a close asked of it some other way is dropped.
+  CHECK(ws.windowAt(centre(group->bounds), 110) == gc);
+  CHECK(!ws.closeWindowAt(centre(group->bounds), 110));
+  CHECK(ws.engine().PerformForWindow(gc, holodesk::canvas::Action::kClose, 115));
+  CHECK(ws.takeCloseEffects().empty());
+
+  // A Ctrl marquee over both picks only the window.
+  const Point from{std::min(group->bounds.x, win->bounds.x) - 6, std::min(group->bounds.y, win->bounds.y) - 6};
+  const Point to{std::max(group->bounds.right(), win->bounds.right()) + 6,
+                 std::max(group->bounds.bottom(), win->bounds.bottom()) + 6};
+  CHECK(ws.engine().PointerDown(from, 1, 1, 120));
+  ws.engine().PointerMove(to, 130);
+  CHECK(ws.pickMarquee(140));
+  CHECK(ws.pickedWindows() == std::vector<WindowId>{4603});
+  ws.clearPick();
+
+  // A plain marquee over both leaves the Map with only the window.
+  CHECK(ws.engine().PointerDown(from, 1, 1, 150));
+  ws.engine().PointerMove(to, 160);
+  ws.engine().PointerUp(to, 1, 170);
+  const auto both = ws.consumeMapSelectionIfReady(170);
+  CHECK(both.selection_committed);
+  CHECK(both.selected == std::vector<WindowId>{4603});
+  CHECK(!ws.mapOpen());
+
+  // The engine focusing a group's card alone leaves nothing to tile: the Map stays open, back in
+  // the Map.
+  ws.setMapOpen(true);
+  CHECK(ws.engine().PerformForWindow(gc, holodesk::canvas::Action::kFocus, 200));
+  const auto lone = ws.consumeMapSelectionIfReady(210);
+  CHECK(!lone.selection_committed && lone.selected.empty());
+  CHECK(ws.mapOpen());
+  CHECK(ws.engine().layout().mode == holodesk::canvas::Mode::kMap);
+  CHECK(ws.activeWindows() == std::set<WindowId>({4603}));  // as the marquee left it
+  CHECK_TREE(ws);
+}
+
+
+// The plugin learns of every change of engine: the level viewed, cards moving between levels,
+// and a view the model changed itself because a group it showed went.
+void TestLevelsGeneration() {
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  for (WindowId w : {4701, 4702, 4703, 4704}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
+  auto gen = ws.levelsGeneration();
+  const auto bumped = [&] {
+    const bool changed = ws.levelsGeneration() != gen;
+    gen = ws.levelsGeneration();
+    return changed;
+  };
+  const GroupId g = ws.createGroup(kTopLevel, {4701, 4702}, 20);
+  CHECK(bumped());
+  CHECK(ws.swapToLevel(kTopLevel, 25) && !bumped());  // already there
+  CHECK(!ws.joinGroup(groupCardId(g), g, 27) && !bumped());
+  CHECK(ws.swapToLevel(g, 30) && bumped());
+  CHECK(ws.swapToLevel(kTopLevel, 35) && bumped());
+  CHECK(ws.joinGroup(4703, g, 40) && bumped());
+  CHECK(ws.liftItem(4703, 50) && bumped());
+  const GroupId h = ws.createGroup(kTopLevel, {4703}, 55);
+  CHECK(bumped());
+  CHECK(ws.dissolveGroup(h, 60) && bumped());
+
+  // A close asked for in a group's Map, not yet taken when the view left it, still comes out.
+  CHECK(ws.swapToLevel(g, 70));
+  ws.setMapOpen(true);
+  CHECK(ws.engine().PerformForWindow(4701, holodesk::canvas::Action::kClose, 75));
+  CHECK(ws.swapToLevel(kTopLevel, 80));
+  CHECK(ws.takeCloseEffects() == std::vector<WindowId>{4701});
+  CHECK(ws.takeCloseEffects().empty());
+
+  // The last tiled window of the group being viewed closes: the group goes, the view goes up,
+  // and the plugin is told; where it was is kept with its level.
+  CHECK(ws.swapToLevel(g, 90));
+  bumped();
+  CHECK(ws.removeWindow(4702, 100).removed);
+  CHECK(ws.hasLevel(g));
+  CHECK(ws.last_closed_level == g && ws.last_closed_centre);
+  const auto out = ws.removeWindow(4701, 110);
+  CHECK(out.removed && out.view_changed);
+  CHECK(!ws.hasLevel(g) && ws.viewedLevel() == kTopLevel && bumped());
+  CHECK(ws.last_closed_level == g && ws.survivingLevel(ws.last_closed_level) == kTopLevel);
+  CHECK(!ws.removeWindow(4703, 120).view_changed);
+  CHECK(ws.last_closed_level == kTopLevel);
+  CHECK_TREE(ws);
+}
+
+// A move the destination Map refuses (canvas-core holds at most max_cards cards) changes nothing:
+// the card goes in first and leaves where it was only once it is in.
+void TestRefusedGroupMovesChangeNothing() {
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  CHECK(ws.admitWindow(4801, /*tiled=*/true, 10));
+  CHECK(ws.admitWindow(4802, /*tiled=*/true, 10));
+  const GroupId g = ws.createGroup(kTopLevel, {4801, 4802}, 20);
+  CHECK(g != 0);
+  WindowId next = 4900;
+  while (ws.admitWindow(next, /*tiled=*/false, 30)) ++next;
+  const auto cap = ws.engine().policy().max_cards;
+  CHECK(cap > 0 && ws.engine().layout().cards.size() == cap);
+  CHECK_TREE(ws);
+  const auto gen = ws.levelsGeneration();
+  const auto top = ws.engine().layout();
+  const auto inside = ws.engineFor(g)->layout();
+
+  CHECK(!ws.liftItem(4801, 40));
+  CHECK(!ws.moveToLevel(4802, kTopLevel, 50));
+  CHECK(!ws.dissolveGroup(g, 60));
+  CHECK_TREE(ws);
+  CHECK(ws.levelOf(4801) == std::optional<LevelId>(g) && ws.levelOf(4802) == std::optional<LevelId>(g));
+  CHECK(ws.hasLevel(g) && ws.groupParent(g) == std::optional<LevelId>(kTopLevel));
+  CHECK(ws.engine().layout().cards == top.cards);
+  CHECK(ws.engineFor(g)->layout().cards == inside.cards);
+  CHECK(ws.levelsGeneration() == gen);
+  // Into the group still works: it has room.
+  CHECK(ws.joinGroup(4900, g, 70));
+  CHECK_TREE(ws);
+}
+
+// Random sequences of every op keep the tree whole.
+void TestGroupTreeStaysWhole() {
+  // How often each op did something, over every run: the runs must reach every op, not only
+  // its refusals.
+  std::map<std::string, int> done;
+  int deepest = 0;
+  for (unsigned seed = 1; seed <= 40; ++seed) {
+    std::mt19937 rng(seed);
+    const auto pick = [&](auto n) { return std::uniform_int_distribution<std::size_t>(0, n - 1)(rng); };
+    WorkspaceCanvasManager mgr;
+    auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+    WindowId next_window = 7001;
+    for (int i = 0; i < 6; ++i) CHECK(ws.admitWindow(next_window++, /*tiled=*/i % 2 == 0, 10));
+    double now = 20;
+    const auto levels = [&] {
+      std::vector<LevelId> out{kTopLevel};
+      for (const auto g : ws.groups()) out.push_back(g);
+      return out;
+    };
+    const auto all_items = [&] {
+      std::vector<WindowId> out;
+      for (const auto l : levels())
+        for (const auto i : ws.levelItems(l)) out.push_back(i);
+      return out;
+    };
+    for (int step = 0; step < 120; ++step, now += 10) {
+      const auto items = all_items();
+      const auto lv = levels();
+      std::vector<WindowId> hidden(ws.hiddenWindows().begin(), ws.hiddenWindows().end());
+      std::vector<WindowId> tiled(ws.activeWindows().begin(), ws.activeWindows().end());
+      switch (pick(15)) {
+        case 0:
+          ws.admitWindow(next_window++, pick(2) == 0, now);
+          break;
+        case 1: {
+          std::vector<WindowId> owned(ws.activeWindows().begin(), ws.activeWindows().end());
+          owned.insert(owned.end(), ws.hiddenWindows().begin(), ws.hiddenWindows().end());
+          if (!owned.empty()) CHECK(ws.removeWindow(owned[pick(owned.size())], now).removed);
+          break;
+        }
+        case 2: {
+          const LevelId level = lv[pick(lv.size())];
+          auto at = ws.levelItems(level);
+          std::shuffle(at.begin(), at.end(), rng);
+          if (!at.empty()) at.resize(1 + pick(at.size()));
+          const GroupId g = ws.createGroup(level, at, now);
+          CHECK((g != 0) == !at.empty());
+          done["create"] += g != 0;
+          break;
+        }
+        case 3:
+          if (!items.empty() && lv.size() > 1) {
+            const WindowId item = items[pick(items.size())];
+            const GroupId g = lv[1 + pick(lv.size() - 1)];
+            const bool cycle = isGroupCard(item) && ws.isAncestorOrSelf(groupOfCard(item), g);
+            const bool ok = ws.joinGroup(item, g, now);
+            if (cycle) CHECK(!ok);
+            done["join"] += ok;
+            done["refused cycle"] += cycle;
+          }
+          break;
+        case 4:
+          if (!items.empty()) done["lift"] += ws.liftItem(items[pick(items.size())], now);
+          break;
+        case 5:
+          if (lv.size() > 1) {
+            CHECK(ws.dissolveGroup(lv[1 + pick(lv.size() - 1)], now));
+            ++done["dissolve"];
+          }
+          break;
+        case 6:
+          CHECK(ws.swapToLevel(lv[pick(lv.size())], now));
+          ws.setMapOpen(pick(2) == 0);
+          break;
+        case 7:
+          if (!items.empty()) done["move"] += ws.moveToLevel(items[pick(items.size())], lv[pick(lv.size())], now);
+          break;
+        case 8:
+          if (lv.size() > 1) CHECK(ws.renameGroup(lv[1 + pick(lv.size() - 1)], "g" + std::to_string(step)));
+          break;
+        case 9:
+          if (!hidden.empty()) {
+            const double x = std::uniform_real_distribution<double>(-20000, 20000)(rng);
+            const double y = std::uniform_real_distribution<double>(-500, 3500)(rng);
+            done["place"] += ws.placeCard(hidden[pick(hidden.size())], x, y, now).has_value();
+          }
+          break;
+        case 10:
+          if (!tiled.empty()) done["stow"] += ws.stowWindow(tiled[pick(tiled.size())], now);
+          break;
+        case 11:
+          done["admit to level"] += ws.admitWindowToLevel(lv[pick(lv.size())], next_window++, pick(2) == 0, now);
+          break;
+        case 12:
+          ws.reapplyPlacements(now);
+          break;
+        case 13:
+          if (!hidden.empty()) ws.markShown(hidden[pick(hidden.size())]);  // an agent presents one
+          break;
+        case 14:
+          if (!items.empty()) {
+            ws.setMapOpen(true);
+            done["pick"] += ws.togglePick(items[pick(items.size())]);
+          }
+          break;
+      }
+      for (const auto g : ws.groups()) {
+        int depth = 0;
+        for (LevelId l = g; l != kTopLevel && depth < 100; l = ws.groupParent(l).value_or(kTopLevel)) ++depth;
+        deepest = std::max(deepest, depth);
+      }
+      auto problem = ws.checkGroupTree();
+      // And every level's Map keeps its cards the Map gap apart.
+      for (const auto l : levels())
+        if (problem.empty() && holodesk::canvas::MapCardsCrowded(ws.engineFor(l)->layout().cards,
+                                                                  ws.engine().policy().map_gap - 1e-6))
+          problem = "level " + std::to_string(l) + "'s cards crowd";
+      if (!problem.empty()) {
+        std::fprintf(stderr, "seed %u step %d: %s\n", seed, step, problem.c_str());
+        CHECK(problem.empty());
+        break;
+      }
+    }
+  }
+  for (const char* op : {"create", "join", "refused cycle", "lift", "dissolve", "move", "place", "stow",
+                         "admit to level", "pick"}) {
+    if (done[op] < 20) std::fprintf(stderr, "group ops: %s only %d times\n", op, done[op]);
+    CHECK(done[op] >= 20);
+  }
+  CHECK(deepest >= 3);
+}
+
 int main() {
+  TestGroupCardIds();
+  TestCreateGroup();
+  TestSwapToLevel();
+  TestJoinGroup();
+  TestLiftItem();
+  TestDissolveGroup();
+  TestGroupedWindowsRoute();
+  TestGroupCardsAreNotWindows();
+  TestGroupTreeStaysWhole();
+  TestLevelsGeneration();
+  TestRefusedGroupMovesChangeNothing();
   TestRowMaxSize();
   TestRowMaxSizeWatch();
   TestRowMinWidths();

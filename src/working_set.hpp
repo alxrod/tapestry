@@ -318,6 +318,22 @@ class WorkspaceCanvasState {
 
   bool isHiddenWindow(WindowId id) const noexcept { return hidden_.contains(id); }
 
+  // Window sizes read now (`after`) differ from `before` only by windows this workspace no longer
+  // has (closed, moved away, floated): every remaining window is the size it was, and none is new.
+  // removeWindow already took their cards away, so there is nothing to publish again.
+  bool onlyWindowsLeft(const std::map<WindowId, std::pair<double, double>>& before,
+                       const std::map<WindowId, std::pair<double, double>>& after) const {
+    if (after.size() >= before.size()) return false;
+    for (const auto& [id, size] : after) {
+      const auto it = before.find(id);
+      if (it == before.end() || it->second != size) return false;
+    }
+    for (const auto& [id, size] : before) {
+      if (!after.contains(id) && ownsWindow(id)) return false;
+    }
+    return true;
+  }
+
   // A window joins this workspace's Map: in the working set (`tiled`), or Map-only. A Map-only
   // window's card goes beside the working set where the Map opens (mapOnlyCardBounds), at
   // `card_size` (world units) when it is known; any other new card where canvas-core puts a new

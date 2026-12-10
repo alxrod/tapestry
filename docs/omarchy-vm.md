@@ -30,10 +30,10 @@ your Mac/Linux box: omarchy-vm ──coder──▶ Coder server (t4g.small, one
   stopped and returns to the pool at the next `up`; a spot machine is terminated. `omarchy-vm
   down` ends it sooner.
 - **The pool.** `down` doesn't throw an on-demand machine away: it shuts the guest down, stops
-  the machine and renames it `pool-N`, keeping its disk and the Omarchy image on it (earlier
-  runs' videos are cleared at the next boot, and only the two images used last are kept). `up` takes a stopped `pool-N` of the same instance
-  type by renaming it to the new name and starts it; only when none waits does it create a
-  machine. Coder's rename doesn't check the old name, so two agents renaming the same machine can
+  the machine and renames it `pool-N`, keeping its disk, the Omarchy image and the build cache
+  on it (earlier runs' videos are cleared at the next boot, and only the two images used last
+  are kept). `up` takes a stopped `pool-N` of the same instance type by renaming it to the new
+  name and starts it; only when none waits does it create a machine. Coder's rename doesn't check the old name, so two agents renaming the same machine can
   both succeed: a claim lists the workspaces again a few seconds later and keeps the machine only
   if it still bears its name, and a lost claim tries the next one. A short window remains in
   which both could think they won. Up to 3 wait (`OMARCHY_VM_POOL_SIZE`); `down` deletes a
@@ -47,7 +47,15 @@ your Mac/Linux box: omarchy-vm ──coder──▶ Coder server (t4g.small, one
   claimed machine looks exactly like that): `omarchy-vm list` and `doctor` flag one, and
   `omarchy-vm down NAME` puts it back. `list` shows the pool; `omarchy-vm down pool-N` deletes a
   parked machine.
-  `template push` lets the template's workspaces be renamed, which the pool needs.
+  `template push` lets the template's workspaces be renamed, which the pool needs. A claim moves
+  a parked machine to the template's active version (`coder update` instead of `coder start`
+  when Coder marks it outdated), so a machine parked before a `template push` comes back on the
+  new template.
+- **The build cache.** Each test machine has a cache disk, a second virtual disk for the guest
+  outside the run overlay, holding ccache (capped at 8 GB). Every boot starts from the clean
+  Omarchy image, but the cache outlives it, so rebuilding a branch the machine has built before
+  takes seconds. Measured makepkg: 330 s cold, 20 s for the same source, 127 s for a branch that
+  changes three of the biggest files. The install prints `ccache: N hits, M misses`.
 
 ## Costs (us-east-2, December 2026)
 

@@ -107,10 +107,10 @@ case $1 in
       jq --arg o "$2" --arg n "$new" 'map(if .name == $o then .name = $n else . end)' "$FAKE_DIR/list.json" >"$FAKE_DIR/list.tmp" &&
         mv "$FAKE_DIR/list.tmp" "$FAKE_DIR/list.json"
     fi ;;
-  start | stop)
-    [[ $1 == start && -f $FAKE_DIR/start-fails ]] && { echo "Error: build failed" >&2; exit 1; }
+  start | stop | update)
+    [[ $1 != stop && -f $FAKE_DIR/start-fails ]] && { echo "Error: build failed" >&2; exit 1; }
     if [[ -f $FAKE_DIR/list.json ]]; then
-      st=$([[ $1 == start ]] && echo running || echo stopped)
+      st=$([[ $1 != stop ]] && echo running || echo stopped)
       jq --arg n "$2" --arg s "$st" 'map(if .name == $n then .latest_build.status = $s else . end)' "$FAKE_DIR/list.json" >"$FAKE_DIR/list.tmp" &&
         mv "$FAKE_DIR/list.tmp" "$FAKE_DIR/list.json"
     fi ;;
@@ -298,6 +298,24 @@ rc=$?
 rm -f "$scratch/start-fails"
 check "a claimed machine that won't start goes back to the pool, and up fails" \
   '[[ $rc != 0 ]] && grep -qx "rename pool-1 tap-nostart" "$log" && grep -qx "rename tap-nostart pool-1" "$log" && ! grep -q "^create " "$log"'
+
+: >"$log"
+{ ws_json pool-1 stopped on-demand disconnected; } | jq -s '.[0].outdated = true' >"$scratch/list.json"
+vm up tap-outdated --checkout "$src" 2>"$scratch/outdated.err"
+check "a claimed machine on an older template version is updated to the active one, not just started" \
+  'grep -qx "update tap-outdated" "$log" && ! grep -q "^start tap-outdated" "$log" && grep -q "updating pool machine tap-outdated" "$scratch/outdated.err"'
+: >"$log"
+{ ws_json pool-1 stopped on-demand disconnected; } | jq -s '.[0].outdated = false' >"$scratch/list.json"
+vm up tap-current --checkout "$src" 2>/dev/null
+check "a claimed machine on the active version is only started" 'grep -q "^start tap-current" "$log" && ! grep -q "^update " "$log"'
+: >"$log"
+touch "$scratch/start-fails"
+{ ws_json pool-1 stopped on-demand disconnected; } | jq -s '.[0].outdated = true' >"$scratch/list.json"
+vm up tap-noupdate --checkout "$src" 2>/dev/null
+rc=$?
+rm -f "$scratch/start-fails"
+check "a claimed machine whose update fails goes back to the pool, and up fails" \
+  '[[ $rc != 0 ]] && grep -qx "update tap-noupdate" "$log" && grep -qx "rename tap-noupdate pool-1" "$log" && ! grep -q "^create " "$log"'
 
 : >"$log"
 { ws_json tap-off running on-demand disconnected; ws_json pool-1 stopped on-demand disconnected; } | jq -s . >"$scratch/list.json"
@@ -563,8 +581,9 @@ check "gate machines keep booting stock Ubuntu" \
   'grep -q "ami *= *!local.gate && length(data.aws_ami_ids.baked.ids) > 0" "$tool/template/main.tf"'
 check "setup skips apt when the baked image already has the packages" \
   'grep -q "dpkg -s" "$tool/template/setup.sh"'
-check "a machine from a baked image clears the baked ready mark before its agent starts (once per instance)" \
-  'grep -q "\"cloud-init-per\", \"instance\", \"[a-z-]*\", \"rm\", \"-f\", \"/var/lib/omarchy-vm/ready\"" "$tool/template/main.tf"'
+check "a machine from a baked image clears the baked ready mark only while its setup hasn't run on this instance" \
+  'grep -qF "[\"sh\", \"-c\", \"test -e /var/lib/cloud/instance/sem/config_scripts_user || rm -f /var/lib/omarchy-vm/ready\"]" "$tool/template/main.tf" &&
+   ! grep -q "cloud-init-per.*omarchy-vm/ready" "$tool/template/main.tf"'
 check "linux-check-container.sh keeps working without the gate's variables (both are optional)" \
   'grep -q "\${CCACHE_DIR:-}" "$root/ci/linux-check-container.sh" && grep -q "\${CI_OUT_OWNER:-}" "$root/ci/linux-check-container.sh"'
 

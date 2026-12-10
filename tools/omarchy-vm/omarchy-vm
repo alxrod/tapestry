@@ -658,11 +658,20 @@ pool_claim() {
   done < <(jq -r '.[] | select((.name | test("^pool-[0-9]+$")) and .latest_build.status == "stopped") | "\(.name)\t\(.id)"' <<<"$all")
   return 1
 }
-# False, having said why, when the start failed.
+# Starts a claimed pool machine. `coder start` keeps the version of the machine's last build, so a
+# machine parked before a `template push` would keep running the old template; when Coder marks it
+# outdated, `coder update` starts it on the template's active version instead. False, having said
+# why, when the start failed.
 ws_start() {
-  local name=$1
-  say "starting $name"
-  coderc start "$name" --yes </dev/null >"$home/logs/$name-start.log" 2>&1 ||
+  local name=$1 outdated
+  outdated=$(ws_json_all | jq -r --arg n "$name" '[.[] | select(.name == $n) | .outdated][0] // false') || outdated=false
+  if [[ $outdated == true ]]; then
+    say "updating pool machine $name to the template's active version"
+    coderc update "$name" </dev/null >"$home/logs/$name-start.log" 2>&1
+  else
+    say "starting $name"
+    coderc start "$name" --yes </dev/null >"$home/logs/$name-start.log" 2>&1
+  fi ||
     { grep -E 'Error|error' "$home/logs/$name-start.log" | tail -n 5 >&2; say "starting $name failed (log: $home/logs/$name-start.log)"; return 1; }
 }
 # Parks a persistent machine in the pool, or deletes it: a spot or gate machine, one from an older

@@ -325,6 +325,11 @@ struct Gesture {
   Layout before;
   Layout committed_before;
   bool moved = false;
+  // The button that began the gesture: 1 primary, 2 middle, 3 secondary.
+  int button = 0;
+  // A primary drag over the bare ground or a Map window's body pans the Map
+  // instead of drawing the selection rectangle: the press came from a mouse.
+  bool primary_drag_pans = false;
   bool resize_from_left = false;
   // A Map resize that has changed its window's size. Only then does the page
   // render live; a press that never resizes keeps the retained sample.

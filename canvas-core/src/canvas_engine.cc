@@ -2068,6 +2068,7 @@ bool CanvasEngine::PointerDown(Point p, int button, int clicks, double now,
   gesture_.committed_before=committed;
   gesture_.world_start =
       ToWorld(p, viewport_, layout_.camera_x, layout_.camera_y);
+  gesture_.button = button;
   // A middle drag pans Map from anywhere on it, over windows too: the mouse's
   // pan, now that a primary drag on empty canvas selects.
   if (button == 2 && layout_.mode == Mode::kMap && host_viewport_.contains(p)) {
@@ -2315,6 +2316,9 @@ bool CanvasEngine::PointerDown(Point p, int button, int clicks, double now,
   }
   return false;
 }
+void CanvasEngine::SetPrimaryDragPans(bool pans) {
+  if (!gesture_.moved) gesture_.primary_drag_pans = pans;
+}
 void CanvasEngine::PointerMove(Point p, double now) {
   const auto sync = SyncOnReturn(now);
   pane_pointer_ = p;
@@ -2339,13 +2343,17 @@ void CanvasEngine::PointerMove(Point p, double now) {
   }
   const double dx = p.x - gesture_.start.x, dy = p.y - gesture_.start.y;
   if (std::hypot(dx, dy) < policy_.drag_threshold && !gesture_.moved) return;
-  if (gesture_.kind == GestureKind::kMapPan && !gesture_.moved) pan_velocity_ = {};
-  // A press on a Map window's content opens it on release; dragged instead,
-  // it draws the selection rectangle, as on empty canvas.
-  if (gesture_.kind == GestureKind::kMapOpen) {
-    gesture_.kind = GestureKind::kSelection;
+  // A press on the bare ground or a Map window's content (which opens it on
+  // release) that is dragged instead: a mouse's primary drag pans the Map; a
+  // trackpad's, or a secondary drag from either, draws the selection rectangle.
+  if (!gesture_.moved && (gesture_.kind == GestureKind::kMapOpen ||
+                          gesture_.kind == GestureKind::kSelection)) {
+    gesture_.kind = gesture_.button == 1 && gesture_.primary_drag_pans
+                        ? GestureKind::kMapPan
+                        : GestureKind::kSelection;
     gesture_.card = gesture_.window = 0;
   }
+  if (gesture_.kind == GestureKind::kMapPan && !gesture_.moved) pan_velocity_ = {};
   gesture_.moved = true;
   if (gesture_.kind == GestureKind::kStackDrag) {
     // Past the drag threshold the member detaches: the spread gathers and the

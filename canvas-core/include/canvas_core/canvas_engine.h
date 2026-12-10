@@ -230,6 +230,11 @@ class CanvasEngine {
                    const Presentation* installed_overlay = nullptr);
   void PointerMove(Point, double now);
   void PointerUp(Point, int button, double now);
+  // Whether the press in progress came from a mouse, whose primary drag over
+  // the bare ground or a Map window's body pans the Map; a trackpad's draws
+  // the selection rectangle. Hosts learn the device just after the press, so
+  // this changes only a press that has not moved yet.
+  void SetPrimaryDragPans(bool pans);
   // Deltas are in wheel notches. Any wheel input stops a camera glide where
   // it is presented.
   void Wheel(double dx, double dy, double now,

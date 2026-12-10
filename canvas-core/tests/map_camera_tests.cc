@@ -732,6 +732,65 @@ void NewInputStopsAScrollContinuationWhereItIs() {
   }
 }
 }
+// One window on a live Map, and where its body, its title bar and the bare
+// ground beside it are on screen.
+struct MapSpots { Point body, title, ground; };
+Policy LiveMapPolicy() { Policy policy; policy.live_map=true; return policy; }
+MapSpots LiveMapSpots(CanvasEngine& engine) {
+  engine.SetViewport({0,0,1237,811},0);
+  engine.UpdateMapSurfaces(100);
+  const auto pane=engine.Project(100).cards.front();
+  return {{pane.hits.content.x+pane.hits.content.width/2,
+           pane.hits.content.y+pane.hits.content.height/2},
+          {pane.hits.title.x+20,pane.hits.title.y+pane.hits.title.height/2},
+          {pane.bounds.right()+60,pane.bounds.y+60}};
+}
+// Drags 120 DIPs left and 24 down from `from` in six steps (a marquee needs
+// some height to touch a window); returns where it ends.
+Point DragLeft(CanvasEngine& engine,Point from,double start_ms) {
+  for(int i=1;i<=6;++i) { from.x-=20; from.y+=4; engine.PointerMove(from,start_ms+8*i); }
+  return from;
+}
+// A mouse's primary drag pans the Map, from the bare ground and from a
+// window's body, and moves no window.
+void MousePrimaryDragPansFromGroundAndBody() {
+  for(const bool from_body:{false,true}) {
+    CanvasEngine engine(Scene(),LiveMapPolicy());
+    const auto spots=LiveMapSpots(engine);
+    const auto start=from_body?spots.body:spots.ground;
+    const double camera=engine.layout().camera_x;
+    const auto cards=engine.layout().cards;
+    CHECK(engine.PointerDown(start,1,1,1000));
+    engine.SetPrimaryDragPans(true);
+    const auto end=DragLeft(engine,start,1000);
+    CHECK(engine.gesture().kind==GestureKind::kMapPan);
+    // The camera follows the pointer: dragged left, the Map shows what is right.
+    CHECK(engine.layout().camera_x>camera);
+    engine.PointerUp(end,1,1050);
+    CHECK(engine.gesture().kind==GestureKind::kIdle);
+    CHECK(engine.layout().mode==Mode::kMap);
+    CHECK(engine.layout().cards==cards);
+  }
+}
+// A trackpad's primary drag draws the marquee from both, as before; and the
+// device named after the drag has moved changes nothing.
+void TrackpadPrimaryDragStillDrawsTheMarquee() {
+  for(const bool from_body:{false,true}) {
+    CanvasEngine engine(Scene(),LiveMapPolicy());
+    const auto spots=LiveMapSpots(engine);
+    const auto start=from_body?spots.body:spots.ground;
+    const double camera=engine.layout().camera_x;
+    CHECK(engine.PointerDown(start,1,1,1000));
+    engine.SetPrimaryDragPans(false);
+    auto end=DragLeft(engine,start,1000);
+    CHECK(engine.gesture().kind==GestureKind::kSelection && engine.gesture().moved);
+    engine.SetPrimaryDragPans(true);
+    end.x-=20;engine.PointerMove(end,1060);
+    CHECK(engine.gesture().kind==GestureKind::kSelection);
+    CHECK(engine.layout().camera_x==camera);
+    engine.Cancel(1070);
+  }
+}
 int main() {
   CompositionPreservesWindowCurvesAndPhysicalVelocity();
   DelayedCameraGrabPreservesBothScreenAndAuthoredPosition();
@@ -746,6 +805,8 @@ int main() {
   ReducedMotionStopsAtRelease();
   EnablingReducedMotionSettlesAnActiveCameraWithoutCancellingInput();
   NewInputStopsTheGlideWhereItIs();
+  MousePrimaryDragPansFromGroundAndBody();
+  TrackpadPrimaryDragStillDrawsTheMarquee();
   GlidePresentsExactlyTheWindowsOnScreen();
   WheelStreamsKeepTheirOwnMomentum();
   ScrollInertiaDecaysExponentiallyAndLandsAtRest();

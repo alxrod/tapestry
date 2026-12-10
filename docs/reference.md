@@ -364,11 +364,13 @@ reloads, logins and `disable`. The ground is black with either theme. A theme ch
 screen shows first and restyles a moment later; the glasses keep their scale through the reload
 that ends it. Without glasses Tapestry leaves your theme alone: the ground under the Map and
 behind focus mode's tiles is your theme's wallpaper with the dots on top, scrolling with the Map
-while the wallpaper stays put. The wallpaper is sharp at rest and blurs while the Map moves
-(Hyprland's `decoration:blur` size and passes), easing back to sharp a moment after it stops. The
-dots there are white or black, whichever stands out more against the part of the wallpaper under
-them (read from `~/.local/state/omarchy/current/background`, again whenever it changes). On the
-glasses the ground stays black.
+while the wallpaper stays put. At rest the wallpaper is slightly dimmed and softened; while the Map
+moves it blurs fully (Hyprland's `decoration:blur` size and passes), easing back a moment after it
+stops. The dots there are white or black, whichever stands out more against the part of the
+wallpaper under them (read from `~/.local/state/omarchy/current/background`, again whenever it
+changes). Their colors are chosen when the Map settles and repeat every screen's width and height;
+while it moves each dot keeps its color, so the pattern travels with the dots, and they are
+colored afresh once it stops. On the glasses the ground stays black.
 
 A theme can set the Map's colors itself, with these keys in its `colors.toml` (they keep their
 `canvas_` names, so themes that set them still work):

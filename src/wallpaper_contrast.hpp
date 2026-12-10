@@ -51,27 +51,69 @@ inline Uv coverToImage(double sx, double sy, double sw, double sh, double iw, do
   return {std::clamp((sx - ox) / scale / iw, 0.0, 1.0), std::clamp((sy - oy) / scale / ih, 0.0, 1.0)};
 }
 
-// The screen as cols x rows patches, row by row: true where the dots there go dark. Each patch
-// takes the mean of the grid cells under it, so a patch reads the wallpaper as a blur of its own
-// size would.
+// Whether the dots in the screen rectangle (x0, y0)-(x1, y1) of an sw x sh screen go dark: the
+// mean of the grid cells under it, so it reads the wallpaper as a blur of its own size would.
+// `gain` scales the wallpaper's luminance first: what a dim over it leaves.
+inline bool darkIn(const LumaGrid& g, double sw, double sh, double x0, double y0, double x1, double y1,
+                   double gain = 1.0) {
+  if (!g.valid()) return false;
+  const auto a = coverToImage(x0, y0, sw, sh, g.image_w, g.image_h);
+  const auto b = coverToImage(x1, y1, sw, sh, g.image_w, g.image_h);
+  const int gx0 = std::clamp(static_cast<int>(std::floor(a.u * g.w)), 0, g.w - 1);
+  const int gy0 = std::clamp(static_cast<int>(std::floor(a.v * g.h)), 0, g.h - 1);
+  const int gx1 = std::max(gx0 + 1, static_cast<int>(std::ceil(b.u * g.w)));
+  const int gy1 = std::max(gy0 + 1, static_cast<int>(std::ceil(b.v * g.h)));
+  double sum = 0;
+  int n = 0;
+  for (int y = gy0; y < gy1; ++y)
+    for (int x = gx0; x < gx1; ++x, ++n) sum += g.at(x, y);
+  return darkInkOn(n ? gain * sum / n : 0.0);
+}
+
+// The screen as cols x rows patches, row by row: true where the dots there go dark.
 inline std::vector<uint8_t> darkPatches(const LumaGrid& g, double sw, double sh, int cols, int rows) {
   std::vector<uint8_t> out(static_cast<size_t>(std::max(0, cols)) * std::max(0, rows), 0);
   if (!g.valid() || cols <= 0 || rows <= 0) return out;
-  for (int r = 0; r < rows; ++r) {
-    for (int c = 0; c < cols; ++c) {
-      const auto a = coverToImage(sw * c / cols, sh * r / rows, sw, sh, g.image_w, g.image_h);
-      const auto b = coverToImage(sw * (c + 1) / cols, sh * (r + 1) / rows, sw, sh, g.image_w, g.image_h);
-      const int x0 = static_cast<int>(std::floor(a.u * g.w)), y0 = static_cast<int>(std::floor(a.v * g.h));
-      const int x1 = std::max(x0 + 1, static_cast<int>(std::ceil(b.u * g.w)));
-      const int y1 = std::max(y0 + 1, static_cast<int>(std::ceil(b.v * g.h)));
-      double sum = 0;
-      int n = 0;
-      for (int y = y0; y < y1; ++y)
-        for (int x = x0; x < x1; ++x, ++n) sum += g.at(x, y);
-      out[static_cast<size_t>(r) * cols + c] = darkInkOn(n ? sum / n : 0.0) ? 1 : 0;
-    }
-  }
+  for (int r = 0; r < rows; ++r)
+    for (int c = 0; c < cols; ++c)
+      out[static_cast<size_t>(r) * cols + c] =
+          darkIn(g, sw, sh, sw * c / cols, sh * r / rows, sw * (c + 1) / cols, sh * (r + 1) / rows) ? 1 : 0;
   return out;
+}
+
+// The dots' inks as a pattern on the dot grid: worked out for the cells over the screen when the
+// ground settles, and repeated every `cols` x `rows` cells beyond them, so while the ground moves
+// each dot keeps its ink and the dots coming into view carry the pattern on.
+struct InkMap {
+  int cols = 0, rows = 0;
+  long long j0 = 0, i0 = 0;  // the grid cell (world index) of the pattern's first
+  std::vector<uint8_t> dark;
+
+  bool valid() const noexcept { return cols > 0 && rows > 0 && dark.size() == static_cast<size_t>(cols) * rows; }
+  bool darkAt(long long j, long long i) const noexcept {
+    if (!valid()) return false;
+    const auto wrap = [](long long v, int n) { return static_cast<int>(((v % n) + n) % n); };
+    return dark[static_cast<size_t>(wrap(i - i0, rows)) * cols + wrap(j - j0, cols)] != 0;
+  }
+};
+
+// The pattern for cols x rows cells of `t` DIPs from (x0, y0) on an sw x sh screen, the first being
+// grid cell (j0, i0): each cell takes the ink for the wallpaper under it.
+inline InkMap buildInkMap(const LumaGrid& g, double sw, double sh, double x0, double y0, double t, int cols,
+                          int rows, long long j0, long long i0, double gain = 1.0) {
+  InkMap m;
+  if (!g.valid() || cols <= 0 || rows <= 0 || !(t > 0)) return m;
+  m.cols = cols;
+  m.rows = rows;
+  m.j0 = j0;
+  m.i0 = i0;
+  m.dark.resize(static_cast<size_t>(cols) * rows);
+  for (int r = 0; r < rows; ++r)
+    for (int c = 0; c < cols; ++c) {
+      const double x = x0 + c * t, y = y0 + r * t;
+      m.dark[static_cast<size_t>(r) * cols + c] = darkIn(g, sw, sh, x, y, x + t, y + t, gain) ? 1 : 0;
+    }
+  return m;
 }
 
 // Pool an image's pixels (8-bit, 4 bytes each, red/green/blue at the given offsets) into a grid

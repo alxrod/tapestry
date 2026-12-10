@@ -3991,6 +3991,17 @@ void TestWallpaperContrast() {
   CHECK(narrow[0] == 0 && narrow[1] == 0 && narrow[2] == 1 && narrow[3] == 1);
   CHECK(std::ranges::all_of(wp::darkPatches({}, 100, 100, 3, 3), [](uint8_t v) { return v == 0; }));
 
+  // The ink pattern: worked out for the cells over the screen, then repeating on the dot grid, so a
+  // dot keeps its ink as the ground moves. Cells of 400 DIPs over the 1600 x 800 screen above.
+  const auto map = wp::buildInkMap(grid, 1600, 800, 0, 0, 400, 4, 2, 10, -3);
+  CHECK(map.valid() && map.cols == 4 && map.rows == 2);
+  CHECK(!map.darkAt(10, -3) && !map.darkAt(11, -3) && map.darkAt(12, -3) && map.darkAt(13, -2));
+  CHECK(map.darkAt(10 + 4 + 2, -3) == map.darkAt(12, -3));   // a pattern's width on, the same ink
+  CHECK(map.darkAt(10 - 4 + 3, -3 + 2 * 5) == map.darkAt(13, -3));
+  CHECK(!wp::InkMap{}.darkAt(0, 0));
+  // A dim over the wallpaper can tip a mid-bright patch to light dots.
+  CHECK(wp::darkIn(grid, 1600, 800, 1200, 0, 1600, 400) && !wp::darkIn(grid, 1600, 800, 1200, 0, 1600, 400, 0.1));
+
   // Blur: on while the camera moves, held briefly, then back to sharp.
   wp::BlurState s;
   CHECK(near(wp::stepBlur(s, 0, 0, 1, 0), 0));           // first sight: still

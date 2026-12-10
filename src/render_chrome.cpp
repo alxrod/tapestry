@@ -718,47 +718,88 @@ std::shared_ptr<const wallpaper::LumaGrid> wallpaperLuma() {
   return w.grid;
 }
 
-// The screen's patches by the ink their dots take, in monitor px, for one monitor's size.
-constexpr double kPatchDip = 24.0;
-struct InkRegions {
+// The wallpaper ground on one monitor: its blur, the dots' ink pattern (wallpaper_contrast.hpp,
+// set again only when the ground settles or the wallpaper changes) and, in monitor px, the cells
+// of each ink where the dots are this frame.
+struct WallpaperGround {
+  wallpaper::BlurState blur;
+  bool settled = false;
   std::shared_ptr<const wallpaper::LumaGrid> grid;
-  double w = 0, h = 0, scale = 0;
+  wallpaper::InkMap map;
+  double sw = 0, sh = 0, scale = 0;
+  int map_tile = 0;
+  unsigned map_version = 0;
+  // The regions, for the dots where they were last drawn.
+  unsigned regions_version = ~0u;
+  CBox regions_box;
+  int regions_tile = 0;
+  double regions_ox = 0, regions_oy = 0;
   CRegion light, dark;
 };
-std::unordered_map<std::string, InkRegions> g_ink_regions;
-std::unordered_map<std::string, wallpaper::BlurState> g_ground_blur;
+std::unordered_map<std::string, WallpaperGround> g_ground;
 
-const InkRegions* inkRegions(const PHLMONITOR& mon, const std::shared_ptr<const wallpaper::LumaGrid>& grid) {
-  if (!grid) return nullptr;
+// The cell of the dot grid at the box's left / top edge (world index), and where it starts (px).
+struct FirstCell {
+  long long index;
+  double start;
+};
+FirstCell firstCell(double box_start, double offset, double phase, double t) {
+  // Cells start at box_start + offset + j * t; the one before the first whole one covers the edge.
+  return {std::llround((phase - offset) / t) - 1, box_start + phase - t};
+}
+
+void inkGround(WallpaperGround& g, const PHLMONITOR& mon, const std::shared_ptr<const wallpaper::LumaGrid>& grid,
+               const CBox& box, const DotGroundParams& p, bool settled) {
   const auto screen = mon->logicalBox();
-  auto& r = g_ink_regions[mon->m_name];
-  if (r.grid == grid && r.w == screen.w && r.h == screen.h && r.scale == mon->m_scale) return &r;
-  const int cols = std::max(1, static_cast<int>(std::ceil(screen.w / kPatchDip)));
-  const int rows = std::max(1, static_cast<int>(std::ceil(screen.h / kPatchDip)));
-  const auto dark = wallpaper::darkPatches(*grid, screen.w, screen.h, cols, rows);
-  r = {.grid = grid, .w = screen.w, .h = screen.h, .scale = mon->m_scale, .light = {}, .dark = {}};
-  // Patch edges in whole device px from the same rounding, so neighbours meet exactly.
-  const auto edge = [&](double extent, int n, int i) { return std::round(extent * i / n * mon->m_scale); };
-  for (int row = 0; row < rows; ++row) {
-    const double y0 = edge(screen.h, rows, row), y1 = edge(screen.h, rows, row + 1);
+  const double t = p.tile_px, s = mon->m_scale;
+  const auto fx = firstCell(box.x, p.offset_px_x, p.phase_px_x, t);
+  const auto fy = firstCell(box.y, p.offset_px_y, p.phase_px_y, t);
+  const int cols = static_cast<int>(std::ceil((box.x + box.w - fx.start) / t));
+  const int rows = static_cast<int>(std::ceil((box.y + box.h - fy.start) / t));
+  // A new wallpaper, screen or first sight colors at once; otherwise only once the ground settles.
+  const bool fresh = !g.map.valid() || g.grid != grid || g.sw != screen.w || g.sh != screen.h || g.scale != s;
+  if (fresh || (settled && (!g.settled || g.map_tile != p.tile_px))) {
+    const double gain = std::pow(1.0 - DotGroundTokens::kWallpaperRestDim, 2.2);  // the rest dim, in linear light
+    g.map = wallpaper::buildInkMap(*grid, screen.w, screen.h, fx.start / s, fy.start / s, t / s, cols, rows,
+                                   fx.index, fy.index, gain);
+    g.grid = grid;
+    g.sw = screen.w;
+    g.sh = screen.h;
+    g.scale = s;
+    g.map_tile = p.tile_px;
+    ++g.map_version;
+  }
+  g.settled = settled;
+  if (g.regions_version == g.map_version && g.regions_box == box && g.regions_tile == p.tile_px &&
+      g.regions_ox == p.offset_px_x && g.regions_oy == p.offset_px_y)
+    return;
+  g.regions_version = g.map_version;
+  g.regions_box = box;
+  g.regions_tile = p.tile_px;
+  g.regions_ox = p.offset_px_x;
+  g.regions_oy = p.offset_px_y;
+  g.light = {};
+  g.dark = {};
+  for (int r = 0; r < rows; ++r) {
+    const double y0 = fy.start + r * t;
     for (int c = 0; c < cols;) {
-      const uint8_t ink = dark[static_cast<size_t>(row) * cols + c];
+      const bool ink = g.map.darkAt(fx.index + c, fy.index + r);
       int end = c + 1;
-      while (end < cols && dark[static_cast<size_t>(row) * cols + end] == ink) ++end;
-      const double x0 = edge(screen.w, cols, c), x1 = edge(screen.w, cols, end);
-      (ink ? r.dark : r.light).add(CBox{x0, y0, x1 - x0, y1 - y0});
+      while (end < cols && g.map.darkAt(fx.index + end, fy.index + r) == ink) ++end;
+      (ink ? g.dark : g.light).add(CBox{fx.start + c * t, y0, (end - c) * t, t});
       c = end;
     }
   }
-  return &r;
+  g.dark.intersect(box);
+  g.light.intersect(box);
 }
 
 }  // namespace
 
 bool groundBlurSettling(const PHLMONITOR& mon) noexcept {
   if (!mon) return false;
-  const auto it = g_ground_blur.find(mon->m_name);
-  return it != g_ground_blur.end() && it->second.amount > 0.0;
+  const auto it = g_ground.find(mon->m_name);
+  return it != g_ground.end() && it->second.blur.amount > 0.0;
 }
 
 void renderDotGroundPass(Render::CRenderContext& ctx, PHLMONITOR mon, const MonitorMapFrame& frame,
@@ -787,24 +828,31 @@ void renderDotGroundPass(Render::CRenderContext& ctx, PHLMONITOR mon, const Moni
     return;
   }
 
-  // The wallpaper Hyprland has just drawn: blurred while the camera moves, fading back to sharp
-  // once it stops. The wallpaper stays put; the dots scroll over it with the camera.
-  const double amount = wallpaper::stepBlur(g_ground_blur[mon->m_name], frame.camera_x, frame.camera_y,
-                                            holodesk::canvas::MapScale(frame.map_viewport), nowMs());
-  if (amount > 0.0) {
-    CRectPassElement::SRectData rd;
-    rd.box = pixel_box;
-    rd.color = CHyprColor{0.0f, 0.0f, 0.0f, 0.0f};
-    rd.blur = true;
-    rd.blurA = static_cast<float>(amount * amount * (3.0 - 2.0 * amount));  // smoothstep
-    rd.clipBox = pixel_box;
-    hc::addPass(ctx, makeUnique<CRectPassElement>(rd));
-  }
+  // The wallpaper Hyprland has just drawn: a little dimmed and softened at rest, fully blurred
+  // while the camera moves (Hyprland's blur of the background, computed once, not every frame).
+  // The wallpaper stays put; the dots scroll over it with the camera.
+  auto& g = g_ground[mon->m_name];
+  const double now = nowMs();
+  const double amount = wallpaper::stepBlur(g.blur, frame.camera_x, frame.camera_y,
+                                            holodesk::canvas::MapScale(frame.map_viewport), now);
+  const double e = amount * amount * (3.0 - 2.0 * amount);  // smoothstep
+  CRectPassElement::SRectData rd;
+  rd.box = pixel_box;
+  rd.color = CHyprColor{0.0f, 0.0f, 0.0f,
+                        static_cast<float>(DotGroundTokens::kWallpaperRestDim +
+                                           (DotGroundTokens::kWallpaperMoveDim - DotGroundTokens::kWallpaperRestDim) * e)};
+  rd.blur = true;
+  rd.xray = true;
+  rd.blurA = static_cast<float>(DotGroundTokens::kWallpaperRestBlur + (1.0 - DotGroundTokens::kWallpaperRestBlur) * e);
+  rd.clipBox = pixel_box;
+  hc::addPass(ctx, makeUnique<CRectPassElement>(rd));
 
   // Clear tiles but for their dot: white dots where the wallpaper is dark, black where it is light.
-  if (const auto* inks = inkRegions(mon, wallpaperLuma())) {
-    if (!inks->light.empty()) ground(0, DotGroundTokens::kWallpaperLightDotRgba, inks->light);
-    if (!inks->dark.empty()) ground(0, DotGroundTokens::kWallpaperDarkDotRgba, inks->dark);
+  if (const auto grid = wallpaperLuma()) {
+    const bool settled = now - g.blur.last_move_ms >= wallpaper::BlurTiming{}.hold_ms;
+    inkGround(g, mon, grid, pixel_box, params, settled);
+    if (!g.light.empty()) ground(0, DotGroundTokens::kWallpaperLightDotRgba, g.light);
+    if (!g.dark.empty()) ground(0, DotGroundTokens::kWallpaperDarkDotRgba, g.dark);
     return;
   }
   // Until the wallpaper has been read: the ink for the theme's background.
@@ -1063,8 +1111,7 @@ void renderTourHighlight(Render::CRenderContext& ctx, PHLMONITOR mon,
 void resetChromeCaches() noexcept {
   g_tab_text.clear();
   g_dot_cache.clear();
-  g_ink_regions.clear();
-  g_ground_blur.clear();
+  g_ground.clear();
   if (g_wallpaper.pending.valid()) g_wallpaper.pending.wait();  // before the plugin's code goes
   {
     std::lock_guard lock(g_wallpaper.mutex);

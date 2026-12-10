@@ -363,15 +363,18 @@ take over. The choice is the flag `~/.local/state/tapestry/glasses-theme-dark`, 
 reloads, logins and `disable`. The ground is black with either theme. A theme change takes Omarchy several seconds, so the
 screen shows first and restyles a moment later; the glasses keep their scale through the reload
 that ends it. Without glasses Tapestry leaves your theme alone: the ground under the Map and
-behind focus mode's tiles is your theme's wallpaper, blurred (Hyprland's `decoration:blur` size and
-passes) under a thin layer of the ground's color, with the dots on top, scrolling with the Map
-while the wallpaper stays put. On the glasses the ground stays black.
+behind focus mode's tiles is your theme's wallpaper with the dots on top, scrolling with the Map
+while the wallpaper stays put. The wallpaper is sharp at rest and blurs while the Map moves
+(Hyprland's `decoration:blur` size and passes), easing back to sharp a moment after it stops. The
+dots there are white or black, whichever stands out more against the part of the wallpaper under
+them (read from `~/.local/state/omarchy/current/background`, again whenever it changes). On the
+glasses the ground stays black.
 
 A theme can set the Map's colors itself, with these keys in its `colors.toml` (they keep their
 `canvas_` names, so themes that set them still work):
 
 ```toml
-canvas_map_bg = "#ececec"       # the ground, tinting the wallpaper off the glasses (default: the theme's background)
+canvas_map_bg = "#ececec"       # the plain ground (glasses with glasses_dark_ground off) and behind cards (default: the theme's background)
 canvas_map_dot = "#c6c6c6"      # its dots (default: the background, 12% toward the foreground)
 canvas_titlebar_bg = "#ffffff"  # card titlebars (default: the theme's lighter_background)
 canvas_titlebar_fg = "#212121"  # their text (default: the theme's foreground)
@@ -628,8 +631,8 @@ For an app that doesn't tag itself, a window rule that adds the tag works the sa
 - **Fullscreen and maximized**: the window is as large as its shape allows on the monitor (or in
   the work area, maximized), centered. It is never stretched wider or taller than its shape, and
   it is still a fullscreen window: keys, focus and the bar behave as usual. The rest of the
-  monitor (or work area) shows the Map's dotted ground (over the blurred wallpaper, off the
-  glasses) on any workspace.
+  monitor (or work area) shows the Map's dotted ground (over the wallpaper, off the glasses) on
+  any workspace.
 - **Focus mode on the glasses**: the window's column is as wide as its shape needs at the row's
   full height.
 - **The Map**: cards are drawn at their window's size, so the card keeps the shape too.

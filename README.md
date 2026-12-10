@@ -16,8 +16,8 @@ Needs Omarchy, on any channel (Hyprland 0.56 or newer). Site: https://tapestry.a
 - **Tapestry layout**: `SUPER+L` cycles a workspace through dwindle, scrolling, floating and
   tapestry. The windows you pick in the Map sit in a row that scrolls sideways
   with three fingers.
-- **Map** (`SUPER+E`): every window as a card on an infinite dotted ground over your blurred
-  wallpaper. Pan, drag, resize, pick.
+- **Map** (`SUPER+E`): every window as a card on an infinite dotted ground over your wallpaper.
+  Pan, drag, resize, pick.
 - **Glasses mode**: on XREAL glasses the bar becomes an island at the clock, the theme switches to
   Omarchy's light Lupine, and the ground goes black with dots. Black is see-through on the glasses.
   Prefer dark? Tapestry > Dark Glasses Theme in the Omarchy menu (`tapestry glasses-theme dark`)

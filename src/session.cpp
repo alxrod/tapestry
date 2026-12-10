@@ -735,7 +735,7 @@ bool MapSession::mapDrawsWindow(PHLWINDOW w, PHLMONITOR mon) const noexcept {
 }
 
 // A canvas workspace in working mode keeps the Map's dotted ground behind its tiles (over the
-// blurred wallpaper, off the glasses), at the Map's camera so the dots don't jump when the Map
+// wallpaper, off the glasses), at the Map's camera so the dots don't jump when the Map
 // opens or closes. So does the area a fullscreen or maximized window leaves uncovered because it
 // keeps its shape (an aspect tag, aspect_lock.cpp), on any workspace: all of the monitor when
 // fullscreen.

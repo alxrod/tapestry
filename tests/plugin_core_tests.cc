@@ -5824,7 +5824,7 @@ void TestAgentPlacesGroupCards() {
 }
 
 // The close X sits at the right end of every card's title bar, a group's too. The minus sits left
-// of it on a window's card inside a group; a window's card at the top and every group's card have
+// of it on a window's card inside a group and on every group's card; a window's card at the top has
 // none.
 void TestCardHeaderBadges() {
   PresentedCard card;
@@ -5845,21 +5845,19 @@ void TestCardHeaderBadges() {
   CHECK(hitCardControl(card, {inside.close_badge.x + 5, inside.close_badge.y + 5}, true) ==
         CardControlHit::kClose);
 
-  // A group's card: the X where a window's is, and no minus, at the top as inside a group. Its
-  // title (with the pencil's room) runs up to the X, as a window's at the top does.
+  // A group's card: the X where a window's is and a minus where a window's inside a group is, at
+  // the top as inside a group. Its title (with the pencil's room) stops short of the minus.
   card.window = groupCardId(3);
   for (const bool nested : {false, true}) {
     const auto group = computeCardHeaderLayout(card, nested);
     CHECK(group.close_badge == top.close_badge);
-    CHECK(group.minus_badge.width == 0);
+    CHECK(group.minus_badge == inside.minus_badge);
     CHECK(std::abs(group.title_text.x - top.title_text.x) < 1e-9);
-    CHECK(std::abs(group.title_text.right() + kBadgeSizeDip + kPencilGapDip - top.title_text.right()) < 1e-9);
-    CHECK(group.pencil_badge.right() <= group.close_badge.x);
+    CHECK(std::abs(group.title_text.right() + kBadgeSizeDip + kPencilGapDip - inside.title_text.right()) < 1e-9);
+    CHECK(group.pencil_badge.right() <= group.minus_badge.x);
     CHECK(hitCardControl(card, {group.close_badge.x + 5, group.close_badge.y + 5}, nested) ==
           CardControlHit::kClose);
-    // Where a window's minus would be inside a group: no minus (the pencil, before the title is
-    // measured, sits at the end of the title's room, there).
-    CHECK(hitCardControl(card, minus, nested) != CardControlHit::kMinus);
+    CHECK(hitCardControl(card, minus, nested) == CardControlHit::kMinus);
   }
   // A stacked card keeps its stack badge left of them.
   card.window = 4301;
@@ -5964,26 +5962,104 @@ void TestShiftMarqueePicksGroups() {
   CHECK(!ws.picking());
 }
 
-// The minus: a window's card out of the group a level. A window at the top and a group's card, at
-// the top or inside a group, have none.
+// The minus: a window's card out of the group a level. A window at the top has none; a group's card
+// has one wherever it is (TestMinusUnpacksGroup).
 void TestMinusItem() {
   WorkspaceCanvasManager mgr;
   auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
   for (WindowId w : {4321, 4322, 4323, 4324}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
   const GroupId inner = ws.createGroup(kTopLevel, {4321, 4322}, 20);
   const GroupId outer = ws.createGroup(kTopLevel, {groupCardId(inner), 4323}, 30);
-  CHECK(!ws.minusItem(4324, 40));  // the Map is closed
+  CHECK(!ws.minusItem(4324, 40));                   // the Map is closed
+  CHECK(!ws.minusItem(groupCardId(outer), 40));     // nor a group's, with the Map closed
+  CHECK(ws.hasLevel(outer));
   ws.setMapOpen(true);
   CHECK(!ws.minusItem(4324, 40));                   // a window at the top
   CHECK(!ws.minusItem(4323, 40));                   // not in the Map viewed
-  CHECK(!ws.minusItem(groupCardId(outer), 40));     // a group at the top doesn't come apart
-  CHECK(ws.hasLevel(outer) && ws.groupParent(outer) == std::optional<LevelId>(kTopLevel));
+  CHECK(!ws.minusItem(groupCardId(inner), 40));     // a group's card not in the Map viewed
+  CHECK(ws.hasLevel(inner) && ws.groupParent(inner) == std::optional<LevelId>(outer));
   CHECK(ws.enter(outer, 50).action == NavAction::kSwitchedLevel);
-  CHECK(!ws.minusItem(groupCardId(inner), 60));     // nor does a group inside a group go up
-  CHECK(ws.groupParent(inner) == std::optional<LevelId>(outer));
   CHECK(ws.minusItem(4323, 70));                    // a window inside: up a level
   CHECK(ws.levelOf(4323) == std::optional<LevelId>(kTopLevel));
   CHECK(ws.hasLevel(outer) && ws.viewedLevel() == outer);  // the group inside keeps outer
+  CHECK_TREE(ws);
+}
+
+// The minus on a group's card unpacks the group one level, at the top as inside a group: its cards,
+// windows and nested groups alike, go to the Map it was in, and the group goes. A nested group moves
+// up whole, still holding its windows. No window is asked to close.
+void TestMinusUnpacksGroup() {
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  for (WindowId w : {4341, 4342, 4343, 4344, 4345}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
+  const GroupId deepest = ws.createGroup(kTopLevel, {4341}, 20);
+  const GroupId inner = ws.createGroup(kTopLevel, {groupCardId(deepest), 4342}, 25);
+  const GroupId outer = ws.createGroup(kTopLevel, {groupCardId(inner), 4343}, 30);
+  ws.setMapOpen(true);
+  (void)ws.takeCloseEffects();
+
+  // Inside outer: inner's minus puts deepest's card and 4342 in outer, the view staying on outer.
+  CHECK(ws.enter(outer, 40).action == NavAction::kSwitchedLevel);
+  CHECK(ws.minusItem(groupCardId(inner), 50));
+  CHECK(!ws.hasLevel(inner));
+  CHECK(ws.levelOf(4342) == std::optional<LevelId>(outer));
+  CHECK(ws.hasLevel(deepest) && ws.groupParent(deepest) == std::optional<LevelId>(outer));
+  CHECK(ws.levelOf(4341) == std::optional<LevelId>(deepest));  // a nested group keeps its windows
+  CHECK(ws.viewedLevel() == outer);
+  CHECK_TREE(ws);
+
+  // At the top: outer's minus puts everything it held at the top level.
+  CHECK(ws.up(60).action != NavAction::kNone);
+  CHECK(ws.viewedLevel() == kTopLevel);
+  CHECK(ws.minusItem(groupCardId(outer), 70));
+  CHECK(!ws.hasLevel(outer));
+  for (WindowId w : {4342, 4343}) CHECK(ws.levelOf(w) == std::optional<LevelId>(kTopLevel));
+  CHECK(ws.groupParent(deepest) == std::optional<LevelId>(kTopLevel));
+  CHECK(ws.levelOf(4341) == std::optional<LevelId>(deepest));
+  CHECK(ws.viewedLevel() == kTopLevel);
+  CHECK_TREE(ws);
+
+  // Nothing closed along the way.
+  CHECK(ws.takeCloseEffects().empty());
+}
+
+// A group's card in a pick goes with the group when the minus unpacks it, as when it empties.
+void TestMinusUnpacksPickedGroup() {
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  for (WindowId w : {4351, 4352, 4353}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
+  const GroupId g = ws.createGroup(kTopLevel, {4351, 4352}, 20);
+  ws.setMapOpen(true);
+  CHECK(ws.togglePick(groupCardId(g), PickPurpose::kGroup));
+  CHECK(ws.togglePick(4353, PickPurpose::kGroup));
+  CHECK(ws.minusItem(groupCardId(g), 30));
+  CHECK(!ws.hasLevel(g));
+  CHECK(!ws.isPicked(groupCardId(g)));
+  CHECK(ws.isPicked(4353));
+  CHECK_TREE(ws);
+}
+
+// The minus ends a card drag under way before it unpacks the group.
+void TestMinusEndsGesture() {
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  for (WindowId w : {4361, 4362, 4363}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
+  const GroupId g = ws.createGroup(kTopLevel, {4361, 4362}, 20);
+  ws.setMapOpen(true);
+  double now = 1000;
+  const auto view = ws.engine().Project(now);
+  PresentedCard c{};
+  for (const auto& pc : view.cards)
+    if (pc.window == groupCardId(g)) c = pc;
+  CHECK(c.bounds.width > 0);
+  const Point from{c.hits.title.x + 20, c.hits.title.y + c.hits.title.height / 2};
+  CHECK(ws.engine().PointerDown(from, 1, 1, now += 16));
+  for (int i = 1; i <= 10; ++i) ws.engine().PointerMove({from.x + 10 * i, from.y + 5 * i}, now += 16);
+  CHECK(ws.engine().gesture().kind != GestureKind::kIdle);
+  CHECK(ws.minusItem(groupCardId(g), now += 16));
+  CHECK(ws.engine().gesture().kind == GestureKind::kIdle);
+  CHECK(!ws.hasLevel(g));
+  CHECK(ws.levelOf(4361) == std::optional<LevelId>(kTopLevel));
   CHECK_TREE(ws);
 }
 
@@ -6318,7 +6394,7 @@ void TestGroupCardPencil() {
   const auto unmeasured = computeCardHeaderLayout(card);
   CHECK(unmeasured.pencil_badge.width > 0);
   CHECK(unmeasured.title_text.right() <= unmeasured.pencil_badge.x);
-  CHECK(unmeasured.pencil_badge.right() <= unmeasured.close_badge.x);
+  CHECK(unmeasured.minus_badge.width > 0 && unmeasured.pencil_badge.right() <= unmeasured.minus_badge.x);
 
   const auto short_title = computeCardHeaderLayout(card, false, 60.0);
   CHECK(short_title.title_text == unmeasured.title_text);  // the title's room doesn't depend on it
@@ -6331,6 +6407,9 @@ void TestGroupCardPencil() {
   const Point on_pencil{short_title.pencil_badge.x + 4, short_title.pencil_badge.y + 4};
   CHECK(hitCardControl(card, on_pencil, false, 60.0) == CardControlHit::kPencil);
   CHECK(hitCardControl(card, on_pencil, false, 200.0) == CardControlHit::kNone);  // the pencil moved on
+  // However long the title, the minus stays the minus: the title is cut short before the pencil's room.
+  const Point on_minus{short_title.minus_badge.x + 4, short_title.minus_badge.y + 4};
+  CHECK(hitCardControl(card, on_minus, false, 5000.0) == CardControlHit::kMinus);
   CHECK(hitCardControl(card, {short_title.close_badge.x + 4, short_title.close_badge.y + 4}, false, 60.0) ==
         CardControlHit::kClose);
 
@@ -7041,6 +7120,9 @@ int main() {
   TestShiftPickMakesGroup();
   TestShiftMarqueePicksGroups();
   TestMinusItem();
+  TestMinusUnpacksGroup();
+  TestMinusUnpacksPickedGroup();
+  TestMinusEndsGesture();
   TestGroupWindowsDeep();
   TestCloseItem();
   TestCloseItemQueuedCloses();

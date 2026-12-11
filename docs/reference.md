@@ -706,6 +706,20 @@ last window closes or moves away goes.
 - Esc leaves from any level and ends at the level focus mode shows. Picking a card leaves with it,
   as before.
 
+**Moving between levels.** Going into a group and climbing out move instead of cutting. Going in,
+the cards of the level you leave fade where they are, and the group's windows grow out of their
+thumbnails on its card into their cards in the group's Map; a group inside it opens from its small
+thumbnail into a full group card. Climbing out, and every other way between levels (a swipe,
+`SUPER+SHIFT+E`, the breadcrumb, Esc back to the level focus mode shows), is the same in reverse:
+the windows shrink back into their thumbnails as the level above fades in. A breadcrumb jump of
+several levels is one move, the windows landing in their thumbnails inside the nested ones. The
+dotted ground glides from one level to the other instead of jumping. The move runs on Hyprland's
+`windowsMove` animation, so its speed and curve are yours (Omarchy's is easeOutQuint over about
+half a second), and with animations off levels switch at once. Clicks and keys act on the level
+being shown straight away, and a switch made partway through another starts from where everything
+is, so nothing jumps. A level a group op changes (the last window lifted out of a group) still
+switches at once.
+
 `SUPER+E` used to toggle the Map. It now only opens it (`hyprctl tapestry-map open`; opening an
 open Map does nothing), so the key is free to climb.
 

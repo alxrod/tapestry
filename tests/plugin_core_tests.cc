@@ -5898,7 +5898,10 @@ void TestGroupMarkerLetter() {
 // keeps home, the first group and the last two around a "…"; each link hit where it is drawn.
 void TestBreadcrumbLayout() {
   namespace bc = breadcrumb;
-  const Bounds area{0, 32, 1920, 1048};
+  // A 1920x1200 screen with a 26 px bar: the work area below it, the Map's band 5% of it lower.
+  const Bounds work{0, 26, 1920, 1174};
+  const Bounds area = holodesk::canvas::AllocateCanvasViewport(work, holodesk::canvas::Mode::kMap).bounds;
+  const double at = bc::anchorTop(/*reserved_top=*/26, /*safe_top=*/0);
   bc::Widths w;
   w.home = 14;
   w.separator = 8;
@@ -5906,10 +5909,27 @@ void TestBreadcrumbLayout() {
   const auto mid = [](const Bounds& b) { return Point{b.x + b.width / 2, b.y + b.height / 2}; };
 
   // The top: home only, the current level, so no link.
-  auto top = bc::layout({}, w, area);
+  auto top = bc::layout({}, w, area, at);
   CHECK(top.segments.size() == 1 && top.segments[0].kind == bc::Kind::kHome && top.segments[0].current);
   CHECK(!top.segments[0].clickable());
-  CHECK(top.pill.x == area.x + bc::kInset && top.pill.y == area.y + bc::kInset && top.pill.height == bc::kHeight);
+  // kTopGap under the bar, not 8 px into the Map's band (y 92.7, where it was): the band's margin
+  // and the edge markers' inset are not between them.
+  CHECK(bc::kTopGap == 4 && at == 30);
+  CHECK(top.pill.y == 30 && top.pill.bottom() == 58 && top.pill.y < area.y);
+  CHECK(std::abs(area.y + bc::kInset - 92.7) < 1e-6);
+  CHECK(top.pill.x == area.x + bc::kInset && top.pill.height == bc::kHeight);
+  // A left edge marker as high as one goes (a card off to the left at the band's very top) sits
+  // in the band, clear of the pill above it.
+  {
+    holodesk::canvas::MotionSample s;
+    s.card = 1;
+    s.window = 11;
+    s.role = holodesk::canvas::MotionRole::kPane;
+    s.bounds = {-500, area.y - 200, 300, 100};
+    const auto markers = edge_markers::place({s}, area, area);
+    CHECK(markers.size() == 1 && markers[0].left && markers[0].box.y == area.y);
+    CHECK(markers[0].box.y >= top.pill.bottom());
+  }
   CHECK(top.pill.width == 2 * bc::kPillPad + 2 * bc::kLabelPad + w.home);
   CHECK(bc::contains(top, mid(top.pill)) && !bc::levelAt(top, mid(top.pill)));
   CHECK(!bc::contains(top, {top.pill.right() + 1, mid(top.pill).y}));
@@ -5918,7 +5938,7 @@ void TestBreadcrumbLayout() {
   // Two deep: home / A / B, B the current one.
   const GroupId A = 3, B = 7;
   w.groups = {40, 60};
-  auto two = bc::layout({A, B}, w, area);
+  auto two = bc::layout({A, B}, w, area, at);
   CHECK(two.segments.size() == 5);
   const std::vector<bc::Kind> kinds{bc::Kind::kHome, bc::Kind::kSeparator, bc::Kind::kGroup, bc::Kind::kSeparator,
                                     bc::Kind::kGroup};
@@ -5941,12 +5961,12 @@ void TestBreadcrumbLayout() {
   CHECK(!bc::levelAt(two, {two.segments[2].box.x - 0.5, mid(two.pill).y}));
   // A title is held to kMaxTitleWidth.
   w.groups = {900, 60};
-  CHECK(bc::layout({A, B}, w, area).segments[2].text.width == bc::kMaxTitleWidth);
+  CHECK(bc::layout({A, B}, w, area, at).segments[2].text.width == bc::kMaxTitleWidth);
 
   // Five deep and too wide for 45% of the view: home / G1 / … / G4 / G5.
   const std::vector<LevelId> deep{11, 12, 13, 14, 15};
   w.groups = {170, 170, 170, 170, 170};
-  auto five = bc::layout(deep, w, area);
+  auto five = bc::layout(deep, w, area, at);
   std::vector<bc::Kind> got;
   for (const auto& s : five.segments) got.push_back(s.kind);
   CHECK(got == std::vector<bc::Kind>({bc::Kind::kHome, bc::Kind::kSeparator, bc::Kind::kGroup, bc::Kind::kSeparator,
@@ -5959,12 +5979,21 @@ void TestBreadcrumbLayout() {
   CHECK(five.pill.width <= bc::kMaxViewShare * area.width);
   // The same path with room for it, or only three deep, isn't cut.
   w.groups = {20, 20, 20, 20, 20};
-  CHECK(bc::layout(deep, w, area).segments.size() == 11);
+  CHECK(bc::layout(deep, w, area, at).segments.size() == 11);
   w.groups = {600, 600, 600};
-  CHECK(bc::layout({11, 12, 13}, w, area).segments.size() == 7);
-  // On the glasses, inside the safe area they are given.
+  CHECK(bc::layout({11, 12, 13}, w, area, at).segments.size() == 7);
+  // On the glasses, inside the safe area they are given: kTopGap below its top, kInset in from its
+  // left.
   const Bounds safe{300, 120, 1320, 840};
-  CHECK(bc::layout({}, w, safe).pill.x == 308 && bc::layout({}, w, safe).pill.y == 128);
+  const double glasses = bc::anchorTop(/*reserved_top=*/0, /*safe_top=*/120);
+  CHECK(glasses == 124);
+  const auto in_safe = bc::layout({}, w, safe, glasses);
+  CHECK(in_safe.pill.x == 308 && in_safe.pill.y == 124);
+  // A bar there too: kTopGap below whichever reaches lower, the bar or the safe area's top.
+  CHECK(bc::anchorTop(26, 120) == 124 && bc::anchorTop(26, 10) == 30);
+  // No bar and no safe area: kTopGap below the screen's top.
+  CHECK(bc::anchorTop(0, 0) == bc::kTopGap);
+  CHECK(bc::layout({}, w, work, bc::anchorTop(0, 0)).pill.y == bc::kTopGap);
 
   // A press: a primary click on a link jumps; a secondary one, or one with Ctrl or Shift held (a
   // pick under way), is taken and goes nowhere; a separator or the current level is taken too; an

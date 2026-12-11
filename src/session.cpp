@@ -2360,6 +2360,9 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
     frame.ui_area = clear.width > 0.0 && clear.height > 0.0 ? clear : map_vp;
     frame.markers = edge_markers::place(motion_frame.samples, map_vp, clear);
     frame.breadcrumb = !st->groups().empty();
+    // Just under the bar: the area reserved at the monitor's top, as the work area starts below
+    // it, without the Map's band margin (map_vp, so ui_area, starts 5% of the work area lower).
+    frame.breadcrumb_top = breadcrumb::anchorTop(mon->m_reservedArea.top(), safe.top);
     frame.breadcrumb_path.clear();
     if (frame.breadcrumb)
       for (const GroupId g : st->levelPath(st->viewedLevel()))

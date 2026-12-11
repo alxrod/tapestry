@@ -687,8 +687,9 @@ above. A group whose last window closes or moves away goes too.
 `SUPER+E` used to toggle the Map. It now only opens it (`hyprctl tapestry-map open`; opening an
 open Map does nothing), so the key is free to climb.
 
-**Where you are.** On a workspace with any window group, the Map's top-left corner (below the bar;
-on the glasses, inside their safe area) shows a breadcrumb: a home icon for the top Map, then the
+**Where you are.** On a workspace with any window group, the Map's top-left corner shows a
+breadcrumb just under the bar (with no bar, just inside the top of the screen; on the glasses,
+inside their safe area): a home icon for the top Map, then the
 group you're in and each group around it, from the top down, as in home / Work / Docs. The group
 you're in is bold. Click home or any group before it to go straight there. That counts as climbing,
 so `SUPER+SHIFT+E` or a swipe down retraces each level back down. A path too long for the corner

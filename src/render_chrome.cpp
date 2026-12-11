@@ -1085,7 +1085,7 @@ void renderBreadcrumb(Render::CRenderContext& ctx, PHLMONITOR mon, const Monitor
     widths.groups.push_back(width_of(titles.back()));
   }
   const auto area = frame.ui_area.width > 0.0 && frame.ui_area.height > 0.0 ? frame.ui_area : frame.map_viewport;
-  auto layout = breadcrumb::layout(path, widths, area);
+  auto layout = breadcrumb::layout(path, widths, area, frame.breadcrumb_top);
 
   const CBox clip_px = toMonitorPxBox(frame.draw_box, scale);
   const CBox pill_px = toMonitorPxBox(layout.pill, scale);

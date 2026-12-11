@@ -83,8 +83,8 @@ struct BreadcrumbPointer {
 
 // The breadcrumb at the top-left of `frame`'s Map (breadcrumb.hpp), from the path the frame took
 // (frame.breadcrumb, on a workspace with at least one window group): a pill in the title bars'
-// colours with the home icon, then the groups from the top down to the one viewed, the last in
-// bold and the rest dimmed; the link under `pointer` lit up. At `alpha`. With a `pointer` (the Map
+// colours just under the bar (frame.breadcrumb_top) with the home icon, then the groups from the
+// top down to the one viewed, the last in bold and the rest dimmed; the link under `pointer` lit up. At `alpha`. With a `pointer` (the Map
 // open), keeps what it drew for drawnBreadcrumb, or forgets the workspace's when it draws none;
 // without one (the Map fading out as it closes), only draws.
 void renderBreadcrumb(Render::CRenderContext& ctx, PHLMONITOR mon, const MonitorMapFrame& frame,

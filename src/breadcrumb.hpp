@@ -19,8 +19,9 @@
 
 namespace omarchy::canvas::breadcrumb {
 
-// The pill: kInset from the top-left corner of the part of the Map UI may use (the edge markers'
-// inset), kHeight tall (a touch under a card's title bar), kPillPad inside its ends.
+// The pill: kInset in from the left of the part of the Map UI may use (the edge markers' inset),
+// its top where anchorTop() puts it, kHeight tall (a touch under a card's title bar), kPillPad inside
+// its ends.
 inline constexpr double kInset = 8;
 inline constexpr double kHeight = 28;
 inline constexpr double kPillPad = 4;
@@ -57,6 +58,19 @@ struct Segment {
   bool clickable() const noexcept { return (kind == Kind::kHome || kind == Kind::kGroup) && !current; }
 };
 
+// The gap between the top of the usable view (the bar's bottom edge) and the pill's top: a sliver,
+// so the pill reads as sitting just under the bar.
+inline constexpr double kTopGap = 4;
+
+// Where the pill's top edge is (monitor-local logical px). `reserved_top`: the area reserved at the
+// monitor's top (Hyprland's reserved area, the bar's; the work area starts below it), not counting
+// gaps_out or the Map's band margin. `safe_top`: the glasses' safe area's top inset (0 elsewhere).
+// kTopGap below the lower of the two: just under the bar, or with none, just inside the top of the
+// screen or the safe area.
+inline double anchorTop(double reserved_top, double safe_top) {
+  return std::max({0.0, reserved_top, safe_top}) + kTopGap;
+}
+
 struct Layout {
   holodesk::canvas::Bounds pill;
   std::vector<Segment> segments;
@@ -71,9 +85,12 @@ struct Widths {
 };
 
 // `path` is the groups from the one at the top down to the one viewed (empty at the top level),
-// `widths` their texts', and `area` the part of the Map's view UI may use (the work area; on the
-// glasses, inside their safe area). Home first, then each group, a separator before each.
-inline Layout layout(const std::vector<LevelId>& path, const Widths& widths, const holodesk::canvas::Bounds& area) {
+// `widths` their texts', `area` the part of the Map's view UI may use (the work area; on the
+// glasses, inside their safe area), which sets its left edge and how wide it may grow before a
+// long path is cut, and `top` where its top is (anchorTop()). Home first, then each group, a
+// separator before each.
+inline Layout layout(const std::vector<LevelId>& path, const Widths& widths, const holodesk::canvas::Bounds& area,
+                     double top) {
   Layout out;
   const std::size_t n = path.size();
   const auto title_w = [&](std::size_t i) {
@@ -84,7 +101,7 @@ inline Layout layout(const std::vector<LevelId>& path, const Widths& widths, con
   for (std::size_t i = 0; i < n; ++i) full += widths.separator + label_w(title_w(i));
   const bool collapse = n > 3 && full > kMaxViewShare * area.width;
 
-  const double y = area.y + kInset;
+  const double y = top;
   double x = area.x + kInset + kPillPad;
   const auto label = [&](Kind kind, LevelId level, std::size_t index, double text_w, bool current) {
     const double w = label_w(text_w);

@@ -199,7 +199,6 @@ void MapSession::uninstall() {
     pending_monitor_reconcile_seq_ = 0;
   }
   fullscreen_restore_.clear();
-  published_sizes_.clear();
   close_holds_.clear();
   descents_.clear();
   close_fades_.clear();
@@ -426,6 +425,12 @@ Vector2D appliedLogicalSize(const PHLWINDOW& w) noexcept {
   return w->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
 }
 
+// The scale `state`'s cards are at now (publishNativeSizes); 1.3 before its first publication.
+double cardScale(const WorkspaceCanvasState* state) noexcept {
+  const double scale = state ? state->publishedSizes().scale : 0;
+  return scale > 0 ? scale : kNativeLogicalToWorld;
+}
+
 }  // namespace
 
 // The card `w` gets on `ws_id`'s Map, in world units: its window's size at the scale that Map's
@@ -433,12 +438,11 @@ Vector2D appliedLogicalSize(const PHLWINDOW& w) noexcept {
 std::optional<std::pair<double, double>> MapSession::mapCardSizeFor(WorkspaceId ws_id, PHLWINDOW w) const {
   const auto size = appliedLogicalSize(w);
   if (size.x < 1 || size.y < 1) return std::nullopt;
-  const auto it = published_sizes_.find(ws_id);
-  const double scale = it != published_sizes_.end() ? it->second.scale : kNativeLogicalToWorld;
+  const double scale = cardScale(manager_.findState(ws_id));
   return std::pair{std::round(size.x) * scale, std::round(size.y) * scale};
 }
 
-void MapSession::arrangeWorkingSet(WorkspaceId ws_id, WorkspaceCanvasState& state, double now, bool force) {
+void MapSession::arrangeWorkingSet(WorkspaceId /*ws_id*/, WorkspaceCanvasState& state, double now, bool force) {
   std::vector<std::pair<WindowId, holodesk::canvas::Bounds>> tiles;
   for (WindowId wid : state.activeWindows()) {
     auto w = findWindowById(wid);
@@ -447,9 +451,7 @@ void MapSession::arrangeWorkingSet(WorkspaceId ws_id, WorkspaceCanvasState& stat
     const auto size = w->size(Desktop::View::IGeometric::GEOMETRIC_GOAL);
     tiles.emplace_back(wid, holodesk::canvas::Bounds{pos.x, pos.y, size.x, size.y});
   }
-  const auto published = published_sizes_.find(ws_id);
-  const double scale = published != published_sizes_.end() ? published->second.scale : kNativeLogicalToWorld;
-  state.arrangeMapLikeTiles(tiles, scale, now, force);
+  state.arrangeMapLikeTiles(tiles, cardScale(&state), now, force);
 }
 
 void MapSession::publishNativeSizes(WorkspaceId ws_id, WorkspaceCanvasState& state, double now) {
@@ -463,43 +465,22 @@ void MapSession::publishNativeSizes(WorkspaceId ws_id, WorkspaceCanvasState& sta
     if (size.x < 1 || size.y < 1) continue;
     sizes[wid] = {std::round(size.x), std::round(size.y)};
   }
-  auto& published = published_sizes_[ws_id];
-  if (published.configuration != 0 && published.sizes == sizes) return;
-  // A window leaving an open Map (closed, moved away, floated) resizes no other window: the tiling
-  // is frozen while the Map is open, and removeWindow already took its card away. Publishing again
-  // would lay the working set out again (arrangeWorkingSet), which scrolls the Map back to it when
-  // the user had scrolled part of it off screen: the other cards and the scroll stay as they are.
-  if (state.mapOpen() && published.configuration != 0 && state.onlyWindowsLeft(published.sizes, sizes)) {
-    published.sizes = std::move(sizes);
+  const double scale = mapCardScale(sizes, state.engine().policy());
+  const auto outcome = state.publishNativeSizes(std::move(sizes), scale);
+  if (outcome == WorkspaceCanvasState::Publication::kRefused) {
+    // Its windows' cards stay blank until one is taken. Logged once, not each frame it's retried.
+    if (state.publishedSizes().refusals == 1)
+      Log::logger->log(Log::WARN, std::format("tapestry: workspace {}'s Map refused its windows' sizes "
+                                              "(configuration {})",
+                                              ws_id, state.publishedSizes().configuration + 1));
     return;
   }
-
-  auto& engine = state.engine();
-  const double scale = mapCardScale(sizes, engine.policy());
-  std::map<holodesk::canvas::Id, holodesk::canvas::NativeWindowConstraint> observations;
-  for (const auto& [wid, wh] : sizes) {
-    if (!engine.TrackNativeWindow(wid)) continue;
-    holodesk::canvas::NativeWindowConstraint c;
-    c.geometry.available = true;
-    c.geometry.extent = {wh.first, wh.second};
-    // The window's size is the card's, and the Map never asks the app for another: a minimum and
-    // maximum of the size itself leave canvas-core no resize to request (one the plugin never
-    // sends would hold the card at the size it asked for), and no corners to resize the card by.
-    c.geometry.minimum = c.geometry.maximum = c.geometry.extent;
-    c.logical_to_world = scale;
-    observations.emplace(wid, c);
-  }
-  // Each publication is a new configuration of the same session.
-  if (engine.PublishNativeGeometry({1, published.configuration + 1}, std::move(observations), 1.0)) {
-    ++published.configuration;
-    published.sizes = std::move(sizes);
-    published.scale = scale;
-    // Cards an agent placed go back where it put them (WorkspaceCanvasState::reapplyPlacements).
-    state.reapplyPlacements(now);
-    // canvas-core re-fits cards to new sizes with its own collision repair, which can nudge the
-    // working set out of its tiled arrangement: lay it out again while the Map shows it.
-    if (state.mapOpen()) arrangeWorkingSet(ws_id, state, now, /*force=*/true);
-  }
+  if (outcome != WorkspaceCanvasState::Publication::kPublished) return;
+  // Cards an agent placed go back where it put them (WorkspaceCanvasState::reapplyPlacements).
+  state.reapplyPlacements(now);
+  // canvas-core re-fits cards to new sizes with its own collision repair, which can nudge the
+  // working set out of its tiled arrangement: lay it out again while the Map shows it.
+  if (state.mapOpen()) arrangeWorkingSet(ws_id, state, now, /*force=*/true);
 }
 
 std::optional<TargetArrangement> MapSession::resolveArrangement(const WorkingArrangement& a) {
@@ -531,7 +512,6 @@ void MapSession::pruneNonCanvasWorkspaces() {
   }
   for (WorkspaceId id : gone) {
     fullscreen_restore_.erase(id);
-    published_sizes_.erase(id);
     manager_.eraseWorkspace(id);
   }
 }
@@ -2262,7 +2242,11 @@ std::string MapSession::debugJson() const {
   for (const auto& [id, st] : manager_.states()) {
     if (!first_ws) out += ',';
     first_ws = false;
-    out += std::format("{{\"id\":{},\"map_open\":{},\"windows\":[", id, st.mapOpen() ? "true" : "false");
+    // The engine's native-size configuration, and how many publications it has refused since the
+    // last it took: refused ones leave the cards of windows new since then blank.
+    out += std::format("{{\"id\":{},\"map_open\":{},\"sizes_configuration\":{},\"sizes_refused\":{},\"windows\":[",
+                       id, st.mapOpen() ? "true" : "false", st.publishedSizes().configuration,
+                       st.publishedSizes().refusals);
     std::vector<std::pair<WindowId, bool>> owned;
     for (WindowId w : st.activeWindows()) owned.emplace_back(w, false);
     for (WindowId w : st.hiddenWindows()) owned.emplace_back(w, true);
@@ -2291,9 +2275,9 @@ std::string MapSession::debugJson() const {
         const auto& b = card->bounds;
         out += std::format(",\"card_world\":[{:.1f},{:.1f},{:.1f},{:.1f}]", b.x, b.y, b.width, b.height);
         // The card's size as the window's last published size gives it, and whether it has it.
-        if (const auto pub = published_sizes_.find(id); pub != published_sizes_.end()) {
-          if (const auto size = pub->second.sizes.find(wid); size != pub->second.sizes.end()) {
-            const double ew = size->second.first * pub->second.scale, eh = size->second.second * pub->second.scale;
+        if (const auto& pub = st.publishedSizes(); pub.configuration != 0) {
+          if (const auto size = pub.sizes.find(wid); size != pub.sizes.end()) {
+            const double ew = size->second.first * pub.scale, eh = size->second.second * pub.scale;
             out += std::format(",\"card_expected\":[{:.1f},{:.1f}],\"card_matches\":{}", ew, eh,
                                std::abs(b.width - ew) < 0.5 && std::abs(b.height - eh) < 0.5 ? "true" : "false");
           }

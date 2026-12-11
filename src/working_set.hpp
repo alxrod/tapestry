@@ -334,6 +334,60 @@ class WorkspaceCanvasState {
     return true;
   }
 
+  // The window sizes last given to this workspace's engine as its native geometry, and the scale
+  // its cards are at. Each publication is the engine's next configuration, and the engine refuses
+  // one that isn't newer than the last it took: the count is kept here, with the engine it
+  // numbers, so it moves with the engine when a workspace is renumbered and starts again with a
+  // new one.
+  struct PublishedSizes {
+    std::uint32_t configuration = 0;
+    std::map<WindowId, std::pair<double, double>> sizes;
+    double scale = 0;  // world units per logical pixel; 0 until the first publication
+    std::uint32_t refusals = 0;  // publications the engine refused since the last it took
+  };
+  const PublishedSizes& publishedSizes() const noexcept { return published_; }
+
+  enum class Publication { kUnchanged, kWindowsLeft, kPublished, kRefused };
+
+  // Give the engine every window's size (logical pixels) as a card at `scale`. The window's size
+  // is the card's, and the Map never asks the app for another: a minimum and maximum of the size
+  // itself leave canvas-core no resize to request (one the plugin never sends would hold the card
+  // at the size it asked for), and no corners to resize the card by. kPublished when the engine
+  // took it (its cards now have these sizes); kUnchanged and kWindowsLeft when there was nothing
+  // to give it.
+  Publication publishNativeSizes(std::map<WindowId, std::pair<double, double>> sizes, double scale) {
+    if (published_.configuration != 0 && published_.sizes == sizes) return Publication::kUnchanged;
+    // A window leaving an open Map (closed, moved away, floated) resizes no other window: the
+    // tiling is frozen while the Map is open, and removeWindow already took its card away.
+    // Publishing again would lay the working set out again, which scrolls the Map back to it when
+    // the user had scrolled part of it off screen: the other cards and the scroll stay as they are.
+    if (map_open_ && published_.configuration != 0 && onlyWindowsLeft(published_.sizes, sizes)) {
+      published_.sizes = std::move(sizes);
+      return Publication::kWindowsLeft;
+    }
+    std::map<holodesk::canvas::Id, holodesk::canvas::NativeWindowConstraint> observations;
+    for (const auto& [wid, wh] : sizes) {
+      if (!engine_.TrackNativeWindow(wid)) continue;
+      holodesk::canvas::NativeWindowConstraint c;
+      c.geometry.available = true;
+      c.geometry.extent = {wh.first, wh.second};
+      c.geometry.minimum = c.geometry.maximum = c.geometry.extent;
+      c.logical_to_world = scale;
+      observations.emplace(wid, c);
+    }
+    // A refusal leaves every window tracked above without a size: canvas-core then draws no card
+    // for it, though the card is still there to click.
+    if (!engine_.PublishNativeGeometry({1, published_.configuration + 1}, std::move(observations), 1.0)) {
+      ++published_.refusals;
+      return Publication::kRefused;
+    }
+    published_.refusals = 0;
+    ++published_.configuration;
+    published_.sizes = std::move(sizes);
+    published_.scale = scale;
+    return Publication::kPublished;
+  }
+
   // A window joins this workspace's Map: in the working set (`tiled`), or Map-only. A Map-only
   // window's card goes beside the working set where the Map opens (mapOnlyCardBounds), at
   // `card_size` (world units) when it is known; any other new card where canvas-core puts a new
@@ -909,6 +963,7 @@ class WorkspaceCanvasState {
   };
   std::map<WindowId, Placement> placed_;
   std::vector<WindowId> picked_;
+  PublishedSizes published_;
   bool map_open_ = false;
 };
 

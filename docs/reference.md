@@ -1076,7 +1076,8 @@ The entry's own command is handed `TAPESTRY_LINK=1`. Should it ever hand the lin
 
 `enable` saves the entry's command in `~/.local/state/tapestry/link-exec` and rewrites only its
 `Exec` line (a link to the entry stays a link). `refresh`, which Omarchy's post-update hook runs,
-does it again when something wrote over the entry since, and saves the command it found.
+and `bar`, which the plugin runs after every load, do it again when something wrote over the
+entry since, and save the command they found.
 `disable` puts the saved command back, unless Omarchy already wrote over the entry. `tapestry link
 --register` and `--unregister` do those steps alone. Omarchy's own lookup of the default browser,
 which skips `omarchy-browser.desktop`, never sees tapestry, so `SUPER+B`, web apps and
@@ -1086,8 +1087,11 @@ Limits:
 
 - No `omarchy-browser.desktop` in `~/.local/share/applications` (an Omarchy that doesn't route
   links through it): nothing is changed, and links open as the browser chooses.
-- An Omarchy migration that copies its entry over again undoes it until the next `refresh` (the
-  post-update hook runs one after `omarchy update`).
+- Omarchy copies its entry over again in its migrations and in `omarchy-refresh-applications`
+  (which a region change and provisioning run). Tapestry takes it back after every plugin load
+  (each login, and each time the glasses or the laptop take over the screen) and at every
+  `refresh` (the post-update hook runs one after `omarchy update`); in between, links open as
+  without tapestry. `tapestry status` says which it is (`web links:`).
 - Only links that go through Omarchy's entry. A browser launched by hand, or an app that starts
   the browser itself, goes around it.
 - For a new window the browser has to take `--new-window`, which Chromium- and Firefox-family
@@ -1096,9 +1100,14 @@ Limits:
   the browser puts it.
 - The plugin doesn't say which windows an agent held once and let go. A hidden window that isn't
   claimed now may be one, and it is picked when no visible window of yours is open.
+- Links from tools that open the browser through `$BROWSER` (Omarchy sets it to
+  `omarchy-launch-browser`: `gh browse`, Python's `webbrowser`, `git web--browse`) and from
+  Omarchy's own direct callers of `omarchy-launch-browser` (`omarchy-clipboard-open`, the Tailscale
+  and Agents panels) go around the entry, so they can still land in an agent's window.
 - Removing the package without `tapestry disable` leaves the entry running `tapestry link`, which
-  is gone with it, so web links stop opening until the entry is copied again from
-  `~/.local/share/omarchy/applications/`.
+  is gone with it, so web links stop opening until the entry is Omarchy's again:
+  `omarchy-refresh-applications` copies Omarchy's launchers back, this entry included (or copy it
+  from `$OMARCHY_PATH/applications/`, `/usr/share/omarchy/applications/` on a packaged Omarchy).
 
 ## When Hyprland crashes
 

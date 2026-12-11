@@ -328,6 +328,15 @@ rm -rf "$HOME/.config/omarchy/plugins/alex.passkey-push"
 echo stale >"$omnibar/i18n/en.json"
 "$cli" bar laptop
 check "bar (run after every plugin load) refreshes the copies" 'cmp -s "$omnibar/i18n/en.json" "$OMARCHY_CANVAS_OMNIBAR/i18n/en.json"'
+"$cli" status >"$tmp/status" 2>&1
+check "status: web links go through tapestry" 'grep -qx "web links: through tapestry (Omarchy.s browser entry runs tapestry link %U)" "$tmp/status"'
+cp "$tmp/browser-entry.orig" "$browser_entry"
+"$cli" status >"$tmp/status" 2>&1
+check "  Omarchy's entry copied over (omarchy-refresh-applications): status says so, and how to fix it" \
+  'grep -qx "web links: not through tapestry: Omarchy.s browser entry was copied over (it runs omarchy-launch-browser %U); .tapestry refresh. takes it back" "$tmp/status"'
+"$cli" bar laptop
+check "  bar (after every plugin load) takes it back" \
+  'grep -qx "Exec=tapestry link %U" "$browser_entry" && [[ $(<"$HOME/.local/state/tapestry/link-exec") == "omarchy-launch-browser %U" ]]'
 # rebuild: only when Hyprland's build ID isn't the one compiled into the plugin.
 printf '#!/usr/bin/env bash\necho "    Build ID: $(cat "$FAKE_BUILD_ID")"\n' >"$stubs/readelf"; chmod +x "$stubs/readelf"
 # yay lists the package as foreign (from the AUR): nothing recorded that it was installed otherwise.
@@ -387,6 +396,15 @@ check "disable leaves the theme alone" '[[ $(<"$theme_name") == tokyo-night ]]'
 check "disable removes the theme-set hook" '[[ ! -e $theme_hook ]]'
 check "disable gives Omarchy's browser entry its own command back, exactly" \
   'cmp -s "$browser_entry" "$tmp/browser-entry.orig" && [[ ! -e $HOME/.local/state/tapestry/link-exec ]]'
+"$cli" bar laptop
+rm -f "$HOME/.local/state/tapestry/screen"
+check "  bar while disabled leaves the entry Omarchy's" 'cmp -s "$browser_entry" "$tmp/browser-entry.orig"'
+"$cli" status >"$tmp/status" 2>&1
+check "  status: Omarchy's own" 'grep -qx "web links: Omarchy.s own (its browser entry runs omarchy-launch-browser %U)" "$tmp/status"'
+mv "$browser_entry" "$tmp/browser-entry.away"
+"$cli" status >"$tmp/status" 2>&1
+check "  status with no Omarchy browser entry: not through tapestry" 'grep -q "^web links: not through tapestry (no Omarchy browser entry at " "$tmp/status"'
+mv "$tmp/browser-entry.away" "$browser_entry"
 
 # A user with no menu file gets a valid one.
 rm -f "$menu"
@@ -3894,6 +3912,25 @@ link_rc https://example.com/ff
 check "  a browser whose entry names no StartupWMClass (Firefox): its windows found by the command's name" \
   '[[ $rc == 0 ]] && grep -qF "address:0xf0" "$log" && grep -qx "omarchy-launch-browser \[https://example.com/ff\] link=1" "$log"'
 printf '%s\n' '[Default Applications]' 'x-scheme-handler/http=google-chrome.desktop' >"$lhome/.config/mimeapps.list"
+lclients "$(lclient 0xc0 600 kitty 0)"
+saved_before=$(<"$lsaved")
+printf 'omarchy-launch-browser --one %%u\n' >"$lsaved"
+link_rc https://example.com/u1 https://example.com/u2
+for _ in $(seq 30); do grep -q "u1" "$log" && break; sleep 0.1; done
+check "  a saved command taking one URL (%u), given two: run once for each" \
+  '[[ $rc == 0 ]] && grep -qx "omarchy-launch-browser \[--one\] \[https://example.com/u1\] link=1" "$log" && grep -qx "omarchy-launch-browser \[--one\] \[https://example.com/u2\] link=1" "$log"'
+printf '/usr/bin/tapestry link %%U\n' >"$lsaved"
+link_rc https://example.com/self
+check "  a saved command that is tapestry's own: Omarchy's launcher instead" \
+  '[[ $rc == 0 ]] && grep -qx "omarchy-launch-browser \[https://example.com/self\] link=1" "$log"'
+printf '%s\n' "$saved_before" >"$lsaved"
+sed -i 's|^Exec=tapestry link %U$|Exec=/usr/bin/tapestry link %u|' "$lentry"
+before_mtimes=$(mtimes "$lentry" "$lsaved")
+link_rc --register
+check "  tapestry's Exec by another path or field code (/usr/bin/tapestry link %u) is still tapestry's: nothing written" \
+  '[[ $rc == 0 && $(mtimes "$lentry" "$lsaved") == "$before_mtimes" && $(<"$lsaved") == "$saved_before" ]]'
+link_rc --unregister
+check "  and --unregister gives the entry its own command back" '[[ $rc == 0 ]] && cmp -s "$lentry" "$tmp/link-entry.orig" && [[ ! -e $lsaved ]]'
 mv "$lentry" "$tmp/link-entry.real"
 ln -s "$tmp/link-entry.real" "$lentry"
 cp "$tmp/link-entry.orig" "$tmp/link-entry.real"

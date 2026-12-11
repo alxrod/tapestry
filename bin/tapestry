@@ -1109,15 +1109,24 @@ link_entry_set_exec() {
   return "$rc"
 }
 
-# enable and refresh: Omarchy's browser entry runs `tapestry link`, its own command saved in
-# LINK_SAVED. One an Omarchy migration copied over since is taken back, and its command saved
-# again. Writes nothing when the entry is tapestry's already, so a refresh changes no file. No
-# entry (an Omarchy that doesn't route links through it): nothing to do. Never fatal.
+# Whether EXEC (an Exec line's value) is tapestry's: `tapestry link`, by whatever path and field code.
+link_exec_ours() {
+  local words=()
+  read -r -a words <<<"${1:-}"
+  ((${#words[@]} >= 2)) && [[ ${words[0]##*/} == tapestry && ${words[1]} == link ]]
+}
+
+# enable, refresh, and bar after every plugin load: Omarchy's browser entry runs `tapestry link`,
+# its own command saved in LINK_SAVED. One Omarchy copied over since (a migration, or
+# omarchy-refresh-applications, which a region change runs) is taken back, and its command saved
+# again. Writes nothing when the entry is tapestry's already (`tapestry link` by any path or field
+# code), so a refresh changes no file. No entry (an Omarchy that doesn't route links through it):
+# nothing to do. Never fatal.
 link_register() {
   local exec
   [[ -f $LINK_ENTRY ]] || return 0
   exec=$(link_entry_exec 2>/dev/null) || exec=""
-  [[ -n $exec && $exec != "$LINK_EXEC_TAPESTRY" ]] || return 0
+  [[ -n $exec ]] && ! link_exec_ours "$exec" || return 0
   if ! { mkdir -p "$(dirname "$LINK_SAVED")" && printf '%s\n' "$exec" >"$LINK_SAVED" &&
     link_entry_set_exec "$LINK_EXEC_TAPESTRY"; } 2>/dev/null; then
     echo "tapestry: couldn't make $LINK_ENTRY run tapestry link, so an agent's browser window may still get your links" >&2
@@ -1128,13 +1137,30 @@ link_register() {
 # default). An entry Omarchy wrote over since is already its own and stays as it is.
 link_unregister() {
   local saved=""
-  if [[ -f $LINK_ENTRY && $(link_entry_exec) == "$LINK_EXEC_TAPESTRY" ]]; then
+  if [[ -f $LINK_ENTRY ]] && link_exec_ours "$(link_entry_exec)"; then
     [[ ! -f $LINK_SAVED ]] || saved=$(head -n 1 "$LINK_SAVED")
-    [[ -n $saved && $saved != "$LINK_EXEC_TAPESTRY" ]] || saved=$LINK_EXEC_OMARCHY
+    [[ -n $saved ]] && ! link_exec_ours "$saved" || saved=$LINK_EXEC_OMARCHY
     link_entry_set_exec "$saved" 2>/dev/null ||
       echo "tapestry: couldn't give $LINK_ENTRY its own command back ($saved): web links won't open until it has it" >&2
   fi
   rm -f "$LINK_SAVED"
+}
+
+# Status: whether web links go through `tapestry link`.
+link_status() {
+  local exec
+  if [[ ! -f $LINK_ENTRY ]]; then
+    echo "web links: not through tapestry (no Omarchy browser entry at $LINK_ENTRY)"
+    return
+  fi
+  exec=$(link_entry_exec 2>/dev/null) || exec=""
+  if link_exec_ours "$exec"; then
+    echo "web links: through tapestry (Omarchy's browser entry runs $exec)"
+  elif [[ -f $STUB ]]; then
+    echo "web links: not through tapestry: Omarchy's browser entry was copied over (it runs ${exec:-nothing}); 'tapestry refresh' takes it back"
+  else
+    echo "web links: Omarchy's own (its browser entry runs ${exec:-nothing})"
+  fi
 }
 
 # The default browser itself, as Omarchy's launcher finds it: the entry omarchy-cmd-default-browser
@@ -1197,7 +1223,7 @@ link_activate() {
 link_deliver() {
   local saved="" word words=() args=() single="" placed="" url
   [[ ! -f $LINK_SAVED ]] || saved=$(head -n 1 "$LINK_SAVED")
-  [[ -n $saved && $saved != "$LINK_EXEC_TAPESTRY" ]] || saved=$LINK_EXEC_OMARCHY
+  [[ -n $saved ]] && ! link_exec_ours "$saved" || saved=$LINK_EXEC_OMARCHY
   read -r -a words <<<"$saved"
   for word in "${words[@]}"; do
     case $word in
@@ -1430,6 +1456,7 @@ cmd_status() {
   echo "tapestries: ${saved[*]:-none}"
   echo "wear detection: $(wear_state)"
   echo "glasses theme: $(cmd_glasses_theme) ($(glasses_theme || true))"
+  link_status
   if [[ $loaded != no ]]; then
     echo "plugin: $(hyprctl tapestry-status 2>/dev/null)"
     disabled_features
@@ -1751,8 +1778,12 @@ cmd_bar() {
   local mode=${1:-} parked=${2:-}
   local program
   [[ -z $parked || ($mode == laptop && $parked == parked) ]] || usage 1
-  # The plugin runs this after every load, so a package upgrade's shell plugins arrive here.
+  # The plugin runs this after every load, so a package upgrade's shell plugins arrive here. So
+  # does Omarchy's browser entry, which omarchy-refresh-applications (region changes,
+  # provisioning) copies over without an `omarchy update`; writes nothing when it is tapestry's.
+  # Not once disable has removed the stub: its own `bar laptop` comes before it unregisters.
   refresh_copies
+  if [[ -f $STUB ]]; then link_register; fi
   # The screen first, so the theme-set hook knows which theme belongs; then the theme, whose
   # Hyprland reload keeps the glasses' scale (tapestry.lua says it on every pass).
   if [[ -z ${BAR_LAYOUT_ONLY:-} ]]; then

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Slightly rounded windows on canvas workspaces (see canvas_rounding.hpp).
+// Optional rounded windows on canvas workspaces (see canvas_rounding.hpp).
 
 #include "canvas_rounding.hpp"
 
@@ -21,7 +21,7 @@ namespace omarchy::canvas {
 
 namespace {
 
-constexpr Config::INTEGER kDefaultRounding = 12;
+constexpr Config::INTEGER kDefaultRounding = 0;
 
 SP<Config::Values::CIntValue> g_rounding;
 bool g_installed = false;
@@ -73,7 +73,7 @@ double canvasCornerRadius() {
 
 void installCanvasRounding(HANDLE handle) {
   g_rounding = makeShared<Config::Values::CIntValue>(
-      "plugin:tapestry:rounding", "Corner radius of windows on tapestries, in focus mode and the Map (0: square)",
+      "plugin:tapestry:rounding", "Corner radius of windows on tapestries, in focus mode and the Map (0: Hyprland's own)",
       kDefaultRounding, Config::Values::SIntValueOptions{.min = 0, .max = 64});
   HyprlandAPI::addConfigValueV2(handle, g_rounding);
   g_installed = true;

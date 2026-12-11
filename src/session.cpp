@@ -734,10 +734,11 @@ bool MapSession::mapDrawsWindow(PHLWINDOW w, PHLMONITOR mon) const noexcept {
   return it->second.waits(w);
 }
 
-// A canvas workspace in working mode keeps the Map's dotted ground behind its tiles instead of
-// the wallpaper, at the Map's camera so the dots don't jump when the Map opens or closes. So does
-// the area a fullscreen or maximized window leaves uncovered because it keeps its shape (an aspect
-// tag, aspect_lock.cpp), on any workspace: all of the monitor when fullscreen.
+// A canvas workspace in working mode keeps the Map's dotted ground behind its tiles (over the
+// wallpaper, off the glasses), at the Map's camera so the dots don't jump when the Map
+// opens or closes. So does the area a fullscreen or maximized window leaves uncovered because it
+// keeps its shape (an aspect tag, aspect_lock.cpp), on any workspace: all of the monitor when
+// fullscreen.
 void MapSession::drawWorkingGround(Render::CRenderContext& ctx, PHLMONITOR mon) {
   if (!mon || monitorYieldsMap(mon)) return;
   const auto ws_id = activeNumberedWorkspaceId(mon);
@@ -791,6 +792,12 @@ MonitorMapFrame MapSession::groundPhase(PHLMONITOR mon) {
 
 CanvasTheme MapSession::themeFor(PHLMONITOR mon) const noexcept {
   auto theme = theme_;
+  // On the glasses black is see-through, so a wallpaper there would hang in the room: they keep
+  // the plain ground.
+  theme.wallpaper = mon && !xrealGlassesOn(mon->m_name);
+  if (theme.wallpaper)
+    theme.dots = {DotGroundTokens::kWallpaperGridPitchDip, DotGroundTokens::kWallpaperDotSolidRadiusDip,
+                  DotGroundTokens::kWallpaperDotFadeRadiusDip};
   if (glassesDarkGround(mon)) {
     theme.map_bg = DotGroundTokens::kGlassesDeskRgba;
     theme.map_dot = DotGroundTokens::kGlassesDotRgba;
@@ -2035,6 +2042,8 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
     // animation for.
     if (!quiet_closes_.empty()) endQuietCloses();
     pruneNonCanvasWorkspaces();
+    // The ground's blur eases in and out over a few frames after the camera stops.
+    if (groundBlurSettling(mon)) damageMapViewport(mon);
     // Before beginRender() takes this frame's damage: the tour's highlights where they moved.
     if (!tour_highlights_.empty() || tour_drawn_.contains(mon.get())) damageTourHighlights(mon);
     // Whatever path showed or hid a dialog's window (a focus, the stack's next card, a layout
@@ -2232,7 +2241,7 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
   if (event.stage == RENDER_POST) {
     const auto it = frames_.find(mon.get());
     if ((it != frames_.end() && it->second.valid && it->second.needs_next_frame) ||
-        close_fades_.contains(mon.get())) {
+        close_fades_.contains(mon.get()) || groundBlurSettling(mon)) {
       // Called unconditionally while m_renderingActive == true -> sets m_pendingFrame = true ->
       // Renderer.cpp:2506 schedules next VSync even on empty-damage ease-out tails!
       mon->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_ANIMATION);

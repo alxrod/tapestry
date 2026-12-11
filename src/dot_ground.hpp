@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Pure math for the scrolling black dotted Map ground.
+// Pure math for the scrolling dotted Map ground.
 // Mirrors HoloDesk's canvas_ground.cc pitch/scale/phase/radii contract.
 #pragma once
 
@@ -19,6 +19,21 @@ struct DotGroundTokens {
   static constexpr double kSecondStepBelowZoom = 0.25;
   static constexpr uint32_t kDefaultDeskRgba = 0x121110FFu;
   static constexpr uint32_t kDefaultDotRgba = 0x2F2B28FFu;
+  // Off the glasses the ground is the theme's wallpaper, sharp at rest and blurred (Hyprland's
+  // decoration:blur) while the camera moves. Its dots are a little bigger and further apart than on
+  // a plain ground, so they still read moving over a picture, and white or black, whichever stands
+  // out more against the wallpaper under them (wallpaper_contrast.hpp).
+  static constexpr double kWallpaperGridPitchDip = 32.0;
+  static constexpr double kWallpaperDotSolidRadiusDip = 1.25;
+  static constexpr double kWallpaperDotFadeRadiusDip = 1.9;
+  static constexpr uint32_t kWallpaperLightDotRgba = 0xFFFFFFFFu;
+  static constexpr uint32_t kWallpaperDarkDotRgba = 0x000000FFu;
+  // At rest the wallpaper is a little dimmed and softened, so going still and moving again is no
+  // jump from sharp to blurred: the blurred copy shows at kWallpaperRestBlur over the sharp one, and
+  // black at kWallpaperRestDim over both; moving, they ease to the full blur and kWallpaperMoveDim.
+  static constexpr double kWallpaperRestBlur = 0.35;
+  static constexpr double kWallpaperRestDim = 0.15;
+  static constexpr double kWallpaperMoveDim = 0.19;
   // On XREAL glasses black is unlit, see-through: the ground there is pure black, so it reads as
   // nothing at all, and its dots are brighter, bigger and further apart than the laptop's, so the
   // few that show hold the space without cluttering it.
@@ -79,6 +94,10 @@ struct DotGroundParams {
   double dot_fade_px = 1.25;
   double phase_px_x = 0.0;
   double phase_px_y = 0.0;
+  // Where the world origin's dot cell starts, relative to draw_box, in px: cell j starts at
+  // offset + j * tile_px (phase is this modulo tile_px).
+  double offset_px_x = 0.0;
+  double offset_px_y = 0.0;
   double uv_left = 0.0;
   double uv_top = 0.0;
   double uv_right = 1.0;
@@ -146,6 +165,8 @@ inline DotGroundParams computeDotGround(const holodesk::canvas::Bounds& map_view
   out.dot_fade_px = style.fade_dip * gscale * scale;
   out.phase_px_x = phase_x;
   out.phase_px_y = phase_y;
+  out.offset_px_x = offset_x_px;
+  out.offset_px_y = offset_y_px;
   // Matches canvas_ground.cc:158-163: tile origin shifted by +phase -> UV starts at -phase / tile.
   // Because phase in [0, tile_px), uv_left and uv_top lie strictly in (-1, 0], never hitting
   // Hyprland's (-1, -1) sentinel in OpenGL.cpp:1672.

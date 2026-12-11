@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Map-only scrolling black dotted ground (9 KB 1-tile GL_REPEAT) + native Omarchy chrome.
+// The Map's scrolling dotted ground (9 KB 1-tile GL_REPEAT, over the wallpaper off the glasses) +
+// native Omarchy chrome.
 #pragma once
 
 #include "island.hpp"
@@ -18,6 +19,10 @@ namespace omarchy::canvas {
 
 void renderDotGroundPass(Render::CRenderContext& ctx, PHLMONITOR mon, const MonitorMapFrame& frame,
                          const CanvasTheme& theme);
+
+// The wallpaper ground on this monitor is still blurred, or easing back to sharp: it needs frames
+// until it is sharp, though nothing else moves.
+bool groundBlurSettling(const PHLMONITOR& mon) noexcept;
 
 void renderCardChromeUnder(Render::CRenderContext& ctx, PHLMONITOR mon,
                            const holodesk::canvas::PresentedCard& card, PHLWINDOW w,

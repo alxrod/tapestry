@@ -18,6 +18,7 @@
 #include "map_only_park.hpp"
 #include "outline.hpp"
 #include "tour_events.hpp"
+#include "wallpaper_contrast.hpp"
 #include "working_row.hpp"
 #include "working_set.hpp"
 #include "xreal_edge_fade.hpp"
@@ -3659,6 +3660,10 @@ void TestOutline() {
   const auto tour_ring = ol::ringAround(tour, 100, 50, 400, 300, 12);
   CHECK(near(tour_ring.x, 96) && near(tour_ring.y, 46) && near(tour_ring.w, 408) && near(tour_ring.h, 308));
   CHECK(near(tour_ring.radius, 16));
+  // Square windows (the system's corners): square rings, the tour's too, gap or not.
+  CHECK(near(ol::ringAround(ol::forCard(true, nullptr), 100, 50, 400, 300, 0).radius, 0));
+  const auto square_tour = ol::ringAround(tour, 100, 50, 400, 300, 0);
+  CHECK(near(square_tour.radius, 0) && near(square_tour.x, 96) && near(square_tour.w, 408));
   CHECK(ol::forTour("x", screen).label->style == ol::LabelStyle::kCornerPill);
 
   // A tab stands on the ring's top edge, starting past the rounded corner, its bottom on the ring,
@@ -3950,7 +3955,69 @@ void TestRowMaxSize() {
   CHECK(near(p.x, 0) && near(p.w, 1000) && near(p.y, 200) && near(p.h, 400));
 }
 
+// Off the glasses the dots take the ink with the most contrast against the wallpaper under them,
+// and the ground blurs only while the camera moves.
+void TestWallpaperContrast() {
+  namespace wp = omarchy::canvas::wallpaper;
+  CHECK(near(wp::luminance(0, 0, 0), 0.0) && near(wp::luminance(255, 255, 255), 1.0));
+  CHECK(!wp::darkInkOn(wp::luminance(20, 20, 30)));      // a dark wallpaper: light dots
+  CHECK(wp::darkInkOn(wp::luminance(230, 225, 210)));    // a light one: dark dots
+  CHECK(!wp::darkInkOn(0.17) && wp::darkInkOn(0.19));    // the crossover, about 0.18
+
+  // Cover, centered: a 2:1 image on a square screen shows its middle half.
+  const auto mid = wp::coverToImage(50, 50, 100, 100, 200, 100);
+  CHECK(near(mid.u, 0.5) && near(mid.v, 0.5));
+  CHECK(near(wp::coverToImage(0, 0, 100, 100, 200, 100).u, 0.25));
+  CHECK(near(wp::coverToImage(100, 100, 100, 100, 200, 100).u, 0.75));
+
+  // An image dark on the left and light on the right, pooled and laid on a screen of its shape.
+  const int iw = 64, ih = 32;
+  std::vector<uint8_t> px(static_cast<size_t>(iw) * ih * 4, 0);
+  for (int y = 0; y < ih; ++y)
+    for (int x = 0; x < iw; ++x) {
+      const uint8_t v = x < iw / 2 ? 15 : 240;
+      uint8_t* p = &px[(static_cast<size_t>(y) * iw + x) * 4];
+      p[0] = p[1] = p[2] = v;
+      p[3] = 255;
+    }
+  const auto grid = wp::poolLuma(px.data(), iw, ih, iw * 4, 2, 1, 0, 16);
+  CHECK(grid.valid() && grid.w == 16 && grid.h == 8);
+  const auto dark = wp::darkPatches(grid, 1600, 800, 4, 2);
+  CHECK(dark.size() == 8);
+  CHECK(dark[0] == 0 && dark[1] == 0 && dark[2] == 1 && dark[3] == 1);  // light dots left, dark right
+  CHECK(dark[4] == 0 && dark[7] == 1);
+  // On a screen narrower than the image only its middle shows: the split stays in the middle.
+  const auto narrow = wp::darkPatches(grid, 800, 800, 4, 1);
+  CHECK(narrow[0] == 0 && narrow[1] == 0 && narrow[2] == 1 && narrow[3] == 1);
+  CHECK(std::ranges::all_of(wp::darkPatches({}, 100, 100, 3, 3), [](uint8_t v) { return v == 0; }));
+
+  // The ink pattern: worked out for the cells over the screen, then repeating on the dot grid, so a
+  // dot keeps its ink as the ground moves. Cells of 400 DIPs over the 1600 x 800 screen above.
+  const auto map = wp::buildInkMap(grid, 1600, 800, 0, 0, 400, 4, 2, 10, -3);
+  CHECK(map.valid() && map.cols == 4 && map.rows == 2);
+  CHECK(!map.darkAt(10, -3) && !map.darkAt(11, -3) && map.darkAt(12, -3) && map.darkAt(13, -2));
+  CHECK(map.darkAt(10 + 4 + 2, -3) == map.darkAt(12, -3));   // a pattern's width on, the same ink
+  CHECK(map.darkAt(10 - 4 + 3, -3 + 2 * 5) == map.darkAt(13, -3));
+  CHECK(!wp::InkMap{}.darkAt(0, 0));
+  // A dim over the wallpaper can tip a mid-bright patch to light dots.
+  CHECK(wp::darkIn(grid, 1600, 800, 1200, 0, 1600, 400) && !wp::darkIn(grid, 1600, 800, 1200, 0, 1600, 400, 0.1));
+
+  // Blur: on while the camera moves, held briefly, then back to sharp.
+  wp::BlurState s;
+  CHECK(near(wp::stepBlur(s, 0, 0, 1, 0), 0));           // first sight: still
+  CHECK(near(wp::stepBlur(s, 0, 0, 1, 16), 0));          // nothing moved
+  CHECK(wp::stepBlur(s, 10, 0, 1, 32) > 0.1);            // a pan
+  for (double t = 48; t <= 160; t += 16) wp::stepBlur(s, 10 + t, 0, 1, t);
+  CHECK(near(s.amount, 1));                              // fully blurred while it keeps moving
+  CHECK(near(wp::stepBlur(s, 170, 0, 1, 200), 1));       // held just after it stops
+  double t = 200;
+  while (t < 1000 && s.amount > 0) wp::stepBlur(s, 170, 0, 1, t += 16);
+  CHECK(near(s.amount, 0) && t > 400 && t < 800);        // sharp again a few hundred ms later
+  CHECK(wp::stepBlur(s, 170, 0, 0.5, t + 16) > 0);       // a zoom counts as moving too
+}
+
 int main() {
+  TestWallpaperContrast();
   TestRowMaxSize();
   TestRowMaxSizeWatch();
   TestRowMinWidths();

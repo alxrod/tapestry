@@ -38,9 +38,9 @@ checks. Contributors and agents working on the code: see [AGENTS.md](../AGENTS.m
   in Map again. Three fingers up opens the Map; three fingers down do nothing on a
   tapestry (elsewhere they keep Omarchy's meaning: the Omarchy menu, switching workspace). With
   `laptop = false` in `tapestry-glasses.lua`, the laptop tiles focus mode with dwindle instead.
-- **Rounded corners**: every window on a tapestry has rounded corners (12 px), in
-  focus mode and as a card in the Map, while the rest of Omarchy stays square. Set
-  `hl.config({ plugin = { tapestry = { rounding = 16 } } })` for another radius, 0 for square;
+- **Corners**: windows on a tapestry, in focus mode and as cards in the Map, have the same
+  corners as every other window: Hyprland's `decoration:rounding` (square in Omarchy). Set
+  `hl.config({ plugin = { tapestry = { rounding = 12 } } })` to round them on tapestries only;
   a window rule's own rounding wins.
 - **No floating windows**: on a tapestry every app window is a card in the canvas. One that a
   window rule floats as it opens (Omarchy floats its own TUIs and pickers by class) opens tiled
@@ -362,14 +362,21 @@ gives back your laptop theme; chosen while the laptop shows, it applies the next
 take over. The choice is the flag `~/.local/state/tapestry/glasses-theme-dark`, kept across
 reloads, logins and `disable`. The ground is black with either theme. A theme change takes Omarchy several seconds, so the
 screen shows first and restyles a moment later; the glasses keep their scale through the reload
-that ends it. Without glasses Tapestry leaves your theme alone, and the Map's dots sit on your
-theme's background.
+that ends it. Without glasses Tapestry leaves your theme alone: the ground under the Map and
+behind focus mode's tiles is your theme's wallpaper with the dots on top, scrolling with the Map
+while the wallpaper stays put. At rest the wallpaper is slightly dimmed and softened; while the Map
+moves it blurs fully (Hyprland's `decoration:blur` size and passes), easing back a moment after it
+stops. The dots there are white or black, whichever stands out more against the part of the
+wallpaper under them (read from `~/.local/state/omarchy/current/background`, again whenever it
+changes). Their colors are chosen when the Map settles and repeat every screen's width and height;
+while it moves each dot keeps its color, so the pattern travels with the dots, and they are
+colored afresh once it stops. On the glasses the ground stays black.
 
 A theme can set the Map's colors itself, with these keys in its `colors.toml` (they keep their
 `canvas_` names, so themes that set them still work):
 
 ```toml
-canvas_map_bg = "#ececec"       # the ground (default: the theme's background)
+canvas_map_bg = "#ececec"       # the plain ground (glasses with glasses_dark_ground off) and behind cards (default: the theme's background)
 canvas_map_dot = "#c6c6c6"      # its dots (default: the background, 12% toward the foreground)
 canvas_titlebar_bg = "#ffffff"  # card titlebars (default: the theme's lighter_background)
 canvas_titlebar_fg = "#212121"  # their text (default: the theme's foreground)
@@ -626,7 +633,8 @@ For an app that doesn't tag itself, a window rule that adds the tag works the sa
 - **Fullscreen and maximized**: the window is as large as its shape allows on the monitor (or in
   the work area, maximized), centered. It is never stretched wider or taller than its shape, and
   it is still a fullscreen window: keys, focus and the bar behave as usual. The rest of the
-  monitor (or work area) shows the Map's dotted ground, not the wallpaper, on any workspace.
+  monitor (or work area) shows the Map's dotted ground (over the wallpaper, off the glasses) on
+  any workspace.
 - **Focus mode on the glasses**: the window's column is as wide as its shape needs at the row's
   full height.
 - **The Map**: cards are drawn at their window's size, so the card keeps the shape too.

@@ -43,6 +43,9 @@ struct CanvasTheme {
   uint32_t titlebar_fg = 0xC0CAF5FFu;
   // The ground's grid (themeFor sets the glasses' own).
   DotStyle dots;
+  // The ground is the wallpaper under its dots, blurred while it moves, the dots white or black
+  // against it (themeFor: everywhere but the glasses, where the ground stays black).
+  bool wallpaper = false;
 };
 
 struct MonitorMapFrame {

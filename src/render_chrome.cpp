@@ -9,6 +9,7 @@
 #include "chrome_layout.hpp"
 #include "dot_ground.hpp"
 #include "render_native.hpp"
+#include "wallpaper_contrast.hpp"
 
 #include <cairo/cairo.h>
 #include <hyprgraphics/image/Image.hpp>
@@ -24,8 +25,14 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <atomic>
+#include <thread>
 #include <list>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
@@ -74,12 +81,15 @@ struct DotTileCache {
     }
     cairo_t* cr = cairo_create(surf);
 
-    // Fill opaque desk color (#121110 default).
+    // Fill the desk color (#121110 default); a clear desk leaves only the dot, over the wallpaper.
     const double dr = static_cast<double>((desk >> 24) & 0xFFu) / 255.0;
     const double dg = static_cast<double>((desk >> 16) & 0xFFu) / 255.0;
     const double db = static_cast<double>((desk >> 8) & 0xFFu) / 255.0;
-    cairo_set_source_rgb(cr, dr, dg, db);
+    const double da = static_cast<double>(desk & 0xFFu) / 255.0;
+    cairo_set_source_rgba(cr, dr, dg, db, da);
+    cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
     cairo_paint(cr);
+    cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
 
     // Paint single centered radial dot (#2f2b28 default, 0.75/1.25 DIP scaled radii).
     const double center = static_cast<double>(p.tile_px) * 0.5;
@@ -116,10 +126,10 @@ struct DotTileCache {
   }
 };
 
-// The laptop and the glasses draw the ground in different colors (themeFor); two tiles, so
-// moving between them never rebuilds one every frame.
+// The laptop (light and dark dots over the wallpaper) and the glasses draw the ground in different
+// colors (themeFor); a tile each, so moving between them never rebuilds one every frame.
 struct DotTileCaches {
-  std::array<DotTileCache, 2> slots;
+  std::array<DotTileCache, 4> slots;
   size_t last = 0;
 
   SP<Render::ITexture> getOrBuild(const DotGroundParams& p, uint32_t desk, uint32_t dot) {
@@ -256,7 +266,8 @@ SP<Render::ITexture> islandCap(int w_px, int h_px, uint32_t desk, bool left) {
 }
 
 // Custom pass element for the 1-tile GL_REPEAT dotted ground.
-// Overrides BOTH boundingBox(ctx) and opaqueRegion(ctx) so Pass.cpp:55-59 culls occluded wallpaper.
+// Overrides BOTH boundingBox(ctx) and opaqueRegion(ctx): an opaque ground lets Pass.cpp:55-59 cull
+// the wallpaper under it; a clear one (dots only, over the blurred wallpaper) culls nothing.
 class CDotGroundPassElement final : public IPassElement {
  public:
   struct SData {
@@ -266,6 +277,9 @@ class CDotGroundPassElement final : public IPassElement {
     Vector2D uv_tl;
     Vector2D uv_br;
     float alpha = 1.0f;
+    bool opaque = true;  // the tile's desk color is opaque
+    // Only here (monitor px): the patches of the wallpaper this tile's dot color is for.
+    std::optional<CRegion> region;
   };
 
   explicit CDotGroundPassElement(SData data) : m_data(std::move(data)) {}
@@ -281,6 +295,12 @@ class CDotGroundPassElement final : public IPassElement {
     rd.primarySurfaceUVTopLeft = m_data.uv_tl;
     rd.primarySurfaceUVBottomRight = m_data.uv_br;
     rd.a = m_data.alpha;
+    CRegion damage;
+    if (m_data.region) {
+      damage = ctx.m_data.damage.copy().intersect(*m_data.region);
+      if (damage.empty()) return {};
+      rd.damage = &damage;
+    }
     hc::renderTexture(ctx, m_data.tex, m_data.pixel_box, rd);
     return {};
   }
@@ -292,7 +312,7 @@ class CDotGroundPassElement final : public IPassElement {
 
   std::optional<CBox> boundingBox(HC_PASS_ARGS) override { return m_data.logical_box; }
   CRegion opaqueRegion(HC_PASS_ARGS) override {
-    return m_data.alpha >= 1.0f ? CRegion{m_data.logical_box} : CRegion{};
+    return m_data.opaque && m_data.alpha >= 1.0f ? CRegion{m_data.logical_box} : CRegion{};
   }
 
  private:
@@ -503,7 +523,9 @@ void drawOutlineLabel(Render::CRenderContext& ctx, const PHLMONITOR& mon,
   const holodesk::canvas::Bounds pill{place->x, place->y, place->w, place->h};
   CHyprColor solid = fill;
   solid.a = alpha;
-  emitRect(ctx, pill, clip_px, scale, solid, static_cast<int>(std::llround(kPillH / 2.0 * scale)));
+  // A pill where windows are rounded; square, like everything else, where they are not.
+  const int pill_round = canvasCornerRadius() > 0.0 ? static_cast<int>(std::llround(kPillH / 2.0 * scale)) : 0;
+  emitRect(ctx, pill, clip_px, scale, solid, pill_round);
   const CBox pill_px = toMonitorPxBox(pill, scale);
   CTexPassElement::SRenderData td;
   td.tex = tex;
@@ -631,23 +653,221 @@ void drawOutline(Render::CRenderContext& ctx, const PHLMONITOR& mon,
   }
 }
 
+namespace {
+
+// ---- The wallpaper under the ground, off the glasses (wallpaper_contrast.hpp) ----
+
+double nowMs() noexcept {
+  return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// Omarchy's current wallpaper: the background plugin shows what this link names.
+std::filesystem::path wallpaperLink() {
+  const char* state = std::getenv("XDG_STATE_HOME");
+  const char* home = std::getenv("HOME");
+  const std::filesystem::path base = state && *state ? std::filesystem::path(state)
+                                                     : std::filesystem::path(home && *home ? home : "/tmp") / ".local/state";
+  return base / "omarchy/current/background";
+}
+
+// The wallpaper's brightness grid, read off the render thread: a new wallpaper (another file, or
+// the same one rewritten) is read once, and until it is the dots keep the last one's colors.
+// A plain thread, not std::async: a future's shared state touches thread-local storage, which
+// would make the plugin import the loader's __tls_get_addr.
+struct WallpaperLuma {
+  std::mutex mutex;
+  std::shared_ptr<const wallpaper::LumaGrid> grid;  // guarded by mutex
+  std::string loaded_key;                           // path and mtime of the grid's file
+  std::string pending_key;
+  std::thread pending;
+  std::atomic<bool> reading = false;
+  double checked_ms = -1e18;
+};
+WallpaperLuma g_wallpaper;
+
+std::shared_ptr<const wallpaper::LumaGrid> wallpaperLuma() {
+  auto& w = g_wallpaper;
+  const double now = nowMs();
+  if (now - w.checked_ms >= 1000.0 && !w.reading.load()) {
+    w.checked_ms = now;
+    std::error_code ec;
+    const auto path = std::filesystem::canonical(wallpaperLink(), ec);
+    std::string key;
+    if (!ec) {
+      const auto mtime = std::filesystem::last_write_time(path, ec);
+      if (!ec) key = path.string() + '@' + std::to_string(mtime.time_since_epoch().count());
+    }
+    if (!key.empty() && key != w.loaded_key && key != w.pending_key) {
+      w.pending_key = key;
+      if (w.pending.joinable()) w.pending.join();  // finished: `reading` is off
+      w.reading = true;
+      w.pending = std::thread([path = path.string(), key]() {
+        Hyprgraphics::CImage image(path);
+        std::shared_ptr<const wallpaper::LumaGrid> grid;
+        if (image.success())
+          if (const auto surface = image.cairoSurface(); surface && surface->cairo()) {
+            cairo_surface_t* s = surface->cairo();
+            cairo_surface_flush(s);
+            // Cairo's ARGB32 in memory, little-endian: blue, green, red, alpha.
+            grid = std::make_shared<const wallpaper::LumaGrid>(wallpaper::poolLuma(
+                cairo_image_surface_get_data(s), cairo_image_surface_get_width(s),
+                cairo_image_surface_get_height(s), cairo_image_surface_get_stride(s), 2, 1, 0));
+          }
+        {
+          std::lock_guard lock(g_wallpaper.mutex);
+          g_wallpaper.loaded_key = key;  // a file that won't decode isn't tried again until it changes
+          if (grid && grid->valid()) g_wallpaper.grid = std::move(grid);
+        }
+        g_wallpaper.reading = false;
+      });
+    }
+  }
+  std::lock_guard lock(w.mutex);
+  return w.grid;
+}
+
+// The wallpaper ground on one monitor: its blur, the dots' ink pattern (wallpaper_contrast.hpp,
+// set again only when the ground settles or the wallpaper changes) and, in monitor px, the cells
+// of each ink where the dots are this frame.
+struct WallpaperGround {
+  wallpaper::BlurState blur;
+  bool settled = false;
+  std::shared_ptr<const wallpaper::LumaGrid> grid;
+  wallpaper::InkMap map;
+  double sw = 0, sh = 0, scale = 0;
+  int map_tile = 0;
+  unsigned map_version = 0;
+  // The regions, for the dots where they were last drawn.
+  unsigned regions_version = ~0u;
+  CBox regions_box;
+  int regions_tile = 0;
+  double regions_ox = 0, regions_oy = 0;
+  CRegion light, dark;
+};
+std::unordered_map<std::string, WallpaperGround> g_ground;
+
+// The cell of the dot grid at the box's left / top edge (world index), and where it starts (px).
+struct FirstCell {
+  long long index;
+  double start;
+};
+FirstCell firstCell(double box_start, double offset, double phase, double t) {
+  // Cells start at box_start + offset + j * t; the one before the first whole one covers the edge.
+  return {std::llround((phase - offset) / t) - 1, box_start + phase - t};
+}
+
+void inkGround(WallpaperGround& g, const PHLMONITOR& mon, const std::shared_ptr<const wallpaper::LumaGrid>& grid,
+               const CBox& box, const DotGroundParams& p, bool settled) {
+  const auto screen = mon->logicalBox();
+  const double t = p.tile_px, s = mon->m_scale;
+  const auto fx = firstCell(box.x, p.offset_px_x, p.phase_px_x, t);
+  const auto fy = firstCell(box.y, p.offset_px_y, p.phase_px_y, t);
+  const int cols = static_cast<int>(std::ceil((box.x + box.w - fx.start) / t));
+  const int rows = static_cast<int>(std::ceil((box.y + box.h - fy.start) / t));
+  // A new wallpaper, screen or first sight colors at once; otherwise only once the ground settles.
+  const bool fresh = !g.map.valid() || g.grid != grid || g.sw != screen.w || g.sh != screen.h || g.scale != s;
+  if (fresh || (settled && (!g.settled || g.map_tile != p.tile_px))) {
+    const double gain = std::pow(1.0 - DotGroundTokens::kWallpaperRestDim, 2.2);  // the rest dim, in linear light
+    g.map = wallpaper::buildInkMap(*grid, screen.w, screen.h, fx.start / s, fy.start / s, t / s, cols, rows,
+                                   fx.index, fy.index, gain);
+    g.grid = grid;
+    g.sw = screen.w;
+    g.sh = screen.h;
+    g.scale = s;
+    g.map_tile = p.tile_px;
+    ++g.map_version;
+  }
+  g.settled = settled;
+  if (g.regions_version == g.map_version && g.regions_box == box && g.regions_tile == p.tile_px &&
+      g.regions_ox == p.offset_px_x && g.regions_oy == p.offset_px_y)
+    return;
+  g.regions_version = g.map_version;
+  g.regions_box = box;
+  g.regions_tile = p.tile_px;
+  g.regions_ox = p.offset_px_x;
+  g.regions_oy = p.offset_px_y;
+  g.light = {};
+  g.dark = {};
+  for (int r = 0; r < rows; ++r) {
+    const double y0 = fy.start + r * t;
+    for (int c = 0; c < cols;) {
+      const bool ink = g.map.darkAt(fx.index + c, fy.index + r);
+      int end = c + 1;
+      while (end < cols && g.map.darkAt(fx.index + end, fy.index + r) == ink) ++end;
+      (ink ? g.dark : g.light).add(CBox{fx.start + c * t, y0, (end - c) * t, t});
+      c = end;
+    }
+  }
+  g.dark.intersect(box);
+  g.light.intersect(box);
+}
+
+}  // namespace
+
+bool groundBlurSettling(const PHLMONITOR& mon) noexcept {
+  if (!mon) return false;
+  const auto it = g_ground.find(mon->m_name);
+  return it != g_ground.end() && it->second.blur.amount > 0.0;
+}
+
 void renderDotGroundPass(Render::CRenderContext& ctx, PHLMONITOR mon, const MonitorMapFrame& frame,
                          const CanvasTheme& theme) {
   if (!mon || !g_pHyprRenderer) return;
   const auto params = computeDotGround(frame.map_viewport, frame.draw_box, frame.camera_x,
                                        frame.camera_y, mon->m_scale, theme.dots);
-  auto tex = g_dot_cache.getOrBuild(params, theme.map_bg, theme.map_dot);
-  if (!tex) return;
+  const CBox pixel_box = toMonitorPxBox(frame.draw_box, mon->m_scale);
+  const auto ground = [&](uint32_t desk, uint32_t dot, std::optional<CRegion> region) {
+    auto tex = g_dot_cache.getOrBuild(params, desk, dot);
+    if (!tex) return;
+    CDotGroundPassElement::SData data;
+    data.tex = std::move(tex);
+    data.opaque = !theme.wallpaper;
+    data.region = std::move(region);
+    data.logical_box =
+        CBox{frame.draw_box.x, frame.draw_box.y, frame.draw_box.width, frame.draw_box.height};
+    data.pixel_box = pixel_box;
+    data.uv_tl = Vector2D{params.uv_left, params.uv_top};
+    data.uv_br = Vector2D{params.uv_right, params.uv_bottom};
+    hc::addPass(ctx, makeUnique<CDotGroundPassElement>(std::move(data)));
+  };
+  if (!theme.wallpaper) {
+    ground(theme.map_bg, theme.map_dot, std::nullopt);
+    renderEdgeFade(ctx, mon, frame.draw_box, theme);
+    return;
+  }
 
-  CDotGroundPassElement::SData data;
-  data.tex = std::move(tex);
-  data.logical_box =
-      CBox{frame.draw_box.x, frame.draw_box.y, frame.draw_box.width, frame.draw_box.height};
-  data.pixel_box = toMonitorPxBox(frame.draw_box, mon->m_scale);
-  data.uv_tl = Vector2D{params.uv_left, params.uv_top};
-  data.uv_br = Vector2D{params.uv_right, params.uv_bottom};
-  hc::addPass(ctx, makeUnique<CDotGroundPassElement>(std::move(data)));
-  renderEdgeFade(ctx, mon, frame.draw_box, theme);
+  // The wallpaper Hyprland has just drawn: a little dimmed and softened at rest, fully blurred
+  // while the camera moves (Hyprland's blur of the background, computed once, not every frame).
+  // The wallpaper stays put; the dots scroll over it with the camera.
+  auto& g = g_ground[mon->m_name];
+  const double now = nowMs();
+  const double amount = wallpaper::stepBlur(g.blur, frame.camera_x, frame.camera_y,
+                                            holodesk::canvas::MapScale(frame.map_viewport), now);
+  const double e = amount * amount * (3.0 - 2.0 * amount);  // smoothstep
+  CRectPassElement::SRectData rd;
+  rd.box = pixel_box;
+  rd.color = CHyprColor{0.0f, 0.0f, 0.0f,
+                        static_cast<float>(DotGroundTokens::kWallpaperRestDim +
+                                           (DotGroundTokens::kWallpaperMoveDim - DotGroundTokens::kWallpaperRestDim) * e)};
+  rd.blur = true;
+  rd.xray = true;
+  rd.blurA = static_cast<float>(DotGroundTokens::kWallpaperRestBlur + (1.0 - DotGroundTokens::kWallpaperRestBlur) * e);
+  rd.clipBox = pixel_box;
+  hc::addPass(ctx, makeUnique<CRectPassElement>(rd));
+
+  // Clear tiles but for their dot: white dots where the wallpaper is dark, black where it is light.
+  if (const auto grid = wallpaperLuma()) {
+    const bool settled = now - g.blur.last_move_ms >= wallpaper::BlurTiming{}.hold_ms;
+    inkGround(g, mon, grid, pixel_box, params, settled);
+    if (!g.light.empty()) ground(0, DotGroundTokens::kWallpaperLightDotRgba, g.light);
+    if (!g.dark.empty()) ground(0, DotGroundTokens::kWallpaperDarkDotRgba, g.dark);
+    return;
+  }
+  // Until the wallpaper has been read: the ink for the theme's background.
+  const auto bg = theme.map_bg;
+  const bool dark_ink = wallpaper::darkInkOn(wallpaper::luminance(bg >> 24, (bg >> 16) & 0xFF, (bg >> 8) & 0xFF));
+  ground(0, dark_ink ? DotGroundTokens::kWallpaperDarkDotRgba : DotGroundTokens::kWallpaperLightDotRgba,
+         std::nullopt);
 }
 
 void renderCardChromeUnder(Render::CRenderContext& ctx, PHLMONITOR mon,
@@ -899,6 +1119,15 @@ void renderTourHighlight(Render::CRenderContext& ctx, PHLMONITOR mon,
 void resetChromeCaches() noexcept {
   g_tab_text.clear();
   g_dot_cache.clear();
+  g_ground.clear();
+  if (g_wallpaper.pending.joinable()) g_wallpaper.pending.join();  // before the plugin's code goes
+  {
+    std::lock_guard lock(g_wallpaper.mutex);
+    g_wallpaper.grid.reset();
+    g_wallpaper.loaded_key.clear();
+  }
+  g_wallpaper.pending_key.clear();
+  g_wallpaper.checked_ms = -1e18;
   for (auto& c : g_cap_cache) c.tex.reset();
   g_edge_fade = {};
   g_text_lru.clear();

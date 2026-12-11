@@ -819,10 +819,93 @@ BreadcrumbPointer MapSession::breadcrumbPointerOn(PHLMONITOR mon, const MonitorM
   return pointer;
 }
 
+// The Map between two levels (level_transition.hpp). The ground glides from the level left's
+// camera to this one's, the short way round the dot grid. The level left fades where it was, the
+// level shown fades in, and every item in both moves between its places on top, a window between
+// thumbnail and card with its card's title bar and frame scaled with it and faded in or out as
+// far as it is a card. The breadcrumb and edge markers cross-fade, and only the level shown's
+// take a press.
 void MapSession::drawLevelSwitch(Render::CRenderContext& ctx, PHLMONITOR mon, MonitorMapFrame& frame,
                                  const WorkspaceCanvasState& st, const CanvasTheme& theme, double move,
                                  double fade) {
-  (void)ctx; (void)mon; (void)frame; (void)st; (void)theme; (void)move; (void)fade;
+  auto& sw = level_switches_.at(mon.get());
+
+  // 1) The ground.
+  const double zoom = holodesk::canvas::MapScale(frame.map_viewport);
+  const double pitch = zoom > 0.0 ? theme.dots.pitch_dip * canvasGridScale(zoom) / zoom : 0.0;
+  sw.camera_x = level_transition::glide(sw.from_camera_x, frame.camera_x, pitch, move);
+  sw.camera_y = level_transition::glide(sw.from_camera_y, frame.camera_y, pitch, move);
+  const double cam_x = frame.camera_x, cam_y = frame.camera_y;
+  frame.camera_x = sw.camera_x;
+  frame.camera_y = sw.camera_y;
+  renderDotGroundPass(ctx, mon, frame, theme);
+  frame.camera_x = cam_x;
+  frame.camera_y = cam_y;
+
+  // 2) Every item where the switch has it.
+  const auto to = level_transition::placesOf(frame.presentation.cards, frame.draw_box,
+                                             [&](GroupId g) { return levelMembers(st, g); });
+  sw.drawn = level_transition::blend(sw.from, to, move, fade, frame.draw_box);
+  std::map<holodesk::canvas::Id, const holodesk::canvas::PresentedCard*> live;
+  for (const auto& card : frame.presentation.cards) live[card.window] = &card;
+  // Its card in the level shown, else as the level left had it: a member only ever a thumbnail
+  // has none, and needs none.
+  const auto card_of = [&](holodesk::canvas::Id item) -> const holodesk::canvas::PresentedCard* {
+    if (const auto l = live.find(item); l != live.end()) return l->second;
+    if (const auto c = sw.cards.find(item); c != sw.cards.end()) return &c->second;
+    return nullptr;
+  };
+  const bool inside_group = st.viewedLevel() != kTopLevel;
+  const double now = nowMs();
+  for (const auto& d : sw.drawn) {
+    const auto& p = d.place;
+    const float alpha = static_cast<float>(std::clamp(p.alpha, 0.0, 1.0));
+    if (!(alpha > 0.0f)) continue;
+    if (isGroupCard(p.item)) {
+      const GroupId group = groupOfCard(p.item);
+      if (!st.hasLevel(group)) continue;
+      // Its card's chrome as far as it is a card, its thumbnail's frame for the rest; never its
+      // members, each a place of its own.
+      if (p.card > 0.0)
+        if (const auto* tpl = card_of(p.item)) {
+          auto card = level_transition::cardMapped(*tpl, tpl->bounds, p.rect);
+          card.opacity = alpha * p.card;
+          GroupCardLook look;
+          look.workspace = frame.workspace_id;
+          look.highlight = !st.activeWindows().empty() && st.isAncestorOrSelf(group, st.tiledLevel());
+          look.members = false;
+          look.now = now;
+          renderGroupCard(ctx, mon, card, st, look, frame.draw_box, theme);
+        }
+      if (p.card < 1.0)
+        renderThumbnail(ctx, mon, st, p.item, p.rect, p.clip, p.depth, p.corner_scale,
+                        alpha * static_cast<float>(1.0 - p.card), theme);
+      continue;
+    }
+    auto w = findWindowById(p.item);
+    if (!w || !hc::mapped(w)) continue;
+    // A window's surface as a thumbnail draws it, the same at either end, under and over it its
+    // card's chrome scaled with it, as far as it is a card.
+    std::optional<holodesk::canvas::PresentedCard> chrome;
+    if (p.card > 0.0)
+      if (const auto* tpl = card_of(p.item)) {
+        chrome = level_transition::cardMapped(*tpl, tpl->hits.content, p.rect);
+        chrome->opacity = alpha * p.card;
+      }
+    const bool active = st.activeWindows().contains(p.item);
+    if (chrome) renderCardChromeUnder(ctx, mon, *chrome, w, active, p.clip, theme, inside_group);
+    renderThumbnail(ctx, mon, st, p.item, p.rect, p.clip, p.depth, p.corner_scale, alpha, theme);
+    if (chrome) renderCardChromeOver(ctx, mon, *chrome, w, active || chrome->selected, p.clip, theme);
+  }
+
+  // 3) The marquee and drop highlight; the breadcrumbs and edge markers cross-fading.
+  renderMapOverlays(ctx, mon, frame, theme);
+  const auto out = static_cast<float>(1.0 - fade), in = static_cast<float>(fade);
+  renderBreadcrumb(ctx, mon, sw.from_frame, theme, out, nullptr);
+  renderEdgeMarkers(ctx, mon, sw.from_frame, theme, out);
+  const auto pointer = breadcrumbPointerOn(mon, frame, st);
+  renderBreadcrumb(ctx, mon, frame, theme, in, &pointer);
+  renderEdgeMarkers(ctx, mon, frame, theme, in);
 }
 
 bool MapSession::mapDrawsWindow(PHLWINDOW w, PHLMONITOR mon) const noexcept {
@@ -2518,10 +2601,16 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
 
     // 4-phase single-pass Map draw:
     // 1) The scrolling dotted ground: over the dimmed wallpaper off the glasses (blurred while the
-    //    camera moves, a level switch's cut included), opaque and culling the wallpaper on them.
+    //    camera moves, a level switch's glide included), opaque and culling the wallpaper on them.
     //    Every card, window group cards and their thumbnails among them, and the breadcrumb go on
     //    top of it, sharp.
     const auto theme = themeFor(mon);
+    // Moving between window-group levels: the switch draws the ground and every card itself.
+    if (st->mapOpen())
+      if (const auto sw = levelSwitchProgress(mon, it->second.workspace_id)) {
+        drawLevelSwitch(ctx, mon, it->second, *st, theme, sw->first, sw->second);
+        return;
+      }
     renderDotGroundPass(ctx, mon, it->second, theme);
     // 2) Per-card interleaved back-to-front: stack edges -> Omarchy header -> native surface -> border
     // While the Map opens (descentProgress), the other cards fade in, and each working-set card is

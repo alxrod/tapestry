@@ -2923,7 +2923,7 @@ mkproc 1100 50 firefox-bin
 mkproc 1101 1100 'Isolated Web Co'
 DEFAULT_BROWSER=firefox.desktop BROWSER_WINDOW_PID=1100 open_rc -- https://example.com/ff
 check "  a running Firefox: its main process, firefox-bin, marked with force before Firefox is asked" \
-  '[[ $rc == 0 && $out == 0xc0 ]] && grep -qx "hyprctl -- tapestry-agent claim-pid 1100 3 force" "$log" && before "claim-pid 1100 3 force" "firefox pid=" && ! grep -q "claim-pid 1101" "$log"'
+  '[[ $rc == 0 && $out == 0xc0 ]] && grep -qx "hyprctl -- tapestry-agent claim-pid 1100 codex 3 force\( from 0x[0-9a-f]*\)\?" "$log" && before "claim-pid 1100 codex 3 force" "firefox pid=" && ! grep -q "claim-pid 1101" "$log"'
 NO_WINDOW=1 OPEN_WAIT=1 TAPESTRY_AGENT_OPEN_COLD_WAIT_SECONDS=2 DEFAULT_BROWSER=firefox.desktop open_rc -- https://example.com/ff
 check "  and not taken for a cold start" '[[ $rc == 4 && $err == *"within 1 s (it was already running)"* ]]'
 rm -rf "$proc/1100" "$proc/1101"

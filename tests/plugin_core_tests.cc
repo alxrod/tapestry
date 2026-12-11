@@ -3116,6 +3116,22 @@ void TestAgentCommandParsing() {
   CHECK(!parseCommand("claim-pid -5"));
   CHECK(!parseCommand("claim-pid 12x"));
   CHECK(!parseCommand("claim-pid"));
+  // The claiming verbs end with an optional `from ADDR`: the window the agent works from.
+  c = parseCommand("claim 0xabc claude from 0xdef");
+  CHECK(c && c->verb == Verb::kClaim && c->agent == "claude" && c->origin == 0xdef);
+  CHECK(!parseCommand("claim 0xabc claude")->origin);
+  c = parseCommand("mark 0xabc claude 1 2 from 0xdef");
+  CHECK(c && c->verb == Verb::kMark && (c->point == APoint{1, 2}) && c->origin == 0xdef);
+  c = parseCommand("mark 0xabc claude from 0xdef");
+  CHECK(c && c->verb == Verb::kMark && !c->point && c->origin == 0xdef);
+  c = parseCommand("claim-pid 4242 claude 3 force from 0xdef");
+  CHECK(c && c->verb == Verb::kClaimPid && c->workspace == 3 && c->force && c->origin == 0xdef);
+  c = parseCommand("claim-pid 4242 claude from 0xdef");
+  CHECK(c && !c->workspace && !c->force && c->origin == 0xdef);
+  CHECK(!parseCommand("claim 0xabc claude from nowhere"));
+  CHECK(!parseCommand("claim 0xabc claude from"));
+  CHECK(!parseCommand("claim 0xabc from 0xdef"));  // `from` isn't a name, and no name is left
+  CHECK(!parseCommand("release 0xabc from 0xdef"));
   CHECK(!parseCommand(""));
   CHECK(!parseCommand("claim"));
   CHECK(!parseCommand("claim nowindow"));
@@ -3289,6 +3305,24 @@ void TestAgentClaims() {
   h.setIdleMs(0);
   CHECK(h.idleMs() == 1000);
 
+  // The window the agent works from: kept with the claim, replaced by a later one, kept by an
+  // action that gives none, dropped when another agent takes the window (the last agent's window
+  // isn't the new one's), and forgotten when it closes.
+  ClaimStore o;
+  o.claim(0x1, "trip", 0, std::nullopt, Address{0x77});
+  CHECK(o.find(0x1)->origin == Address{0x77});
+  o.mark(0x1, "trip", APoint{1, 1}, 10);
+  CHECK(o.find(0x1)->origin == Address{0x77});
+  o.mark(0x1, "trip", std::nullopt, 20, Address{0x78});
+  CHECK(o.find(0x1)->origin == Address{0x78});
+  o.claim(0x1, "other", 30);
+  CHECK(o.find(0x1)->agent == "other" && !o.find(0x1)->origin);
+  o.claim(0x2, "trip", 40, std::nullopt, Address{0x78});
+  o.claim(0x3, "trip", 40, std::nullopt, Address{0x79});
+  const auto forgot = o.forgetOrigin(0x78);
+  CHECK(forgot.size() == 1 && forgot[0] == 0x2 && !o.find(0x2)->origin && o.find(0x3)->origin == Address{0x79});
+  CHECK(o.forgetOrigin(0x78).empty());
+
   // Plugin exit: every claim ends.
   s.claim(0xc, "x", 400000);
   s.claim(0xd, "y", 400000);
@@ -3304,7 +3338,7 @@ void TestAgentWindowsOpen() {
   constexpr Address kPortalParent = 0xc;
   const std::vector<ClaimedWindow> claimed = {{kClaimed, 100}, {kOther, 100}};
   ClaimStore s;
-  s.claim(kClaimed, "claude", 1000);
+  s.claim(kClaimed, "claude", 1000, std::nullopt, Address{0x55});
   s.claim(kOther, "claude", 1500);
   s.mark(kClaimed, "claude", std::nullopt, 2000);  // kClaimed acted on last
 
@@ -3312,8 +3346,8 @@ void TestAgentWindowsOpen() {
   // last is, without focus.
   auto d = decideOpen(s, 100, 0, claimed, 0, std::nullopt, 2000 + kOpenFollowsActionMs - 1);
   CHECK(d.belongs_to_agent && d.follow == kClaimed && !d.workspace);
-  // It is claimed for the agent holding the window it follows.
-  CHECK(d.agent == "claude");
+  // It is claimed for the agent holding the window it follows, with the window that agent works from.
+  CHECK(d.agent == "claude" && d.origin == Address{0x55});
   // Not 8 s after it.
   d = decideOpen(s, 100, 0, claimed, 0, std::nullopt, 2000 + kOpenFollowsActionMs);
   CHECK(!d.belongs_to_agent && !d.follow);
@@ -3347,9 +3381,10 @@ void TestAgentWindowsOpen() {
 
   // A process the agent just started: its first window takes the pid mark and goes to the mark's
   // workspace; the next one is the user's.
-  s.claimPid(700, "research", 3000, 4);
+  s.claimPid(700, "research", 3000, 4, false, Address{0x77});
   d = decideOpen(s, 700, 0, claimed, 0, std::nullopt, 3500);
   CHECK(d.belongs_to_agent && !d.follow && d.workspace == 4 && d.agent == "research");  // the mark's agent
+  CHECK(d.origin == Address{0x77});  // and the window it works from
   d = decideOpen(s, 700, 0, claimed, 0, std::nullopt, 3600);
   CHECK(!d.belongs_to_agent);
   // Without a workspace it only opens without focus, where it opens.
@@ -3888,6 +3923,24 @@ void TestOutline() {
   CHECK(near(wide->box.x + wide->box.w, 100 + 400 - 12) && near(wide->text_max_w, *room));
   // A window too narrow for any of the name gets no tab.
   CHECK(!ol::labelTab({0, 0, 40, 40}, 12, 30).has_value());
+  CHECK(!tab->go);
+  // With a go-to button: a square as tall as the tab closes it on the right, after the name's
+  // padding, and the name has that much less room.
+  const auto go_tab = ol::labelTab(outer, 12, 50, true);
+  CHECK(go_tab && go_tab->go && near(go_tab->box.w, tab->box.w + ol::kTabGoWidth));
+  CHECK(near(go_tab->go->x + go_tab->go->w, go_tab->box.x + go_tab->box.w) && near(go_tab->go->w, ol::kTabGoWidth) &&
+        near(go_tab->go->y, go_tab->box.y) && near(go_tab->go->h, ol::kTabHeight));
+  CHECK(near(*ol::tabTextRoom(outer, 12, true), *room - ol::kTabGoWidth));
+  const auto go_wide = ol::labelTab(outer, 12, 5000, true);
+  CHECK(near(go_wide->box.x + go_wide->box.w, 100 + 400 - 12));  // still held to the straight edge
+  CHECK(ol::contains(*go_tab->go, go_tab->go->x + 1, go_tab->go->y + 1) &&
+        !ol::contains(*go_tab->go, go_tab->go->x - 1, go_tab->go->y + 1));
+  // The label carries whether it has the button; forCard and forWindow pass it on.
+  namespace ag2 = omarchy::canvas::agent;
+  ag2::ClaimStore claims2;
+  claims2.claim(0x9, "trip", 0);
+  CHECK(!ol::forWindow(claims2.find(0x9))->label->go && ol::forWindow(claims2.find(0x9), true)->label->go);
+  CHECK(ol::forCard(false, claims2.find(0x9), true).label->go && !ol::forCard(true, nullptr, true).label);
 }
 
 // Each agent its own colour (agent::ClaimStore): its windows share it, agents working at once

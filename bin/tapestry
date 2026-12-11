@@ -1984,6 +1984,10 @@ AGENT_NAME=""
 AGENT_ATTACH_FILE=""
 ATTACH_WS=""
 ATTACH_NAME=""
+ATTACH_WINDOW=""
+# `from ADDR` for the plugin's claim, mark and claim-pid when the agent has a window of its own
+# (AGENT_WINDOW): the window its claims' name tabs offer to go to. Set by agent_home.
+AGENT_FROM=()
 AGENT_WINDOW=""
 # The walk's state (agent_walk).
 AGENT_HYPRLAND_PID=""
@@ -2555,6 +2559,28 @@ agent_home() {
   agent_hypr_read
   agent_home_find
   agent_name_from_env
+  if [[ -n $AGENT_WINDOW ]]; then AGENT_FROM=(from "$AGENT_WINDOW"); fi
+}
+
+# The attachment's window (ATTACH_WINDOW) as AGENT_WINDOW, while it is still a mapped window: the
+# agent's own window, found when it attached.
+agent_attach_window() {
+  [[ -n $ATTACH_WINDOW ]] || return 0
+  if jq -e --arg a "$ATTACH_WINDOW" 'any(.[]; .address == $a and .mapped)' >/dev/null 2>&1 <<<"$AGENT_CLIENTS"; then
+    AGENT_WINDOW=$ATTACH_WINDOW
+  fi
+}
+
+# The window this agent runs in (agent_home_find's walk, the attachment set aside), on any
+# workspace, printed; nothing when it has none here (a session on another machine, cron).
+agent_own_window() {
+  local window
+  window=$(
+    unset TAPESTRY_AGENT_WORKSPACE
+    AGENT_IGNORE_ATTACH=1 AGENT_WINDOW_ONLY=1 agent_home_find >/dev/null 2>&1
+    echo "$AGENT_WINDOW"
+  ) || window=""
+  echo "$window"
 }
 
 # TAPESTRY_AGENT_NAME, when set, is the agent's name, over its attachment's: as an inline prefix it
@@ -2574,7 +2600,9 @@ agent_require_name() {
 }
 
 # AGENT_HOME (and AGENT_NAME) from what agent_hypr_read read, or exits. With AGENT_IGNORE_ATTACH set,
-# the session's attachment doesn't count: attach asks for the home the agent has without one.
+# the session's attachment doesn't count: attach asks for the home the agent has without one. With
+# AGENT_WINDOW_ONLY set, a window found on a workspace that isn't a tapestry still counts
+# (agent_own_window). An attachment's window, while open, is AGENT_WINDOW (agent_attach_window).
 agent_home_find() {
   local found="" how cache="" cached sandboxed="run tapestry agent outside your sandbox"
   if [[ -n ${TAPESTRY_AGENT_WORKSPACE:-} ]]; then
@@ -2585,10 +2613,12 @@ agent_home_find() {
     # name, so detach finds them.
     if [[ -z ${AGENT_IGNORE_ATTACH:-} ]] && agent_attachment && [[ $ATTACH_WS == "$AGENT_HOME" ]]; then
       AGENT_NAME=$ATTACH_NAME
+      agent_attach_window
     fi
   elif [[ -z ${AGENT_IGNORE_ATTACH:-} ]] && agent_attachment; then
     AGENT_HOME=$ATTACH_WS
     AGENT_NAME=$ATTACH_NAME
+    agent_attach_window
     agent_is_tapestry "$AGENT_HOME" ||
       agent_fail 4 "workspace $AGENT_HOME, attached to this session, is gone or isn't a tapestry any more (Hyprland deletes an empty workspace no monitor shows): run \`tapestry agent attach --name NAME\` again to attach one afresh"
     return 0
@@ -2632,7 +2662,8 @@ agent_home_find() {
     found=${found% *}
     AGENT_HOME=${found##* }
   fi
-  agent_is_tapestry "$AGENT_HOME" || agent_fail 4 "not started from a tapestry ($how is on workspace $AGENT_HOME, which isn't one); $AGENT_ATTACH_HINT"
+  [[ -n ${AGENT_WINDOW_ONLY:-} ]] || agent_is_tapestry "$AGENT_HOME" ||
+    agent_fail 4 "not started from a tapestry ($how is on workspace $AGENT_HOME, which isn't one); $AGENT_ATTACH_HINT"
   if [[ -n $cache ]]; then agent_home_save "$cache" "$AGENT_HOME"; fi
 }
 
@@ -2698,10 +2729,10 @@ agent_session_anchor() {
 }
 
 # The session's attachment: sets AGENT_ATTACH_FILE (also when there is none yet, for attach; empty
-# when the session has no anchor) and, from a well-formed record, ATTACH_WS and ATTACH_NAME. Fails
-# when there is none.
+# when the session has no anchor) and, from a well-formed record, ATTACH_WS, ATTACH_NAME and
+# ATTACH_WINDOW (the agent's own window when it attached; empty for none). Fails when there is none.
 agent_attachment() {
-  AGENT_ATTACH_FILE="" ATTACH_WS="" ATTACH_NAME=""
+  AGENT_ATTACH_FILE="" ATTACH_WS="" ATTACH_NAME="" ATTACH_WINDOW=""
   agent_session_anchor || return 1
   AGENT_ATTACH_FILE="$AGENT_ATTACH_DIR/$AGENT_ANCHOR_KEY"
   [[ -f $AGENT_ATTACH_FILE ]] || return 1
@@ -2710,6 +2741,7 @@ agent_attachment() {
     case $key in
       workspace) ATTACH_WS=$value ;;
       name) ATTACH_NAME=$value ;;
+      window) [[ ! $value =~ ^0x[0-9a-f]+$ ]] || ATTACH_WINDOW=$value ;;
     esac
   done <"$AGENT_ATTACH_FILE"
   agent_number "$ATTACH_WS" && [[ $ATTACH_NAME =~ $AGENT_NAME_RE ]]
@@ -2768,9 +2800,10 @@ agent_attach_pick() {
   return 1
 }
 
-# The record, written whole: a file renamed into place.
-agent_attach_write() { # agent_attach_write WORKSPACE NAME
-  { printf 'workspace %s\nname %s\nanchor %s %s\n' "$1" "$2" "$AGENT_ANCHOR" "$AGENT_ANCHOR_COMM" >"$AGENT_ATTACH_FILE.$$" &&
+# The record, written whole: a file renamed into place. WINDOW, the agent's own, only when it has one.
+agent_attach_write() { # agent_attach_write WORKSPACE NAME [WINDOW]
+  { { printf 'workspace %s\nname %s\nanchor %s %s\n' "$1" "$2" "$AGENT_ANCHOR" "$AGENT_ANCHOR_COMM"
+      if [[ -n ${3:-} ]]; then printf 'window %s\n' "$3"; fi; } >"$AGENT_ATTACH_FILE.$$" &&
     mv -f "$AGENT_ATTACH_FILE.$$" "$AGENT_ATTACH_FILE"; } 2>/dev/null || {
     rm -f "$AGENT_ATTACH_FILE.$$"
     agent_fail 1 "couldn't write $AGENT_ATTACH_FILE"
@@ -2818,9 +2851,13 @@ agent_attach() {
       agent_fail 4 "no tapestry to attach: neither a workspace on screen nor one with a window has the tapestry layout. Switch one to it (SUPER+L), or name one: tapestry agent attach --workspace N"
     ws=$PICK_WS how=$PICK_HOW
   fi
-  local renamed=""
+  local renamed="" window
   if [[ -n $had && $ATTACH_NAME != "$name" ]]; then renamed=$ATTACH_NAME; fi
-  agent_attach_write "$ws" "$name"
+  # The agent's own window, if it has one here: `tapestry agent window`, where `place --working`
+  # goes beside, and where its claims' name tabs offer to go.
+  window=$(agent_own_window)
+  agent_attach_write "$ws" "$name" "$window"
+  if [[ -n $window ]]; then AGENT_FROM=(from "$window"); fi
   if [[ -n $renamed ]]; then agent_relabel "$renamed" "$name"; fi
   echo "export TAPESTRY_AGENT_WORKSPACE=$ws"
   echo "export TAPESTRY_AGENT_NAME=$name"
@@ -2841,7 +2878,7 @@ agent_claims_named() {
 agent_relabel() {
   local addr
   for addr in $(agent_claims_named "$1"); do
-    agent_plugin --or "no such window" claim "$addr" "$2" 2>/dev/null || true
+    agent_plugin --or "no such window" claim "$addr" "$2" ${AGENT_FROM[@]+"${AGENT_FROM[@]}"} 2>/dev/null || true
   done
 }
 
@@ -3257,13 +3294,13 @@ agent_target_shown() {
 }
 
 agent_mark() { # agent_mark ADDR [X Y]: the ring's mark, under the agent's name; a mark claims the window too
-  agent_plugin mark "$1" "$AGENT_NAME" "${@:2}"
+  agent_plugin mark "$1" "$AGENT_NAME" "${@:2}" ${AGENT_FROM[@]+"${AGENT_FROM[@]}"}
 }
 
 # The mark after an action: the action is done, so this never fails it. A click on Cancel or
 # Close can close the window first; that's the click working, so it says nothing then either.
 agent_mark_after() {
-  agent_plugin --or "no such window" mark "$1" "$AGENT_NAME" "${@:2}" || true
+  agent_plugin --or "no such window" mark "$1" "$AGENT_NAME" "${@:2}" ${AGENT_FROM[@]+"${AGENT_FROM[@]}"} || true
 }
 
 # The words deskpilot's cursor and path requests start with for the window `$1`: its claim's agent
@@ -3485,7 +3522,7 @@ agent_claim_home() {
   local ws
   ws=$(jq -r --arg a "$addr" 'first(.[] | select(.address == $a and .mapped) | .workspace.id) // empty' <<<"$AGENT_CLIENTS")
   [[ -n $ws ]] || agent_fail 1 "no window $addr"
-  agent_plugin claim "$addr" "$AGENT_NAME" || exit 1
+  agent_plugin claim "$addr" "$AGENT_NAME" ${AGENT_FROM[@]+"${AGENT_FROM[@]}"} || exit 1
   [[ $ws != "$AGENT_HOME" ]] || return 0
   local reply
   reply=$(hyprctl -- dispatch "hl.dsp.window.move({ workspace = \"$AGENT_HOME\", window = \"address:$addr\", follow = false })" 2>&1) || true
@@ -3564,9 +3601,10 @@ agent_hypruse() {
   exit "$rc"
 }
 
-# `agent window [--json]`: the window agent_home found the home through, as `0xADDR`, or with --json
-# {"address","class","workspace","pid"}; exit 4 when the home came from TAPESTRY_AGENT_WORKSPACE or
-# the session's attachment, which name no window.
+# `agent window [--json]`: the agent's own window, as `0xADDR`, or with --json
+# {"address","class","workspace","pid"}: the one agent_home found the home through, or for an
+# attached session the one attach found, while it is open. Exit 4 when there is none: a session
+# with no window on this machine, or a home from TAPESTRY_AGENT_WORKSPACE alone.
 agent_window() {
   local json=""
   if (($# == 1)) && [[ $1 == --json ]]; then
@@ -3574,7 +3612,8 @@ agent_window() {
   elif (($# != 0)); then
     usage 1
   fi
-  [[ -n $AGENT_WINDOW ]] || agent_fail 4 "no window of this agent's: its home, workspace $AGENT_HOME, comes from TAPESTRY_AGENT_WORKSPACE or attach"
+  [[ -n $AGENT_WINDOW ]] ||
+    agent_fail 4 "no window of this agent's: none started it on this machine (or the one that did closed), and its home, workspace $AGENT_HOME, comes from TAPESTRY_AGENT_WORKSPACE or attach"
   if [[ -z $json ]]; then
     echo "$AGENT_WINDOW"
     return
@@ -3803,10 +3842,12 @@ agent_open() {
   before=$(jq -c '[.[].address]' <<<"$AGENT_CLIENTS")
   # The running browser's main processes are marked before anything starts, the started process
   # before it is let go (agent_release): its window can't open unmarked.
-  for pid in ${pids[@]+"${pids[@]}"}; do agent_plugin claim-pid "$pid" "$AGENT_NAME" "$AGENT_HOME" force || exit 1; done
+  for pid in ${pids[@]+"${pids[@]}"}; do
+    agent_plugin claim-pid "$pid" "$AGENT_NAME" "$AGENT_HOME" force ${AGENT_FROM[@]+"${AGENT_FROM[@]}"} || exit 1
+  done
   # Not inherited by the app: a browser holding the lock would stall every later open.
   agent_spawn "${cmd[@]}" 8>&-
-  if ! agent_plugin claim-pid "$OPEN_PID" "$AGENT_NAME" "$AGENT_HOME" force; then
+  if ! agent_plugin claim-pid "$OPEN_PID" "$AGENT_NAME" "$AGENT_HOME" force ${AGENT_FROM[@]+"${AGENT_FROM[@]}"}; then
     agent_release kill
     exit 1
   fi
@@ -3838,7 +3879,7 @@ agent_open() {
       agent_fail 4 "no new window from ${cmd[0]} within $wait s${url:+ (it was already running)}"
     fi
     if ((SECONDS - marked >= 20)); then
-      agent_plugin claim-pid "$OPEN_PID" "$AGENT_NAME" "$AGENT_HOME" force 2>/dev/null || true
+      agent_plugin claim-pid "$OPEN_PID" "$AGENT_NAME" "$AGENT_HOME" force ${AGENT_FROM[@]+"${AGENT_FROM[@]}"} 2>/dev/null || true
       marked=$SECONDS
     fi
     sleep 0.1
@@ -3848,7 +3889,7 @@ agent_open() {
   if [[ $ws != "$AGENT_HOME" ]]; then agent_claim_home "$addr"; fi
   # Claimed under the agent's name whichever way it came (a window that followed another agent's
   # claimed window would carry that one's), and the open counts as an action on it.
-  agent_plugin claim "$addr" "$AGENT_NAME" || exit 1
+  agent_plugin claim "$addr" "$AGENT_NAME" ${AGENT_FROM[@]+"${AGENT_FROM[@]}"} || exit 1
   # Every window opened here arrives Map-only; in map mode, one that came into the working set all
   # the same goes back to the Map. --working then brings it into the working set (as `present`).
   AGENT_CLIENTS=$(hyprctl clients -j 2>/dev/null) || AGENT_CLIENTS="[]"
@@ -4392,10 +4433,10 @@ cmd_agent() {
       elif [[ ${1:-} == --pid ]]; then
         (($# == 2)) && [[ $2 =~ ^[1-9][0-9]*$ ]] || usage 1
         # The workspace its window opens on: the agent's home.
-        agent_plugin claim-pid "$2" "$AGENT_NAME" "$AGENT_HOME" || exit 1
+        agent_plugin claim-pid "$2" "$AGENT_NAME" "$AGENT_HOME" ${AGENT_FROM[@]+"${AGENT_FROM[@]}"} || exit 1
       else
         (($# == 1)) || usage 1
-        agent_plugin claim "$1" "$AGENT_NAME" || exit 1
+        agent_plugin claim "$1" "$AGENT_NAME" ${AGENT_FROM[@]+"${AGENT_FROM[@]}"} || exit 1
       fi
       ;;
     release)

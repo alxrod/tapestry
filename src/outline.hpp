@@ -37,7 +37,7 @@ enum class LabelStyle : uint8_t {
   // box's top-left corner and kept inside `visible` (tour::pillPlace). The tour's.
   kCornerPill,
   // On a tab standing on the outline's top edge at its left (labelTab), in `fill` with a 1 px
-  // `edge` and `ink` text, a dot before it. An agent's name.
+  // `edge` and `ink` text, a dot before it. An agent's name, and with `go` a go-to button after it.
   kTab,
 };
 
@@ -46,12 +46,15 @@ struct Label {
   LabelStyle style = LabelStyle::kCornerPill;
   tour::Rect visible;                 // kCornerPill
   uint32_t fill = 0, edge = 0, ink = 0;  // kTab
+  bool go = false;  // kTab: a go-to button after the name (the window the agent works from)
 
   bool operator==(const Label&) const = default;
 };
 
-// The agent's name on a tab in its colours (agent::colourOf). Every claim names its agent.
-inline std::optional<Label> agentLabel(const agent::Claim& c) {
+// The agent's name on a tab in its colours (agent::colourOf). Every claim names its agent. With
+// `go`, a go-to button after the name: the caller has found the window the agent works from open,
+// and not the claimed window itself (agentGotoWindow).
+inline std::optional<Label> agentLabel(const agent::Claim& c, bool go = false) {
   const auto& colour = agent::colourOf(c);
   Label l;
   l.text = c.agent;
@@ -59,6 +62,7 @@ inline std::optional<Label> agentLabel(const agent::Claim& c) {
   l.fill = colour.tab;
   l.edge = colour.ring;
   l.ink = 0xFFFFFFFFu;
+  l.go = go;
   return l;
 }
 
@@ -78,12 +82,12 @@ struct Outline {
 // A Map card's: the selected cards (and the working set's, and a pick) at full width in the
 // active border's colours, the others a hairline in the inactive's. A window an agent has
 // claimed (`claim`) shows on its card as in focus mode: full width, its name on a tab.
-inline Outline forCard(bool highlighted, const agent::Claim* claim) {
+inline Outline forCard(bool highlighted, const agent::Claim* claim, bool go = false) {
   Outline o;
   o.full = highlighted || claim;
   o.fallback = highlighted ? Paint::kActive : Paint::kInactive;
   o.paint = claim ? Paint::kWindow : o.fallback;
-  if (claim) o.label = agentLabel(*claim);
+  if (claim) o.label = agentLabel(*claim, go);
   return o;
 }
 
@@ -117,13 +121,13 @@ inline std::optional<Outline> forThumbnail(const agent::Claim* claim) {
 // A window's in focus mode, as tapestry overrides Hyprland's: an agent's window (`claim`) wears
 // its agent's ring and name; nullopt leaves the window's border to Hyprland (the active border
 // when focused).
-inline std::optional<Outline> forWindow(const agent::Claim* claim) {
+inline std::optional<Outline> forWindow(const agent::Claim* claim, bool go = false) {
   if (!claim) return std::nullopt;
   Outline o;
   o.paint = Paint::kFixed;
   o.rgba = agent::colourOf(*claim).ring;
   o.full = true;
-  o.label = agentLabel(*claim);
+  o.label = agentLabel(*claim, go);
   return o;
 }
 
@@ -180,6 +184,10 @@ inline constexpr double kTabEdge = 1.0;
 inline constexpr int kTabTextPt = 11;
 // Less room than this for the name, and the box is too small to carry a tab.
 inline constexpr double kTabMinText = 12.0;
+// The go-to button after the name: a square as tall as the tab, a hairline in the ink before it.
+inline constexpr double kTabGoWidth = kTabHeight;
+inline constexpr double kTabGoRule = 1.0;
+inline constexpr const char* kTabGoGlyph = "\u2197";  // NORTH EAST ARROW
 
 struct Rect {
   double x = 0, y = 0, w = 0, h = 0;
@@ -190,14 +198,19 @@ struct Tab {
   Rect pip;               // the dot
   double text_x = 0;      // where the name starts
   double text_max_w = 0;  // the most it may take (the rest is cut off with an ellipsis)
+  std::optional<Rect> go;  // the go-to button, at the tab's right end (what a click hits)
 };
+
+inline bool contains(const Rect& r, double x, double y) {
+  return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+}
 
 // The longest a name can be on a ring whose outer edge is `outer`, rounded `radius` at its
 // outer corners; none when the ring is too narrow for a tab. Render the name at this width and
-// place the tab with labelTab from what it took.
-inline std::optional<double> tabTextRoom(Rect outer, double radius) {
+// place the tab with labelTab from what it took. A go-to button takes its width from the name's.
+inline std::optional<double> tabTextRoom(Rect outer, double radius, bool go = false) {
   const double straight = outer.w - 2.0 * std::max(0.0, radius);
-  const double room = straight - 2.0 * kTabPadX - kTabPip - kTabPipGap;
+  const double room = straight - 2.0 * kTabPadX - kTabPip - kTabPipGap - (go ? kTabGoWidth : 0.0);
   if (!(room >= kTabMinText)) return std::nullopt;
   return room;
 }
@@ -205,16 +218,18 @@ inline std::optional<double> tabTextRoom(Rect outer, double radius) {
 // The tab for a name `text_w` wide on that ring: on top of it, its bottom on the ring's outer
 // edge, starting where the top edge turns straight past the rounded corner, so it stands on the
 // line rather than beside the curve.
-inline std::optional<Tab> labelTab(Rect outer, double radius, double text_w) {
-  const auto room = tabTextRoom(outer, radius);
+// With `go`, the go-to button closes the tab on the right, after the name's padding.
+inline std::optional<Tab> labelTab(Rect outer, double radius, double text_w, bool go = false) {
+  const auto room = tabTextRoom(outer, radius, go);
   if (!room) return std::nullopt;
   const double text = std::clamp(text_w, 0.0, *room);
   Tab t;
   t.box = {outer.x + std::max(0.0, radius), outer.y - kTabHeight,
-           2.0 * kTabPadX + kTabPip + kTabPipGap + text, kTabHeight};
+           2.0 * kTabPadX + kTabPip + kTabPipGap + text + (go ? kTabGoWidth : 0.0), kTabHeight};
   t.pip = {t.box.x + kTabPadX, t.box.y + (kTabHeight - kTabPip) / 2.0, kTabPip, kTabPip};
   t.text_x = t.pip.x + kTabPip + kTabPipGap;
   t.text_max_w = *room;
+  if (go) t.go = Rect{t.box.x + t.box.w - kTabGoWidth, t.box.y, kTabGoWidth, kTabHeight};
   return t;
 }
 

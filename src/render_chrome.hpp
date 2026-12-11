@@ -78,6 +78,12 @@ void renderThumbnail(Render::CRenderContext& ctx, PHLMONITOR mon, const Workspac
                      const holodesk::canvas::Bounds& clip, int depth, double corner_scale, float alpha,
                      const CanvasTheme& theme);
 
+// The go-to buttons on agents' name tabs (outline.hpp's Tab::go) the Map draws on `mon`: forgotten
+// as each Map frame starts drawing, kept as each card's is drawn. drawnTabGoAt: the claimed window
+// whose button is at monitor-local logical (x, y) in the latest frame, if any.
+void beginDrawnTabGo(const PHLMONITOR& mon);
+PHLWINDOW drawnTabGoAt(const PHLMONITOR& mon, double x, double y);
+
 // How wide (logical px) a group card's title was drawn last on workspace `ws`'s Map, for the
 // pencil after it to be hit where it is (hitCardControl); none before it is drawn.
 std::optional<double> drawnGroupTitleWidth(WorkspaceId ws, holodesk::canvas::Id card_window);

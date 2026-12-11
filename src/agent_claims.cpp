@@ -26,12 +26,15 @@
 #include "hypr_compat.hpp"
 #include "json_escape.hpp"
 #include "session.hpp"
+#include "tour_events.hpp"
 #include "window_outline.hpp"
 
 #include <hyprland/src/config/ConfigValue.hpp>
+#include <hyprland/src/config/shared/actions/ConfigActions.hpp>
 #include <hyprland/src/config/values/types/IntValue.hpp>
 #include <hyprland/src/config/shared/complex/ComplexDataTypes.hpp>
 #include <hyprland/src/desktop/rule/windowRule/WindowRuleApplicator.hpp>
+#include <hyprland/src/desktop/state/FocusState.hpp>
 #include <hyprland/src/desktop/state/WindowState.hpp>
 #include <hyprland/src/desktop/view/Popup.hpp>
 #include <hyprland/src/desktop/view/WLSurface.hpp>
@@ -203,8 +206,8 @@ void unring(const PHLWINDOW& w) {
 // `claim`: the claim, and the ring (again on a repeat claim too: puts back anything that cleared it).
 // `acted`: when the action behind it was, when that wasn't now (agent::ClaimStore::claim).
 void claimWindow(const PHLWINDOW& w, std::string_view agent, double now,
-                 std::optional<double> acted = std::nullopt) {
-  g_agent.store.claim(windowAddress(w), agent, now, acted);
+                 std::optional<double> acted = std::nullopt, std::optional<agent::Address> origin = std::nullopt) {
+  g_agent.store.claim(windowAddress(w), agent, now, acted, origin);
   ring(w);
 }
 
@@ -261,19 +264,22 @@ std::string agentCommand(std::string_view args) {
   std::string reply = "ok";
   switch (cmd->verb) {
     case agent::Verb::kClaimPid:
-      g_agent.store.claimPid(cmd->pid, cmd->agent, now, cmd->workspace, cmd->force);
+      g_agent.store.claimPid(cmd->pid, cmd->agent, now, cmd->workspace, cmd->force, cmd->origin);
       break;
     case agent::Verb::kClaim:
       if (const auto w = findWindow(cmd->address)) {
-        claimWindow(w, cmd->agent, now);
+        claimWindow(w, cmd->agent, now, std::nullopt, cmd->origin);
       } else {
         reply = "no such window";
       }
       break;
     case agent::Verb::kMark:
       if (const auto w = findWindow(cmd->address)) {
-        if (g_agent.store.mark(cmd->address, cmd->agent, cmd->point, now)) {
-          ring(w);
+        std::optional<agent::Address> had_origin;
+        if (const auto* before = g_agent.store.find(cmd->address)) had_origin = before->origin;
+        if (g_agent.store.mark(cmd->address, cmd->agent, cmd->point, now, cmd->origin) ||
+            g_agent.store.find(cmd->address)->origin != had_origin) {
+          ring(w);  // claimed now, or its tab's go-to button came or went
         } else {
           damageMap(w);  // the Map's cursor moved
         }
@@ -344,21 +350,23 @@ std::string agentClaimsJson() {
   for (const auto& [addr, c] : g_agent.store.claims()) {
     if (out.size() > 1) out += ',';
     out += std::format("{{\"address\":\"0x{:x}\",\"agent\":\"{}\",\"colour\":\"#{:06X}\",\"age_s\":{:.1f},"
-                       "\"idle_s\":{:.1f},\"expires_in_s\":{:.1f}}}",
+                       "\"idle_s\":{:.1f},\"expires_in_s\":{:.1f},\"from\":{}}}",
                        addr, jsonEscape(c.agent), agent::colourOf(c).ring >> 8, (now - c.claimed_ms) / 1000.0,
                        (now - c.last_action_ms) / 1000.0,
-                       std::max(0.0, c.last_action_ms + g_agent.store.idleMs() - now) / 1000.0);
+                       std::max(0.0, c.last_action_ms + g_agent.store.idleMs() - now) / 1000.0,
+                       c.origin ? std::format("\"0x{:x}\"", *c.origin) : std::string("null"));
   }
   return out + "]";
 }
 
 const agent::ClaimStore& agentClaims() { return g_agent.store; }
 
-void claimOpeningWindow(const PHLWINDOW& w, std::string_view agent, double acted_ms) {
+void claimOpeningWindow(const PHLWINDOW& w, std::string_view agent, double acted_ms,
+                        std::optional<agent::Address> origin) {
   if (!w || !hc::mapped(w)) return;
   const double now = g_session.nowMs();
   expireClaims(now);
-  claimWindow(w, agent, now, acted_ms);
+  claimWindow(w, agent, now, acted_ms, origin);
   g_agent.store.markOpened(windowAddress(w), now);
   scheduleExpiry();
 }
@@ -379,6 +387,29 @@ agent::OpenDecision agentOpenDecision(int pid, agent::Address parent, agent::Add
 
 const agent::Claim* agentClaimOn(const PHLWINDOW& w) {
   return w ? g_agent.store.find(windowAddress(w)) : nullptr;
+}
+
+PHLWINDOW agentGotoWindow(const PHLWINDOW& w) {
+  const auto* claim = agentClaimOn(w);
+  if (!claim || !claim->origin) return nullptr;
+  const auto origin = windowAtAddress(*claim->origin);
+  if (!origin || origin == w || !hc::mapped(origin) || !origin->m_workspace) return nullptr;
+  return origin;
+}
+
+bool agentGoto(const PHLWINDOW& w) {
+  const auto origin = agentGotoWindow(w);
+  if (!origin) return false;
+  LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: going from an agent's window to the window it works from");
+  // In the open Map that has it: the camera glides to its card and leaves the Map with it alone.
+  if (g_session.bringWindow(origin, tour::Leave::kAgentGoto)) return true;
+  // Anywhere else: Hyprland's own focus (hl.dsp.focus), which goes to its workspace first. A Map
+  // open where the click was is left first, so the screen it comes back to isn't the Map.
+  if (const auto mon = Desktop::focusState() ? Desktop::focusState()->monitor() : nullptr;
+      mon && g_session.isMapOpenOn(mon))
+    g_session.closeMap(mon);
+  (void)::Config::Actions::focus(origin);
+  return true;
 }
 
 void keepClaimedAwake(const PHLWINDOW& w) {
@@ -405,7 +436,10 @@ void installAgentClaims(HANDLE handle) {
   // A closed window's claim ends with it, so a new window at the same address starts unclaimed,
   // and an X11 window mapped again later comes back without the ring.
   g_agent.listeners.push_back(Event::bus()->m_events.window.close.listen([](PHLWINDOW w) {
-    if (!w || !g_agent.store.release(windowAddress(w))) return;
+    if (!w) return;
+    // An agent's own window closing: its claims' tabs lose the go-to button.
+    for (const auto addr : g_agent.store.forgetOrigin(windowAddress(w))) ring(windowAtAddress(addr));
+    if (!g_agent.store.release(windowAddress(w))) return;
     unsetOverrides(w);  // it is going away: nothing to draw again
     sleepIfHidden(w);
     scheduleExpiry();

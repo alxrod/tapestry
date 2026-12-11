@@ -9,6 +9,11 @@
 // fades and moves included), under the window's popups, and reads the window's outline as it
 // draws. Hyprland 0.57 only: the 0.56 plugin takes no claims (kAgentSupported), and no other
 // outline in focus mode has a label.
+//
+// A tab with a go-to button (agentGotoWindow: the agent works from a window still open) remembers
+// where it drew the button, and tapestry's pointer hook takes a left click there (focusTabGoAt,
+// input.cpp). The decoration itself takes no input: Hyprland gives an absolutely placed decoration
+// an empty input box, and asking for input would also make the window's input area grow.
 
 #include "window_outline.hpp"
 
@@ -27,6 +32,8 @@
 #include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
 #include <hyprland/src/render/WindowRenderPresentation.hpp>
 #include <hyprland/src/render/decorations/IHyprWindowDecoration.hpp>
+#include <hyprland/src/desktop/state/WindowState.hpp>
+#include <hyprland/src/workspace/HLWorkspace.hpp>
 #endif
 
 namespace omarchy::canvas {
@@ -43,7 +50,8 @@ Config::CGradientValueData gradientOf(uint32_t c) {
 }
 
 std::optional<outline::Outline> wanted(const PHLWINDOW& w) {
-  return outline::forWindow(agentClaimOn(w));
+  const auto* claim = agentClaimOn(w);
+  return outline::forWindow(claim, claim && agentGotoWindow(w));
 }
 
 #if OMARCHY_CANVAS_HYPRLAND_MINOR >= 57
@@ -66,6 +74,7 @@ class CLabelDecoration final : public IHyprWindowDecoration {
 
   void draw(Render::CRenderContext& ctx, PHLMONITOR mon, float const& a,
             const Render::SWindowRenderPresentation& presentation) override {
+    m_go.reset();
     const auto w = owningWindow();
     if (!w || !mon || hidden(w)) return;
     const auto o = wanted(w);
@@ -76,8 +85,14 @@ class CLabelDecoration final : public IHyprWindowDecoration {
     outer.expand(border);
     // Hyprland's border is rounded this much outside (CHyprBorderDecoration: OUTERROUND, with no
     // correction at the default rounding power of 2).
-    drawOutlineTab(ctx, mon, outer, w->presentation().rounding() + border, *o->label, a);
+    if (const auto go = drawOutlineTab(ctx, mon, outer, w->presentation().rounding() + border, *o->label, a)) {
+      // Back from monitor-local to layout coordinates, where input finds it.
+      m_go = outline::Rect{go->x + mon->m_position.x, go->y + mon->m_position.y, go->w, go->h};
+    }
   }
+
+  // The go-to button as last drawn (layout coordinates, logical px), while the tab shows one.
+  const std::optional<outline::Rect>& goBox() const { return m_go; }
 
   eDecorationType getDecorationType() override { return DECORATION_CUSTOM; }
   void updateWindow(PHLWINDOW) override {}
@@ -102,6 +117,8 @@ class CLabelDecoration final : public IHyprWindowDecoration {
     return (Fullscreen::controller() && Fullscreen::controller()->isFullscreen(w)) ||
            !w->m_ruleApplicator->decorate().valueOrDefault();
   }
+
+  std::optional<outline::Rect> m_go;
 
   double borderSize() const {
     static auto PBORDERSIZE = CConfigValue<Config::INTEGER>("general:border_size");
@@ -139,6 +156,20 @@ void applyLabel(const PHLWINDOW&, bool) {}
 #endif
 
 }  // namespace
+
+PHLWINDOW focusTabGoAt(const Vector2D& at) {
+#if OMARCHY_CANVAS_HYPRLAND_MINOR >= 57
+  if (!Desktop::windowState()) return nullptr;
+  for (const auto& w : Desktop::windowState()->windows()) {
+    if (!w || !hc::mapped(w) || w->isHidden() || !w->m_workspace || !w->m_workspace->isVisibleNotCovered()) continue;
+    const auto* label = labelOn(w);
+    if (label && label->goBox() && outline::contains(*label->goBox(), at.x, at.y)) return w;
+  }
+#else
+  (void)at;
+#endif
+  return nullptr;
+}
 
 void applyWindowOutline(const PHLWINDOW& w) {
   if (!w || !w->m_ruleApplicator) return;

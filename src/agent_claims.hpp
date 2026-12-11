@@ -38,7 +38,8 @@ PHLWINDOW windowAtAddress(agent::Address addr);
 std::string agentCommand(std::string_view args);
 
 // The claims, for `hyprctl tapestry-status`: a JSON array of {address, agent, colour (its ring,
-// #RRGGBB), age_s, idle_s, expires_in_s (until the idle limit releases it)}.
+// #RRGGBB), age_s, idle_s, expires_in_s (until the idle limit releases it), from (the window the
+// agent works from, or null)}.
 std::string agentClaimsJson();
 
 // The claim store, for the Map's cursor and placement to query (read-only).
@@ -55,12 +56,22 @@ agent::OpenDecision agentOpenDecision(int pid, agent::Address parent, agent::Add
 // count as a new one), and marked as just opened (agent::refuseAgentFocus). Called on
 // window.openEarly: the window is mapped and has its rule applicator, and nothing can activate it
 // yet.
-void claimOpeningWindow(const PHLWINDOW& w, std::string_view agent, double acted_ms);
+void claimOpeningWindow(const PHLWINDOW& w, std::string_view agent, double acted_ms,
+                        std::optional<agent::Address> origin = std::nullopt);
 
 // Claimed window `w` just came into the user's working set at the agent's asking (`present`): for a
 // moment only the user's own choice may focus it, as for a window that just opened as the agent's
 // (agent::refuseAgentFocus), so the pointer resting where it lands doesn't take the user's keyboard.
 void guardAgentWindowFocus(const PHLWINDOW& w);
+
+// Where the go-to button on `w`'s name tab takes the user: the window the agent holding `w` works
+// from (its claim's `from`), while it is open and isn't `w` itself; nullptr when there is none,
+// and then the tab has no button.
+PHLWINDOW agentGotoWindow(const PHLWINDOW& w);
+// The button's click: to that window. In the open Map that has it the camera glides to its card
+// and leaves the Map with it alone (MapSession::bringWindow); anywhere else Hyprland focuses it,
+// on its workspace, after leaving a Map open on the screen it isn't on. False when there is none.
+bool agentGoto(const PHLWINDOW& w);
 
 // `w`'s claim, or nullptr when no agent holds it.
 const agent::Claim* agentClaimOn(const PHLWINDOW& w);

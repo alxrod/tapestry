@@ -148,8 +148,8 @@ tapestry agent place PAGE_ADDR --working
 That moves it into the user's working set without moving their focus:
 as a column right of your terminal when your terminal is shown in your
 home, and where the user's next window would go when you have none
-(`tapestry agent window` exits 4, as when your home comes from
-`TAPESTRY_AGENT_WORKSPACE` or `attach`). It works either way: no terminal is
+(`tapestry agent window` exits 4, as when nothing on this machine started
+you). It works either way: no terminal is
 never a reason to leave the page in the Map. If the page is already in the
 working set, leave it there (placing it there again changes nothing).
 

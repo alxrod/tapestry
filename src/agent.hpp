@@ -4,7 +4,8 @@
 // are the agent's; and which layout targets arrive Map-only.
 //
 // `hyprctl tapestry-agent claim ADDR AGENT | claim-pid PID AGENT [WORKSPACE] [force] |
-// release ADDR | mark ADDR AGENT [x y]` drives it (agent_claims.cpp); `cards WORKSPACE`, `place ADDR X Y`,
+// release ADDR | mark ADDR AGENT [x y]`, each claiming verb with an optional `from ADDR` (the
+// window the agent works from: its terminal), drives it (agent_claims.cpp); `cards WORKSPACE`, `place ADDR X Y`,
 // `present ADDR [beside ADDR] [focus]` and `stow ADDR` read and arrange the agent's windows in the
 // Map and the working set, and `group-create`, `group-move`, `group-rename`, `group-close` and
 // `place WORKSPACE gN X Y` organize them into window groups (agent_cards.cpp). Every claim carries the
@@ -12,7 +13,8 @@
 // one is the usage, so no window is ever an unnamed agent's. A claim lasts until it is released or
 // goes the idle limit (two minutes unless configured) without an action, a window the agent opened
 // too: a claim and a mark are both actions, and a mark claims the window first when it isn't
-// claimed, so an expired claim heals on the agent's next action. Each claim
+// claimed, so an expired claim heals on the agent's next action. A claim keeps the window the agent
+// works from when one was given, for the name tab's go-to button. Each claim
 // keeps the time of its last action (the Map fades its cursor 8 s after the last mark). A pid mark
 // says the next window that process opens is that agent's, and where it goes (the agent's home
 // workspace, when given): the first such window takes it, and it lapses 30 s after it was set
@@ -116,6 +118,7 @@ struct Mark {
 // A process the agent just started (claim-pid), and the workspace its next window goes to.
 struct PidMark {
   std::string agent;  // the agent whose window it is
+  std::optional<Address> origin;  // the window the agent works from, if it gave one
   double at_ms = 0;
   std::optional<int> workspace;  // a numbered workspace id; none: the window stays where it opens
   bool force = false;            // the window is the agent's even while the user is in that process
@@ -130,6 +133,9 @@ struct Claim {
   std::optional<double> opened_ms;
   // The agent's colour: an index into kAgentPalette.
   std::size_t colour = 0;
+  // The window the agent works from (its terminal: `tapestry agent window`), when it gave one:
+  // where the name tab's go-to button takes the user.
+  std::optional<Address> origin;
 };
 
 inline const AgentColour& colourOf(const Claim& c) { return kAgentPalette[c.colour % kAgentPalette.size()]; }
@@ -140,14 +146,19 @@ class ClaimStore {
   // restarts the claim's idle time. True when the window wasn't claimed before. `acted_ms` dates
   // that action earlier (never after `now_ms`), and never moves an existing claim's last action
   // back: a window claimed because it opened carries the agent action it came from, not a new one
-  // (OpenDecision). `agent` is a validAgentName (parseCommand checks it).
+  // (OpenDecision). `agent` is a validAgentName (parseCommand checks it). `origin`, the window the
+  // agent works from, replaces the claim's when given; a claim that changes agent takes it or none,
+  // as the last agent's window isn't the new one's.
   bool claim(Address addr, std::string_view agent, double now_ms,
-             std::optional<double> acted_ms = std::nullopt) {
+             std::optional<double> acted_ms = std::nullopt, std::optional<Address> origin = std::nullopt) {
     auto [it, added] = claims_.try_emplace(addr);
     if (added) it->second.claimed_ms = now_ms;
     if (added || it->second.agent != agent) {
       it->second.agent = std::string(agent);
       it->second.colour = colourFor(it->second.agent, addr);
+      it->second.origin = origin;
+    } else if (origin) {
+      it->second.origin = origin;
     }
     const double at = acted_ms ? std::min(*acted_ms, now_ms) : now_ms;
     it->second.last_action_ms = added ? at : std::max(it->second.last_action_ms, at);
@@ -157,6 +168,18 @@ class ClaimStore {
   // True when `addr` was claimed.
   bool release(Address addr) { return claims_.erase(addr) != 0; }
 
+  // The window `origin` closed: the claims of the agent that worked from it forget it (their tabs
+  // lose the go-to button). Returns those claims' windows, to draw again.
+  std::vector<Address> forgetOrigin(Address origin) {
+    std::vector<Address> changed;
+    for (auto& [addr, c] : claims_) {
+      if (c.origin != origin) continue;
+      c.origin.reset();
+      changed.push_back(addr);
+    }
+    return changed;
+  }
+
   // The claimed window `addr` just opened as the agent's (refuseAgentFocus).
   void markOpened(Address addr, double now_ms) {
     if (const auto it = claims_.find(addr); it != claims_.end()) it->second.opened_ms = now_ms;
@@ -165,8 +188,9 @@ class ClaimStore {
   // `agent`'s action at `point` (or with no point): claims the window for it first when it isn't
   // claimed (or renames the agent holding it, as claim does), and restarts the claim's idle time.
   // True when this mark claimed it.
-  bool mark(Address addr, std::string_view agent, std::optional<Point> point, double now_ms) {
-    const bool added = claim(addr, agent, now_ms);
+  bool mark(Address addr, std::string_view agent, std::optional<Point> point, double now_ms,
+            std::optional<Address> origin = std::nullopt) {
+    const bool added = claim(addr, agent, now_ms, std::nullopt, origin);
     claims_[addr].mark = Mark{point, now_ms};
     return added;
   }
@@ -174,8 +198,8 @@ class ClaimStore {
   // Marks `pid` for `agent` (again: from `now_ms`, with this workspace) until a window it opens
   // takes the mark or kPidMarkMs pass.
   void claimPid(int pid, std::string_view agent, double now_ms, std::optional<int> workspace = std::nullopt,
-                bool force = false) {
-    pid_marks_[pid] = PidMark{std::string(agent), now_ms, workspace, force};
+                bool force = false, std::optional<Address> origin = std::nullopt) {
+    pid_marks_[pid] = PidMark{std::string(agent), origin, now_ms, workspace, force};
   }
 
   // A window `pid` opened takes its mark: the mark once, and only within kPidMarkMs of it.
@@ -336,6 +360,7 @@ struct Command {
   int pid = 0;                 // claim-pid
   std::optional<int> workspace;  // claim-pid, cards
   std::optional<Address> beside;  // present: the window it goes right of
+  std::optional<Address> origin;  // claim, claim-pid, mark: `from ADDR`, the window the agent works from
   bool focus = false;             // present: and focus it
   bool force = false;            // claim-pid
   // The group verbs, all on `workspace`: the group named (group-rename, group-close, place WS gN),
@@ -426,9 +451,15 @@ inline std::optional<double> number(std::string_view s) {
 // title is the rest of the line after its fixed arguments as it came, inner spacing and all; the
 // session checks it (validGroupTitle), so a bad one is "bad title", not the usage.
 inline std::optional<Command> parseCommand(std::string_view args) {
-  const auto w = detail::words(args);
+  auto w = detail::words(args);
   if (w.size() < 2) return std::nullopt;
   Command c;
+  // The claiming verbs end with an optional `from ADDR`: the window the agent works from.
+  if ((w[0] == "claim" || w[0] == "mark" || w[0] == "claim-pid") && w.size() >= 4 && w[w.size() - 2] == "from") {
+    c.origin = parseAddress(w.back());
+    if (!c.origin) return std::nullopt;
+    w.resize(w.size() - 2);
+  }
   if (w[0] == "claim-pid") {
     auto rest = w.size();
     if (rest > 3 && w[rest - 1] == "force") {
@@ -569,6 +600,7 @@ struct OpenDecision {
   std::optional<Address> follow;     // it opens where this claimed window is
   std::optional<int> workspace;      // or on this workspace (a pid mark's)
   std::string agent;                 // claimed for this agent: the followed window's, or the mark's
+  std::optional<Address> origin;     // and the window that agent works from, the same way
   // The agent action it came from (the followed window's last, or the mark's): its claim's last
   // action, so claiming it doesn't restart the kOpenFollowsActionMs window for the next one.
   double acted_ms = 0;
@@ -593,6 +625,7 @@ inline OpenDecision decideOpen(ClaimStore& store, int pid, Address parent,
     d.belongs_to_agent = true;
     d.workspace = mark->workspace;
     d.agent = mark->agent;
+    d.origin = mark->origin;
     d.acted_ms = mark->at_ms;
     return d;
   }
@@ -617,13 +650,17 @@ inline OpenDecision decideOpen(ClaimStore& store, int pid, Address parent,
     }
     d.belongs_to_agent = true;
     d.acted_ms = *store.lastActionAt(*d.follow);
-    if (const auto* c = store.find(*d.follow)) d.agent = c->agent;
+    if (const auto* c = store.find(*d.follow)) {
+      d.agent = c->agent;
+      d.origin = c->origin;
+    }
     return d;
   }
   if (mark) {
     d.belongs_to_agent = true;
     d.workspace = mark->workspace;
     d.agent = mark->agent;
+    d.origin = mark->origin;
     d.acted_ms = mark->at_ms;
   }
   return d;

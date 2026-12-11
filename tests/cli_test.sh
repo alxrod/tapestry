@@ -2634,7 +2634,8 @@ check "  a name of its own: usage (the session's is the only one)" '[[ $rc == 1 
 TAPESTRY_AGENT_WORKSPACE=3 agent_rc claim --pid 4242
 check "agent claim --pid: the next window the process opens, on the agent's home" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim-pid 4242 codex 3" "$log"'
 OMARCHY_CANVAS_AGENT_PID=103 agent_rc claim --pid 4242
-check "  the home as found, not only an override" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim-pid 4242 codex 5" "$log"'
+check "  the home as found, not only an override; from the agent's own window" \
+  '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim-pid 4242 codex 5 from 0x[0-9a-f]*" "$log"'
 : >"$log"
 TAPESTRY_AGENT_WORKSPACE=3 agent_rc claim --home 0xA2
 move='hyprctl -- dispatch hl.dsp.window.move({ workspace = "3", window = "address:0xa2", follow = false })'
@@ -2759,15 +2760,15 @@ BROWSER_WINDOW_PID=1000 open_rc -- https://example.com/flights
 check "agent open URL: a new window of the running browser, as the agent's; prints its address" \
   '[[ $rc == 0 && $out == 0xc0 ]] && grep -q "^chromium pid=[0-9]* \[--new-window\] \[https://example.com/flights\]$" "$log"'
 check "  its main process marked with force for the home, before the browser is asked" \
-  'grep -qx "hyprctl -- tapestry-agent claim-pid 1000 codex 3 force" "$log" && before "claim-pid 1000 codex 3 force" "chromium pid="'
+  'grep -qx "hyprctl -- tapestry-agent claim-pid 1000 codex 3 force from 0xe1" "$log" && before "claim-pid 1000 codex 3 force from 0xe1" "chromium pid="'
 check "  the renderer (a child of the browser) isn't marked" '! grep -q "claim-pid 1001" "$log"'
 started=$(sed -n 's/^chromium pid=\([0-9]*\) .*/\1/p' "$log")
 check "  the started process marked too: a transient user service's MainPID, not a scope in the caller's group" \
-  'grep -qx "hyprctl -- tapestry-agent claim-pid $started codex 3 force" "$log" && grep -q "^systemd-run --user --quiet --collect --unit=tapestry-open-[0-9]*-[0-9]* --property=ExitType=cgroup .*--setenv=PATH .*-- [^ ]*sh -c .* [^ ]*/tapestry-open-gate\.[^ ]* chromium --new-window https://example.com/flights$" "$log" && ! grep -q -- "--scope" "$log" && ! grep -q "^setsid" "$log"'
+  'grep -qx "hyprctl -- tapestry-agent claim-pid $started codex 3 force from 0xe1" "$log" && grep -q "^systemd-run --user --quiet --collect --unit=tapestry-open-[0-9]*-[0-9]* --property=ExitType=cgroup .*--setenv=PATH .*-- [^ ]*sh -c .* [^ ]*/tapestry-open-gate\.[^ ]* chromium --new-window https://example.com/flights$" "$log" && ! grep -q -- "--scope" "$log" && ! grep -q "^setsid" "$log"'
 check "  the started process runs only once it is marked, though its service manager resumes a stop" \
-  'before "claim-pid $started codex 3 force" "chromium pid=$started"'
+  'before "claim-pid $started codex 3 force from 0xe1" "chromium pid=$started"'
 check "  claimed under the agent's name (not held: it lapses like any claim), never moved: it opened at home" \
-  'grep -qx "hyprctl -- tapestry-agent claim 0xc0 codex" "$log" && ! grep -q "tapestry-agent hold" "$log" && ! grep -q dispatch "$log"'
+  'grep -qx "hyprctl -- tapestry-agent claim 0xc0 codex from 0xe1" "$log" && ! grep -q "tapestry-agent hold" "$log" && ! grep -q dispatch "$log"'
 check "  arrived Map-only: not stowed" '! grep -q "tapestry-agent stow" "$log"'
 BROWSER_SHOWN=1 BROWSER_WINDOW_PID=1000 open_rc -- https://example.com/shown
 check "  a window that arrived in the working set all the same goes back to the Map" \
@@ -2841,7 +2842,7 @@ NO_WINDOW=1 OPEN_WAIT=1 open_rc -- https://example.com/x
 check "  no window at all: exit 4, after the warm limit" '[[ $rc == 4 && -z $out && $err == *"within 1 s (it was already running)"* ]]'
 NO_USER_MANAGER=1 BROWSER_WINDOW_PID=1000 open_rc -- https://example.com/x
 check "  no user service manager: started under setsid -f, its own session, and marked" \
-  '[[ $rc == 0 ]] && ! grep -q "^systemd-run" "$log" && grep -q "^setsid -f [^ ]*sh -c .* chromium --new-window https://example.com/x$" "$log" && started=$(sed -n "s/^chromium pid=\([0-9]*\) .*/\1/p" "$log") && grep -qx "hyprctl -- tapestry-agent claim-pid $started codex 3 force" "$log"'
+  '[[ $rc == 0 ]] && ! grep -q "^systemd-run" "$log" && grep -q "^setsid -f [^ ]*sh -c .* chromium --new-window https://example.com/x$" "$log" && started=$(sed -n "s/^chromium pid=\([0-9]*\) .*/\1/p" "$log") && grep -qx "hyprctl -- tapestry-agent claim-pid $started codex 3 force from 0xe1" "$log"'
 SYSTEMD_RUN_FAIL=1 BROWSER_WINDOW_PID=1000 open_rc -- https://example.com/x
 check "  a service that won't start: setsid -f instead" '[[ $rc == 0 ]] && grep -q "^systemd-run" "$log" && grep -q "^setsid -f" "$log"'
 printf '[Desktop Entry]\nExec=firefox -P default %%u\n' >"$HOME/.local/share/applications/firefox.desktop"
@@ -3402,6 +3403,20 @@ window_home=$out
 OMARCHY_CANVAS_AGENT_PID=103 agent_rc attach --name fix-bug
 check "agent attach from a tapestry window's agent: the home its window gives it, not the screen's" \
   '[[ $rc == 0 && $window_home == 5 && $out == *"_WORKSPACE=5"* && $err == *"window that started this agent"* && -f $attach_dir/102-1102 ]]'
+own_window=$(sed -n 's/^window //p' "$attach_dir/102-1102")
+OMARCHY_CANVAS_AGENT_PID=103 agent_rc window
+check "  its own window recorded, and still its window once attached (not exit 4)" \
+  '[[ $own_window == 0x* && $rc == 0 && $out == "$own_window" ]]'
+: >"$log"
+OMARCHY_CANVAS_AGENT_PID=103 agent_rc claim 0xe1
+check "  its claims say the window it works from, for the name tab's go-to button" \
+  '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim 0xe1 fix-bug from $own_window" "$log"'
+{ grep -v '^window ' "$attach_dir/102-1102"; echo 'window 0xdead'; } >"$tmp/record" && mv "$tmp/record" "$attach_dir/102-1102"
+: >"$log"
+OMARCHY_CANVAS_AGENT_PID=103 agent_rc window
+check "  a recorded window that closed: none (exit 4), and claims say no window" '[[ $rc == 4 ]]'
+OMARCHY_CANVAS_AGENT_PID=103 agent_rc claim 0xe1
+check "  and its claims name no window" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim 0xe1 fix-bug" "$log"'
 
 OMARCHY_CANVAS_AGENT_PID=722 agent_rc attach --workspace 5 --name pane
 check "agent attach in a tmux pane: the pane's shell is the session, not the tmux server" \

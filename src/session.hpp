@@ -108,8 +108,9 @@ class MapSession {
   // A notification's sender window (`hyprctl tapestry-map window ADDR`, the notifications plugin):
   // with the Map open on its tapestry, the camera glides to its card and the Map leaves with only
   // it. False (the shell focuses it as Omarchy does) for a window with no card in an open Map, or
-  // an agent's.
-  bool bringWindow(PHLWINDOW w);
+  // an agent's. `how`: the tour's leave kind (an agent tab's go-to button brings the agent's own
+  // window the same way, agentGoto).
+  bool bringWindow(PHLWINDOW w, tour::Leave how = tour::Leave::kNotification);
   std::string statusJson() const;
   // `tapestry-agent cards WORKSPACE`: every card on that tapestry's Map, open or closed, as a JSON
   // array (agent_cards.cpp); `[]` for a workspace with no Map.

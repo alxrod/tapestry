@@ -1041,6 +1041,51 @@ nothing. Known limits:
   it transparent before tapestry sends it elsewhere, and it stays so until it is focused. While it
   is Map-only this doesn't show.
 
+## Links
+
+A web link you open from another app (a terminal, a chat, a mail client) goes to your own browser
+window, never to one an agent is working in. A browser puts a link it is handed in the window it
+last took as active, and Omarchy's launcher then focuses the browser's most recently focused
+window. Without tapestry's handler, that is often the agent's:
+
+- you looked at the agent's window from the Map, then went back to your terminal: the link opened
+  as a tab in the agent's window, and the launcher pulled that window into your working set;
+- the agent typed into its window through [focus borrowing](#focus-borrowing) while your browser
+  window kept Hyprland's focus: Chrome still took the agent's window as active, and focusing yours
+  again did nothing, because it already had Hyprland's focus;
+- only the agent's browser windows were open: the link went into one of them.
+
+`tapestry link URL` is what xdg-open and the OpenURI portal run for `http` and `https` links while
+tapestry is enabled. It finds your most recently focused window of the browser (one an agent
+holds never counts; a visible window before one hidden in the Map) and makes it active: focused,
+or when it has Hyprland's focus already, unfocused and focused again (the plugin's
+`tapestry-agent refocus`), so the browser takes it as active too. Then it hands the link on to
+the handler that was there before tapestry's (on Omarchy, `omarchy-browser.desktop`), which opens
+it in that window and focuses it as always. With only the agent's windows open, it tells the
+plugin the browser's next window is yours (`tapestry-agent user-pid`) and asks the browser for a
+new window (`--new-window`). Outside Hyprland, or with no window of the browser open, the link
+goes straight to the handler from before.
+
+The handler is registered in `~/.config/hyprland-mimeapps.list`, which Omarchy's xdg-open reads
+before `mimeapps.list` (`omarchy default browser` writes only `mimeapps.list`), with a hidden
+desktop entry, `~/.local/share/applications/tapestry-link.desktop`. `enable` registers it and
+saves the handler it replaces in `~/.local/state/tapestry/link-handlers`; `refresh` registers it
+again when something wrote over it since (an Omarchy migration that rewrites the list), and keeps
+what it found there as the handler links go to; `disable` puts the saved handlers back, removes
+the list when it held only tapestry's lines, and removes the entry. `tapestry link --register` and
+`--unregister` do those steps alone.
+
+Limits:
+
+- Only links that go through xdg-open or the portal. A browser launched by hand, or an app that
+  starts the browser itself, goes around it.
+- For a new window the browser has to take `--new-window`, which Chromium- and Firefox-family
+  browsers do.
+- A link clicked inside an agent's browser window stays that browser's business: it opens where
+  the browser puts it.
+- The plugin doesn't say which windows an agent held once and let go. A hidden window that isn't
+  claimed now may be one, and it is picked when no visible window of yours is open.
+
 ## When Hyprland crashes
 
 Every load and unload of the plugin adds a line to `~/.local/state/tapestry/loads.log`,

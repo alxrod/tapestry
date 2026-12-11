@@ -308,6 +308,9 @@ hook="$HOME/.config/omarchy/hooks/post-update.d/60-tapestry"
 check "enable adds the post-update hook" 'grep -q "tapestry update --if-needed" "$hook"'
 theme_hook="$HOME/.config/omarchy/hooks/theme-set.d/60-tapestry"
 check "enable adds the theme-set hook" 'grep -q "tapestry theme-changed" "$theme_hook"'
+link_list="$HOME/.config/hyprland-mimeapps.list"
+check "enable makes tapestry link the handler for web links" \
+  'grep -qx "x-scheme-handler/https=tapestry-link.desktop" "$link_list" && grep -qx "Exec=tapestry link %u" "$HOME/.local/share/applications/tapestry-link.desktop"'
 # refresh: a copied plugin file that differs from the package is brought up to date.
 echo stale >"$dock/Dock.qml"
 "$cli" refresh
@@ -377,6 +380,8 @@ check "disable removes the glasses-time widget" '[[ ! -e $glasses_time ]]'
 check "disable drops a tapestry default" '[[ ! -f $modes/default.lua ]]'
 check "disable leaves the theme alone" '[[ $(<"$theme_name") == tokyo-night ]]'
 check "disable removes the theme-set hook" '[[ ! -e $theme_hook ]]'
+check "disable gives web links back: the list it made goes, and its entry" \
+  '[[ ! -e $link_list && ! -e $HOME/.local/share/applications/tapestry-link.desktop && ! -e $HOME/.local/state/tapestry/link-handlers ]]'
 
 # A user with no menu file gets a valid one.
 rm -f "$menu"
@@ -1923,6 +1928,8 @@ EOF2
 # its status answer); a path first answers with ticket 7 (DP_TWO_TICKETS: wait 7 answers ticket 8;
 # DP_PENDING_FOREVER: every wait answers ticket 7 again). GONE_AFTER_ACTION: the window closes on
 # the path (a click on Cancel), so tapestry-agent answers "no such window" from then on.
+# activewindow -j prints $AGENT_FIX/active.json ({} without one); a dispatched hl.dsp.focus of an
+# address writes that window there, as the focused one.
 cat >"$abin/hyprctl" <<'EOF2'
 #!/usr/bin/env bash
 echo "hyprctl $*" >>"$CALLS"
@@ -1953,9 +1960,12 @@ case "$1 ${2:-}" in
     if [[ -n ${PLACE_REPLY:-} ]]; then echo "$PLACE_REPLY"
     elif [[ $4 == g* ]]; then printf '{"id":"%s","x":%s,"y":%s}\n' "$4" "$5" "$6"
     else printf '{"x":%s,"y":%s}\n' "$4" "$5"; fi ;;
+  "activewindow -j") cat "$AGENT_FIX/active.json" 2>/dev/null || echo '{}' ;;
   tapestry-agent*)
     if [[ -f $AGENT_FIX/dp-acted ]]; then echo "no such window"; else echo "${AGENT_REPLY:-ok}"; fi ;;
-  dispatch*) echo "${DISPATCH_REPLY:-ok}" ;;
+  dispatch*)
+    if [[ $* =~ hl\.dsp\.focus\(.*address:(0x[0-9a-fA-F]+) ]]; then printf '{"address":"%s"}\n' "${BASH_REMATCH[1]}" >"$AGENT_FIX/active.json"; fi
+    echo "${DISPATCH_REPLY:-ok}" ;;
   "deskpilot status")
     if [[ -n ${DP_STATUS:-} ]]; then echo "$DP_STATUS"
     elif [[ -f $AGENT_FIX/dp-loaded ]]; then echo '{"ok":true,"version":"x","path":"/x.so","busy":false,"queued":0}'
@@ -3727,6 +3737,91 @@ check "  (group's sub-verbs: the real ones only, each with its own flags)" \
     usage_flags group create | grep -qx -- --json && ! usage_flags group move | grep -qx -- --json && ! usage_flags close | grep -qx -- --json'
 
 # tapestry-present states its limits in words an agent can't miss.
+# tapestry link: web links go to the user's own browser window, never an agent's. A HOME of its
+# own, with Google Chrome as the browser behind Omarchy's omarchy-browser.desktop, and no system
+# data dirs (none of the build machine's desktop files). The agent hyprctl stub above answers
+# from $lfix: clients.json, active.json, and $AGENT_CLAIMS as the plugin's claims.
+lfix="$tmp/link" lhome="$tmp/link/home" lbin="$tmp/link/bin"
+lapps="$lhome/.local/share/applications"
+llist="$lhome/.config/hyprland-mimeapps.list"
+lsaved="$lhome/.local/state/tapestry/link-handlers"
+mkdir -p "$lapps" "$lbin" "$lfix/share" "$lhome/.config"
+printf '[Desktop Entry]\nName=Google Chrome\nExec=google-chrome-stable %%U\nStartupWMClass=google-chrome\n' >"$lapps/google-chrome.desktop"
+printf '[Desktop Entry]\nName=Browser\nExec=omarchy-launch-browser %%U\n' >"$lapps/omarchy-browser.desktop"
+for cmd in omarchy-launch-browser google-chrome-stable; do
+  printf '#!/usr/bin/env bash\necho "%s $*" >>"$CALLS"\n' "$cmd" >"$lbin/$cmd"
+done
+printf '#!/usr/bin/env bash\necho google-chrome.desktop\n' >"$lbin/omarchy-cmd-default-browser"
+chmod +x "$lbin"/*
+printf '%s\n' '[Default Applications]' 'x-scheme-handler/http=omarchy-browser.desktop' \
+  'x-scheme-handler/https=omarchy-browser.desktop' 'text/html=omarchy-browser.desktop' >"$llist"
+# link_rc ARGS...: tapestry link in that HOME, with $out, $err and $rc, and a fresh log.
+link_rc() {
+  : >"$log"
+  out=$(HOME="$lhome" XDG_DATA_HOME="" XDG_DATA_DIRS="$lfix/share" PATH="$lbin:$abin:$PATH" AGENT_FIX="$lfix" \
+    HYPRLAND_INSTANCE_SIGNATURE="${SIG-test}" "$cli" link "$@" 2>"$tmp/link-err") && rc=0 || rc=$?
+  err=$(<"$tmp/link-err")
+}
+lclient() { # lclient ADDRESS PID CLASS FOCUS [HIDDEN]
+  printf '{"address":"%s","mapped":true,"hidden":%s,"class":"%s","pid":%s,"focusHistoryID":%s}' "$1" "${5:-false}" "$3" "$2" "$4"
+}
+lclients() { local IFS=,; echo "[$*]" >"$lfix/clients.json"; }
+link_rc --register
+check "link --register: tapestry's entry handles http and https; other types kept" \
+  '[[ $rc == 0 ]] && grep -qx "x-scheme-handler/http=tapestry-link.desktop" "$llist" && grep -qx "x-scheme-handler/https=tapestry-link.desktop" "$llist" && grep -qx "text/html=omarchy-browser.desktop" "$llist" && [[ $(grep -c "^x-scheme-handler/https=" "$llist") == 1 ]]'
+check "  its desktop entry runs tapestry link, hidden from launchers" \
+  'grep -qx "Exec=tapestry link %u" "$lapps/tapestry-link.desktop" && grep -qx "NoDisplay=true" "$lapps/tapestry-link.desktop"'
+check "  the handler from before is saved" \
+  'grep -qx "x-scheme-handler/https=omarchy-browser.desktop" "$lsaved" && grep -qx "x-scheme-handler/http=omarchy-browser.desktop" "$lsaved"'
+link_rc --register
+check "  registering twice never saves tapestry's own" \
+  '! grep -q "tapestry-link" "$lsaved" && grep -qx "x-scheme-handler/https=omarchy-browser.desktop" "$lsaved"'
+sed -i 's|^x-scheme-handler/https=.*|x-scheme-handler/https=firefox.desktop|' "$llist"
+link_rc --register
+check "  a list rewritten since: taken back, and the new handler is the one links go to" \
+  'grep -qx "x-scheme-handler/https=tapestry-link.desktop" "$llist" && grep -qx "x-scheme-handler/https=firefox.desktop" "$lsaved" && [[ $(grep -c "^x-scheme-handler/https=" "$lsaved") == 1 ]]'
+sed -i 's|^x-scheme-handler/https=.*|x-scheme-handler/https=omarchy-browser.desktop|' "$llist"
+link_rc --register
+# The user's Chrome window 0xb0, the agent's 0xa0 (claimed, focused since), a terminal 0xc0 focused.
+lclients "$(lclient 0xa0 1500 google-chrome 1)" "$(lclient 0xb0 1500 google-chrome 3)" "$(lclient 0xc0 600 kitty 0)"
+echo '{"address":"0xc0"}' >"$lfix/active.json"
+AGENT_CLAIMS='[{"address":"0xa0"}]' link_rc https://example.com/a
+check "link URL: the user's own browser window focused, then the link handed to the handler from before" \
+  '[[ $rc == 0 ]] && grep -qF "hyprctl dispatch hl.dsp.focus({ window = \"address:0xb0\" })" "$log" && before "address:0xb0" "omarchy-launch-browser https://example.com/a"'
+check "  the agent's window, focused more recently, is never touched" '! grep -q 0xa0 "$log"'
+echo '{"address":"0xb0"}' >"$lfix/active.json"
+AGENT_CLAIMS='[{"address":"0xa0"}]' link_rc https://example.com/b
+check "  already focused (an agent may have typed into its window since): refocused, then delivered" \
+  '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent refocus 0xb0" "$log" && ! grep -q "hl.dsp.focus" "$log" && before "tapestry-agent refocus 0xb0" "omarchy-launch-browser https://example.com/b"'
+lclients "$(lclient 0xb1 1500 google-chrome 1 true)" "$(lclient 0xb2 1500 google-chrome 4)" "$(lclient 0xc0 600 kitty 0)"
+echo '{"address":"0xc0"}' >"$lfix/active.json"
+link_rc https://example.com/c
+check "  a visible window of the user's before one hidden in the Map" \
+  '[[ $rc == 0 ]] && grep -qF "address:0xb2" "$log" && ! grep -q 0xb1 "$log" && grep -qx "omarchy-launch-browser https://example.com/c" "$log"'
+lclients "$(lclient 0xa0 1500 google-chrome 1)" "$(lclient 0xc0 600 kitty 0)"
+AGENT_CLAIMS='[{"address":"0xa0"}]' link_rc https://example.com/d
+check "  only the agent's windows: the plugin told the next window is the user's, then a new window" \
+  '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent user-pid 1500" "$log" && before "user-pid 1500" "google-chrome-stable --new-window https://example.com/d" && ! grep -q "^omarchy-launch-browser" "$log"'
+lclients "$(lclient 0xc0 600 kitty 0)"
+link_rc https://example.com/e
+check "  no browser window: straight to the handler" \
+  '[[ $rc == 0 ]] && grep -qx "omarchy-launch-browser https://example.com/e" "$log" && ! grep -q "hl.dsp.focus\|tapestry-agent" "$log"'
+SIG="" link_rc https://example.com/f
+check "  outside Hyprland: straight to the handler" '[[ $rc == 0 ]] && grep -qx "omarchy-launch-browser https://example.com/f" "$log" && ! grep -q "^hyprctl" "$log"'
+link_rc
+check "  no URL: usage" '[[ $rc == 1 ]]'
+link_rc --unregister
+check "link --unregister: the handlers from before come back; the entry and the saved file go" \
+  '[[ $rc == 0 ]] && grep -qx "x-scheme-handler/http=omarchy-browser.desktop" "$llist" && grep -qx "x-scheme-handler/https=omarchy-browser.desktop" "$llist" && grep -qx "text/html=omarchy-browser.desktop" "$llist" && [[ ! -e $lapps/tapestry-link.desktop && ! -e $lsaved ]]'
+rm -f "$llist"
+link_rc --register
+check "  a list tapestry made: only its lines" \
+  '[[ $(<"$llist") == $'"'"'[Default Applications]\nx-scheme-handler/http=tapestry-link.desktop\nx-scheme-handler/https=tapestry-link.desktop'"'"' ]]'
+link_rc https://example.com/g
+check "  with nothing from before: Omarchy's browser entry" '[[ $rc == 0 ]] && grep -qx "omarchy-launch-browser https://example.com/g" "$log"'
+link_rc --unregister
+check "  and is removed by --unregister" '[[ $rc == 0 && ! -e $llist ]]'
+
 present_md="$root/agents/skills/tapestry-present/SKILL.md"
 check "tapestry-present: at most 3 flights, 3 trains, 4 restaurants, 4 bars" \
   'grep -q "| 3 flights |" "$present_md" && grep -q "| 3 trains |" "$present_md" && grep -q "| 4 restaurants |" "$present_md" && grep -q "| 4 bars |" "$present_md" && grep -q "swap, don.t add" "$present_md"'

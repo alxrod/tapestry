@@ -62,6 +62,8 @@
 #                            them back on, workspace and windows as they were
 #   tapestry glasses-simulate off  End it, as an unplug: the laptop's bar and theme come back
 #   tapestry glasses-simulate  Say whether it is on, where, and for how long
+#   tapestry link URL        Open a web link in your own browser window, never an agent's; what
+#                            xdg-open runs for web links while tapestry is enabled
 #   tapestry agent home      For a coding agent: the tapestry workspace it was started from.
 #                            Every agent verb exits 4 when the agent wasn't started from a
 #                            tapestry and has none attached, and 5 when it must run outside the
@@ -197,6 +199,14 @@ STUB="$STATE_HOME/omarchy/toggles/hypr/tapestry.lua"
 # Run by `omarchy update` after system packages (before AUR updates): refreshes the copied shell
 # plugins, and installs a newer release or the plugin built for a Hyprland that changed under it.
 UPDATE_HOOK="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/hooks/post-update.d/60-tapestry"
+# Links (cmd_link): the handler xdg-open and the OpenURI portal run for web links while tapestry is
+# enabled. Omarchy's xdg-open reads hyprland-mimeapps.list before mimeapps.list; the handler that
+# was there before is kept in LINK_SAVED and is where links go once a window is chosen.
+LINK_ID=tapestry-link.desktop
+LINK_DESKTOP="${XDG_DATA_HOME:-$HOME/.local/share}/applications/$LINK_ID"
+LINK_LIST="${XDG_CONFIG_HOME:-$HOME/.config}/hyprland-mimeapps.list"
+LINK_SAVED="$STATE_HOME/tapestry/link-handlers"
+LINK_TYPES=(x-scheme-handler/http x-scheme-handler/https)
 HYPRLAND_BIN=${OMARCHY_CANVAS_HYPRLAND:-/usr/bin/Hyprland}
 YAY=${OMARCHY_CANVAS_YAY:-yay}
 # install.sh, as the package ships it: downloads and installs prebuilt packages (or builds the
@@ -696,14 +706,15 @@ welcome_upgrade() {
   fi
 }
 
-# `refresh`: the copies, the skill's links while tapestry is enabled, and the welcome window for
-# a user who enabled tapestry before it existed. With --restart-shell, the welcome window's
-# Refresh: the shell runs the copies it loaded, so it restarts, which closes the window; it opens
-# again once the shell answers.
+# `refresh`: the copies, the skill's links and the link handler while tapestry is enabled, and the
+# welcome window for a user who enabled tapestry before it existed. With --restart-shell, the
+# welcome window's Refresh: the shell runs the copies it loaded, so it restarts, which closes the
+# window; it opens again once the shell answers.
 cmd_refresh() {
   refresh_copies
   if [[ -f $STUB ]]; then
     skill_sync
+    link_register
     agent_tools_prepare
   fi
   welcome_upgrade
@@ -1066,6 +1077,224 @@ migrate_from_canvas() {
   fi
 }
 
+# The desktop entry file for ID: the first in the XDG data dirs' applications folders, in XDG order.
+desktop_file() {
+  local dir dirs
+  IFS=: read -r -a dirs <<<"${XDG_DATA_HOME:-$HOME/.local/share}:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+  for dir in "${dirs[@]}"; do
+    [[ -n $dir && -f $dir/applications/$1 ]] || continue
+    echo "$dir/applications/$1"
+    return 0
+  done
+  return 1
+}
+
+# The handler LINK_LIST's [Default Applications] names for TYPE (its first), or nothing.
+link_list_get() {
+  [[ -f $LINK_LIST ]] || return 0
+  awk -v type="$1" '
+    /^\[/ { in_default = ($0 == "[Default Applications]"); next }
+    in_default && index($0, type "=") == 1 { v = substr($0, length(type) + 2); sub(/;.*/, "", v); print v; exit }' "$LINK_LIST"
+}
+
+# TYPE's line in LINK_LIST's [Default Applications] says VALUE (none: the line goes); the file and
+# the section are made when missing. Written in place, so a list that is a link stays one.
+link_list_set() {
+  local type=$1 value=${2:-} tmp
+  mkdir -p "$(dirname "$LINK_LIST")"
+  [[ -f $LINK_LIST ]] || printf '[Default Applications]\n' >"$LINK_LIST"
+  grep -qx '\[Default Applications\]' "$LINK_LIST" || printf '[Default Applications]\n' >>"$LINK_LIST"
+  tmp=$(mktemp "${TMPDIR:-/tmp}/tapestry-link.XXXXXX")
+  awk -v type="$type" -v value="$value" '
+    function put() { if (!done && value != "") print type "=" value; done = 1 }
+    /^\[/ { if (in_default) put(); in_default = ($0 == "[Default Applications]") }
+    in_default && index($0, type "=") == 1 { put(); next }
+    { print }
+    END { if (in_default) put() }' "$LINK_LIST" >"$tmp"
+  cat "$tmp" >"$LINK_LIST"
+  rm -f "$tmp"
+}
+
+# The handler LINK_LIST named for TYPE before tapestry's took its place (nothing: none did).
+link_saved_get() {
+  [[ -f $LINK_SAVED ]] || return 0
+  sed -n "s|^$1=||p" "$LINK_SAVED" | head -n 1
+}
+
+link_saved_set() { # link_saved_set TYPE HANDLER
+  local tmp
+  mkdir -p "$(dirname "$LINK_SAVED")"
+  touch "$LINK_SAVED"
+  tmp=$(mktemp "$LINK_SAVED.XXXXXX")
+  grep -v "^$1=" "$LINK_SAVED" >"$tmp" || true
+  printf '%s=%s\n' "$1" "$2" >>"$tmp"
+  mv "$tmp" "$LINK_SAVED"
+}
+
+# enable and refresh: tapestry's entry handles web links. A handler written in its place since
+# (an Omarchy migration that rewrote the list) is taken back, and kept as the one links go to.
+# Writes nothing when all is as it should be, so a refresh changes no file.
+link_register() {
+  local type current entry
+  entry=$(printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Tapestry links' 'NoDisplay=true' \
+    'Exec=tapestry link %u' 'MimeType=x-scheme-handler/http;x-scheme-handler/https;')
+  if [[ ! -f $LINK_DESKTOP || $(<"$LINK_DESKTOP") != "$entry" ]]; then
+    mkdir -p "$(dirname "$LINK_DESKTOP")"
+    printf '%s\n' "$entry" >"$LINK_DESKTOP"
+  fi
+  for type in "${LINK_TYPES[@]}"; do
+    current=$(link_list_get "$type")
+    [[ $current != "$LINK_ID" ]] || continue
+    link_saved_set "$type" "$current"
+    link_list_set "$type" "$LINK_ID"
+  done
+}
+
+# disable: the handlers from before come back (none: tapestry's lines go), and a list that held
+# only tapestry's lines goes with them.
+link_unregister() {
+  local type
+  for type in "${LINK_TYPES[@]}"; do
+    [[ $(link_list_get "$type") == "$LINK_ID" ]] || continue
+    link_list_set "$type" "$(link_saved_get "$type")"
+  done
+  if [[ -f $LINK_LIST ]] && ! grep -qv -e '^\[Default Applications\]$' -e '^$' "$LINK_LIST"; then
+    rm -f "$LINK_LIST"
+  fi
+  rm -f "$LINK_DESKTOP" "$LINK_SAVED"
+}
+
+# Where links go: the handler from before tapestry's, else Omarchy's browser entry, else
+# xdg-settings' default browser. Never tapestry's own entry: that would hand the link back here.
+link_target() {
+  local saved
+  saved=$(link_saved_get x-scheme-handler/https)
+  if [[ -n $saved && $saved != "$LINK_ID" ]]; then
+    echo "$saved"
+    return
+  fi
+  if desktop_file omarchy-browser.desktop >/dev/null; then
+    echo omarchy-browser.desktop
+    return
+  fi
+  saved=$(xdg-settings get default-web-browser 2>/dev/null) || saved=""
+  [[ $saved == "$LINK_ID" ]] || echo "$saved"
+}
+
+# The browser behind TARGET (through omarchy-cmd-default-browser, or xdg-settings, for Omarchy's
+# omarchy-browser.desktop, which only hands over to it): sets LINK_EXEC (its command) and
+# LINK_CLASS (a regex for its windows' class: StartupWMClass, else the command's name without
+# -stable). Fails when there is no such entry.
+link_app() {
+  local real=$1 file
+  if [[ $real == omarchy-browser.desktop ]]; then
+    real=""
+    if command -v omarchy-cmd-default-browser >/dev/null 2>&1; then
+      real=$(omarchy-cmd-default-browser 2>/dev/null) || real=""
+    fi
+    if [[ -z $real || $real == omarchy-browser.desktop ]]; then
+      real=$(xdg-settings get default-web-browser 2>/dev/null) || real=""
+    fi
+    [[ -n $real && $real != omarchy-browser.desktop && $real != "$LINK_ID" ]] || return 1
+  fi
+  file=$(desktop_file "$real") || return 1
+  LINK_EXEC=$(sed -n 's/^Exec=\([^ ]*\).*/\1/p' "$file" | head -n 1)
+  [[ -n $LINK_EXEC ]] || return 1
+  LINK_CLASS=$(sed -n 's/^StartupWMClass=//p' "$file" | head -n 1)
+  if [[ -n $LINK_CLASS ]]; then
+    LINK_CLASS="^$LINK_CLASS\$"
+  else
+    LINK_CLASS="^$(basename "$LINK_EXEC" -stable).*\$"
+  fi
+}
+
+# Makes window ADDR the one Hyprland and its app last took as active, and waits until it is. A
+# window that already has Hyprland's focus can still not be its browser's active one (an agent
+# typed into another window of the same browser through focus borrowing), and focusing it again
+# does nothing, so the plugin's `refocus` takes focus away and gives it back (~50 ms later). Waits
+# up to half a second for Hyprland to report ADDR active, so the link is delivered only after
+# that; never fails the link.
+link_activate() {
+  local active i
+  active=$(hyprctl activewindow -j 2>/dev/null | jq -r '.address // empty' 2>/dev/null) || active=""
+  if [[ $active == "$1" ]]; then
+    hyprctl -- tapestry-agent refocus "$1" >/dev/null 2>&1 || true
+  else
+    hyprctl dispatch "hl.dsp.focus({ window = \"address:$1\" })" >/dev/null 2>&1 || true
+  fi
+  for ((i = 0; i < 50; i++)); do
+    active=$(hyprctl activewindow -j 2>/dev/null | jq -r '.address // empty' 2>/dev/null) || active=""
+    [[ $active != "$1" ]] || return 0
+    sleep 0.01
+  done
+  return 0
+}
+
+# Runs TARGET's desktop entry with URL, as its Exec line says (URL in place of %u, %U, %f or %F;
+# the other field codes dropped; after the rest when it has none of those).
+link_deliver() {
+  local target=$1 url=$2 file line word words=() args=() placed=""
+  if [[ $target == "$LINK_ID" ]] || ! file=$(desktop_file "$target"); then
+    echo "tapestry: no desktop entry $target to open $url with" >&2
+    exit 1
+  fi
+  line=$(sed -n 's/^Exec=//p' "$file" | head -n 1)
+  read -r -a words <<<"$line"
+  for word in "${words[@]}"; do
+    case $word in
+      %u | %U | %f | %F) args+=("$url") placed=1 ;;
+      %%) args+=(%) ;;
+      %?) ;;
+      *) args+=("$word") ;;
+    esac
+  done
+  ((${#args[@]})) || { echo "tapestry: $target has no command to open $url with" >&2; exit 1; }
+  [[ -n $placed ]] || args+=("$url")
+  exec "${args[@]}"
+}
+
+# `link URL`: opens a web link in the user's own browser window, never in one an agent holds. A
+# browser puts a link it is handed in the window it last took as active: an agent's window when
+# the user last looked at it from the Map, or when the agent typed into it through focus
+# borrowing, and Omarchy's launcher then focuses that window, pulling it into the working set. So
+# the user's most recent window of that browser (the visible ones before those hidden in the Map)
+# is made active first, and the link goes to the handler from before, as it always did. With only
+# the agent's windows open, the browser opens a new window, which the plugin is told is the
+# user's. The plugin doesn't say which windows an agent held once and let go: a hidden, unclaimed
+# window may be one, and is picked only when no visible window of the user's is open.
+# `link --register` and `--unregister`: enable and refresh's part, and disable's.
+cmd_link() {
+  case ${1:-} in
+    --register) link_register; return ;;
+    --unregister) link_unregister; return ;;
+  esac
+  (($# == 1)) && [[ -n $1 ]] || usage 1
+  local url=$1 target clients claimed mine theirs
+  target=$(link_target)
+  [[ -n $target ]] || { echo "tapestry: no web browser to open $url in" >&2; exit 1; }
+  if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] && link_app "$target"; then
+    clients=$(hyprctl clients -j 2>/dev/null) || clients='[]'
+    claimed=$(hyprctl tapestry-status 2>/dev/null | jq -c '[.agent_claims[]?.address]' 2>/dev/null) || claimed=""
+    [[ -n $claimed ]] || claimed='[]'
+    # focusHistoryID: 0 is the most recently focused; -1, never.
+    mine=$(jq -r --arg re "$LINK_CLASS" --argjson claimed "$claimed" '
+      [.[] | select(.mapped and ((.class // "") | test($re; "i")) and (.address as $a | $claimed | any(. == $a) | not))]
+      | sort_by([.hidden, (if .focusHistoryID < 0 then 1e9 else .focusHistoryID end)]) | first | .address // empty' \
+      <<<"$clients" 2>/dev/null) || mine=""
+    if [[ -n $mine ]]; then
+      link_activate "$mine"
+    else
+      theirs=$(jq -r --arg re "$LINK_CLASS" '[.[] | select(.mapped and ((.class // "") | test($re; "i")))] | first | .pid // empty' \
+        <<<"$clients" 2>/dev/null) || theirs=""
+      if [[ -n $theirs ]] && command -v "$LINK_EXEC" >/dev/null 2>&1; then
+        hyprctl -- tapestry-agent user-pid "$theirs" >/dev/null 2>&1 || true
+        exec "$LINK_EXEC" --new-window "$url"
+      fi
+    fi
+  fi
+  link_deliver "$target" "$url"
+}
+
 cmd_enable() {
   local reopen=""
   case ${1:-} in
@@ -1096,6 +1325,7 @@ cmd_enable() {
   menu_add
   hook_add
   theme_hook_add
+  link_register
   reload
   load_plugin
   refresh_shell
@@ -1150,6 +1380,7 @@ cmd_disable() {
   chrome_a11y_undo
   clone_remove "$WELCOME_ID"
   menu_remove
+  link_unregister
   theme_remove
   rm -f "$THEME_BEFORE" "$SCREEN"
   # A tapestry default would otherwise stay saved for a layout that no longer loads.
@@ -4598,6 +4829,7 @@ case ${1:-} in
   glasses-theme) shift; cmd_glasses_theme "$@" ;;
   dev) shift; cmd_dev "$@" ;;
   agent) shift; cmd_agent "$@" ;;
+  link) shift; cmd_link "$@" ;;
   welcome) shift; cmd_welcome "$@" ;;
   onboarding) shift; cmd_onboarding "$@" ;;
   -h | --help | help) usage 0 ;;

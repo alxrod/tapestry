@@ -3793,7 +3793,9 @@ agent_browser() {
   case $base in
     google-chrome* | chrome*) BROWSER_KIND=chromium BROWSER_COMMS+="chrome " ;;
     chromium* | brave* | vivaldi* | microsoft-edge* | opera* | helium*) BROWSER_KIND=chromium ;;
-    firefox* | zen* | librewolf* | mullvad* | waterfox*) BROWSER_KIND=firefox BROWSER_COMMS+="${base%%-*} " ;;
+    # Firefox's main process runs as firefox-bin, not firefox: without that name a running Firefox
+    # looked like a cold start, and its new window went unclaimed into the working set.
+    firefox* | zen* | librewolf* | mullvad* | waterfox*) BROWSER_KIND=firefox BROWSER_COMMS+="${base%%-*} ${base%%-*}-bin " ;;
     *) BROWSER_KIND=other ;;
   esac
 }

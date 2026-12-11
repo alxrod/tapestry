@@ -3415,6 +3415,63 @@ void TestAgentWindowsOpen() {
   CHECK(b.lastActionAt(0x30) == 30000.0);
   b.claim(0x30, "", 30500, 99000);
   CHECK(b.lastActionAt(0x30) == 30500.0);
+
+  // A process the user also works in (it owns a window nobody claimed): a new window from it is
+  // the user's, however recently the agent acted on another of its windows. A browser runs every
+  // window from one process, so the user's SUPER+SHIFT+B while the agent clicks would otherwise
+  // open claimed and Map-only.
+  {
+    ClaimStore u;
+    constexpr Address kAgentWin = 0x30;
+    const std::vector<ClaimedWindow> one = {{kAgentWin, 800}};
+    u.claim(kAgentWin, "claude", 1000);
+    u.mark(kAgentWin, std::nullopt, 2000);
+    auto o = decideOpen(u, 800, 0, one, 0, 300, 2500, /*process_has_user_window=*/true);
+    CHECK(!o.belongs_to_agent && !o.follow);
+    // Without a window of the user's, it still follows the agent.
+    o = decideOpen(u, 800, 0, one, 0, 300, 2500, false);
+    CHECK(o.belongs_to_agent && o.follow == kAgentWin);
+    // Its parent still decides: a dialog of the agent's window stays the agent's.
+    o = decideOpen(u, 800, kAgentWin, one, 0, 300, 2500, true);
+    CHECK(o.belongs_to_agent && o.follow == kAgentWin);
+    // An agent's pid mark still decides: agent open asked for this window.
+    u.claimPid(800, 2600, 4, true);
+    o = decideOpen(u, 800, 0, one, 0, 800, 2700, true);
+    CHECK(o.belongs_to_agent && o.workspace == 4);
+    u.claimPid(800, 2600, 4);
+    o = decideOpen(u, 800, 0, one, 0, 300, 2700, true);
+    CHECK(o.belongs_to_agent && o.workspace == 4);
+  }
+
+  // A user mark (user-pid): the next window from that process is the user's, even while the agent
+  // acts on another of its windows and the user has no window of it (a link with only agent
+  // windows open); once, within kPidMarkMs.
+  {
+    ClaimStore u;
+    constexpr Address kAgentWin = 0x40;
+    const std::vector<ClaimedWindow> one = {{kAgentWin, 900}};
+    u.claim(kAgentWin, "claude", 1000);
+    u.mark(kAgentWin, std::nullopt, 2000);
+    u.userPid(900, 2100);
+    auto o = decideOpen(u, 900, 0, one, 0, 300, 2500, false);
+    CHECK(!o.belongs_to_agent && u.pidMarks().empty());
+    o = decideOpen(u, 900, 0, one, 0, 300, 2600, false);
+    CHECK(o.belongs_to_agent && o.follow == kAgentWin);  // used up: the rule as before
+    // The last mark set for a pid wins: an agent mark after a user mark is the agent's.
+    u.userPid(900, 3000);
+    u.claimPid(900, 3100, 4, true);
+    o = decideOpen(u, 900, 0, one, 0, 300, 3200, false);
+    CHECK(o.belongs_to_agent && o.workspace == 4);
+    u.claimPid(900, 3300, 4, true);
+    u.userPid(900, 3400);
+    o = decideOpen(u, 900, 0, one, 0, 300, 3500, false);
+    CHECK(!o.belongs_to_agent);
+    // A lapsed user mark is dropped: with the agent acting again, the window follows it.
+    u.mark(kAgentWin, std::nullopt, 4000 + kPidMarkMs - 100);
+    u.userPid(900, 4000);
+    o = decideOpen(u, 900, 0, one, 0, 300, 4000 + kPidMarkMs, false);
+    CHECK(o.belongs_to_agent && o.follow == kAgentWin);
+  }
 }
 
 void TestAgentWindowsKeepFocus() {

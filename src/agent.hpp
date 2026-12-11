@@ -102,6 +102,7 @@ struct PidMark {
   double at_ms = 0;
   std::optional<int> workspace;  // a numbered workspace id; none: the window stays where it opens
   bool force = false;            // the window is the agent's even while the user is in that process
+  bool user = false;             // user-pid: the window is the user's (the agent's fields unused)
 };
 
 struct Claim {
@@ -171,6 +172,11 @@ class ClaimStore {
   void claimPid(int pid, double now_ms, std::optional<int> workspace = std::nullopt, bool force = false) {
     pid_marks_[pid] = PidMark{now_ms, workspace, force};
   }
+
+  // Marks `pid`'s next window, within kPidMarkMs, as the user's (user-pid): tapestry link asked
+  // the user's browser for a window while every window of it is the agent's. It shares claimPid's
+  // slot: whichever was set last for `pid` decides.
+  void userPid(int pid, double now_ms) { pid_marks_[pid] = PidMark{now_ms, std::nullopt, false, true}; }
 
   // A window `pid` opened takes its mark: the mark once, and only within kPidMarkMs of it.
   std::optional<PidMark> takePidMark(int pid, double now_ms) {
@@ -584,10 +590,16 @@ struct OpenDecision {
 // opens from a claimed window is theirs). It is then claimed like `claim`, for the agent holding
 // the window it follows (none for a mark), dated by the action it came from. A forced pid mark
 // decides it alone: the agent's, on the mark's workspace, wherever the user is.
+// In a process the user also works in (`process_has_user_window`: it owns a mapped window nobody
+// claimed, besides this one), only the parent or a pid mark makes a window the agent's: one process
+// runs all of a browser's windows, so "the agent acted on a window of this process" says nothing
+// about who asked for this one. A user mark (user-pid) makes it the user's.
 inline OpenDecision decideOpen(ClaimStore& store, int pid, Address parent,
                                std::span<const ClaimedWindow> claimed, Address focused,
-                               std::optional<int> focused_pid, double now_ms) {
+                               std::optional<int> focused_pid, double now_ms,
+                               bool process_has_user_window = false) {
   const auto mark = pid > 0 ? store.takePidMark(pid, now_ms) : std::nullopt;
+  if (mark && mark->user) return {};
   OpenDecision d;
   if (mark && mark->force) {
     d.belongs_to_agent = true;
@@ -598,7 +610,7 @@ inline OpenDecision decideOpen(ClaimStore& store, int pid, Address parent,
   if (pid > 0 && focused_pid == pid) return {};
   if (parent && store.actedWithin(parent, kOpenFollowsActionMs, now_ms)) {
     d.follow = parent;
-  } else if (pid > 0) {
+  } else if (pid > 0 && !process_has_user_window) {
     std::optional<double> latest;
     for (const auto& c : claimed) {
       if (c.pid != pid || !store.actedWithin(c.address, kOpenFollowsActionMs, now_ms)) continue;

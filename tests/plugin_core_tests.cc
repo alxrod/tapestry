@@ -18,6 +18,7 @@
 #include "group_thumbs.hpp"
 #include "hook_status.hpp"
 #include "island.hpp"
+#include "level_transition.hpp"
 #include "json_escape.hpp"
 #include "map_gestures.hpp"
 #include "map_only_park.hpp"
@@ -6480,6 +6481,123 @@ void TestNestedGroupThumbs() {
   }
 }
 
+// Moving between window-group levels: where a Map frame draws each item (level_transition.hpp),
+// and the frames between two levels, there and back, and changing course partway.
+void TestLevelTransition() {
+  namespace lt = level_transition;
+  const Bounds view{0, 0, 1600, 900};
+  const auto card_at = [](Id id, Bounds content) {
+    PresentedCard c;
+    c.window = id;
+    c.hits.title = {content.x, content.y - 30, content.width, 30};
+    c.hits.content = content;
+    c.bounds = {content.x, content.y - 30, content.width, content.height + 30};
+    return c;
+  };
+  // Group 2 holds windows 3 and 4 and group 5; group 5 holds window 6.
+  const auto members_of = [](GroupId g) {
+    std::vector<std::pair<Id, Bounds>> out;
+    if (g == 2)
+      out = {{3, Bounds{0, 0, 800, 600}}, {4, Bounds{900, 0, 400, 600}}, {groupCardId(5), Bounds{1400, 0, 600, 400}}};
+    if (g == 5) out = {{6, Bounds{0, 0, 800, 600}}};
+    return out;
+  };
+
+  // The top level: window 1's card and group 2's card.
+  const auto win = card_at(1, {100, 130, 400, 300});
+  const auto grp = card_at(groupCardId(2), {600, 130, 300, 200});
+  const auto top = lt::placesOf(std::vector<PresentedCard>{win, grp}, view, members_of);
+  // Each card, then after a group's card its members in its own Map's order, a group among them
+  // followed by its own members.
+  CHECK(top.size() == 6);
+  CHECK(top[0].item == 1 && top[0].rect == win.hits.content && top[0].card == 1.0 && top[0].depth == 0);
+  CHECK(top[0].clip == view);
+  CHECK(top[1].item == groupCardId(2) && top[1].rect == grp.bounds && top[1].card == 1.0);
+  // The thumbnails are where renderGroupCard draws them, held to the card's body.
+  const auto thumbs =
+      groupThumbRects({{0, 0, 800, 600}, {900, 0, 400, 600}, {1400, 0, 600, 400}}, groupBodyRect(grp));
+  CHECK(top[2].item == 3 && top[2].rect == thumbs[0] && top[2].card == 0.0 && top[2].depth == 1);
+  CHECK(top[3].item == 4 && top[3].rect == thumbs[1]);
+  CHECK(top[4].item == groupCardId(5) && top[4].rect == thumbs[2] && top[4].depth == 1);
+  CHECK(top[5].item == 6 && top[5].depth == 2 && Inside(top[5].rect, thumbs[2]));
+  CHECK(Inside(top[2].rect, top[2].clip) && Inside(top[2].clip, groupBodyRect(grp)));
+
+  // Group 2's own Map: windows 3 and 4 and group 5's card, as cards.
+  const auto inside = lt::placesOf(
+      std::vector<PresentedCard>{card_at(3, {100, 200, 400, 300}), card_at(4, {550, 200, 200, 300}),
+                                 card_at(groupCardId(5), {1000, 230, 300, 200})},
+      view, members_of);
+  CHECK(inside.size() == 4);  // 3, 4, group 5, and window 6 on group 5's card
+
+  const auto find = [](const std::vector<lt::Drawn>& drawn, Id id) -> const lt::Drawn* {
+    for (const auto& d : drawn)
+      if (d.place.item == id) return &d;
+    return nullptr;
+  };
+  // Going in, at the start: the level left as it was, group 2's members still its thumbnails.
+  const auto start = lt::blend(top, inside, 0.0, 0.0, view);
+  CHECK(find(start, 1)->role == lt::Role::kLeaving && find(start, 1)->place.alpha == 1.0);
+  CHECK(find(start, groupCardId(2))->role == lt::Role::kLeaving);
+  CHECK(find(start, 3)->role == lt::Role::kMoving && find(start, 3)->place.rect == top[2].rect);
+  CHECK(find(start, 3)->place.card == 0.0);
+  CHECK(find(start, 3)->place.clip == view);  // not held to the group's body on its way
+  // What fades out is drawn first; what moves last, on top, outer before inner.
+  CHECK(start.front().role == lt::Role::kLeaving && start.back().role == lt::Role::kMoving);
+  CHECK(start.back().place.item == 6);
+
+  // Halfway: half faded, the members between thumbnail and card.
+  const auto mid = lt::blend(top, inside, 0.5, 0.5, view);
+  CHECK(find(mid, 1)->place.alpha == 0.5);
+  const auto r3 = find(mid, 3)->place;
+  CHECK(r3.rect.width > top[2].rect.width && r3.rect.width < inside[0].rect.width && r3.card == 0.5);
+
+  // The end: group 2's Map as it is, the level left gone.
+  const auto end = lt::blend(top, inside, 1.0, 1.0, view);
+  CHECK(!find(end, 1) && !find(end, groupCardId(2)));
+  CHECK(find(end, 3)->place.rect == inside[0].rect && find(end, 3)->place.card == 1.0);
+  CHECK(find(end, groupCardId(5))->place.card == 1.0 && find(end, 6)->place.card == 0.0);
+
+  // A group's members that only the level shown has (its thumbnail was too small to hold them) are
+  // drawn after its card, not under its body.
+  const lt::Places closed{inside[2]};  // group 5's card alone, its window not drawn
+  const auto opening = lt::blend(closed, inside, 0.5, 0.5, view);
+  const auto index_of = [&](Id id) {
+    for (std::size_t i = 0; i < opening.size(); ++i)
+      if (opening[i].place.item == id) return i;
+    return opening.size();
+  };
+  CHECK(find(opening, 6)->role == lt::Role::kArriving && find(opening, groupCardId(5))->role == lt::Role::kMoving);
+  CHECK(index_of(groupCardId(5)) < index_of(6));
+
+  // Climbing out is the same in reverse: the level above fades in.
+  const auto back = lt::blend(inside, top, 0.3, 0.3, view);
+  CHECK(find(back, 1)->role == lt::Role::kArriving && std::abs(find(back, 1)->place.alpha - 0.3) < 1e-9);
+  CHECK(find(back, 3)->role == lt::Role::kMoving);
+
+  // Changing course partway: the next switch starts from the places as drawn, so nothing jumps.
+  const auto drawn = lt::blend(top, inside, 0.4, 0.4, view);
+  const auto turn = lt::blend(lt::placesDrawn(drawn), top, 0.0, 0.0, view);
+  CHECK(find(turn, 3)->place.rect == find(drawn, 3)->place.rect);
+  CHECK(std::abs(find(turn, 1)->place.alpha - find(drawn, 1)->place.alpha) < 1e-9);
+  CHECK(find(turn, 1)->role == lt::Role::kMoving);  // back on its way in, as faded as it was
+  const auto home = lt::blend(lt::placesDrawn(drawn), top, 1.0, 1.0, view);
+  CHECK(find(home, 1)->place.alpha == 1.0 && find(home, 3)->place.rect == top[2].rect);
+
+  // The ground glides the short way round the dot grid and lands on the new level's camera.
+  CHECK(lt::glide(0, 1000, 24, 1.0) == 1000);
+  CHECK(std::abs(lt::glide(0, 1000, 24, 0.0) - 1008) < 1e-9);  // 1008 sits on 0's dots
+  CHECK(std::abs(lt::glide(0, 1000, 24, 0.5) - 1004) < 1e-9);
+  CHECK(std::abs(std::fmod(lt::glide(5, -700, 24, 0.0) - 5, 24)) < 1e-9);
+  CHECK(lt::glide(0, 1000, 0, 0.0) == 1000);  // no grid: straight there
+
+  // A card drawn around a smaller window: its title bar and frame scale with it.
+  const auto small = lt::cardMapped(win, win.hits.content, Bounds{10, 20, 100, 75});
+  CHECK(small.hits.content == (Bounds{10, 20, 100, 75}));
+  CHECK(small.hits.title == (Bounds{10, 12.5, 100, 7.5}));
+  CHECK(small.bounds == (Bounds{10, 12.5, 100, 82.5}));
+  CHECK(lt::cardMapped(win, Bounds{}, Bounds{1, 2, 3, 4}).bounds == win.bounds);  // nothing to scale from
+}
+
 // The typed title scrolls only once the caret would leave its room, and the caret never does.
 void TestTitleCaret() {
   CHECK(titleScroll(50, 200) == 0);
@@ -6910,6 +7028,7 @@ int main() {
   TestGroupCardPencil();
   TestGroupBodyAndBlend();
   TestNestedGroupThumbs();
+  TestLevelTransition();
   TestTitleCaret();
   TestTitleKeys();
   TestGroupMarkerLetter();

@@ -302,6 +302,7 @@ void followGroupOp(PHLMONITOR mon, WorkspaceCanvasState& st, LevelId viewed_befo
   if (st.viewedLevel() == viewed_before) return;
   NavResult moved;
   moved.level_changed = true;
+  moved.forced = true;
   g_session.applyNavigation(mon, st, moved);
 }
 

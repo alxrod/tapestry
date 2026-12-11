@@ -24,15 +24,16 @@ enum class BorrowMode {
   kRefuse,          // never borrow and never wait: refuse at once, as without borrowing
 };
 
-// How an agent's text goes in while focus is borrowed. Typing sends every key (the slowest borrow, but
-// works everywhere); paste offers the text as the app's clipboard alone and sends one chord; ime
-// commits it in one text-input-v3 commit_string (the app must have text-input enabled: Chrome and
-// Electron only with --enable-wayland-ime).
+// How an agent's text goes in. Paste, the default, offers the text as the app's clipboard alone and
+// sends one chord, whatever the length (deskpilot keeps the offer until the app has read it); keys
+// sends every key (the slowest borrow, but works everywhere); ime commits it in one text-input-v3
+// commit_string while focus is borrowed (the app must have text-input enabled: Chrome and Electron
+// only with --enable-wayland-ime).
 enum class TextMethod { kKeys, kPaste, kIme };
 
 struct BorrowPolicy {
   BorrowMode mode = BorrowMode::kBorrow;
-  TextMethod method = TextMethod::kKeys;
+  TextMethod method = TextMethod::kPaste;
   std::string paste_chord = "ctrl+v";  // ctrl+shift+v for terminals
   std::uint32_t idle_ms = 1500;    // no user key or pointer event for this long
   std::uint32_t max_wait_ms = 30000;  // then the action is refused

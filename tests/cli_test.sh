@@ -1950,6 +1950,7 @@ case "$1 ${2:-}" in
     if [[ -n ${DP_PENDING_FOREVER:-} ]]; then echo '{"ok":true,"pending":7}'
     elif [[ -n ${DP_TWO_TICKETS:-} && $3 == 7 ]]; then echo '{"ok":true,"pending":8}'
     else echo '{"ok":true}'; fi ;;
+  "deskpilot paste") if [[ -n ${DP_PASTE_REPLY:-} ]]; then echo "$DP_PASTE_REPLY"; else echo '{"ok":true}'; fi ;;
   deskpilot*) echo '{"ok":true}' ;;
   "tapestry-focus-borrow check") [[ -z ${FB_VERDICT:-} ]] || printf '{"verdict":"%s"}\n' "$FB_VERDICT" ;;
   "tapestry-focus-borrow method") [[ -z ${FB_METHOD:-} ]] || printf '{"method":"%s","chord":"%s"}\n' "$FB_METHOD" "${FB_CHORD:-ctrl+v}" ;;
@@ -1999,7 +2000,7 @@ agent() {
 }
 # agent_rc ARGS...: runs it with its output in $out, its errors in $err, its exit code in $rc.
 agent_rc() { out=$(agent "$@" 2>"$tmp/agent-err") && rc=0 || rc=$?; err=$(<"$tmp/agent-err"); }
-pin=7d77d5731409d2dea87c3cd4a4ad49a9da449f7e
+pin=625cde82896bdcb636742826a874614c94167a59
 before() { (($(grep -nF -- "$1" "$log" | head -1 | cut -d: -f1) < $(grep -nF -- "$2" "$log" | tail -1 | cut -d: -f1))); }
 home_cache="$fix/run/tapestry/agent-home"
 
@@ -2970,8 +2971,8 @@ DP_STATUS='{"ok":false,"error":"the plugin is stopping","code":"busy"}' TAPESTRY
 check "  deskpilot's status not ok: refused with its answer, nothing sent" '[[ $rc == 1 && $err == *"the plugin is stopping"* ]] && ! grep -q "deskpilot path\|plugin load" "$log"'
 
 : >"$log"
-TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 'hé 😀'
-check "agent type: each character its code point" '[[ $rc == 0 ]] && grep -qx "hyprctl -- deskpilot keys 0xe1 hidden 30 10 none t68 te9 t20 t1f600" "$log"'
+FB_METHOD=keys TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 'hé 😀'
+check "agent type, method keys: each character its code point" '[[ $rc == 0 ]] && grep -qx "hyprctl -- deskpilot keys 0xe1 hidden 30 10 none t68 te9 t20 t1f600" "$log"'
 check "  marked before and after, with no point" \
   '[[ $(grep -cx "hyprctl -- tapestry-agent mark 0xe1" "$log") == 2 ]] && before "hyprctl -- tapestry-agent mark 0xe1" "hyprctl -- deskpilot keys"'
 : >"$log"
@@ -2985,34 +2986,70 @@ TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 --key ctrl+nope
 check "  an unknown key is refused" '[[ $rc == 1 && $err == *"unknown key"* ]]'
 : >"$log"
 long=$(printf 'a%.0s' $(seq 9000))
-TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "$long"
-check "agent type: a long text is staged ahead, then queued whole by one keys request" \
+FB_METHOD=keys TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "$long"
+check "agent type, method keys: a long text is staged ahead, then queued whole by one keys request" \
   '[[ $rc == 0 ]] && txn=$(sed -n "s/^hyprctl -- deskpilot stage \([0-9a-f]*\) .*/\1/p" "$log" | head -1) && [[ -n $txn ]] && grep -q "^hyprctl -- deskpilot keys 0xe1 hidden 30 10 $txn t61" "$log" && ! grep -q "hidden 30 10 none" "$log"'
 # A request is "/deskpilot ...": the logged line less "hyprctl -- ", plus the slash.
 check "  every character once, each request within 32 KiB" \
   '[[ $(grep "^hyprctl -- deskpilot \(stage\|keys\)" "$log" | tr " " "\n" | grep -cx t61) == 9000 ]] && ! grep "^hyprctl -- deskpilot" "$log" | awk "length(\$0) - 10 > 32768" | grep -q .'
 
-# Text while the user is in the window's app: the plugin's per-app method sends it in one piece.
+# Text accessibility doesn't take goes by the app's method, paste unless it says otherwise, in one
+# piece whatever the length, whoever's app the user is in.
 : >"$log"
-FB_VERDICT=borrow FB_METHOD=paste TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi there"
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "$long"
 pasted=$(sed -n 's/^hyprctl -- deskpilot paste 0xe1 hidden \([^ ]*\) 30 10 none +29 p76 r76 -29$/\1/p' "$log")
-check "agent type, user in the app, method paste: one paste request with ctrl+v" '[[ $rc == 0 && -n $pasted ]] && ! grep -q "deskpilot keys" "$log"'
+check "agent type: a long text is one paste request with ctrl+v (a plugin without the broker)" \
+  '[[ $rc == 0 && -n $pasted && $out == "typed by paste (ctrl+v)" ]] && ! grep -q "deskpilot keys\|deskpilot stage" "$log"'
 check "  the text file is gone after" '[[ ! -e $pasted ]]'
-: >"$log"
-FB_VERDICT=wait FB_METHOD=paste FB_CHORD=ctrl+shift+v TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
-check "  waiting for the user counts too; the app's chord (ctrl+shift+v)" '[[ $rc == 0 ]] && grep -q "^hyprctl -- deskpilot paste 0xe1 hidden .* none +29 +42 p76 r76 -42 -29$" "$log"'
-: >"$log"
-FB_VERDICT=borrow FB_METHOD=ime TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
-check "  method ime: one ime request carried by a shift tap" '[[ $rc == 0 ]] && grep -q "^hyprctl -- deskpilot ime 0xe1 hidden .* 30 10 none +42 -42$" "$log"'
-: >"$log"
-FB_VERDICT=borrow FB_METHOD=keys TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
-check "  method keys (the default): typed" '[[ $rc == 0 ]] && grep -q "^hyprctl -- deskpilot keys 0xe1 hidden 30 10 none t68 t69$" "$log" && ! grep -q "deskpilot paste\|deskpilot ime" "$log"'
-: >"$log"
-FB_VERDICT=borrow TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
-check "  no method answer (a plugin without the broker): typed" '[[ $rc == 0 ]] && grep -q "^hyprctl -- deskpilot keys 0xe1 hidden 30 10 none t68 t69$" "$log"'
+check "  marked before and after" '[[ $(grep -cx "hyprctl -- tapestry-agent mark 0xe1" "$log") == 2 ]]'
 : >"$log"
 FB_VERDICT=go FB_METHOD=paste TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
-check "  the user not in the app: typed, whatever the method" '[[ $rc == 0 ]] && grep -q "^hyprctl -- deskpilot keys 0xe1 hidden 30 10 none t68 t69$" "$log" && ! grep -q "deskpilot paste" "$log"'
+check "  the user not in the app: the paste" '[[ $rc == 0 && $out == "typed by paste (ctrl+v)" ]] && grep -q "deskpilot paste 0xe1" "$log"'
+: >"$log"
+FB_VERDICT=borrow FB_METHOD=paste TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
+check "  the user in the app: the same paste (deskpilot borrows the app's focus for it)" '[[ $rc == 0 && $out == "typed by paste (ctrl+v)" ]] && grep -q "deskpilot paste 0xe1" "$log"'
+: >"$log"
+FB_VERDICT=wait FB_METHOD=paste FB_CHORD=ctrl+shift+v TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
+check "  the app's chord (ctrl+shift+v)" '[[ $rc == 0 ]] && grep -q "^hyprctl -- deskpilot paste 0xe1 hidden .* none +29 +42 p76 r76 -42 -29$" "$log"'
+: >"$log"
+FB_VERDICT=borrow FB_METHOD=ime TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
+check "  method ime, the user in the app: one ime request carried by a shift tap" '[[ $rc == 0 ]] && grep -q "^hyprctl -- deskpilot ime 0xe1 hidden .* 30 10 none +42 -42$" "$log"'
+: >"$log"
+FB_VERDICT=go FB_METHOD=ime TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
+check "  method ime, the user elsewhere (deskpilot commits only while borrowing): the paste" '[[ $rc == 0 && $out == "typed by paste (ctrl+v)" ]] && ! grep -q "deskpilot ime" "$log"'
+: >"$log"
+FB_VERDICT=borrow FB_METHOD=keys TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
+check "  method keys: typed" '[[ $rc == 0 && $out == "typed by keys (the app'"'"'s method)" ]] && grep -q "^hyprctl -- deskpilot keys 0xe1 hidden 30 10 none t68 t69$" "$log" && ! grep -q "deskpilot paste\|deskpilot ime" "$log"'
+: >"$log"
+FB_VERDICT=go TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 $'two\nlines'
+check "  a newline is text in a paste outside a terminal" '[[ $rc == 0 ]] && grep -q "deskpilot paste" "$log" && ! grep -q "deskpilot keys" "$log"'
+: >"$log"
+: >"$log"
+FB_VERDICT=go TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 $'\n'
+check "  text that is only a line break: keys, which press Return" '[[ $rc == 0 && $out == "typed by keys (only line breaks, so Return)" ]] && grep -q "^hyprctl -- deskpilot keys 0xe1 hidden 30 10 none ta$" "$log" && ! grep -q "deskpilot paste" "$log"'
+: >"$log"
+DP_PASTE_REPLY='{"ok":false,"error":"the app holds the user'"'"'s clipboard","code":"owns_clipboard"}' FB_VERDICT=go TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
+check "  the paste refused before offering (owns_clipboard): keys" \
+  '[[ $rc == 0 && $out == *"typed by keys (the paste was refused"* ]] && grep -q "^hyprctl -- deskpilot keys 0xe1 hidden 30 10 none t68 t69$" "$log"'
+: >"$log"
+DP_PASTE_REPLY='{"ok":false,"error":"the app holds the user'"'"'s clipboard","code":"owns_clipboard"}' FB_VERDICT=go TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 $'a\nb'
+check "  ... but keys send a newline as Return: multi-line text is refused" '[[ $rc == 1 && $err == *"one at a time"* ]] && ! grep -q "deskpilot keys" "$log"'
+: >"$log"
+DP_PASTE_REPLY='{"ok":false,"error":"the user pasted into the app while it was too slow","code":"uncertain"}' FB_VERDICT=borrow TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
+check "  a paste withdrawn before the app took it (uncertain): stops, says it may not have landed" \
+  '[[ $rc == 1 && $err == *"may not have landed"* && $err == *"too slow"* ]] && ! grep -q "deskpilot keys" "$log"'
+: >"$log"
+DP_PASTE_REPLY='{"ok":false,"error":"no protocol acknowledgement","code":"refused"}' FB_VERDICT=go TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
+check "  any other paste refusal may come after the offer: stops, no keys" '[[ $rc == 1 && $err == *"no protocol acknowledgement"* ]] && ! grep -q "deskpilot keys" "$log"'
+jq '(.[] | select(.address == "0xe1") | .tags) = ["omarchy-titlebar*","terminal*"]' "$fix/clients.json" >"$fix/clients.tagged" &&
+  mv "$fix/clients.tagged" "$fix/clients.json"
+: >"$log"
+FB_VERDICT=go TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "ls"
+check "  a window tagged terminal: ctrl+shift+v" '[[ $rc == 0 && $out == "typed by paste (ctrl+shift+v)" ]] && grep -q "^hyprctl -- deskpilot paste 0xe1 hidden .* none +29 +42 p76 r76 -42 -29$" "$log"'
+: >"$log"
+FB_VERDICT=go TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 $'ls\nrm -r x'
+check "  multi-line text into a terminal is refused: a pasted newline can run a command" '[[ $rc == 1 && $err == *"terminal"* ]] && ! grep -q "deskpilot paste\|deskpilot keys" "$log"'
+clients >"$fix/clients.json"
 : >"$log"
 FB_VERDICT=borrow FB_METHOD=paste TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 --key ctrl+t
 check "  a chord: no accessibility text" '[[ $rc == 0 ]] && ! grep -q "^a11y-text" "$log"'
@@ -3021,8 +3058,8 @@ check "  a chord: no accessibility text" '[[ $rc == 0 ]] && ! grep -q "^a11y-tex
 : >"$log"
 FB_VERDICT=go TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi there"
 check "agent type: the accessibility helper is asked first, with the window and the clients" \
-  'grep -qxF "a11y-text {\"address\":\"0xe1\",\"text\":\"hi there\",\"clients\":10}" "$log" && before "a11y-text" "deskpilot keys"'
-check "  it skips (not GTK or Qt): keys, as before" '[[ $rc == 0 ]] && grep -q "^hyprctl -- deskpilot keys 0xe1 hidden 30 10 none t68 t69 t20" "$log"'
+  'grep -qxF "a11y-text {\"address\":\"0xe1\",\"text\":\"hi there\",\"clients\":10}" "$log" && before "a11y-text" "deskpilot paste"'
+check "  it skips (not GTK or Qt): the paste" '[[ $rc == 0 && $out == "typed by paste (ctrl+v)" ]]'
 : >"$log"
 A11Y_REPLY='{"result":"exact","why":"","toolkit":"GTK"}' FB_VERDICT=go TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "$long"
 check "  GTK, one field, read back exact: the whole text in one call, nothing else sent" \
@@ -3037,18 +3074,18 @@ check "  the user in another of the app's windows: accessibility still goes firs
   '[[ $rc == 0 && $out == "typed by accessibility (Qt), read back exact" ]] && ! grep -q "deskpilot paste" "$log"'
 : >"$log"
 A11Y_REPLY='{"result":"unchanged","why":"the field didn'"'"'t take the text","toolkit":"Qt"}' FB_VERDICT=go TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
-check "  nothing landed: keys, as before" '[[ $rc == 0 ]] && grep -q "^hyprctl -- deskpilot keys 0xe1 hidden 30 10 none t68 t69$" "$log"'
+check "  nothing landed: on to the paste" '[[ $rc == 0 && $out == "typed by paste (ctrl+v)" ]] && grep -q "deskpilot paste" "$log"'
 for verdict in restored stuck; do
   : >"$log"
   A11Y_REPLY='{"result":"'$verdict'","why":"a length limit","toolkit":"GTK"}' FB_VERDICT=go TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
-  check "  something else landed ($verdict): stops, no keys on top" '[[ $rc == 1 && $err == *"a length limit"* ]] && ! grep -q "deskpilot keys" "$log"'
+  check "  something else landed ($verdict): stops, no paste on top" '[[ $rc == 1 && $err == *"a length limit"* ]] && ! grep -q "deskpilot paste\|deskpilot keys" "$log"'
 done
 : >"$log"
 A11Y_REPLY='Traceback' FB_VERDICT=go TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
-check "  a helper that gives no answer may have sent the text: stops" '[[ $rc == 1 && $err == *"may be in the field"* ]] && ! grep -q "deskpilot keys" "$log"'
+check "  a helper that gives no answer may have sent the text: stops" '[[ $rc == 1 && $err == *"may be in the field"* ]] && ! grep -q "deskpilot paste\|deskpilot keys" "$log"'
 : >"$log"
 A11Y_HELPER=/nonexistent FB_VERDICT=go TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
-check "  no helper installed: keys" '[[ $rc == 0 ]] && grep -q "^hyprctl -- deskpilot keys 0xe1 hidden 30 10 none t68 t69$" "$log"'
+check "  no helper installed: the paste" '[[ $rc == 0 && $out == "typed by paste (ctrl+v)" ]]'
 # hypruse installed by uv runs on uv's Python, the only one that can import it: the helper runs on it.
 cp "$abin/hypruse" "$abin/hypruse.real"
 cat >"$abin/python3.99" <<'EOF2'
@@ -3073,7 +3110,7 @@ jq '(.[] | select(.address == "0xe1") | .focusHistoryID) = 0' "$fix/clients.json
 : >"$log"
 A11Y_REPLY='{"result":"exact","why":"","toolkit":"GTK"}' FB_VERDICT=go TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
 check "  the user's focus in the window itself: no accessibility text (it would land at the user's caret)" \
-  '! grep -q "^a11y-text" "$log" && grep -q "deskpilot keys 0xe1" "$log"'
+  '! grep -q "^a11y-text" "$log" && grep -q "deskpilot paste 0xe1" "$log"'
 clients >"$fix/clients.json"
 : >"$log"
 FB_VERDICT=borrow FB_METHOD=paste TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 --key ctrl+t

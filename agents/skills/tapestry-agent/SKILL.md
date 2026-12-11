@@ -301,19 +301,23 @@ their cursor. Verify each action with `ui` or a fresh screenshot.
   their window's workspace while the user has its Map open or that
   window's tile is scrolled out of view: act on them the same way.
 - **Menus** work. Some apps close a menu as soon as they lose focus (a page's
-  dropdown in Chrome): there, prefer the keyboard (`--key Down`, `--key Return`,
-  or type the option's text).
+  dropdown in Chrome): there, prefer the keyboard (`--key Down`, `--key Return`).
+  Text doesn't pick an option: it goes in as a paste, not keys.
 - **A window of the app the user is in** (a web app in the same Chrome as
   theirs): `click` and `type` wait until the user pauses, then borrow that
   app's focus for a moment without them seeing it. That may take a few
   seconds; an action the user keeps you from for 30 s exits 1 with the reason.
-  In a GTK or Qt app with one text field showing, `type` puts the whole text
-  in by accessibility at once and reads it back (`typed by accessibility`),
-  so a one-key shortcut there needs `--key`, not text;
-  elsewhere it is typed key by key by default. If the user's config makes an app paste
-  your text instead (`method:paste`), check that it landed with `ui` or a
-  fresh screenshot of the field: a paste can fail without an error. Never
-  change that config yourself.
+- **Text goes in whole, not key by key.** In a GTK or Qt app with one text
+  field showing, `type` puts it in by accessibility and reads it back
+  (`typed by accessibility`); elsewhere it pastes it, one chord whatever the
+  length (`typed by paste`), and your text never touches the user's
+  clipboard. So a one-key shortcut always needs `--key`, not text. A
+  newline is text in a field, but multi-line text into a terminal is
+  refused: send the lines one at a time. If `type` exits 1 saying the paste
+  may not have landed (the user pasted into the same app while it was
+  busy), check the field with `ui` or a fresh screenshot before typing
+  again. An app the user set to type keys instead (`method:keys`) is typed
+  key by key; never change that config yourself.
 
 ### Booking and checkout ("book me", "reserve")
 

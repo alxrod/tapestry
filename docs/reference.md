@@ -646,7 +646,7 @@ characters, and a held key repeats at your keyboard's rate. Compose sequences an
 don't work here. A `SUPER` or Alt chord keeps the title and then does its usual job.
 
 **What a group card shows.** The card is a fixed size, about one window's card, whatever the group
-holds. It has an outline, a title bar with the title, the pencil on hover and a minus button, and
+holds. It has an outline, a title bar with the title, the pencil on hover and a close X, and
 below that a thumbnail of each member. The thumbnails are laid out to follow the group's own Map:
 left to right as the windows sit there, in a few rows when the card is too narrow for one. A
 thumbnail draws the window's current committed frame, so a hidden app that keeps drawing still
@@ -673,11 +673,16 @@ focus mode shows, or beside the group's rightmost card if none. A group never go
 a group inside it.
 
 **The minus button.** It sits left of a window card's close X, on every window card while you're
-inside a group, and on every group card (a group has no X, since it is no window to close). On a
-window card or a nested group's card it lifts that card one level, to sit beside the group's card.
-On a top-level group's card it dissolves the group: its members land in the Map where the card was.
-When a lift leaves the group you're in empty, the empty group goes and the Map shows the level
-above. A group whose last window closes or moves away goes too.
+inside a group. It lifts that window one level, to sit beside the group's card. When a lift leaves
+the group you're in empty, the empty group goes and the Map shows the level above. A group card
+has no minus: a group can't be taken apart or lifted out from the Map. To empty one without
+closing its windows, lift them out with their own minus.
+
+**Closing a group.** The X at the right of a group card's title bar, where a window card has its
+close X, closes every window in the group, in the groups inside it too, at once and without asking.
+Each window is asked to close as its own X would ask it, so an app with unsaved work may ask what
+to do first, and one that refuses stays open. The group keeps whatever stays open. A group whose
+last window closes or moves away goes.
 
 **Leaving and coming back.** Climbing and descending are separate keys.
 
@@ -713,13 +718,12 @@ mode last showed from it. Going down from a group you clicked into leaves the Ma
 windows, or with the window nearest the middle of the view if there are none. Going down into a
 group you climbed out of just shows that group's Map. A group op that moves every tiled window
 into one level makes that level the focus-mode level (a group of everything tiled makes the group
-the level; lifting the last tiled window out tiles the parent; dissolving the tiled group tiles
-where its members went). One that moves only some leaves them on screen until the Map closes, then
-hides them. A window you launch, or a Map-only window that arrives, while the Map is in a group
-joins that group's level; any other new window joins the level focus mode shows. Alt-tab, or a
-notification, to a window in a group shows that window alone in focus mode, in its group's level.
-The omnibar's jump to an app's window finds the app inside its group and enters the group; an app
-open in a group isn't launched a second time.
+the level; lifting the last tiled window out tiles the parent). One that moves only some leaves
+them on screen until the Map closes, then hides them. A window you launch, or a Map-only window
+that arrives, while the Map is in a group joins that group's level; any other new window joins the
+level focus mode shows. Alt-tab, or a notification, to a window in a group shows that window alone
+in focus mode, in its group's level. The omnibar's jump to an app's window finds the app inside its
+group and enters the group; an app open in a group isn't launched a second time.
 
 **Status.** `hyprctl tapestry-status` lists, per workspace, `tiled_level` (the level focus mode
 shows) and `viewed_level` (the one the Map shows), each `"top"` or a group id (`"g3"`), `trail`

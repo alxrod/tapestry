@@ -16,10 +16,11 @@ namespace omarchy::canvas {
 
 enum class CardControlHit : uint8_t {
   kNone = 0,
+  // A window's card: ask it to close. A group's card: ask every window inside it to close
+  // (WorkspaceCanvasState::closeItem).
   kClose = 1,
   kNextStack = 2,
-  // Take the card out of the window group it is in, or a group's card apart at the top level
-  // (WorkspaceCanvasState::minusItem).
+  // Take a window's card out of the window group it is in (WorkspaceCanvasState::minusItem).
   kMinus = 3,
   // Rename a window group: the pencil right of its title (MapSession::beginTitleEdit).
   kPencil = 4,
@@ -43,10 +44,10 @@ inline constexpr double kTitlePadLeftDip = 10.0;
 // From the end of a group's title to its pencil.
 inline constexpr double kPencilGapDip = 4.0;
 
-// The badges on a card's title bar, right to left: a window's close X; a minus, on a window's card
-// inside a window group (`inside_group`: the Map views a group's level) and on every group's card;
-// the stack badge. A group's card has no close X: a group is no window to close, and its minus
-// lifts it out or, at the top level, takes it apart. A badge that doesn't fit is left out.
+// The badges on a card's title bar, right to left: the close X, on every card (a group's closes
+// every window inside it); a minus, on a window's card inside a window group (`inside_group`: the
+// Map views a group's level); the stack badge. A group's card has no minus: it can't be lifted out
+// or taken apart from the Map. A badge that doesn't fit is left out.
 //
 // A group's card also has a pencil, which follows its title: `title_w` is how wide the title was
 // drawn (logical px; render_chrome.cpp measures its text texture, drawnGroupTitleWidth), and the
@@ -66,12 +67,12 @@ inline CardHeaderLayout computeCardHeaderLayout(const holodesk::canvas::Presente
   double right_edge = bar.right() - kBadgePadDip;
   const bool group = isGroupCard(card.window);
 
-  if (!group && bar.width >= badge_h + 2.0 * kBadgePadDip) {
+  if (bar.width >= badge_h + 2.0 * kBadgePadDip) {
     out.close_badge = {right_edge - badge_h, badge_y, badge_h, badge_h};
     right_edge = out.close_badge.x - kBadgePadDip;
   }
 
-  if ((group || inside_group) && right_edge - bar.x >= badge_h + kBadgePadDip) {
+  if (!group && inside_group && right_edge - bar.x >= badge_h + kBadgePadDip) {
     out.minus_badge = {right_edge - badge_h, badge_y, badge_h, badge_h};
     right_edge = out.minus_badge.x - kBadgePadDip;
   }

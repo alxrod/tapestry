@@ -729,7 +729,6 @@ void MapSession::drawCloseFade(Render::CRenderContext& ctx, PHLMONITOR mon) {
       card.opacity *= *opacity;
       GroupCardLook look;
       look.workspace = *ws_id;
-      look.inside_group = st->viewedLevel() != kTopLevel;
       renderGroupCard(ctx, mon, card, *st, look, frame.draw_box, theme);
       continue;
     }
@@ -1148,7 +1147,7 @@ bool MapSession::performAction(const std::string& action, PHLMONITOR mon) {
 
 void MapSession::onMapInputMutated(PHLMONITOR mon, WorkspaceCanvasState& state, double now) {
   if (!mon) return;
-  dropStaleTitleEdit();  // a group op (a lift, a dissolve) may have taken its group away
+  dropStaleTitleEdit();  // a group op (the last window lifted out) may have taken its group away
   pruneGroupChrome();
   for (WindowId wid : state.takeCloseEffects()) {
     if (auto w = findWindowById(wid)) politeCloseWindow(w);
@@ -2479,7 +2478,6 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
       look.highlight = picking ? picked : (card.selected || holds_focus_mode);
       look.drop_target = st->dropTarget() == group;
       look.hovered = st->hoveredTitle() == group;
-      look.inside_group = st->viewedLevel() != kTopLevel;
       look.edit = editing_here && title_edit_->group == group && st->mapOpen() ? &title_edit_->text : nullptr;
       look.blend = blend;
       look.now = frame_now;

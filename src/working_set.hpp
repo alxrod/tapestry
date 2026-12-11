@@ -1160,6 +1160,14 @@ class WorkspaceCanvasState {
   std::vector<WindowId> groupMembers(GroupId group) const {
     return group == kTopLevel ? std::vector<WindowId>{} : levelItems(group);
   }
+  // Every window inside `group`, in the groups inside it too, at any depth: its Map's cards in
+  // order, a group's card standing for that group's windows in turn. Never a group's card. None for
+  // the top level or no such group.
+  std::vector<WindowId> groupWindowsDeep(GroupId group) const {
+    std::vector<WindowId> out;
+    if (group != kTopLevel && levels_.contains(group)) collectWindowsDeep(group, out, levels_.size());
+    return out;
+  }
   // Whether `level` is `group` or inside it, at any depth.
   bool isAncestorOrSelf(GroupId group, LevelId level) const {
     for (std::size_t hops = 0; hops <= levels_.size(); ++hops) {
@@ -1246,8 +1254,9 @@ class WorkspaceCanvasState {
     return levelOf(window) == tiled_ || moveToLevel(window, tiled_, now);
   }
 
-  // The minus on a card in a group: `item` goes up to the group's parent level, beside the group's
-  // card. The group goes if that emptied it. False at the top level (there, a group dissolves).
+  // The minus on a window's card in a group (minusItem): `item` goes up to the group's parent
+  // level, beside the group's card. The group goes if that emptied it. Any item can be lifted, a
+  // group's card too, though the Map offers it only for windows. False at the top level.
   bool liftItem(WindowId item, double now) {
     const auto from = levelOf(item);
     if (!from || *from == kTopLevel) return false;
@@ -1260,7 +1269,9 @@ class WorkspaceCanvasState {
 
   // `group` comes apart: its cards go to its parent's Map where its card was (their left edge at
   // the card's, each keeping its place relative to the others) and the cards there move aside for
-  // them. The product does this only to a group at the top level; any group can be dissolved.
+  // them. Any group can be dissolved. Nothing in the Map does this any more (a group's card has an
+  // X, not a minus); it stays a model op for the agents to organize groups with, and the group-tree
+  // fuzz exercises it alongside the other ops.
   bool dissolveGroup(GroupId group, double now) {
     const auto before = tiledWindowsInTiledLevel();
     const bool done = dissolveGroupHere(group, now);
@@ -1271,12 +1282,29 @@ class WorkspaceCanvasState {
   // ---- Group ops from the Map's pointer ---------------------------------------------------------
 
   // The minus on `item`'s card in the Map viewed (chrome_layout.hpp's CardControlHit::kMinus): a
-  // window or a group inside a group goes up one level (liftItem); a group's card at the top comes
-  // apart (dissolveGroup), its members landing where it sat. A window at the top has no minus.
+  // window inside a group goes up one level (liftItem). A window at the top and a group's card
+  // have no minus.
   bool minusItem(WindowId item, double now) {
-    if (!map_open_ || levelOf(item) != viewed_) return false;
-    if (viewed_ == kTopLevel) return isGroupCard(item) && dissolveGroup(groupOfCard(item), now);
+    if (!map_open_ || viewed_ == kTopLevel || isGroupCard(item) || levelOf(item) != viewed_) return false;
     return liftItem(item, now);
+  }
+
+  // The close X on `item`'s card in the Map viewed (CardControlHit::kClose). A window's asks that
+  // window to close, as the engine's own X does. A group's asks every window inside it to close, in
+  // the groups inside it too (groupWindowsDeep), at once and with no confirmation. Either way the
+  // plugin takes the closes (takeCloseEffects) and asks each app politely, so one may ask about
+  // unsaved work first, or refuse: the group keeps what stays open, and goes once its last window
+  // has (removeEmptyGroups). True when a close was asked for.
+  bool closeItem(WindowId item, double now) {
+    if (!map_open_) return false;
+    if (!isGroupCard(item)) return engine_.PerformForWindow(item, holodesk::canvas::Action::kClose, now);
+    if (levelOf(item) != viewed_) return false;
+    // As the engine's own close does: a gesture under way ends first.
+    if (engine_.gesture().kind != holodesk::canvas::GestureKind::kIdle) engine_.Cancel(now);
+    const auto windows = groupWindowsDeep(groupOfCard(item));
+    for (WindowId w : windows)
+      pending_effects_.push_back({holodesk::canvas::EffectKind::kCloseWindow, w, false});
+    return !windows.empty();
   }
 
   // The item a card drag in the Map viewed is moving (kMapMove: by its title bar), or 0.
@@ -1907,6 +1935,15 @@ class WorkspaceCanvasState {
     std::erase(picked_, item);
   }
 
+  // groupWindowsDeep's walk; `depth` bounds it by the number of levels, as isAncestorOrSelf's.
+  void collectWindowsDeep(GroupId group, std::vector<WindowId>& out, std::size_t depth) const {
+    if (depth == 0) return;
+    for (WindowId item : levelItems(group)) {
+      if (isGroupCard(item)) collectWindowsDeep(groupOfCard(item), out, depth - 1);
+      else out.push_back(item);
+    }
+  }
+
   // A group's level is gone (emptied or dissolved); survivingLevel finds the way up from it.
   void dropLevel(GroupId group) {
     auto& lv = levels_.at(group);
@@ -2035,7 +2072,8 @@ class WorkspaceCanvasState {
   std::map<WindowId, LevelId> window_level_;   // every owned window's level
   std::map<GroupId, LevelId> removed_parent_;  // a removed group's parent then (survivingLevel)
   std::uint64_t levels_generation_ = 0;
-  // Effects a level's engine raised before it was left or removed (takeCloseEffects).
+  // Effects a level's engine raised before it was left or removed, and the closes a group's X
+  // asked for (takeCloseEffects).
   std::vector<holodesk::canvas::Effect> pending_effects_;
 };
 

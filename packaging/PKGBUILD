@@ -15,8 +15,8 @@ license=('MIT')
 # `omarchy update` before anything gets the chance to rebuild the plugin. Rebuild after each
 # Hyprland update instead: `tapestry enable` adds a post-update hook that does it (`tapestry
 # update`, which installs the release's package built for the new Hyprland).
-# python and systemd: the XREAL ultrawide one-shot, journalled with systemd-cat; python also lays out
-# an agent's option windows (tapestry-arrange).
+# python and systemd: the XREAL ultrawide one-shot, journalled with systemd-cat; python also runs
+# `tapestry agent type`'s accessibility route (tapestry-a11y-text).
 # omarchy-tapestry's; makepkg checks these before building. passkey-push sets its own.
 depends=('bash' 'glibc' 'libgcc' 'libstdc++' 'cairo' 'pixman' 'hyprutils' 'jq' 'python' 'systemd')
 makedepends=('cmake' 'ninja' 'pkgconf' 'binutils' 'hyprland')

@@ -82,19 +82,32 @@
 #   tapestry agent open [--map | --working] [--group G] [--app] [--json] [--] URL | CMD [ARGS...]
 #                            Open a page in a new window of the default browser (--app: a
 #                            Chromium app window), or run CMD, as the agent's: in map mode (the
-#                            default: Map-only on the home; --group G: in the Map group G) or with
-#                            --working in the working set, ringed, the user's focus left alone.
-#                            Prints the window's address; exit 4 when no window came within 15 s
+#                            default: Map-only on the home; --group G: in the window group G, made
+#                            at the top when no group has that title) or with --working in the
+#                            working set, ringed, the user's focus left alone. Prints the window's
+#                            address; exit 4 when no window came within 15 s
 #   tapestry agent cards [--json]
 #                            The home's Map cards, open or closed: ADDR STATE X Y W H TITLE (Map
 #                            world units; --json: every field)
 #   tapestry agent place ADDR --map [--group G] | place ADDR --working [--beside ADDR]
-#                            Move a window of the home to map mode (--group G: into the Map group
-#                            G, laid out with the group's other windows) or into the working set
-#                            right of your terminal (or --beside's window); prints its address
-#   tapestry agent place ADDR X Y [--json]
-#                            Put a Map-only card's top-left at X Y, or the nearest free spot;
-#                            prints where it went
+#                            Move a window of the home to map mode (--group G: into the window
+#                            group G, made at the top when no group has that title) or into the
+#                            working set right of your terminal (or --beside's window); prints its
+#                            address
+#   tapestry agent place ADDR X Y [--json] | place gN X Y [--json]
+#                            Put a Map-only card's top-left (or window group gN's card, in its
+#                            parent's Map) at X Y, or the nearest free spot; prints where it went
+#   tapestry agent group create TITLE ITEM... [--json]
+#   tapestry agent group move G|top ITEM...
+#   tapestry agent group rename G TITLE
+#   tapestry agent group close G [--json]
+#   tapestry agent group list [--json]
+#                            Window groups of the home. G is a group id (g3) or a title (any case;
+#                            exactly one group may have it); an ITEM is a window address or a group
+#                            id. create makes a titled group at the top holding the ITEMs (or adds
+#                            them to the group that has the title already); move puts the ITEMs in
+#                            G (top: the top level; a group nests); close closes its windows;
+#                            list prints ID PARENT X Y W H TITLE per group
 #   tapestry agent present ADDR... [--beside ADDR] [--focus]
 #                            place --working for each, in order (--focus: focus the first)
 #   tapestry agent stow ADDR...
@@ -109,8 +122,6 @@
 #                            Run hypruse's desktop, ui, screenshot, zoom, marks or wait_for, or
 #                            launch or click_ui with --background, so one approval of
 #                            `tapestry agent` covers it; exits 6 where hypruse finds no result
-#   tapestry agent arrange [--json]
-#                            Lay the agent's Map groups out again around the working set
 #
 # Nothing under /usr/share/omarchy is touched. enable writes one stub file that Omarchy already
 # loads (~/.local/state/omarchy/toggles/hypr/) and one row in the user's own menu extension file.
@@ -3664,7 +3675,9 @@ agent_open_lock() {
 # window), or past the warm limit a started process that is still alive. Any window of the marked
 # pids that is new since the start counts, whatever its title ("Untitled", about:blank) while the
 # page loads. The plugin's mark lapses 30 s after it is set, so a long wait renews the started
-# process's mark every 20 s. A mark that went unused lapses on its own after 30 seconds.
+# process's mark every 20 s. A mark that went unused lapses on its own after 30 seconds. With
+# --group G (map mode only) the window then goes into window group G, made at the top when no group
+# has that title; a G that can't be filed into is refused before anything starts.
 agent_open() {
   local app="" json="" mode="" group=""
   while (($#)); do
@@ -3680,8 +3693,9 @@ agent_open() {
     shift
   done
   (($#)) || usage 1
-  [[ -z $group || $mode != working ]] || agent_fail 1 "--group places a window in a Map group, so it goes with --map, not --working"
-  [[ -z $group ]] || agent_group_name_ok "$group"
+  [[ -z $group || $mode != working ]] || agent_fail 1 "--group puts a window in a window group in the Map, so it goes with --map, not --working"
+  # Refused before anything opens, so a group that can't be filed into leaves no stray window.
+  if [[ -n $group ]]; then agent_group_check "$group"; group=$AGENT_GROUP_SPEC; fi
   local cmd=() pids=() pid url="" cold=""
   if (($# == 1)) && [[ $1 =~ ^[A-Za-z][A-Za-z0-9+.-]*:// ]]; then url=$1; fi
   if [[ -n $url ]]; then
@@ -3763,8 +3777,11 @@ agent_open() {
     agent_plugin_json stow "$addr" >/dev/null || exit 1
   fi
   exec 8>&-
-  # The group's own lock and placing don't need the open's turn.
-  [[ -z $group ]] || agent_group_add "$addr" "$group"
+  # Filed under the groups' own lock, not the open's turn: the title is looked up again now, so
+  # opens into one new title at once each find the group the first of them made.
+  if [[ -n $group ]] && ! (agent_group_file "$group" "$addr"); then
+    agent_fail 1 "$addr opened Map-only, in no group: file it with \`tapestry agent group move G $addr\`"
+  fi
   if [[ -z $json ]]; then
     echo "$addr"
     return
@@ -3816,11 +3833,14 @@ agent_cards() {
 
 # `agent place ADDR X Y [--json]`: a Map-only window's card on the home, its top-left to world X Y
 # (Map units, `cards`), or the free spot nearest it. Prints where it went: `X Y`, or with --json the
-# card. A window elsewhere, or in the working set, is refused (exit 1).
+# card. A window elsewhere, or in the working set, is refused (exit 1). `place gN X Y` does the same
+# for window group gN's card, in the Map of the level holding it (`group list` gives its x, y); the
+# plugin keeps it there across Map opens.
 # `agent place ADDR --map [--group G] | --working [--beside ADDR] | X Y [--json]`: --map takes a
 # window of the home out of the working set (if it is there) to map mode, and with --group into
-# that Map group (agent_group_add); --working brings it into the working set (agent_present). Both
-# print the address (--json: its card). X Y puts a Map-only card's top-left there.
+# window group G (agent_group_file: made at the top when no group has that title); --working
+# brings it into the working set (agent_present). Both print the address (--json: its card). X Y
+# puts a Map-only card's top-left there.
 agent_place() {
   (($# >= 2)) || usage 1
   local target=$1 mode="" group="" beside="" json="" nums=() num='^-?[0-9]+(\.[0-9]+)?$'
@@ -3840,20 +3860,25 @@ agent_place() {
   done
   if [[ -n $mode ]]; then
     ((${#nums[@]} == 0)) || usage 1
-    [[ -z $group || $mode == map ]] || agent_fail 1 "--group places a window in a Map group, so it goes with --map, not --working"
+    [[ -z $group || $mode == map ]] || agent_fail 1 "--group puts a window in a window group in the Map, so it goes with --map, not --working"
     [[ -z $beside || $mode == working ]] || agent_fail 1 "--beside places a window in the working set, so it goes with --working, not --map"
     agent_place_mode "$target" "$mode" "$group" "$beside" "$json"
     return
   fi
   [[ -z $group && -z $beside ]] || usage 1
   ((${#nums[@]} == 2)) || usage 1
-  local x=${nums[0]} y=${nums[1]}
+  local x=${nums[0]} y=${nums[1]} card
+  # A window group's card, in the Map of the level holding it: the plugin keeps it there.
+  if [[ $target =~ $AGENT_GROUP_ID ]]; then
+    card=$(agent_plugin_json place "$AGENT_HOME" "$target" "$x" "$y") || exit 1
+    if [[ -n $json ]]; then printf '%s\n' "$card"; else jq -r '"\(.x) \(.y)"' <<<"$card"; fi
+    return
+  fi
   agent_window_address "$target"
   local ws
   ws=$(jq -r --arg a "$AGENT_TARGET_ADDR" 'first(.[] | select(.address == $a and .mapped) | .workspace.id) // empty' <<<"$AGENT_CLIENTS")
   [[ -n $ws ]] || agent_fail 1 "no window $AGENT_TARGET_ADDR"
   [[ $ws == "$AGENT_HOME" ]] || agent_fail 1 "$AGENT_TARGET_ADDR is on workspace $ws, not your home $AGENT_HOME"
-  local card
   card=$(agent_plugin_json place "$AGENT_TARGET_ADDR" "$x" "$y") || exit 1
   if [[ -n $json ]]; then
     printf '%s\n' "$card"
@@ -3865,7 +3890,8 @@ agent_place() {
 # agent_place_mode ADDR map|working GROUP BESIDE JSON: `place --map` / `place --working`.
 agent_place_mode() {
   local target=$1 mode=$2 group=$3 beside=$4 json=$5 addr
-  [[ -z $group ]] || agent_group_name_ok "$group"
+  # Checked before the window moves: a group that can't be filed into leaves it where it is.
+  if [[ -n $group ]]; then agent_group_check "$group"; group=$AGENT_GROUP_SPEC; fi
   agent_home_windows "$target"
   addr=${AGENT_ADDRS[0]}
   if [[ $mode == working ]]; then
@@ -3874,7 +3900,7 @@ agent_place_mode() {
     if jq -e --arg a "$addr" 'any(.[]; .address == $a and .hidden == false)' >/dev/null 2>&1 <<<"$AGENT_CLIENTS"; then
       agent_plugin_json stow "$addr" >/dev/null || exit 1
     fi
-    [[ -z $group ]] || agent_group_add "$addr" "$group"
+    [[ -z $group ]] || agent_group_file "$group" "$addr"
   fi
   if [[ -n $json ]]; then agent_card "$addr"; else echo "$addr"; fi
 }
@@ -3972,247 +3998,257 @@ agent_window_address() {
   AGENT_TARGET_ADDR=$addr
 }
 
-# Map groups (`open --group`, `place --map --group`, `arrange`): an agent's windows in the Map,
-# grouped by name in unlabelled clusters. agent_group_add records a window in its group's file and
-# places it with `agent place`, where libexec/tapestry-arrange (pure: JSON in, JSON out) says;
-# arrange lays every group out again. They call `agent window`, `cards` and `place` as commands of
-# this same CLI, so each answers its own exit codes and errors, and the tests stand in for them
-# with OMARCHY_CANVAS_AGENT_CLI.
-#
-# The clusters of one agent session live in $XDG_RUNTIME_DIR/tapestry/agent-clusters/HOME-TERM
-# (HOME the home workspace, TERM the agent's terminal from `agent window`; without one, the name
-# `agent attach` gave the session, else "none"): a file per
-# group, one window address per line in the order they were added, and .layout.json, the layout
-# tapestry-arrange made, kept so that later windows join their cluster where it is rather than
-# where the anchor has moved to. Addresses `agent cards` no longer lists are dropped first.
-#
-# Each window group the user made is a Map of its own, with its own coordinates (`cards` names it
-# as `window_group`, null for the top Map). Clusters are laid out one level at a time, in the Map
-# of the level the window lands in: only that level's cards are anchors, obstacles and members,
-# and each level keeps its own layout (.layout.json for the top, .layout-gN.json for a group).
-AGENT_CLUSTERS="$AGENT_RUNTIME/tapestry/agent-clusters"
-AGENT_ARRANGE=${OMARCHY_CANVAS_ARRANGE:-/usr/lib/omarchy-tapestry/tapestry-arrange}
-AGENT_SELF=${OMARCHY_CANVAS_AGENT_CLI:-$0}
+# --- Window groups ----------------------------------------------------------------------------
+# `agent group create|move|rename|close|list`, `place gN X Y` and `--group G` of open and place
+# --map: the home's window groups (the titled groups the user makes in the Map, docs/reference.md's
+# "Window groups"), shared by title with the user and every agent session, each verb one
+# `hyprctl tapestry-agent group-*` request with the home workspace put in after the verb. A group is
+# named by its id (g3, per workspace, from `group list` or tapestry-status) or by its title, which
+# agent_group_find resolves; a list of items is one comma-joined word, since hyprctl drops every
+# bare `--` and the plugin reads a title as the rest of the line after the fixed arguments.
 
-# How many windows a group's cluster is first laid out for: 3 for flights and trains, 4 for any
-# other group. Not a limit: a group that grows past it is laid out again for its count.
-agent_default_max() {
-  case $1 in flights | trains) echo 3 ;; *) echo 4 ;; esac
+# A group id as the plugin prints it ("g3"); anything else naming a group is a title.
+AGENT_GROUP_ID='^g[0-9]+$'
+
+# AGENT_GROUPS: the home's window groups, from `hyprctl -j tapestry-status`, as a JSON array of
+# {"id","title","parent","members","x","y","w","h"}; or exit 1.
+agent_groups_read() {
+  local status
+  status=$(hyprctl -j tapestry-status 2>/dev/null) || agent_fail 1 "couldn't read hyprctl tapestry-status"
+  AGENT_GROUPS=$(jq -c --argjson ws "$AGENT_HOME" 'first(.workspaces[]? | select(.id == $ws) | .groups // []) // []' <<<"$status" 2>/dev/null) ||
+    agent_fail 1 "hyprctl tapestry-status answered something that isn't tapestry's status"
 }
 
-agent_addr() { # agent_addr ADDR: ADDR as hyprctl writes it (0x, lower case), or fails
-  local a=${1,,}
-  [[ $a == 0x* ]] || a=0x$a
-  [[ $a =~ ^0x[0-9a-f]+$ ]] || return 1
-  echo "$a"
+# agent_group_find G: the group G names on the home, in AGENT_GROUP ("" when none has that title).
+# One function for every verb: a group id as given (the plugin answers "no such group" for one the
+# home doesn't have); otherwise the group whose title is G, compared case-insensitively (letters
+# outside ASCII exactly) and whole. Several groups with that title: exit 1, listing their ids.
+agent_group_find() {
+  AGENT_GROUP=""
+  [[ -n ${1//[[:space:]]/} ]] || agent_fail 1 "name a window group by its id (g3) or its title"
+  set -- "$(agent_trim "$1")"
+  if [[ $1 =~ $AGENT_GROUP_ID ]]; then
+    AGENT_GROUP=$1
+    return
+  fi
+  agent_groups_read
+  local ids
+  ids=$(jq -r --arg t "$1" '[.[] | select((.title | ascii_downcase) == ($t | ascii_downcase)) | .id] | join(" ")' <<<"$AGENT_GROUPS")
+  if [[ $ids == *" "* ]]; then
+    agent_fail 1 "several window groups on workspace $AGENT_HOME are titled \"$1\": ${ids// /, }; name one by its id"
+  fi
+  AGENT_GROUP=$ids
 }
 
-# Sets AGENT_SESSION_DIR, the session's clusters folder, and holds its lock (fd 9) until exit, so
-# windows placed at once each get their own slot.
-agent_clusters_open() {
-  local win
-  win=$("$AGENT_SELF" agent window 2>/dev/null) && win=$(agent_addr "$win") || win=${AGENT_NAME:-none}
-  AGENT_SESSION_DIR=$AGENT_CLUSTERS/$AGENT_HOME-$win
-  mkdir -p "$AGENT_SESSION_DIR" 2>/dev/null || agent_fail 1 "couldn't make $AGENT_SESSION_DIR"
-  if command -v flock >/dev/null 2>&1; then
-    exec 9>"$AGENT_SESSION_DIR/.lock"
-    flock 9
+# agent_group_resolve G: as agent_group_find, but a title no group has is exit 1.
+agent_group_resolve() {
+  agent_group_find "$1"
+  [[ -n $AGENT_GROUP ]] ||
+    agent_fail 1 "no window group titled \"$1\" on workspace $AGENT_HOME (tapestry agent group list shows them)"
+}
+
+agent_trim() { # agent_trim TEXT: TEXT without the whitespace around it
+  local t=$1
+  t=${t#"${t%%[![:space:]]*}"}
+  printf '%s' "${t%"${t##*[![:space:]]}"}"
+}
+
+# A group's title as the Map takes one, in AGENT_TITLE without the whitespace around it (as the Map
+# keeps a typed one): 1 to 64 printable code points of valid UTF-8, no control characters (a
+# newline would end the request), never `--` as a word (hyprctl would drop it from the request),
+# and not a group id or `top`, which name groups and levels instead. Or exit 1.
+agent_title_ok() {
+  local t back count word words=()
+  t=$(agent_trim "$1")
+  AGENT_TITLE=$t
+  [[ -n ${t//[[:space:]]/} ]] || agent_fail 1 "a window group's title can't be empty"
+  [[ $t != *[[:cntrl:]]* ]] || agent_fail 1 "a window group's title is one line of text, without tabs or control characters"
+  # jq reads invalid UTF-8 as U+FFFD, so the title comes back changed.
+  back=$(jq -rn --arg t "$t" '"\($t | length) \($t)"') || agent_fail 1 "couldn't read the title \"$t\""
+  count=${back%% *}
+  [[ ${back#* } == "$t" ]] || agent_fail 1 "a window group's title is UTF-8 text, and \"$t\" isn't"
+  ((count <= 64)) || agent_fail 1 "a window group's title is 64 characters at most, and \"$t\" has $count"
+  read -r -a words <<<"$t"
+  for word in "${words[@]}"; do
+    [[ $word != -- ]] || agent_fail 1 "a window group's title can't have -- as a word: hyprctl drops it from the request"
+  done
+  local lower=${t,,}
+  [[ ! $lower =~ $AGENT_GROUP_ID && $lower != top ]] ||
+    agent_fail 1 "\"$t\" would read as a group id or the top level; give the group a title in words"
+}
+
+# agent_group_items ITEM...: the items, each a window of the home (as hyprctl prints its address)
+# or a group id, joined with commas in AGENT_ITEMS; or exit 1.
+agent_group_items() {
+  local item items=()
+  (($#)) || usage 1
+  for item; do
+    if [[ $item =~ $AGENT_GROUP_ID ]]; then
+      items+=("$item")
+    else
+      [[ $item != -* ]] || usage 1
+      agent_home_windows "$item"
+      items+=("${AGENT_ADDRS[0]}")
+    fi
+  done
+  AGENT_ITEMS=$(IFS=,; echo "${items[*]}")
+}
+
+# One group filing at a time per home (fd 9, until the command exits): `group create` and
+# `open`/`place --map` with `--group` look up a title and then make the group or move into it, so two
+# of them run at once for one title would each make a group. Without flock, no lock.
+agent_groups_lock() {
+  local file="$AGENT_RUNTIME/tapestry-agent-groups-$UID-$AGENT_HOME.lock"
+  command -v flock >/dev/null 2>&1 || return 0
+  exec 9>>"$file" || agent_fail 1 "can't open $file"
+  flock -w "$AGENT_OPEN_LOCK_WAIT_SECONDS" 9 ||
+    agent_fail 1 "another tapestry agent command held $file for $AGENT_OPEN_LOCK_WAIT_SECONDS s; nothing was grouped"
+}
+
+# The home's group G (an id) as `group create --json` prints one: {"id","title","parent","x","y",
+# "w","h"}, from tapestry-status.
+agent_group_json() {
+  agent_groups_read
+  jq -ec --arg g "$1" 'first(.[] | select(.id == $g) | {id, title, parent, x, y, w, h})' <<<"$AGENT_GROUPS" ||
+    agent_fail 1 "no window group $1 on workspace $AGENT_HOME"
+}
+
+# agent_group_file TITLE ITEMS: under the groups lock, the items (AGENT_ITEMS' form) go into the group
+# titled TITLE (or the group id), made at the top when no group has that title. Sets AGENT_GROUP to
+# its id and AGENT_GROUP_MADE to the plugin's reply when it was made.
+agent_group_file() {
+  agent_groups_lock
+  agent_group_find "$1"
+  AGENT_GROUP_MADE=""
+  if [[ -n $AGENT_GROUP ]]; then
+    agent_plugin group-move "$AGENT_HOME" "$AGENT_GROUP" "$2" || exit 1
+    return
+  fi
+  AGENT_GROUP_MADE=$(agent_plugin_json group-create "$AGENT_HOME" "$2" "$1") || exit 1
+  AGENT_GROUP=$(jq -r '.id // empty' <<<"$AGENT_GROUP_MADE")
+  [[ -n $AGENT_GROUP ]] || agent_fail 1 "tapestry-agent group-create answered no group id"
+}
+
+# agent_group_check G: a `--group G` of open or place --map, checked before anything opens or
+# moves, in AGENT_GROUP_SPEC as agent_group_file takes it (a group id, or the title without the
+# whitespace around it). Exit 1 for a group id the home doesn't have, a title several groups have,
+# or a title the Map wouldn't take; a title no group has is fine: filing makes that group.
+agent_group_check() {
+  if [[ $1 =~ $AGENT_GROUP_ID ]]; then
+    agent_groups_read
+    jq -e --arg g "$1" 'any(.[]; .id == $g)' >/dev/null <<<"$AGENT_GROUPS" ||
+      agent_fail 1 "no window group $1 on workspace $AGENT_HOME (tapestry agent group list shows them)"
+    AGENT_GROUP_SPEC=$1
+    return
+  fi
+  agent_title_ok "$1"
+  agent_group_find "$AGENT_TITLE"
+  AGENT_GROUP_SPEC=$AGENT_TITLE
+}
+
+# `agent group create TITLE ITEM... [--json]`: a group titled TITLE at the top, holding the items
+# (each moved there from wherever it was), or, when a group has that title already, the items moved
+# into that one: one group per title, as an agent filing options one by one wants. Prints the
+# group's id (--json: the group).
+agent_group_create() {
+  local json="" args=()
+  while (($#)); do
+    case $1 in
+      --json) json=1 ;;
+      *) args+=("$1") ;;
+    esac
+    shift
+  done
+  ((${#args[@]} >= 2)) || usage 1
+  agent_title_ok "${args[0]}"
+  agent_group_items "${args[@]:1}"
+  agent_group_file "$AGENT_TITLE" "$AGENT_ITEMS"
+  if [[ -z $json ]]; then
+    echo "$AGENT_GROUP"
+  elif [[ -n $AGENT_GROUP_MADE ]]; then
+    printf '%s\n' "$AGENT_GROUP_MADE"
+  else
+    agent_group_json "$AGENT_GROUP"
   fi
 }
 
-# AGENT_CARDS: `agent cards --json`; its own exit code and message when it fails.
-agent_cards_read() {
-  local rc=0
-  AGENT_CARDS=$("$AGENT_SELF" agent cards --json) || rc=$?
-  ((rc == 0)) || exit "$rc"
-  jq -e 'type == "array"' >/dev/null 2>&1 <<<"$AGENT_CARDS" || agent_fail 1 "agent cards --json answered something that isn't a list of cards"
-}
-
-# Drops the addresses AGENT_CARDS doesn't list (windows closed since) from the group files.
-agent_clusters_prune() {
-  local f live
-  live=$(jq -r '.[].address' <<<"$AGENT_CARDS")
-  for f in "$AGENT_SESSION_DIR"/*; do
-    [[ -f $f ]] || continue
-    grep -xF -f <(printf '%s\n' "$live") "$f" >"$f.new" || true
-    mv "$f.new" "$f"
-    [[ -s $f ]] || rm -f "$f"
-  done
-}
-
-# agent_card_level ADDR: the level ADDR's card is in, as JSON: its window group ("g3"), or null in
-# the top Map (also for a window AGENT_CARDS doesn't list).
-agent_card_level() {
-  jq -c --arg a "$1" 'first(.[] | select(.address == $a) | .window_group) // null' <<<"$AGENT_CARDS"
-}
-
-# agent_level_cards LEVEL: AGENT_CARDS' cards in LEVEL's Map (agent_card_level's JSON).
-agent_level_cards() {
-  jq -c --argjson l "$1" 'map(select(.window_group == $l))' <<<"$AGENT_CARDS"
-}
-
-# agent_layout_file LEVEL: where the session keeps LEVEL's cluster layout.
-agent_layout_file() {
-  local l
-  l=$(jq -r '.' <<<"$1")
-  if [[ $l == null ]]; then echo "$AGENT_SESSION_DIR/.layout.json"; else echo "$AGENT_SESSION_DIR/.layout-$l.json"; fi
-}
-
-# agent_session_groups CARDS: the session's clusters as {GROUP: [ADDR...]}, in membership order,
-# each keeping only the windows CARDS lists (a member the user moved into another level's Map is
-# left where it is).
-agent_session_groups() {
-  local f groups='{}'
-  for f in "$AGENT_SESSION_DIR"/*; do
-    [[ -f $f ]] || continue
-    groups=$(jq --arg g "${f##*/}" --rawfile l "$f" '. + {($g): ($l | split("\n") | map(select(. != "")))}' <<<"$groups")
-  done
-  jq -c --argjson cards "$1" 'map_values(map(select(. as $a | $cards | any(.address == $a))))' <<<"$groups"
-}
-
-# agent_clusters_layout MODE NEW MAXES LEVEL: runs tapestry-arrange on the session's clusters in
-# LEVEL's Map (agent_card_level's JSON) with that level's cards only, saves its layout, and sets
-# AGENT_PLACES to its places, one `ADDR X Y GROUP` per line.
-agent_clusters_layout() {
-  local groups others layout=null answer cards file
-  cards=$(agent_level_cards "$4")
-  file=$(agent_layout_file "$4")
-  groups=$(agent_session_groups "$cards")
-  others=$(find "$AGENT_CLUSTERS" -mindepth 2 -maxdepth 2 -type f ! -name '.*' ! -path "$AGENT_SESSION_DIR/*" -exec cat {} + 2>/dev/null |
-    jq -Rn '[inputs | select(. != "")]')
-  if [[ -s $file ]] && jq -e 'type == "object"' "$file" >/dev/null 2>&1; then
-    layout=$(<"$file")
+# `agent group move G|top ITEM...`: the items into group G (a group item nests in it), or with top
+# out to the top level. Prints G's id (or top).
+agent_group_move() {
+  (($# >= 2)) || usage 1
+  local target=$1
+  shift
+  if [[ $target != top ]]; then
+    agent_group_resolve "$target"
+    target=$AGENT_GROUP
   fi
-  answer=$(jq -n --arg mode "$1" --arg new "$2" --argjson maxes "$3" --argjson cards "$cards" \
-    --argjson groups "$groups" --argjson others "$others" --argjson layout "$layout" \
-    '{mode: $mode, new: (if $new == "" then null else $new end), maxes: $maxes, cards: $cards,
-      groups: $groups, others: $others, layout: $layout}' | "$AGENT_ARRANGE") ||
-    agent_fail 1 "couldn't lay out the clusters ($AGENT_ARRANGE failed)"
-  jq '.layout' <<<"$answer" >"$file.new" && mv "$file.new" "$file"
-  AGENT_PLACES=$(jq -r '.places[] | "\(.[0]) \(.[1]) \(.[2]) \(.[3])"' <<<"$answer")
+  agent_group_items "$@"
+  agent_plugin group-move "$AGENT_HOME" "$target" "$AGENT_ITEMS" || exit 1
+  echo "$target"
 }
 
-# A Map group's name: a short lowercase key (flights, bars, hotels), or exit 1.
-agent_group_name_ok() {
-  [[ $1 =~ ^[a-z][a-z0-9-]*$ ]] || agent_fail 1 "--group $1: a group is a short lowercase name, such as flights, bars or hotels"
+# `agent group rename G TITLE`: G's title. Prints G's id.
+agent_group_rename() {
+  (($# == 2)) || usage 1
+  agent_title_ok "$2"
+  agent_group_resolve "$1"
+  agent_plugin group-rename "$AGENT_HOME" "$AGENT_GROUP" "$AGENT_TITLE" || exit 1
+  echo "$AGENT_GROUP"
 }
 
-# agent_group_add ADDR GROUP: ADDR, a Map-only window of the home, joins GROUP: recorded in the
-# group's file (and taken out of any other group of this session), the groups laid out with
-# tapestry-arrange and the cards placed (`agent place ADDR X Y`). A group holds any number of
-# windows: one that outgrows the size its cluster was laid out for lays every group out again.
-# Placing only moves cards in the Map.
-agent_group_add() {
-  local addr=$1 group=$2 f
-  [[ -x $AGENT_ARRANGE ]] || agent_fail 1 "$AGENT_ARRANGE is missing: reinstall omarchy-tapestry"
-  agent_clusters_open
-  agent_cards_read
-  agent_clusters_prune
-  for f in "$AGENT_SESSION_DIR"/*; do
-    [[ -f $f ]] || continue
-    grep -vxF "$addr" "$f" >"$f.new" || true
-    mv "$f.new" "$f"
-    [[ -s $f ]] || rm -f "$f"
+# `agent group close G [--json]`: closes every window in G and the groups inside it (Hyprland's
+# polite close: an app may ask first); the group goes once it is empty. Refused for a group holding
+# a window of the user's working set. Prints each address (--json: {"closing": [...]}).
+agent_group_close() {
+  local json="" g=""
+  while (($#)); do
+    case $1 in
+      --json) json=1 ;;
+      -*) usage 1 ;;
+      *) [[ -z $g ]] || usage 1; g=$1 ;;
+    esac
+    shift
   done
-  echo "$addr" >>"$AGENT_SESSION_DIR/$group"
-  # The window's cluster is laid out in the Map of the level it is in (a window that arrived while
-  # the Map showed a window group is in that group's Map), with that level's cards only.
-  local level count cap maxes='{}'
-  level=$(agent_card_level "$addr")
-  count=$(jq -r --arg g "$group" '.[$g] | length' <<<"$(agent_session_groups "$(agent_level_cards "$level")")")
-  cap=$(jq -r --arg g "$group" '.clusters[$g].max // empty' "$(agent_layout_file "$level")" 2>/dev/null || true)
-  cap=${cap:-$(agent_default_max "$group")}
-  ((count <= cap)) || maxes=$(jq -n --arg g "$group" --argjson m "$count" '{($g): $m}')
-  agent_clusters_layout add "$addr" "$maxes" "$level"
-  local a x y g failed=""
-  while read -r a x y g; do
-    [[ -n $a ]] || continue
-    agent_card_place "$a" "$x" "$y" && continue
-    echo "tapestry: couldn't move $a ($g) to $x $y in the Map" >&2
-    failed=1
-  done <<<"$AGENT_PLACES"
-  [[ -z $failed ]] || exit 1
-  agent_clusters_refit "$level"
+  [[ -n $g ]] || usage 1
+  agent_group_resolve "$g"
+  local reply
+  reply=$(agent_plugin_json group-close "$AGENT_HOME" "$AGENT_GROUP") || exit 1
+  if [[ -n $json ]]; then
+    printf '%s\n' "$reply"
+  else
+    jq -r '.closing[]?' <<<"$reply"
+  fi
 }
 
-# agent_card_place ADDR X Y: `agent place`, its answer (where the card went) unused: `cards`
-# says it after. Fails quietly (its own message is on stderr already).
-agent_card_place() {
-  "$AGENT_SELF" agent place "$1" "$2" "$3" >/dev/null
-}
-
-# `place` sizes a card to its window as it is now, which can be bigger than the card `cards` gave
-# before (a page that arrived Map-only and then took the agent's window size). When a card of the
-# session's clusters came out bigger than its cluster's cells, every cluster is laid out again
-# around the sizes the cards have now, so none overlaps the next; twice at most, as that layout's
-# own first placements can grow cards too. Exit 1 when a move fails. agent_clusters_refit LEVEL:
-# the clusters in LEVEL's Map (agent_card_level's JSON).
-agent_clusters_refit() {
-  local a x y g failed=""
-  for _ in 1 2; do
-    agent_cards_read
-    agent_clusters_grown "$1" || return 0
-    agent_clusters_layout all "" '{}' "$1"
-    while read -r a x y g; do
-      [[ -n $a ]] || continue
-      agent_card_place "$a" "$x" "$y" || { echo "tapestry: couldn't move $a ($g) to $x $y" >&2; failed=1; }
-    done <<<"$AGENT_PLACES"
-    [[ -z $failed ]] || exit 1
-  done
-}
-
-# agent_clusters_grown LEVEL: whether a card of the session's clusters in LEVEL's Map
-# (AGENT_CARDS) is bigger than its cluster's cells.
-agent_clusters_grown() {
-  local cards
-  cards=$(agent_level_cards "$1")
-  jq -e --argjson groups "$(agent_session_groups "$cards")" --slurpfile l "$(agent_layout_file "$1")" '
-    . as $cards | any($groups | to_entries[]; .key as $g | ($l[0].clusters[$g]) as $c | $c != null and
-      any(.value[]; . as $a | any($cards[]; .address == $a and (.w > $c.w + 0.5 or .h > $c.h + 0.5))))
-  ' <<<"$cards" >/dev/null 2>&1
-}
-
-# `agent arrange [--json]`: every cluster of this session laid out again around the anchor as it is
-# now. Prints `GROUP ADDR X Y` per card where it is after that (--json: a list of {group, address,
-# x, y}).
-agent_arrange() {
+# `agent group list [--json]`: the home's window groups, a nested one after its parent's siblings
+# as tapestry-status lists them: `ID PARENT X Y W H TITLE` each (x, y, w, h: the group's card in its
+# parent's Map), or with --json tapestry-status's entries, members included.
+agent_group_list() {
   local json=""
-  case $# in
-    0) ;;
-    1) [[ $1 == --json ]] || usage 1; json=1 ;;
+  if (($# == 1)) && [[ $1 == --json ]]; then
+    json=1
+  elif (($# != 0)); then
+    usage 1
+  fi
+  agent_groups_read
+  if [[ -n $json ]]; then
+    printf '%s\n' "$AGENT_GROUPS"
+    return
+  fi
+  jq -r '.[] | "\(.id) \(.parent // "top") \(.x // "-") \(.y // "-") \(.w // "-") \(.h // "-") \(.title)"' <<<"$AGENT_GROUPS"
+}
+
+agent_group() {
+  local sub=${1:-}
+  shift || true
+  case $sub in
+    create) agent_group_create "$@" ;;
+    move) agent_group_move "$@" ;;
+    rename) agent_group_rename "$@" ;;
+    close) agent_group_close "$@" ;;
+    list) agent_group_list "$@" ;;
     *) usage 1 ;;
   esac
-  [[ -x $AGENT_ARRANGE ]] || agent_fail 1 "$AGENT_ARRANGE is missing: reinstall omarchy-tapestry"
-  agent_clusters_open
-  agent_cards_read
-  agent_clusters_prune
-  # Level by level: each Map the session's windows are in (the top's when none is listed), its
-  # clusters laid out with its own cards.
-  local a x y g failed="" rows="" f level levels=()
-  mapfile -t levels < <(jq -c --argjson m "$(agent_session_groups "$AGENT_CARDS")" \
-    '[($m | [.[][]]) as $own | .[] | select(.address as $a | $own | index($a)) | .window_group] | unique | if . == [] then [null] else . end | .[]' \
-    <<<"$AGENT_CARDS")
-  for level in "${levels[@]}"; do
-    agent_clusters_layout all "" '{}' "$level"
-    while read -r a x y g; do
-      [[ -n $a ]] || continue
-      agent_card_place "$a" "$x" "$y" || { echo "tapestry: couldn't move $a ($g) to $x $y" >&2; failed=1; }
-    done <<<"$AGENT_PLACES"
-    [[ -n $failed ]] || agent_clusters_refit "$level"
-  done
-  # Where each card is now, group by group, in the order they joined.
-  agent_cards_read
-  for f in "$AGENT_SESSION_DIR"/*; do
-    [[ -f $f ]] || continue
-    rows+=$(jq -r --arg g "${f##*/}" --rawfile l "$f" '. as $cards | $l | split("\n")[] | select(. != "") as $a
-      | first($cards[] | select(.address == $a)) | "\($g) \($a) \(.x) \(.y)"' <<<"$AGENT_CARDS")$'\n'
-  done
-  if [[ -n $json ]]; then
-    jq -Rn '[inputs | select(. != "") | split(" ") | {group: .[0], address: .[1], x: (.[2] | tonumber), y: (.[3] | tonumber)}]' <<<"$rows"
-  else
-    printf '%s' "$rows"
-  fi
-  [[ -z $failed ]] || exit 1
 }
 
 # Refuses, before anything else, on a Hyprland without agent computer use (Omarchy 4.5's 0.56):
@@ -4243,7 +4279,7 @@ cmd_agent() {
   # The Hyprland check comes first, then the home's, before the arguments: a sandboxed agent always
   # learns it is one.
   case $verb in
-    home | window | open | cards | place | present | stow | close | arrange | claim | release | click | type | hypruse)
+    home | window | open | cards | place | group | present | stow | close | claim | release | click | type | hypruse)
       agent_require_hyprland
       # First-run check: skills missing from an agent's folder emptied since enable (an agent
       # removed and installed again, say) are linked again, quietly, as refresh would. Before the
@@ -4288,13 +4324,13 @@ cmd_agent() {
     open) agent_open "$@" ;;
     cards) agent_cards "$@" ;;
     place) agent_place "$@" ;;
+    group) agent_group "$@" ;;
     present) agent_present "$@" ;;
     stow) agent_stow "$@" ;;
     close) agent_close "$@" ;;
     click) agent_click "$@" ;;
     type) agent_type "$@" ;;
     hypruse) agent_hypruse "$@" ;;
-    arrange) agent_arrange "$@" ;;
   esac
 }
 

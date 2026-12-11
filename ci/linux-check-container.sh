@@ -113,7 +113,6 @@ usr/bin/tapestry-layout-toggle
 usr/lib/omarchy-tapestry/install.sh
 usr/lib/omarchy-tapestry/omarchy-tapestry.so
 usr/lib/omarchy-tapestry/tapestry-a11y-text
-usr/lib/omarchy-tapestry/tapestry-arrange
 usr/lib/omarchy-tapestry/xreal-ultrawide
 usr/lib/omarchy-tapestry/xreal-wear
 usr/share/licenses/omarchy-tapestry/LICENSE

@@ -1157,7 +1157,7 @@ void MapSession::onMapInputMutated(PHLMONITOR mon, WorkspaceCanvasState& state, 
     const bool was_open = state.mapOpen();
     const auto diff = state.consumeMapSelectionIfReady(now);
     leaveMapWith(mon, *ws_id, state, diff, was_open,
-                 committing_picks_           ? tour::Leave::kCtrlPick
+                 committing_picks_           ? tour::Leave::kSuperPick
                  : diff.selected.size() == 1 ? tour::Leave::kPick
                                              : tour::Leave::kMarquee);
     if (diff.selection_committed) return;  // applyWorkingSetDiff redrew the monitor
@@ -2444,7 +2444,7 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
     // drawn last, on top, its window on the way from its tile into the card with the card's frame
     // around it all the way (cardAround).
     const auto descent = descentProgress(mon, it->second.workspace_id);
-    // While Ctrl- or Shift-clicks gather a pick, it is the highlighted set and every other card
+    // While SUPER- or Shift-clicks gather a pick, it is the highlighted set and every other card
     // dims, the way a marquee spotlights what it touches.
     const bool picking = st->picking();
     const double pick_dim = st->engine().policy().dim_opacity;

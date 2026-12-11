@@ -150,7 +150,7 @@ inline std::optional<LevelId> levelAt(const Layout& l, holodesk::canvas::Point p
 }
 
 // What a press at `p` does to the breadcrumb. `on_marker`: an edge marker drawn over it is there,
-// and keeps its own presses. `primary`: the left button. `pick_held`: Ctrl or Shift, whose clicks
+// and keeps its own presses. `primary`: the left button. `pick_held`: SUPER or Shift, whose clicks
 // gather a pick; jumping would drop it unseen, so the press is taken and goes nowhere.
 struct Press {
   bool taken = false;              // the breadcrumb's: nothing beneath sees it

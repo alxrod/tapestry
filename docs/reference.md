@@ -25,10 +25,14 @@ checks. Contributors and agents working on the code: see [AGENTS.md](../AGENTS.m
   the safe area (below), clear of the black fade down the glasses' sides.
   `SUPER+Q` or `SUPER+W` closes the window whose card is under the pointer (its title bar
   counts); with the pointer over the bare ground, the bar or a dialog, they close nothing.
-  To take windows that aren't next to each other, hold Ctrl and click each card (click again
-  to take one back out; a Ctrl marquee, Ctrl+right-drag with a mouse, adds what it touches): the
-  picked cards get the border, the rest dim, and letting go of Ctrl leaves the Map with just
-  those, laid out the way their cards sit. Esc with Ctrl still held drops the pick.
+  To take windows that aren't next to each other, hold SUPER and click each card, as you'd
+  Command-click on a Mac (click again to take one back out; a SUPER marquee, SUPER+right-drag
+  with a mouse, adds what it touches): the picked cards get the border, the rest dim, and
+  letting go of SUPER leaves the Map with just those, laid out the way their cards sit.
+  `SUPER+A` picks every window at the level you're viewing (not a window group's card), so
+  letting go of SUPER takes them all to focus mode; SUPER-click some before letting go to leave
+  them out. Esc with SUPER still held drops the pick. In the Map, SUPER+click and SUPER+drag
+  pick instead of moving or resizing the way Omarchy's SUPER mouse binds do elsewhere.
   An app launched from the omnibar while the Map is open comes up on its own in focus mode. If
   the app already has a window on this workspace, the omnibar doesn't launch it again: the Map
   glides to the card of the app's window you used last, then leaves the Map with just that
@@ -632,9 +636,9 @@ them: a right-drag, or on a trackpad a click-drag from the ground too (a mouse's
 pans, as without Shift). Window cards and group cards both count. The picked cards get the border and the rest dim. Let go
 of Shift and the picks become a group at the level you're on. It needs at least two cards; with
 fewer, letting go just drops the pick. Esc with Shift still held drops the pick and stays in the
-Map. Ctrl+click is the other pick, for windows that aren't next to each other: it takes them to
-focus mode instead (see the Map above). Shift and Ctrl don't mix: starting one drops the other's
-pick.
+Map. SUPER+click (and `SUPER+A`, every window) is the other pick, for windows that aren't next to
+each other: it takes them to focus mode instead (see the Map above). Shift and SUPER don't mix:
+starting one drops the other's pick.
 
 The new group's title opens for typing at once. Enter keeps it, Esc puts it back (a new group stays
 untitled), and a click anywhere else keeps what you typed. A group with no title shows "Untitled
@@ -662,7 +666,7 @@ stays a pill.
 
 **Going in.** Click the group's body once (a left click; a right-click there does nothing, and a
 drag from the body doesn't go in). The Map then shows only that group's members and
-behaves as the top Map does: pan, drag, resize, marquee, Ctrl+click, Shift+click for a group inside
+behaves as the top Map does: pan, drag, resize, marquee, SUPER+click, `SUPER+A`, Shift+click for a group inside
 it. A double-click doesn't also land on a card in the group.
 
 **Moving and adding.** Drag a group by its title bar like any card. A drag that starts on the body
@@ -695,7 +699,7 @@ last window closes or moves away goes.
   After you group everything tiled, down shows the group's Map, and down again focus mode.
 - `SUPER+SHIFT+E` is taken only while the Map is open. Anywhere else it stays Omarchy's Email.
 - While the Map is open, `SUPER+E` and `SUPER+SHIFT+E` are the Map's even if you bound them to
-  something else, as `SUPER+Z`, `SUPER+W` and `SUPER+Q` already are.
+  something else, as `SUPER+Z`, `SUPER+A`, `SUPER+W` and `SUPER+Q` already are.
 - Esc leaves from any level and ends at the level focus mode shows. Picking a card leaves with it,
   as before.
 
@@ -1594,7 +1598,7 @@ windows straight into it as cards: before opening them it asks the plugin for ea
 `hyprctl tapestry-map arrive 'Tapestry practice N'`, so they never tile in focus mode first. Then:
 pan and scroll the Map; drag a window by its top; click any one window to work on it in focus
 mode; open the Map again and click a different one; take several at once with a box from the
-empty ground (a right-drag with a mouse) or Ctrl-clicks; in focus mode, `SUPER+F` (full screen, the focused column filling
+empty ground (a right-drag with a mouse) or SUPER-clicks; in focus mode, `SUPER+F` (full screen, the focused column filling
 the view) and `SUPER+J` (stacking), the standard dwindle key bindings for Omarchy; and swipe three
 fingers sideways to move between windows. Finish tour closes the practice windows and brings the
 welcome window back in focus mode (`tapestry welcome --focus`, which focuses it: a Map-only window
@@ -1629,7 +1633,7 @@ afterwards.
 
 **The tour's events.** The plugin posts the Map's state changes to Hyprland's event socket, so the
 tour never polls: `tapestry>>map-open,WS`; `tapestry>>map-close,WS,HOW,ADDR...`, where HOW is
-`pick`, `ctrl-pick`, `marquee`, `dismiss` or `launch` and the addresses are the resulting working
+`pick`, `super-pick` (SUPER-clicks or `SUPER+A`), `marquee`, `dismiss` or `launch` and the addresses are the resulting working
 set; `tapestry>>map-pan,WS` at the end of a pan gesture, and at most twice a second while a mouse
 wheel turns (a wheel has no end); `tapestry>>card-moved,WS,ADDR` at the release of a card drag
 that changed its bounds; and `tapestry>>row-scroll,WS` when a row swipe settles, and when keyboard

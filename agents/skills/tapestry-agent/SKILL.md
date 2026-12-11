@@ -12,9 +12,10 @@ description: >
   `tapestry agent click|type` into the target window without taking the
   user's pointer or keyboard. Finish with `tapestry agent detach` if you
   attached. Research with web search and fetch tools; open a browser window
-  only when you need a real browser. Your windows are Map-only scratch; the
-  one thing you put in the user's working set is the finished result, at the
-  end. To find, compare
+  only when you need a real browser. Your windows are Map-only scratch,
+  gathered in titled window groups (`tapestry agent group`) when they belong
+  together; the one thing you put in the user's working set is the finished
+  result, at the end. To find, compare
   or plan anything (a trip, dinner, bars, flights), also load
   tapestry-present. Covers booking and checkout too ("book me", "reserve"):
   driven in the page up to the final confirm, never past it.
@@ -42,7 +43,7 @@ batch script. Opens run at once can hand back the wrong window.
 |---|---|---|
 | research | web search, fetch and your other non-computer-use tools | no window |
 | a working window, only when computer use is warranted (below) | `tapestry agent open -- URL` | map mode, never in the working set; `tapestry agent close ADDR` when done |
-| an option you have decided to include (tapestry-present) | `tapestry agent open --group G -- URL` when you decide, or `tapestry agent place ADDR --map --group G` for one already open (a staged booking) | map mode, in its Map group |
+| an option you have decided to include (tapestry-present) | `tapestry agent open --group TITLE -- URL` when you decide, or `tapestry agent place ADDR --map --group TITLE` for one already open (a staged booking) | map mode, in its window group ("Flights") |
 | the finished product (the itinerary or report page) | `tapestry agent place PAGE_ADDR --working`, alone, last | the user's working set |
 
 **When computer use is warranted.** Look things up with web search and
@@ -168,8 +169,8 @@ tapestry agent open -- APP [ARGS...]                # an app's new window, the s
 ```
 
 Each call opens a new window in map mode (Map-only in your home, with your
-ring; `--group G` puts it in the Map group G), and the user's focus stays
-where it is. Exit 4 means no window came within 15
+ring; `--group TITLE` puts it in that window group, below), and the user's
+focus stays where it is. Exit 4 means no window came within 15
 seconds (45 when the browser wasn't running yet and had to start cold): look
 with `desktop` before trying again. To open several pages, run it once per
 page, one after another, each after the last has printed its address. Don't open a page in a window you already have unless the
@@ -185,7 +186,7 @@ Keep about **8 open at once at most**.
 
 - Research with web search and fetch, not by opening pages; a list of links
   (in project notes, a prompt, a page) is reference, not a list to open.
-- Only an option you have decided to include goes into a Map group
+- Only an option you have decided to include goes into a window group
   (tapestry-present); never open a page to explore it.
 - Before opening more, close pages you have ruled out, and ones that are
   blocked or errored: `tapestry agent close ADDR`. Never close a
@@ -216,27 +217,75 @@ its window group's own Map, so compare positions only within one
 `window_group`. `place` never overlaps cards: when the spot is
 taken it uses the nearest free one and prints it. Cards you place stay where
 you put them, also when the Map opens, closes, or the glasses come or go,
-until the user drags them. Group related windows by placing them near each
-other, groups well apart; the user sees the groups, not labels.
+until the user drags them. To gather related windows, put them in a window
+group (below) rather than placing them near each other.
 
-### Map mode, working mode, groups
+### Map mode and working mode
 
 ```bash
 tapestry agent place ADDR --working          # into the user's working set, right of your terminal if shown
 tapestry agent place ADDR --map              # back to map mode (to where you placed it, if you did)
-tapestry agent place ADDR --map --group G    # into the Map group G (laid out with the group's other windows)
 tapestry agent close ADDR                    # close it
 ```
 
-A group is a short lowercase name (`flights`, `bars`, `hotels`); the user
-sees groups as unlabelled clusters in the Map. `place --working` adds a
-column beside your terminal (with no terminal of yours, as
-when `tapestry agent window` exits 4, where the user's next window would go:
-it works without one) and leaves the rest of the user's working set alone;
-their focus stays where it is. Put one thing in working mode, once, at the
-end: the finished product (an itinerary or report page), alone. Never
+`place --working` adds a column beside your terminal (with no terminal of
+yours, as when `tapestry agent window` exits 4, where the user's next window
+would go: it works without one) and leaves the rest of the user's working set
+alone; their focus stays where it is. Put one thing in working mode, once, at
+the end: the finished product (an itinerary or report page), alone. Never
 scratch pages, options or staged bookings: those stay in the Map, where the
 user can look at them.
+
+### Window groups
+
+A window group is a titled card in the Map with a Map of its own inside; the
+user makes them too (they pick cards in the Map and type a title). Gather
+what belongs together in one: options by kind, the pages of one task.
+
+```bash
+tapestry agent open --group Flights -- URL               # a new window, into the group titled Flights
+tapestry agent place ADDR --map --group Flights          # a window you have, into it
+tapestry agent group create "Trip to Boston" ADDR ADDR   # a group at the top, holding those windows
+tapestry agent group move "Trip to Boston" g3            # group g3 nested inside it
+tapestry agent group move top ADDR                       # a window (or group) back out to the top
+tapestry agent group rename g3 "Return flights"
+tapestry agent group list                                # ID PARENT X Y W H TITLE, one per group
+tapestry agent group close g3                            # close every window in it
+tapestry agent place g3 X Y                              # move the group's card
+```
+
+- **Ids and titles.** `group move`, `rename` and `close` and `--group`
+  take a group's id (`g3`: from `group list`, or the `window_group` of a
+  card in `cards --json` and `open --json`) or its title; `group create`
+  takes a title only, and `place` an id only. A title matches whole and in any case
+  (`flights` finds "Flights"). `--group TITLE` and `group create TITLE` make
+  the group, at the top level, when no group has that title, and add to the
+  one that has it, so options of one kind opened one by one with one title
+  share one group. Title groups in words, as the user would say them
+  ("Flights", "Hotels near the park"): 64 characters at most, never `--` as
+  a word, never an id like `g3`. Once you know a group's id, use it.
+- **Groups are shared by title.** Titles belong to the workspace, not to
+  you: a group the user or another agent session made with your title is
+  the one you add to. When two groups have the same title, a title is
+  refused (exit 1, listing their ids, nothing opened or moved): name the one
+  you mean by its id.
+- **Nesting.** `group move G ITEM...` puts windows (addresses) and groups
+  (ids) into G, so `group move gParent gChild` nests one group in another;
+  `group move top ITEM...` takes them out to the top level.
+- **Positions.** A grouped window's card is in its group's own Map: `cards`
+  gives its `window_group`, and its `x`,`y` count in that Map, so
+  `place ADDR X Y` moves it within its group. `group list` gives each
+  group's card (`X Y W H`, in its parent's Map: the top's, or the group it
+  is nested in); `place gN X Y` moves it, and it stays there.
+- **Closing.** `group close G` closes every window in G and in the groups
+  inside it, as their own close buttons do (an app may ask first), and
+  prints each address; the group goes once it is empty. It is refused
+  (exit 1) while any of those windows is in the user's working set. Close
+  only groups you made.
+- **Presenting takes a window out of its group.** `place --working` moves
+  a window into the level the user's working set shows, out of its group,
+  and `place ADDR --map` doesn't put it back. To return it, re-file it by
+  title: `place ADDR --map --group TITLE`.
 
 ## 4. The app already has a window: use it where it is
 
@@ -333,7 +382,7 @@ or cart screen, then **stop**:
 - At that stop screen (the review, the cart, or a sign-in wall right
   before confirming), leave the window open. With a result page
   (tapestry-present), put the decided booking in its group as it is:
-  `tapestry agent place ADDR --map --group G`; it stays in the Map, and the
+  `tapestry agent place ADDR --map --group TITLE`; it stays in the Map, and the
   page says which button finishes it. When the booking is the whole task, it
   is the finished product: `place ADDR --working`, alone, at the end.
 - Tell the user which button finishes it and where its window is. Say it

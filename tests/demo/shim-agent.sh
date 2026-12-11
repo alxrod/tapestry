@@ -41,14 +41,11 @@ mkdir -p "$trip"
 
 # ---- the CLI contract: every `tapestry agent` call the shim makes, in one place -----------------
 # Shapes from the demo CLI contract (draft of 2026-12-08: window, open, cards, place, present,
-# stow); adjust here when they change. Clusters: when `open` takes --group (it does since
-# the window primitives) the CLI groups them; otherwise the shim lays them out with cards/place.
+# stow); adjust here when they change. Options go into titled window groups (`open --group TITLE`,
+# which makes the group when no group has that title).
 v_home()    { tapestry agent home; }
 v_window()  { tapestry agent window; }                               # prints 0xADDR
-v_open()    { # v_open CLUSTER URL: prints the new Map-only window's 0xADDR
-  if [[ $OPEN_CLUSTER == 1 ]]; then tapestry agent open --group "$1" -- "$2"
-  else tapestry agent open -- "$2"; fi
-}
+v_open()    { tapestry agent open ${1:+--group "$1"} -- "$2"; }      # v_open TITLE|"" URL: prints 0xADDR
 v_cards()   { tapestry agent cards --json; }
 v_place()   { tapestry agent place "$1" "$2" "$3"; }                 # Map world units, top-left
 v_present() { tapestry agent present "$1" ${2:+--beside "$2"}; }     # beside the agent's terminal
@@ -60,16 +57,6 @@ v_key()     { tapestry agent type "$1" --key "$2"; }
 # (0.1.4) they are home, claim, release, click, type and hypruse.
 VERB_HELP=$( { tapestry agent help 2>&1; tapestry --help 2>&1; } || true)
 has_verb() { grep -qE "tapestry agent $1( |\$)" <<<"$VERB_HELP"; }
-OPEN_CLUSTER=0
-grep -qE 'tapestry agent open.*--group' <<<"$VERB_HELP" && OPEN_CLUSTER=1
-# Fallback cluster layout (world units: the Map band is 2905 high; a new card is about 1180x740):
-# one column pair per cluster, left to right, two cards a row.
-CLUSTERS=(flights trains restaurants bars return)
-cluster_spot() { # cluster_spot CLUSTER INDEX -> "X Y"
-  local c i=$2
-  for c in "${!CLUSTERS[@]}"; do [[ ${CLUSTERS[c]} == "$1" ]] && break; done
-  echo "$((c * 2700 + (i % 2) * 1260)) $(((i / 2) * 820))"
-}
 # --------------------------------------------------------------------------------------------------
 
 pass=0 skip=0 fail=0 blocked=0
@@ -99,9 +86,10 @@ step() { # step NAME VERB COMMAND...: run it unless VERB is missing; record the 
   return "$rc"
 }
 first_addr() { grep -oE '0x[0-9a-f]{6,}' "$out/$1.out" | head -n 1; }
-# agent_open NAME CLUSTER URL: open URL as the agent's window; sets OPENED to its address. On a
-# build without `agent open`, the demo browser opens it and `agent claim --home` makes it the
-# agent's (on main that claims it and moves it home; it doesn't make it Map-only).
+# agent_open NAME GROUP URL: open URL as the agent's window, in the window group titled GROUP ("":
+# none); sets OPENED to its address. On a build without `agent open`, the demo browser opens it and
+# `agent claim --home` makes it the agent's (on main that claims it and moves it home; it doesn't
+# make it Map-only).
 OPENED=""
 agent_open() {
   OPENED=""
@@ -130,19 +118,10 @@ step window window v_window
 term=$(first_addr window)
 [[ -n $term ]] || term=$(hyprctl activewindow -j | jq -r '.address // empty')
 
-# 3. Research: option pages as Map-only windows, one cluster per category.
-declare -A cl_count=()
+# 3. Research: option pages as Map-only windows, one titled window group per category.
 for id in flights_dec30 flights_dec31 amtrak restaurants_uws bars_ev return_jan3 return_jan4; do
-  url_var=SITE_${id}_URL cl_var=SITE_${id}_CLUSTER
-  cl=${!cl_var}
-  agent_open "$id" "$cl" "${!url_var}"
-  addr=$OPENED
-  if [[ -n $addr && $OPEN_CLUSTER == 0 ]]; then
-    n=${cl_count[$cl]:-0}
-    read -r px py < <(cluster_spot "$cl" "$n")
-    cl_count[$cl]=$((n + 1))
-    step "place-$id" place v_place "$addr" "$px" "$py"
-  fi
+  url_var=SITE_${id}_URL group_var=SITE_${id}_GROUP
+  agent_open "$id" "${!group_var}" "${!url_var}"
 done
 step cards cards v_cards
 
@@ -162,7 +141,7 @@ h1{font-size:1.6rem}section{border-top:1px solid #ccc;padding:.6rem 0}.muted{col
 </body></html>
 HTML
 step itinerary-file "" test -s "$trip/itinerary.html"
-agent_open itinerary itinerary "file://$trip/itinerary.html"
+agent_open itinerary "" "file://$trip/itinerary.html"
 itin=$OPENED
 [[ -n $itin ]] || itin=$(newest_window "itinerary")
 if [[ -n $itin ]]; then
@@ -174,7 +153,7 @@ fi
 # 5. Booking: open the restaurant's page, act in it through deskpilot, stop before confirm.
 if ((booking)); then
   b_url_var=SITE_${BOOKING_SITE}_URL
-  agent_open booking restaurants "${!b_url_var}"
+  agent_open booking Restaurants "${!b_url_var}"
   book=$OPENED
   sleep 6   # let the booking page load before acting in it
   [[ -n $book ]] || book=$(newest_window "resy|opentable|tock")
@@ -195,7 +174,7 @@ fi
 # agent's job.
 if ((booking)); then
   r_url_var=SITE_${RETURN_BOOKING_SITE}_URL
-  agent_open return-booking return "${!r_url_var}"
+  agent_open return-booking "Return flights" "${!r_url_var}"
   rbook=$OPENED
   sleep 6
   if [[ -n $rbook ]]; then

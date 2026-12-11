@@ -624,8 +624,8 @@ save. `hyprctl tapestry-status` shows each row's columns and scroll offset.
 A window group gathers windows into one card in the Map. The card has a Map of its own inside, so
 a group is a place as well as a label. Groups hold windows and other groups, to any depth. They
 are Tapestry's own, kept per workspace, and differ from Hyprland's tabbed groups (`togglegroup`),
-which Tapestry doesn't touch. The agents' Map groups (`--group G`, below) are unrelated: they are
-unlabelled clusters of cards, not window groups.
+which Tapestry doesn't touch. Coding agents make, fill and arrange the same groups through
+`tapestry agent group` and `--group` (see [Agents](#agents)).
 
 **Making one.** In the Map, hold Shift and click cards, or hold Shift and draw a marquee over
 them: a right-drag, or on a trackpad a click-drag from the ground too (a mouse's Shift+left-drag
@@ -728,8 +728,9 @@ group and enters the group; an app open in a group isn't launched a second time.
 **Status.** `hyprctl tapestry-status` lists, per workspace, `tiled_level` (the level focus mode
 shows) and `viewed_level` (the one the Map shows), each `"top"` or a group id (`"g3"`), `trail`
 (the levels climbed out of, latest last) and `groups`. Each `groups` entry has `id`, `title`,
-`parent` (the level holding the group's card) and `members` (the addresses of the windows directly
-in it). A nested group is listed on its own with its parent.
+`parent` (the level holding the group's card), `members` (the addresses of the windows directly
+in it) and `x`, `y`, `w`, `h`: the group's card in its parent level's Map, in Map world units (as
+`tapestry-agent cards` gives a window's). A nested group is listed on its own with its parent.
 
 **Limits.**
 
@@ -742,9 +743,6 @@ in it). A nested group is listed on its own with its parent.
 - Esc from a group's level goes to the tiled level without the rise animation the climb has.
 - Windows a group op moved out of the level focus mode shows are hidden as the Map closes, except
   when it closes with an empty selection (hardly reachable): they then stay on screen.
-- Agents don't organize groups yet. `tapestry agent open --group G` and `place --map --group G`
-  still make unlabelled clusters, in the Map of the level the window lands in, and `cards` reports
-  each window's `window_group`.
 - A group card has one size and can't be resized.
 - No compose or input method in titles, no word-wise Ctrl+Left/Right and no clicking to place the
   caret.
@@ -802,6 +800,11 @@ hyprctl tapestry-agent cards 3                       # workspace 3's Map cards, 
 hyprctl tapestry-agent place 0x55d0c3a1b2c0 -4000 0  # a Map-only card's top-left, in Map world units
 hyprctl tapestry-agent present 0x55d0c3a1b2c0 beside 0x55d0c3a1c000  # into the working set, right of it
 hyprctl tapestry-agent stow 0x55d0c3a1b2c0           # back to the Map
+hyprctl tapestry-agent group-create 3 0x55d0c3a1b2c0,g2 Flights  # a titled window group at the top
+hyprctl tapestry-agent group-move 3 g4 0x55d0c3a1b2c0,g2         # into group g4 (or top)
+hyprctl tapestry-agent group-rename 3 g4 Return flights
+hyprctl tapestry-agent group-close 3 g4              # close every window in it
+hyprctl tapestry-agent place 3 g4 -4000 0            # group g4's card, in its parent's Map
 ```
 
 Each replies `ok`, `no such window`, or its usage (`cards` and `place` reply JSON, below). A claim
@@ -842,8 +845,8 @@ since its last action.
   "state","claimed","agent","placed","window_group","x","y","w","h"}`. `state` is `working` (in the working
   set) or `map` (Map-only); `agent` is the claiming agent's name, or null (unclaimed or unnamed);
   `placed` says an agent placed the card and the user hasn't dragged it since. `window_group` is
-  the [window group](#window-groups) holding the window (`"g3"`), or null at the top; it is not
-  the CLI's `--group G`, an agent's unlabelled cluster. A window in a group is listed after the
+  the [window group](#window-groups) holding the window (`"g3"`), or null at the top (the group
+  `tapestry agent --group` files a window into). A window in a group is listed after the
   top's, and its `x`, `y` are in that group's own Map, so compare positions only within one
   `window_group`. `x`, `y` (the
   window's top-left; the title bar drawn above it isn't counted), `w`, `h` are Map world units,
@@ -856,8 +859,8 @@ since its last action.
   It replies the card as `cards` prints it, or `not a Map-only window on a tapestry` for a window
   in the working set or elsewhere. A Map open there shows the card move. A placed card keeps its
   place: opening the Map from focus mode closes up bare ground wider than a new window
-  (below), but leaves placed cards and the ground either side of them where they are, so an
-  agent's clusters stay apart; the cards between them still close up. Dragging the card in the Map
+  (below), but leaves placed cards and the ground either side of them where they are, so what
+  an agent laid out stays apart; the cards between them still close up. Dragging the card in the Map
   makes it the user's again (`placed` false).
 - **`present ADDR [beside ADDR] [focus]`** brings a Map-only window into the working set beside
   another, the way an agent shows the user what it made: on the glasses row as a new column just
@@ -876,6 +879,21 @@ since its last action.
   placed it (`place`) if it was placed, else beside the working set as a window arriving Map-only.
   Focus moves only if it was on that window (to the working set's window most in view). A Map open
   there stays open. A Map-only window is left as it is. It replies the card.
+- **Window groups** of workspace `WS` (the [window groups](#window-groups) the user makes, by id:
+  `g3`, or `top` for the top level). An item list is one word, window addresses and group ids
+  joined with commas, as hyprctl drops every bare `--` from a request; a title is the rest of the
+  line, 1 to 64 printable code points. `group-create WS ITEMS TITLE` makes a group at the top
+  level, moving each item there first, and replies the group: `{"id","title","parent","x","y",
+  "w","h"}`, `x`..`h` being its card in its parent level's Map. `group-move WS G|top ITEMS` moves
+  the items into `G` (a group item nests; `would nest a group in itself` refuses a cycle),
+  `group-rename WS G TITLE` retitles it, both replying `ok`. `group-close WS G` sends each window
+  in `G` and the groups inside it a polite close and replies `{"closing":[ADDR,...]}`; the group
+  goes once it is empty. `place WS gN X Y` moves a group's card in its parent's Map, as `place`
+  does a window's, keeps it there across Map opens and replies the group. A window in the working
+  set is refused as an item of create and move, and `group-close` refuses a group holding one,
+  each with `in the working set: ADDR[,ADDR]`; the other refusals are `no such window`, `no such
+  group` and `bad title`. They work with the Map open or closed, and move neither the user's focus
+  nor the Map's view except as the user's own group ops do.
 - **After a release** the window can keep drawing at Hyprland's unfocused frame rate until some
   other window in that list closes (Hyprland prunes the list only then). It is harmless.
 
@@ -1193,12 +1211,18 @@ tapestry agent detach                        # release its claimed windows and f
 tapestry agent window [--json]               # the agent's own terminal window, the home's
 tapestry agent open [--map | --working] [--group G] [--app] [--json] [--] URL | CMD [ARGS...]
                                              # a new browser window (or app) as the agent's: map mode
-                                             # (the default; --group G: in Map group G) or working
+                                             # (the default; --group G: in window group G) or working
 tapestry agent cards [--json]                # the home's Map cards: ADDR STATE X Y W H TITLE
-tapestry agent place ADDR --map [--group G]  # to map mode (and into Map group G)
+tapestry agent place ADDR --map [--group G]  # to map mode (and into window group G)
 tapestry agent place ADDR --working [--beside ADDR]
                                              # into the working set, right of the agent's terminal
 tapestry agent place ADDR X Y [--json]       # a Map-only card's top-left in Map world units
+tapestry agent place gN X Y [--json]         # ...or window group gN's card, in its parent's Map
+tapestry agent group create TITLE ITEM... [--json]  # a titled window group at the top (or join it)
+tapestry agent group move G|top ITEM...      # windows and groups into G (nesting), or to the top
+tapestry agent group rename G TITLE
+tapestry agent group close G [--json]        # close every window in G
+tapestry agent group list [--json]           # the home's groups: ID PARENT X Y W H TITLE
 tapestry agent present ADDR... [--beside ADDR] [--focus]
                                              # place --working, for each
 tapestry agent stow ADDR...                  # place --map, for each: back to the Map
@@ -1211,7 +1235,6 @@ tapestry agent click ADDR X Y [--button left|right|middle]
 tapestry agent type ADDR TEXT                # by accessibility in GTK/Qt, else each character on your own keymap
 tapestry agent type ADDR --key COMBO         # ctrl+shift+t, Return, alt+F4 (deskpilot's chords)
 tapestry agent hypruse VERB [ARGS...]        # hypruse's verbs that leave your pointer and focus alone
-tapestry agent arrange [--json]              # lay the agent's Map groups out again
 ```
 
 `hypruse` runs `hypruse VERB ARGS...` (from `PATH`, else uv's) and passes its output and exit code
@@ -1283,47 +1306,70 @@ windows back to the Map (`hyprctl tapestry-agent stow`). Both print each address
 window that isn't on the home (exit 1) before asking the plugin.
 
 **Where windows go.** `open` leaves a window Map-only (a card in the Map, outside the working set)
-unless `open --working` asks for the working set, and `place X Y`, `place --map`,
-`arrange` and the group layout only move cards in the Map. Only `place --working` (and its
-`present`, and `open --working`) brings a window into the working set.
+unless `open --working` asks for the working set, and `place X Y`, `place --map` and the group
+verbs only move cards in the Map. Only `place --working` (and its `present`, and `open --working`)
+brings a window into the working set.
 
-**Map mode, working mode, groups.** `open` opens in map mode by default (`--map` says so): the
-window arrives Map-only, and one that came into the working set all the same is moved back to the
-Map. `--working` brings it into the working set as `present` does. `--group G` (with map mode
-only; with `--working` it is refused before anything opens) puts it in the Map group G.
-`place ADDR --map [--group G]` takes a window of the home out of the working set if it is there
-(as `stow`) and, with `--group`, into group G, out of any other group of the session;
-`place ADDR --working [--beside ADDR]` brings it into the working set (as `present`). Both print
-the address, `--json` its card. A group is a short lowercase name and holds any number of
-windows: it is laid out and placed as below, and one that outgrows the size its cluster was laid
-out for lays every group out again. The CLI knows nothing of what a group means (options to choose
-from, for the `tapestry-present` skill): a group is placement only. `close ADDR...` closes windows of the home
-with Hyprland's close (an app may ask first, as with its own close button) and prints each
-address.
+**Map mode, working mode.** `open` opens in map mode by default (`--map` says so): the window
+arrives Map-only, and one that came into the working set all the same is moved back to the Map.
+`--working` brings it into the working set as `present` does. `place ADDR --map` takes a window of
+the home out of the working set if it is there (as `stow`); `place ADDR --working [--beside ADDR]`
+brings it into the working set (as `present`). Both print the address, `--json` its card.
+`close ADDR...` closes windows of the home with Hyprland's close (an app may ask first, as with its
+own close button) and prints each address.
 
-The clusters carry no labels: position is the grouping. They sit side by side along the Map's band
-(2905 world units tall, which takes two rows of new windows and not three): flights then trains to
-the left of the anchor, restaurants then bars to its right, other groups further out, alternately
-right and left. The anchor is the working set's cards with the agent's other claimed Map cards that
-are in no cluster (its result page); with neither, every card in no cluster. Each cluster is a grid
-two cards wide, 48 apart, sized for the group (3 windows for flights and trains, 4 for any other,
-or its count once it holds more), so a window added later never moves the ones before it; clusters are a card width + 96 apart and 192 from the anchor, so a marquee drawn
-around one takes in no other. The layout is `libexec/tapestry-arrange` (installed to
-`/usr/lib/omarchy-tapestry/`), a pure Python step: cards and clusters in, positions out. `place` sizes
-a card to its window as it is then, so a page that took the agent's window size after it arrived
-can come out bigger than its cluster's cells: group placement and `arrange` check every card of the
-session's clusters after placing, and lay the clusters out again around the sizes the cards have
-(twice at most), so they keep apart.
-`tapestry agent arrange` (which prints `GROUP ADDR X Y` per card, `--json` a list) lays every
-group out again around the anchor as it is now. Membership is kept per agent
-session in `$XDG_RUNTIME_DIR/tapestry/agent-clusters/HOME-TERM/GROUP` (the home workspace and the
-agent's terminal from `tapestry agent window`; without one, the name `tapestry agent attach` gave
-the session, else `none`), one address per line, with the
-layout in `.layout.json`; windows `tapestry agent cards` no longer lists are dropped first. A
-[window group](#window-groups) is a Map of its own, with its own coordinates: a window in one
-(`window_group` in `cards`) is clustered in that group's Map, around and clear of that Map's cards
-only, and each level keeps its own layout (`.layout-g3.json` for group g3). `arrange` lays out
-each level the session's windows are in.
+**Window groups.** Agents work with the same [window groups](#window-groups) the user makes in the
+Map, each verb one `hyprctl tapestry-agent` request (above) with the home workspace put in:
+
+- `group create TITLE ITEM... [--json]` makes a group titled `TITLE` at the top level, holding the
+  items (each moved there from wherever it was), and prints its id (`--json`: the group,
+  `{"id","title","parent","x","y","w","h"}`). When a group already has that title, the items join
+  that group instead (`group-move`), so a title stays one group however many times it is given.
+- `group move G|top ITEM...` puts the items into `G`; a group item nests in it (`group move g1 g4`
+  makes g4 a group inside g1), and `top` takes the items out to the top level. Prints `G`'s id.
+- `group rename G TITLE` retitles `G` and prints its id.
+- `group close G [--json]` closes every window in `G` and in the groups inside it, politely, as
+  their own close buttons do, and prints each address (`--json`: `{"closing":[...]}`); the group
+  goes once it is empty. It is refused (exit 1) while any of them is in the working set.
+- `group list [--json]` prints `ID PARENT X Y W H TITLE` per group of the home, as
+  `hyprctl tapestry-status` lists them (`--json`: its entries, members included). `X Y W H` is the
+  group's card in its parent's Map: the top's, or the group it is nested in.
+- `place gN X Y [--json]` moves group `gN`'s card in its parent's Map like a window's (`place ADDR
+  X Y`) and prints where it went (`--json`: the group). The plugin keeps it there.
+- `open --group G` (map mode only; with `--working` it is refused before anything opens) and
+  `place ADDR --map --group G` put the window in group `G`, made at the top level when no group has
+  that title. The window is filed once it is Map-only, so `place --map --group` first stows a
+  working-set window. `open --group ... --json` prints the window's card, whose `window_group` is
+  the group's id.
+
+An `ITEM` is a window of the home (an address, refused before the plugin is asked when it isn't on
+the home, as for every verb) or a group id. A `G` is resolved the same way by every verb: a group
+id (`g3`, per workspace) is used as given; anything else is a title, and names the home's one group
+whose title it is, compared whole and case-insensitively (ASCII letters; other letters exactly).
+No group with that title is exit 1 for `move`, `rename` and `close`; `create`, `--group` and
+`place --map --group` make it. Several groups with that title is exit 1 for every verb, listing
+their ids so the agent names one. A title is 1 to 64 printable code points, the whitespace around
+it dropped (as the Map drops it from a typed title); a title with `--` as a word is refused
+(hyprctl drops a bare `--` from the request), and so is one that reads as a group id or `top`.
+`open --group` checks `G` before it launches anything, and `place --map --group` before the window
+moves, so a refused `G` leaves no stray window; then, with the window Map-only, the title is looked
+up again and the window filed. Looking a title up and making or joining its group run under one
+lock per home (`flock` on `$XDG_RUNTIME_DIR/tapestry-agent-groups-$UID-HOME.lock`), so opens and
+creates of one new title at once converge on one group. A filing that fails after the window
+opened exits 1 naming the window, which stays Map-only in no group.
+
+Known limits:
+
+- Titles are shared, not owned: an agent's `--group Flights` adds to a "Flights" group the user or
+  another agent session made, and a group the agent made can be renamed, emptied or closed by
+  them in turn. Two groups with one title make that title ambiguous until one is renamed; the ids
+  still work.
+- Presenting a window takes it out of its group: `place --working` (and `present`) moves it into
+  the level focus mode shows, and `place --map` or `stow` doesn't put it back. An agent re-files
+  it by title with `place ADDR --map --group TITLE`.
+- Case-insensitive matching covers ASCII letters only: "Cafés" and "CAFÉS" are two titles.
+- Groups live in the plugin's memory: a plugin reload or a Hyprland restart drops them, and with
+  them every id an agent noted.
 
 `claim --home` claims the window, then moves it to the home workspace with Hyprland's own silent
 move (`hl.dsp.window.move` with `follow = false`, the request hypruse sends), so the user's view
@@ -1342,8 +1388,9 @@ agent favoured:
 - `tapestry-agent`, computer use;
 - `tapestry-present`, presenting options: when the user asks for options to look at themselves
   (compare, find me, plan a trip), it researches with web search and fetch, opens the page of each
-  option it decides to include in map mode in that option's Map group (`open --group`, or `place
-  --map --group` for a window it already has), writes the result as an HTML page and, at the end,
+  option it decides to include in map mode in a titled window group per kind (`open --group
+  Flights`, or `place --map --group` for a window it already has), writes the result as an HTML
+  page and, at the end,
   places only that page in the working set; it books in the background only up to the final
   confirm step. It defers to `tapestry-agent` for the basics.
 
@@ -1713,7 +1760,7 @@ rather than send it again; if the put-back doesn't hold, the error says to check
 | `shell/welcome/` | The welcome window shell plugin: setup checklist, practice windows and the guided tour (`tour.js`) |
 | `config/tapestry-glasses.lua` | Defaults for focus mode on XREAL glasses, copied to `~/.config/hypr/` |
 | `bin/` | `tapestry` and the four-way `tapestry-layout-toggle` |
-| `libexec/` | `xreal-ultrawide`, the one-shot that switches XREAL glasses to ultrawide; `tapestry-arrange`, where an agent's Map group windows go in the Map; `tapestry-a11y-text`, `tapestry agent type`'s accessibility route for GTK and Qt text fields |
+| `libexec/` | `xreal-ultrawide`, the one-shot that switches XREAL glasses to ultrawide; `tapestry-a11y-text`, `tapestry agent type`'s accessibility route for GTK and Qt text fields |
 | `agents/skills/` | The `tapestry-agent` and `tapestry-present` skills for coding agents, installed to `/usr/share/omarchy-tapestry/skills/` and linked by `tapestry enable` (see [Agents](#agents)) |
 | `passkey-push/` | The `passkey-push` package: the script, its user service, launcher entry, Chromium extension and pairing panel |
 | `packaging/` | The split PKGBUILD (`omarchy-tapestry`, `passkey-push`) and their install scripts |

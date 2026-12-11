@@ -36,6 +36,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <limits>
 #include <map>
@@ -3075,6 +3076,75 @@ void TestAgentCommandParsing() {
   CHECK(jsonEscape("a\"b\\c\nd") == "a\\\"b\\\\c d");
 }
 
+// The group verbs: every one names the workspace, a list of items is one comma-joined token, and a
+// title is the rest of the line, its inner spacing kept.
+void TestAgentGroupCommandParsing() {
+  using namespace omarchy::canvas::agent;
+  using APoint = omarchy::canvas::agent::Point;
+  auto c = parseCommand("group-create 2 0xabc,g3,address:0xdef  Reading   list  \n");
+  CHECK(c && c->verb == Verb::kGroupCreate && c->workspace == 2);
+  CHECK(c && (c->items == std::vector<Item>{{0xabc, 0}, {0, 3}, {0xdef, 0}}));
+  CHECK(c && c->title == "Reading   list");
+  c = parseCommand("group-create 2 g1 \xC3\xA9t\xC3\xA9");
+  CHECK(c && (c->items == std::vector<Item>{{0, 1}}) && c->title == "\xC3\xA9t\xC3\xA9");
+  CHECK(!parseCommand("group-create 2 0xabc"));         // no title
+  CHECK(!parseCommand("group-create 2 0xabc   "));      // only spaces
+  CHECK(!parseCommand("group-create 0 0xabc News"));    // no such workspace number
+  CHECK(!parseCommand("group-create two 0xabc News"));
+  CHECK(!parseCommand("group-create 2 0xabc,,g1 News"));  // an empty item
+  CHECK(!parseCommand("group-create 2 0xabc, News"));
+  CHECK(!parseCommand("group-create 2 ,0xabc News"));
+  CHECK(!parseCommand("group-create 2 0xabc,nowhere News"));
+  CHECK(!parseCommand("group-create 2 g0 News"));       // groups count from 1
+  CHECK(!parseCommand("group-create 2 g-1 News"));
+  CHECK(!parseCommand("group-create 2 g4294967296 News"));  // past kMaxGroupNumber
+  CHECK(parseCommand("group-create 2 g4294967295 News"));
+
+  c = parseCommand("group-move 2 g4 0xabc,g1");
+  CHECK(c && c->verb == Verb::kGroupMove && c->workspace == 2 && c->group == 4);
+  CHECK(c && (c->items == std::vector<Item>{{0xabc, 0}, {0, 1}}));
+  c = parseCommand("group-move 2 top g1");
+  CHECK(c && c->verb == Verb::kGroupMove && c->group == 0 && (c->items == std::vector<Item>{{0, 1}}));
+  CHECK(!parseCommand("group-move 2 g4"));
+  CHECK(!parseCommand("group-move 2 g4 0xabc g1"));  // the items are one token
+  CHECK(!parseCommand("group-move 2 0xabc g1"));     // the target is a group or top
+  CHECK(!parseCommand("group-move 2 Top g1"));
+
+  c = parseCommand("group-rename 1 g7  Two  spaces ");
+  CHECK(c && c->verb == Verb::kGroupRename && c->workspace == 1 && c->group == 7 && c->title == "Two  spaces");
+  CHECK(!parseCommand("group-rename 1 g7"));
+  CHECK(!parseCommand("group-rename 1 top News"));
+  CHECK(!parseCommand("group-rename 1 0xabc News"));
+
+  c = parseCommand("group-close 3 g2");
+  CHECK(c && c->verb == Verb::kGroupClose && c->workspace == 3 && c->group == 2);
+  CHECK(!parseCommand("group-close 3 g2 now"));
+  CHECK(!parseCommand("group-close 3"));
+  CHECK(!parseCommand("group-close g2"));
+
+  // place: a group's card by workspace and group; a window's as before.
+  c = parseCommand("place 3 g2 -20000 150.5");
+  CHECK(c && c->verb == Verb::kPlaceGroup && c->workspace == 3 && c->group == 2 && (c->point == APoint{-20000, 150.5}));
+  c = parseCommand("place 0xabc 1 2");
+  CHECK(c && c->verb == Verb::kPlace && c->address == 0xabc);
+  CHECK(!parseCommand("place 3 0xabc 1 2"));
+  CHECK(!parseCommand("place 3 g2 1 y"));
+  CHECK(!parseCommand("place 3 g2 nan 1"));
+  CHECK(!parseCommand("place 0 g2 1 2"));
+  CHECK(kUsage.find("group-create WORKSPACE") != std::string_view::npos);
+
+  // The titles an agent may give: what typing them would keep exactly.
+  CHECK(validGroupTitle("News") && validGroupTitle("Two  spaces") && validGroupTitle("\xC3\xA9t\xC3\xA9"));
+  std::string sixty_four;
+  for (int i = 0; i < 64; ++i) sixty_four += "\xC3\xA9";
+  CHECK(validGroupTitle(sixty_four));
+  CHECK(!validGroupTitle(sixty_four + "a"));  // 65 code points
+  CHECK(!validGroupTitle(""));
+  CHECK(!validGroupTitle(" lead") && !validGroupTitle("trail "));
+  CHECK(!validGroupTitle("tab\there") && !validGroupTitle("new\nline"));
+  CHECK(!validGroupTitle("bad\xFFutf8"));
+}
+
 void TestAgentClaims() {
   using namespace omarchy::canvas::agent;
   using APoint = omarchy::canvas::agent::Point;
@@ -4616,7 +4686,7 @@ void TestGroupTreeStaysWhole() {
       // ones its diff says.
       bool left_map = false;
       WorkingSetDiff exit_diff;
-      switch (pick(21)) {
+      switch (pick(25)) {
         case 0:
           ws.admitWindow(next_window++, pick(2) == 0, now);
           break;
@@ -4730,6 +4800,34 @@ void TestGroupTreeStaysWhole() {
           }
           break;
         }
+        // An agent's group ops: any items, the working set's refused.
+        case 21:
+        case 22: {
+          auto at = items;
+          std::shuffle(at.begin(), at.end(), rng);
+          if (at.empty()) break;
+          at.resize(1 + pick(std::min<std::size_t>(at.size(), 3)));
+          const bool working = std::ranges::any_of(at, [&](WindowId w) { return ws.activeWindows().contains(w); });
+          const auto r = pick(2) == 0 ? ws.agentCreateGroup(at, "Agent", now)
+                                      : ws.agentMoveItems(lv[pick(lv.size())], at, now);
+          if (working) CHECK(r.error == AgentGroupError::kInWorkingSet);
+          CHECK(std::ranges::none_of(r.windows, [&](WindowId w) { return !r.ok() && !ws.activeWindows().contains(w); }));
+          done["agent group op"] += r.ok();
+          break;
+        }
+        case 23:
+          if (lv.size() > 1) {
+            const double x = std::uniform_real_distribution<double>(-20000, 20000)(rng);
+            const double y = std::uniform_real_distribution<double>(-500, 3500)(rng);
+            done["place group"] += ws.agentPlaceGroup(lv[1 + pick(lv.size() - 1)], x, y, now).ok();
+          }
+          break;
+        case 24:
+          if (lv.size() > 1) {
+            const auto r = ws.agentCloseGroup(lv[1 + pick(lv.size() - 1)]);
+            for (const WindowId w : r.windows) CHECK(r.ok() != ws.activeWindows().contains(w));
+          }
+          break;
       }
       if (left_map) {
         CHECK(!ws.mapOpen());
@@ -4764,7 +4862,7 @@ void TestGroupTreeStaysWhole() {
   }
   for (const char* op : {"create", "join", "refused cycle", "lift", "dissolve", "move", "place", "stow",
                          "admit to level", "pick", "up", "down", "enter", "escape", "focus from outside",
-                         "commit"}) {
+                         "commit", "agent group op", "place group"}) {
     if (done[op] < 20) std::fprintf(stderr, "group ops: %s only %d times\n", op, done[op]);
     CHECK(done[op] >= 20);
   }
@@ -5472,12 +5570,193 @@ void TestGroupReport() {
   ws.setMapOpen(true);
   CHECK(ws.enter(inner, 40).action == NavAction::kSwitchedLevel);
   CHECK(ws.up(50).action == NavAction::kSwitchedLevel);
+  // Each group's card, where it is in its parent's Map, as `cards` gives a window's.
+  const auto box = [&](GroupId g) {
+    const auto b = *ws.itemBounds(groupCardId(g));
+    return std::format(R"("x":{:.1f},"y":{:.1f},"w":{:.1f},"h":{:.1f})", b.x, b.y, b.width, b.height);
+  };
+  CHECK(ws.itemBounds(groupCardId(inner))->width == kGroupCardWidth);
   const std::string want = R"("tiled_level":"top","viewed_level":")" + groupName(outer) + R"(","trail":[")" +
                            groupName(inner) + R"("],"groups":[{"id":")" + groupName(inner) +
-                           R"(","title":"","parent":")" + groupName(outer) +
-                           R"(","members":["0x5903"]},{"id":")" + groupName(outer) +
-                           R"(","title":"Re\"search","parent":"top","members":["0x5902"]}])";
+                           R"(","title":"","parent":")" + groupName(outer) + R"(",)" + box(inner) +
+                           R"(,"members":["0x5903"]},{"id":")" + groupName(outer) +
+                           R"(","title":"Re\"search","parent":"top",)" + box(outer) + R"(,"members":["0x5902"]}])";
   CHECK(levelsStatusJson(ws, address) == want);
+  // The agent verbs' reply for a group: the same fields, without the members.
+  CHECK(agentGroupJson(ws, outer) == R"({"id":")" + groupName(outer) + R"(","title":"Re\"search","parent":"top",)" +
+                                         box(outer) + "}");
+}
+
+// An agent organizes the Map-only windows it opened into groups (`tapestry-agent group-*`). Each op
+// is checked whole first: a working-set window is never an item, and a refused op changes nothing.
+void TestAgentGroupOps() {
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  const WindowId work = 6001;
+  CHECK(ws.admitWindow(work, /*tiled=*/true, 10));
+  for (WindowId w : {6101, 6102, 6103, 6104}) CHECK(ws.admitWindow(w, /*tiled=*/false, 10));
+  const auto set_of = [](const std::vector<WindowId>& v) { return std::set<WindowId>(v.begin(), v.end()); };
+
+  // Refusals, in the contract's order, before anything moves.
+  auto r = ws.agentCreateGroup({6101, 9999}, "News", 20);
+  CHECK(r.error == AgentGroupError::kNoSuchWindow);
+  r = ws.agentCreateGroup({6101, groupCardId(7)}, "News", 20);
+  CHECK(r.error == AgentGroupError::kNoSuchGroup);
+  r = ws.agentCreateGroup({6101, work}, "News", 20);
+  CHECK(r.error == AgentGroupError::kInWorkingSet && r.windows == std::vector<WindowId>{work});
+  for (const char* bad : {"", " News", "News ", "a\nb", "a\tb"})
+    CHECK(ws.agentCreateGroup({6101}, bad, 20).error == AgentGroupError::kBadTitle);
+  CHECK(ws.agentCreateGroup({6101}, std::string(65, 'x'), 20).error == AgentGroupError::kBadTitle);
+  CHECK(ws.groups().empty() && ws.levelOf(6101) == std::optional<LevelId>(kTopLevel));
+
+  // A group at the top level, titled; a repeated item counts once.
+  r = ws.agentCreateGroup({6101, 6102, 6101}, "Two  words", 30);
+  CHECK(r.ok() && r.group != 0);
+  const GroupId news = r.group;
+  CHECK_TREE(ws);
+  CHECK(ws.groupParent(news) == std::optional<LevelId>(kTopLevel) && ws.groupTitle(news) == "Two  words");
+  CHECK(set_of(ws.groupMembers(news)) == std::set<WindowId>({6101, 6102}));
+  CHECK(ws.tiledLevel() == kTopLevel && ws.activeWindows() == std::set<WindowId>{work});
+
+  // The user's tiled level is a group; a window arriving Map-only lands there. A group an agent
+  // makes of it is made at the top, its items taken there first.
+  const GroupId tiled = ws.createGroup(kTopLevel, {work}, 40);
+  CHECK(ws.tiledLevel() == tiled);
+  CHECK(ws.admitWindow(6105, /*tiled=*/false, 50));
+  CHECK(ws.levelOf(6105) == std::optional<LevelId>(tiled));
+  r = ws.agentCreateGroup({6105, 6103}, "Later", 60);
+  CHECK(r.ok() && ws.groupParent(r.group) == std::optional<LevelId>(kTopLevel));
+  const GroupId later = r.group;
+  CHECK(set_of(ws.groupMembers(later)) == std::set<WindowId>({6105, 6103}));
+  CHECK(ws.groupMembers(tiled) == std::vector<WindowId>{work} && ws.tiledLevel() == tiled);
+  CHECK(ws.activeWindows() == std::set<WindowId>{work});
+  CHECK_TREE(ws);
+
+  // Moving: into a group, out to the top, a group into another; refused into itself or a group
+  // inside it, and for a working-set window or a group that isn't there.
+  CHECK(ws.agentMoveItems(news, {6104}, 70).ok() && ws.levelOf(6104) == std::optional<LevelId>(news));
+  CHECK(ws.agentMoveItems(news, {6104}, 75).ok());  // already there: nothing to do
+  CHECK(ws.agentMoveItems(later, {groupCardId(news)}, 80).ok());
+  CHECK(ws.groupParent(news) == std::optional<LevelId>(later));
+  CHECK(ws.agentMoveItems(news, {groupCardId(later)}, 90).error == AgentGroupError::kWouldNest);
+  CHECK(ws.agentMoveItems(later, {groupCardId(later)}, 90).error == AgentGroupError::kWouldNest);
+  CHECK(ws.agentMoveItems(news, {work}, 90).error == AgentGroupError::kInWorkingSet);
+  // A group holding the working set is the user's too: refused as an item, by the windows inside.
+  r = ws.agentMoveItems(later, {groupCardId(tiled)}, 90);
+  CHECK(r.error == AgentGroupError::kInWorkingSet && r.windows == std::vector<WindowId>{work});
+  CHECK(ws.agentCreateGroup({groupCardId(tiled), 6104}, "Work", 90).error == AgentGroupError::kInWorkingSet);
+  CHECK(ws.groupParent(tiled) == std::optional<LevelId>(kTopLevel));
+  CHECK(ws.agentMoveItems(99, {6104}, 90).error == AgentGroupError::kNoSuchGroup);
+  CHECK(ws.levelOf(work) == std::optional<LevelId>(tiled) && ws.groupParent(later) == std::optional<LevelId>(kTopLevel));
+  CHECK(ws.agentMoveItems(kTopLevel, {6104}, 100).ok() && ws.levelOf(6104) == std::optional<LevelId>(kTopLevel));
+  CHECK_TREE(ws);
+
+  // Renaming.
+  CHECK(ws.agentRenameGroup(news, "Reading").ok() && ws.groupTitle(news) == "Reading");
+  CHECK(ws.agentRenameGroup(news, "").error == AgentGroupError::kBadTitle && ws.groupTitle(news) == "Reading");
+  CHECK(ws.agentRenameGroup(99, "x").error == AgentGroupError::kNoSuchGroup);
+  CHECK(ws.agentRenameGroup(kTopLevel, "x").error == AgentGroupError::kNoSuchGroup);
+
+  // Closing: every window inside, the groups inside it too; never a group holding the user's work.
+  r = ws.agentCloseGroup(later);
+  CHECK(r.ok() && set_of(r.windows) == std::set<WindowId>({6105, 6103, 6101, 6102}));
+  CHECK(ws.hasLevel(later));  // nothing goes until the windows close
+  r = ws.agentCloseGroup(tiled);
+  CHECK(r.error == AgentGroupError::kInWorkingSet && r.windows == std::vector<WindowId>{work});
+  CHECK(ws.agentCloseGroup(99).error == AgentGroupError::kNoSuchGroup);
+  for (WindowId w : {6101, 6102}) ws.removeWindow(w, 110);
+  CHECK(!ws.hasLevel(news) && ws.hasLevel(later));  // emptied, it went
+  CHECK_TREE(ws);
+
+  // An item inside a group also named: it moves out first, and a group it leaves empty goes.
+  const GroupId solo = ws.createGroup(kTopLevel, {6104}, 120);
+  CHECK(ws.agentMoveItems(solo, {6103}, 125).ok());  // solo holds 6104 and 6103
+  CHECK(ws.agentMoveItems(later, {6104}, 126).ok());  // and now 6103 alone
+  r = ws.agentCreateGroup({groupCardId(solo), 6103}, "Merged", 130);
+  CHECK(r.ok() && !ws.hasLevel(solo) && ws.groupMembers(r.group) == std::vector<WindowId>{6103});
+  CHECK_TREE(ws);
+
+  // With the Map open on the group an op empties, the view goes to the level that held it.
+  ws.setMapOpen(true);
+  CHECK(ws.enter(r.group, 140).action == NavAction::kSwitchedLevel);
+  CHECK(ws.agentMoveItems(kTopLevel, {6103}, 150).ok());
+  CHECK(ws.viewedLevel() == kTopLevel && ws.mapOpen());
+  CHECK_TREE(ws);
+}
+
+// An agent places a group's card as it places a Map-only window's: where it asked, kept there
+// across the Map's tidying on opening and size syncs, until the user drags it or the group moves
+// or goes.
+void TestAgentPlacesGroupCards() {
+  using holodesk::canvas::Bounds;
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  CHECK(ws.admitWindow(6201, /*tiled=*/true, 10));
+  for (WindowId w : {6301, 6302, 6303, 6304}) CHECK(ws.admitWindow(w, /*tiled=*/false, 20, std::pair{900.0, 600.0}));
+  const auto g = ws.agentCreateGroup({6301, 6302}, "Far", 30).group;
+  const auto h = ws.agentCreateGroup({6303}, "Near", 40).group;
+  CHECK(g && h);
+  const WindowId card = groupCardId(g);
+  const Bounds working = *ws.itemBounds(6201);
+
+  CHECK(ws.agentPlaceGroup(99, 0, 0, 50).error == AgentGroupError::kNoSuchGroup);
+  CHECK(ws.agentPlaceGroup(kTopLevel, 0, 0, 50).error == AgentGroupError::kNoSuchGroup);
+  const double far_x = working.x - 20000;
+  auto r = ws.agentPlaceGroup(g, far_x, 300, 50);
+  CHECK(r.ok() && r.bounds && r.bounds->x == far_x && r.bounds->y == 300);
+  CHECK(ws.isPlaced(card) && *ws.itemBounds(card) == *r.bounds);
+  CHECK_TREE(ws);
+
+  // Open the Map (from Working mode it tidies the ground between cards): the card stays put.
+  const Bounds placed = *ws.itemBounds(card);
+  ws.openOnTiledLevel(60);
+  ws.openOnWorkingSet(60);
+  ws.setMapOpen(true);
+  ws.engine().AdvanceCamera(20000);
+  CHECK(*ws.itemBounds(card) == placed);
+  ws.escape(70);
+  ws.openOnWorkingSet(80);
+  CHECK(*ws.itemBounds(card) == placed);
+  // An unplaced group's card is tidied as before: pulled in toward the working set.
+  auto pushed = ws.engine().layout();
+  for (auto& c : pushed.cards)
+    if (holodesk::canvas::Top(c) == groupCardId(h)) c.bounds.x = working.right() + 30000;
+  CHECK(ws.engine().ObserveLayout(pushed, 90, holodesk::canvas::MotionReason::kTile));
+  ws.openOnWorkingSet(100);
+  CHECK(ws.itemBounds(groupCardId(h))->x < working.right() + 30000);
+  CHECK(*ws.itemBounds(card) == placed);
+
+  // A size sync's repair shifts it: reapplying puts it back.
+  auto shifted = ws.engine().layout();
+  for (auto& c : shifted.cards)
+    if (holodesk::canvas::Top(c) == card) c.bounds.x += 500;
+  CHECK(ws.engine().ObserveLayout(shifted, 110, holodesk::canvas::MotionReason::kTile));
+  CHECK(ws.reapplyPlacements(120) && *ws.itemBounds(card) == placed);
+
+  // In a nested group's Map, not the one viewed: placed there, in its parent's world.
+  CHECK(ws.agentMoveItems(h, {card}, 130).ok());
+  CHECK(!ws.isPlaced(card));  // a move to another level drops the placement
+  r = ws.agentPlaceGroup(g, 5000, 200, 140);
+  CHECK(r.ok() && ws.isPlaced(card) && ws.itemBounds(card)->x == 5000);
+  CHECK_TREE(ws);
+
+  // The user drags it: no longer placed.
+  CHECK(ws.agentMoveItems(kTopLevel, {card}, 150).ok());
+  CHECK(ws.agentPlaceGroup(g, far_x, 300, 160).ok());
+  const auto* dragged = holodesk::canvas::WindowCard(ws.engine().layout(), card);
+  CHECK(dragged != nullptr);
+  if (dragged) ws.userMovedCard(dragged->id);
+  CHECK(!ws.isPlaced(card));
+
+  // A group that goes takes its placement with it.
+  CHECK(ws.agentPlaceGroup(g, far_x, 300, 170).ok());
+  ws.removeWindow(6301, 180);
+  ws.removeWindow(6302, 190);
+  CHECK(!ws.hasLevel(g) && !ws.isPlaced(card));
+  CHECK_TREE(ws);
+  CHECK(ws.agentPlaceGroup(h, 0, 0, 200).ok());
+  CHECK(ws.dissolveGroup(h, 210) && !ws.isPlaced(groupCardId(h)));
+  CHECK_TREE(ws);
 }
 
 // The close X sits at the right end of every card's title bar, a group's too. The minus sits left
@@ -6616,6 +6895,9 @@ int main() {
   TestRowMinWidths();
   TestTourPillAndArrivals();
   TestAgentCommandParsing();
+  TestAgentGroupCommandParsing();
+  TestAgentGroupOps();
+  TestAgentPlacesGroupCards();
   TestAgentClaims();
   TestAgentWindowsOpen();
   TestAgentWindowsKeepFocus();

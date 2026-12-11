@@ -17,10 +17,10 @@
 #   3 wear          wear detection: glasses taken off (unworn), then put back on (worn)
 #   4 ask           SUPER+SPACE, the prompt typed, Enter on the Ask row (trigger-omnibar.sh)
 #   5 working       the agent's terminal in the working set on a tapestry, running the agent
-#   6 options       the finished options placed Map-only in the Map's clusters (2 groups or more);
+#   6 options       the finished options Map-only in titled window groups (2 groups or more);
 #                   the working set holds only the agent's terminal
-#   7 map           SUPER+E: the Map with the options' clusters; Esc; the working set still holds
-#                   only the agent's terminal
+#   7 map           SUPER+E: the Map with the options' window groups; Esc; the working set still
+#                   holds only the agent's terminal
 #   8 itinerary     an HTML itinerary written and presented, the only window in the working set
 #                   besides the agent's terminal
 #   9 restaurant    the restaurant's booking page driven, stopped before the final confirm
@@ -125,12 +125,12 @@ working_set_only() {
   g "hyprctl clients -j | jq -r --argjson ws $WS --arg keep '${1:-}' '.[] | select(.workspace.id == \$ws and .mapped and .hidden == false
     and .class != \"org.omarchy.agent\" and .class != \"foot\" and .address != \$keep) | \"in the working set: \\(.address) \\(.class) \\(.title[0:60])\"' | tee /dev/stderr | grep -q . && exit 1 || exit 0"
 }
-# The finished options: the session's cluster files ($XDG_RUNTIME_DIR/tapestry/agent-clusters/
-# WS-*/GROUP, one address per line; read, never written, so nothing moves) list Map-only browser
-# windows of the home in 2 groups or more. Then the working set holds only the agent's terminal.
+# The finished options: the home's window groups (`hyprctl -j tapestry-status`; read, never
+# changed, so nothing moves), 2 titled ones or more each holding Map-only browser windows. Then the
+# working set holds only the agent's terminal.
 b_options() {
   local check
-  check='( c=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/tapestry/agent-clusters; groups=0; n=""; for f in "$c"/WSNUM-*/*; do [ -f "$f" ] || continue; k=0; for a in $(cat "$f"); do hyprctl clients -j | jq -e --arg a "$a" --argjson ws WSNUM '"'"'any(.[]; .address == $a and .workspace.id == $ws and .hidden == true and (.class | test("chrom"; "i")))'"'"' >/dev/null && k=$((k + 1)); done; if [ "$k" -gt 0 ]; then groups=$((groups + 1)); n="$n ${f##*/}:$k"; fi; done; [ "$groups" -ge 2 ] && echo "options placed Map-only in $groups clusters:$n" )'
+  check='( s=$(hyprctl -j tapestry-status) && c=$(hyprctl clients -j) && jq -rn --argjson s "$s" --argjson c "$c" --argjson ws WSNUM '"'"'[$s.workspaces[] | select(.id == $ws) | .groups[] | select(.title != "") | {title, n: ([.members[] as $a | $c[] | select(.address == $a and .hidden == true and (.class | test("chrom"; "i")))] | length)} | select(.n > 0)] | select(length >= 2) | "options placed Map-only in \(length) window groups: \(map("\(.title):\(.n)") | join(", "))"'"'"' | grep . )'
   until_ok $((agent_minutes * 60)) "${check//WSNUM/$WS}" || return 1
   working_set_only && echo "working set: the agent's terminal only"
 }
@@ -187,8 +187,8 @@ beat 2 glasses "glasses on (simulated)" b_glasses
 beat 3 wear "wear detection" b_wear
 beat 4 ask "omnibar: the prompt into Ask" b_ask
 beat 5 working "agent terminal in working mode" b_working
-beat 6 options "finished options in the Map's clusters" b_options
-beat 7 map "the Map's clusters" b_map
+beat 6 options "finished options in titled window groups" b_options
+beat 7 map "the Map's window groups" b_map
 beat 8 itinerary "itinerary presented" b_itinerary
 beat 9 restaurant "restaurant booking stopped before confirm" b_restaurant
 beat 10 return "return flight stopped before purchase" b_return

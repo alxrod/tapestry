@@ -1449,27 +1449,30 @@ std::string MapSession::cardsJson() {
   return tour::cardsJson(mon->m_name, true, cards);
 }
 
-void MapSession::politeCloseWindow(PHLWINDOW w) {
-  if (!w || !hc::mapped(w)) return;
+bool MapSession::politeCloseWindow(PHLWINDOW w) {
+  if (!w || !hc::mapped(w)) return false;
   if (!hc::isX11(w)) {
     hc::close(w);
-    return;
+    return true;
   }
 #ifndef NO_XWAYLAND
   // Never fall through to CX11Backend::close()'s xcb_kill_client fallback.
-  if (!g_pXWayland || !g_pXWayland->m_wm || !xwm_window_for_xid_ || !xwm_send_wm_message_) return;
+  if (!g_pXWayland || !g_pXWayland->m_wm || !xwm_window_for_xid_ || !xwm_send_wm_message_) return false;
   using FindFn = SP<CXWaylandSurface> (*)(CXWM*, xcb_window_t);
   using SendFn = void (*)(CXWM*, SP<CXWaylandSurface>, xcb_client_message_data_t*, uint32_t);
   auto surf = reinterpret_cast<FindFn>(xwm_window_for_xid_)(
       g_pXWayland->m_wm.get(), static_cast<xcb_window_t>(hc::x11ID(w)));
-  if (!surf) return;
+  if (!surf) return false;
   const auto wm_delete = HYPRATOMS.at("WM_DELETE_WINDOW");
-  if (std::ranges::find(surf->m_protocols, wm_delete) == surf->m_protocols.end()) return;
+  if (std::ranges::find(surf->m_protocols, wm_delete) == surf->m_protocols.end()) return false;
   xcb_client_message_data_t msg{};
   msg.data32[0] = wm_delete;
   msg.data32[1] = XCB_CURRENT_TIME;
   reinterpret_cast<SendFn>(xwm_send_wm_message_)(g_pXWayland->m_wm.get(), surf, &msg,
                                                  XCB_EVENT_MASK_NO_EVENT);
+  return true;
+#else
+  return false;
 #endif
 }
 

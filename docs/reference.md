@@ -653,9 +653,9 @@ characters, and a held key repeats at your keyboard's rate. Compose sequences an
 don't work here. A `SUPER` or Alt chord keeps the title and then does its usual job.
 
 **What a group card shows.** The card is a fixed size, about one window's card, whatever the group
-holds. It has an outline, a title bar with the title, the pencil on hover and a close X, and
-below that a thumbnail of each member. The thumbnails are laid out to follow the group's own Map:
-left to right as the windows sit there, in a few rows when the card is too narrow for one. A
+holds. It has an outline, a title bar with the title, the pencil on hover, a minus and a close X,
+and below that a thumbnail of each member. The thumbnails are laid out to follow the group's own
+Map: left to right as the windows sit there, in a few rows when the card is too narrow for one. A
 thumbnail draws the window's current committed frame, so a hidden app that keeps drawing still
 updates it. A member an agent has claimed wears the agent's ring. A group inside the group shows as
 a small group card: its title on a strip along the top and its own members' thumbnails below, and a
@@ -679,11 +679,12 @@ that group: it shrinks into the card's thumbnails and lands in the group's Map b
 focus mode shows, or beside the group's rightmost card if none. A group never goes into itself or
 a group inside it.
 
-**The minus button.** It sits left of a window card's close X, on every window card while you're
-inside a group. It lifts that window one level, to sit beside the group's card. When a lift leaves
-the group you're in empty, the empty group goes and the Map shows the level above. A group card
-has no minus: a group can't be taken apart or lifted out from the Map. To empty one without
-closing its windows, lift them out with their own minus.
+**The minus button.** It sits left of a card's close X: on every window card while you're inside a
+group, and on every group card. On a window card it lifts that window one level, to sit beside the
+group's card; when that leaves the group you're in empty, the empty group goes and the Map shows the
+level above. On a group card it unpacks the group one level: its windows and the groups inside it
+move to the Map the group card was in, where the card was, and the group goes. A group inside it
+moves up whole, with its windows. Nothing closes.
 
 **Closing a group.** The X at the right of a group card's title bar, where a window card has its
 close X, closes every window in the group, in the groups inside it too, at once and without asking.

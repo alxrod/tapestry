@@ -3796,6 +3796,11 @@ void TestOutline() {
   // an agent's card as its window shows in focus mode, full, whether selected or not.
   CHECK(ol::forCard(true, nullptr).paint == Paint::kActive && ol::forCard(true, nullptr).full);
   CHECK(ol::forCard(false, nullptr).paint == Paint::kInactive && !ol::forCard(false, nullptr).full);
+  // A group's card: a solid frame in its title bar's colour, full width, whatever the bar's alpha;
+  // picked, selected or a drop target, a window card's highlight.
+  const auto frame = ol::forGroupCard(false, 0x24283B80u);
+  CHECK(frame.paint == Paint::kFixed && frame.rgba == 0x24283BFFu && frame.full && !frame.label);
+  CHECK(ol::forGroupCard(true, 0x24283BFFu) == ol::forCard(true, nullptr));
   namespace ag = omarchy::canvas::agent;
   ag::ClaimStore claims;
   claims.claim(0x1, "", 0);
@@ -5378,6 +5383,10 @@ void CheckThumbs(const std::vector<holodesk::canvas::Bounds>& in, holodesk::canv
 
 void TestGroupThumbnails() {
   using holodesk::canvas::Bounds;
+  // A group card's body: the background tinted 45% with the title bar's colour, at 60% opacity,
+  // whatever either colour's own alpha.
+  CHECK(omarchy::canvas::groupBodyTint(0x000000FFu, 0xC8643200u) == 0x5A2D1799u);
+  CHECK(omarchy::canvas::groupBodyTint(0x121110FFu, 0x121110FFu) == 0x12111099u);
   const Bounds body{10, 40, 400, 300};
   CHECK(omarchy::canvas::layoutGroupThumbnails({}, body, 6).empty());
   CheckThumbs({Bounds{500, 100, 640, 480}}, body, 6);

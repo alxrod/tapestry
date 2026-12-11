@@ -88,6 +88,19 @@ inline Outline forCard(bool highlighted, const agent::Claim* claim) {
   return o;
 }
 
+// A window group's card: a solid frame in its title bar's colour (`titlebar_rgba`, made opaque),
+// general:border_size wide, so the title bar runs on down its sides and along its bottom around
+// its see-through body. A picked or selected group, or one a dragged card would join, wears a
+// window card's highlight (forCard) instead.
+inline Outline forGroupCard(bool highlighted, uint32_t titlebar_rgba) {
+  if (highlighted) return forCard(true, nullptr);
+  Outline o;
+  o.paint = Paint::kFixed;
+  o.rgba = titlebar_rgba | 0xFFu;
+  o.full = true;
+  return o;
+}
+
 // A member's thumbnail on a window group's card: a window an agent has claimed (`claim`) wears
 // its agent's ring there too, as on its own card, but thin enough for a thumbnail's size and with
 // no name tab, which would cover the thumbnail. Others have none: the group's card has the outline.

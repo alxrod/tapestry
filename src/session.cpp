@@ -1836,7 +1836,7 @@ void MapSession::onWindowOpenEarly(PHLWINDOW w) {
   // Claimed now, before anything can focus or activate it: its app can't take focus by activating
   // it, and for a moment only the user's own choice may focus it (onWindowActive). No initial
   // focus either; onWindowOpen sets that again, as Hyprland may clear it in between.
-  claimOpeningWindow(w, decision.agent, decision.acted_ms);
+  claimOpeningWindow(w, decision.agent, decision.acted_ms, decision.origin);
   hc::setNoInitialFocus(w, true);
   std::erase_if(agent_no_initial_focus_, [&](const PHLWINDOWREF& ref) { return !ref.lock() || ref.lock() == w; });
   agent_no_initial_focus_.emplace_back(w);
@@ -2042,7 +2042,7 @@ void MapSession::onToplevelParentSet(PHLWINDOW w) {
                        .created = nullptr,
                        .parent = parent,
                        .followed = decision.follow ? windowAtAddress(*decision.follow) : PHLWINDOW{}};
-  claimOpeningWindow(w, decision.agent, decision.acted_ms);
+  claimOpeningWindow(w, decision.agent, decision.acted_ms, decision.origin);
 
   // Where the agent is working: its window's workspace, or a pid mark's that exists (none is made
   // for a window already open). Mapped, it moves as `movetoworkspacesilent` moves it, without the
@@ -2112,7 +2112,7 @@ bool MapSession::bringAppWindow(std::span<const std::string> app_ids, PHLMONITOR
   return true;
 }
 
-bool MapSession::bringWindow(PHLWINDOW w) {
+bool MapSession::bringWindow(PHLWINDOW w, tour::Leave how) {
   if (!w || !hc::mapped(w)) return false;
   w = mapCardWindowFor(w);  // a dialog's card is its window's
   if (!w || !hc::mapped(w) || agentClaims().find(windowAddress(w))) return false;
@@ -2122,8 +2122,8 @@ bool MapSession::bringWindow(PHLWINDOW w) {
   auto* st = activeMapStateForMonitor(mon);
   const auto wid = stableWindowId(w);
   if (!ws_id || !st || !st->mapOpen() || !st->ownsWindow(wid) || !st->levelOf(wid)) return false;
-  LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: a notification's window is in the open Map; bringing it");
-  bringToCard(mon, *ws_id, *st, wid, tour::Leave::kNotification);
+  LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: a window to bring is in the open Map; bringing it");
+  bringToCard(mon, *ws_id, *st, wid, how);
   return true;
 }
 
@@ -2656,6 +2656,7 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
     it->second.drawn_this_frame = true;
     auto* st = manager_.findState(it->second.workspace_id);
     if (!st) return;
+    beginDrawnTabGo(mon);
 
     // 4-phase single-pass Map draw:
     // 1) The scrolling dotted ground: over the dimmed wallpaper off the glasses (blurred while the

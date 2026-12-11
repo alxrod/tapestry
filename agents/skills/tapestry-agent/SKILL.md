@@ -194,8 +194,9 @@ Keep about **8 open at once at most**.
   staged booking or the itinerary page.
 
 `tapestry agent window` prints your own terminal window's address (`--json`:
-`{"address","class","workspace","pid"}`); exit 4 when you have none (your
-home came from `TAPESTRY_AGENT_WORKSPACE` or `attach`).
+`{"address","class","workspace","pid"}`); exit 4 when you have none on this
+machine (a T3 Code thread on another machine, ssh, cron). The windows you
+claim carry it, so their name tabs give the user a button back to you.
 
 A window you `open` is claimed under your name (ringed, labelled, and
 drawing in the Map) until you release it, it closes, or two minutes pass

@@ -6,7 +6,9 @@
 #include "chrome_layout.hpp"
 #include "group_chrome.hpp"
 #include "map_gestures.hpp"
+#include "agent_claims.hpp"
 #include "render_chrome.hpp"
+#include "window_outline.hpp"
 #include "session.hpp"
 
 #include "hypr_compat.hpp"
@@ -81,6 +83,8 @@ constexpr uint32_t heldBit(int btn) noexcept { return 1u << btn; }
 // A left press the Map took for itself, not the engine (a card picked with SUPER or Shift, or a
 // press ignored just after a click entered a window group): its release is taken too.
 bool g_pick_press = false;
+// A left press focus mode's go-to button took (focusTabGoAt): its release is nobody's either.
+bool g_tab_go_press = false;
 
 // A click on a window group's body enters it; a press until then (the second click of a
 // double-click, say) is ignored, so it doesn't land on a card in the group's Map.
@@ -202,6 +206,17 @@ bool stockOverlayWindowAt(Vector2D pos, PHLMONITOR mon) noexcept {
   return !g_session.isWindowManagedInMap(w, mon);
 }
 
+// Whether a press at `at` on `claimed`'s go-to button is the button's: nothing in the way (a layer
+// surface such as the bar, another window over the tab) and no Map open on that screen, which
+// draws its own tabs (drawnTabGoAt).
+bool focusTabGoClear(Vector2D at, const PHLWINDOW& claimed) noexcept {
+  if (!State::monitorState() || !Desktop::viewState()) return false;
+  const auto mon = State::monitorState()->query().vec(at).run();
+  if (!mon || g_session.isMapOpenOn(mon) || shellAt(at, mon)) return false;
+  const auto over = Desktop::viewState()->hitTest().windowAt(at, Desktop::View::ALLOW_FLOATING);
+  return !over || over == claimed;
+}
+
 int linuxButtonToCanvas(uint32_t btn) noexcept {
   if (btn == BTN_LEFT) return 1;
   if (btn == BTN_MIDDLE) return 2;
@@ -318,6 +333,29 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
   if (!pressed && btn != 0) g_held_buttons &= ~heldBit(btn);
   const bool pick_release = btn == 1 && !pressed && std::exchange(g_pick_press, false);
 
+  // Focus mode's go-to button on a claimed window's name tab (window_outline.cpp draws it in the
+  // gap above the window): a plain left press on it goes to the window the agent works from
+  // (agentGoto), after this event, as the focus it moves warps the cursor. The press and its
+  // release are nobody else's.
+  if (btn == 1 && !pressed && std::exchange(g_tab_go_press, false)) {
+    info.cancelled = true;
+    return;
+  }
+  if (btn == 1 && pressed && g_pInputManager && !superHeld() && !shiftHeld()) {
+    const Vector2D at = g_pInputManager->getMouseCoordsInternal();
+    if (const auto claimed = focusTabGoAt(at); claimed && focusTabGoClear(at, claimed)) {
+      g_tab_go_press = true;
+      if (g_pEventLoopManager) {
+        const PHLWINDOWREF window = claimed;
+        g_pEventLoopManager->doLater([window]() {
+          if (const auto w = window.lock()) agentGoto(w);
+        });
+      }
+      info.cancelled = true;
+      return;
+    }
+  }
+
   if (!g_session.anyMapOpen() || !g_pInputManager) return;
   syncDeviceListeners();
   const Vector2D pos = g_pInputManager->getMouseCoordsInternal();
@@ -422,6 +460,20 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
         info.cancelled = true;
         return;
       }
+    }
+  }
+
+  // The go-to button on an agent's name tab (drawnTabGoAt, as this monitor's Map frame drew it)
+  // takes every press on it, so none starts a pan or reaches the card under the tab; a primary
+  // click goes to the window the agent works from (agentGoto: in this Map, a glide to its card and
+  // out with it). Its release is nobody's.
+  if (pressed && st->engine().gesture().kind == holodesk::canvas::GestureKind::kIdle) {
+    if (const auto claimed = drawnTabGoAt(mon, local.x, local.y)) {
+      if (btn == 1) g_pick_press = true;
+      g_clicks.reset();
+      if (btn == 1 && !superHeld() && !shiftHeld()) agentGoto(claimed);
+      info.cancelled = true;
+      return;
     }
   }
 

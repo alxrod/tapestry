@@ -811,6 +811,18 @@ time has (past seven at once, colours repeat; the tabs still tell them apart). E
 its agent, so every claimed window has its tab: the plugin refuses a claim without a name. The
 tab is deep enough in each colour
 for its white text to read; it isn't drawn on a window too narrow for it, or in fullscreen.
+
+**Going to the agent.** When the agent works from a window of its own on this machine (its
+terminal, or the T3 Code window), and that window is open, the tab ends in a go-to button (↗).
+A left click on it goes to that window: in an open Map that has it, the camera glides to its card
+and leaves the Map with that window alone (as a notification's click does); anywhere else
+Hyprland focuses it, switching to its workspace, after leaving a Map open on the screen. It works
+on a card in the Map and on the tab above a claimed window in focus mode. An agent with no window
+here (a T3 Code thread on another machine, ssh, cron) has no button, and a claim on the agent's own
+window shows none. Tapestry's own pointer hook takes the click, only on the button and only when
+nothing is over it (the bar, another window); the window's own input and its resize corners are
+untouched, and a SUPER- or Shift-click there does what it always did.
+
 While it is claimed the window doesn't take focus when its app
 activates it, and keeps drawing while it is hidden, so the agent's work never pulls the user away.
 These are the plugin's requests; an agent uses them through `tapestry agent` (see [Agents](#agents)).
@@ -822,6 +834,7 @@ hyprctl tapestry-agent mark 0x55d0c3a1b2c0 nyc-flights 640 360  # an action, at 
 hyprctl tapestry-agent release 0x55d0c3a1b2c0
 hyprctl tapestry-agent claim-pid 12345 nyc-flights 3        # a process the agent just started, and its workspace
 hyprctl tapestry-agent claim-pid 12345 nyc-flights 3 force  # ...its window the agent's even while the user is in that process
+hyprctl tapestry-agent claim 0x55d0c3a1b2c0 nyc-flights from 0x55d0c3a1a000  # and the window the agent works from
 hyprctl tapestry-agent cards 3                       # workspace 3's Map cards, as JSON
 hyprctl tapestry-agent place 0x55d0c3a1b2c0 -4000 0  # a Map-only card's top-left, in Map world units
 hyprctl tapestry-agent present 0x55d0c3a1b2c0 beside 0x55d0c3a1c000  # into the working set, right of it
@@ -836,7 +849,11 @@ hyprctl tapestry-agent place 3 g4 -4000 0            # group g4's card, in its p
 Each replies `ok`, `no such window`, or its usage (`cards` and `place` reply JSON, below). `claim`,
 `mark` and `claim-pid` name the agent: one word of 1 to 64 letters, digits, dots, dashes and
 underscores, starting with a letter or digit. Without one, or with any other, the reply is the
-usage, so no window is ever an unnamed agent's. A claim ends on `release`, when the window closes,
+usage, so no window is ever an unnamed agent's. Each may end with `from ADDR`, the window the agent
+works from (`tapestry agent` sends its own window, when it has one): the claim keeps it for the
+tab's go-to button, a later one replaces it, a claim by another agent drops it, and it is forgotten
+when that window closes. A window opened from a `claim-pid` mark, or following a claimed window,
+takes the mark's or that claim's. A claim ends on `release`, when the window closes,
 or after two minutes without a `claim` or `mark` on it: a window the agent opened as much as one
 it claimed, so the ring never outlasts the agent's work. `plugin:tapestry:agent_claim_idle_s` sets
 that limit, in seconds (120 by default; at least 1). A `mark` on an unclaimed window claims it again
@@ -845,8 +862,8 @@ claim puts back only what tapestry set: window rules and `set_prop` values are n
 hidden window goes back to sleep, as Hyprland leaves any hidden window, so its card in the Map
 shows the last frame it drew until it is shown or acted on again. Unloading the plugin ends every
 claim. `hyprctl tapestry-status` lists the claims under `agent_claims`, with each one's agent, ring
-colour (`"colour": "#FFD43B"`), its age, the time since its last action and the time left before
-the idle limit releases it (`expires_in_s`).
+colour (`"colour": "#FFD43B"`), its age, the time since its last action, the time left before
+the idle limit releases it (`expires_in_s`) and the window its agent works from (`from`, or null).
 
 - **In the Map** a claimed window's card wears the ring and the name tab at full width, selected or
   not. A `mark`
@@ -1236,7 +1253,7 @@ Without it an agent would get half the feature, claims and the ring but no click
 tapestry agent home                          # the tapestry workspace the agent was started from
 tapestry agent attach --name NAME [--workspace N]  # every agent's first step: its name, and a home
 tapestry agent detach                        # every agent's last: release its windows, forget its home
-tapestry agent window [--json]               # the agent's own terminal window, the home's
+tapestry agent window [--json]               # the agent's own terminal window, the home's (or attach's)
 tapestry agent open [--map | --working] [--group G] [--app] [--json] [--] URL | CMD [ARGS...]
                                              # a new browser window (or app) as the agent's: map mode
                                              # (the default; --group G: in window group G) or working
@@ -1537,6 +1554,10 @@ thread whose window is on another machine, an ssh session, a cron job, any servi
   record is per thread too (`@<CODEX_THREAD_ID>`). A command whose own parent hosts many sessions
   (one a service manager runs directly) has no anchor: attach refuses with exit 1 and says to set
   `TAPESTRY_AGENT_WORKSPACE` (and `TAPESTRY_AGENT_NAME`) in the agent's environment instead.
+- **Its own window.** Attach also records the agent's own window when one on this machine started
+  it (found as without an attachment, on any workspace): while that window is open it is `tapestry
+  agent window`, `place --working` goes beside it, and the agent's claims carry it as `from` for
+  the name tab's go-to button. A session with no window here records none.
 - **Claims.** Every claim, mark and `claim-pid` carries the session's name, so every window the
   agent opens, claims or acts on wears it. Attached again under another name, the session's claimed
   windows take the new one.

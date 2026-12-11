@@ -427,6 +427,14 @@ RenderTextLru g_edit_lru(8);
 const std::string kMinusGlyph = "\u2212";
 const std::string kPencilGlyph = "\u270E";
 
+// The go-to buttons the Map drew on each monitor's latest frame, by the claimed window whose tab
+// carries it (drawnTabGoAt).
+struct DrawnTabGo {
+  agent::Address window = 0;
+  outline::Rect box;  // monitor-local logical px
+};
+std::map<std::string, std::vector<DrawnTabGo>> g_tab_go;
+
 // How wide each group card's title was drawn last, by workspace and card (drawnGroupTitleWidth).
 std::map<std::pair<WorkspaceId, holodesk::canvas::Id>, double> g_group_title_w;
 // The breadcrumb drawn last on each workspace's Map (drawnBreadcrumb), and whether a link was lit.
@@ -598,18 +606,19 @@ void topRoundedRect(Render::CRenderContext& ctx, const CBox& box, int round_px, 
 
 }  // namespace
 
-void drawOutlineTab(Render::CRenderContext& ctx, const PHLMONITOR& mon, const CBox& outer, double radius,
-                    const outline::Label& label, float alpha, const CBox& clip_px) {
-  if (!mon || label.text.empty() || !(alpha > 0.F) || !g_pHyprRenderer) return;
+std::optional<outline::Rect> drawOutlineTab(Render::CRenderContext& ctx, const PHLMONITOR& mon, const CBox& outer,
+                                            double radius, const outline::Label& label, float alpha,
+                                            const CBox& clip_px) {
+  if (!mon || label.text.empty() || !(alpha > 0.F) || !g_pHyprRenderer) return std::nullopt;
   const double scale = mon->m_scale;
   const outline::Rect ring{outer.x, outer.y, outer.w, outer.h};
-  const auto room = outline::tabTextRoom(ring, radius);
-  if (!room) return;
+  const auto room = outline::tabTextRoom(ring, radius, label.go);
+  if (!room) return std::nullopt;
   const int pt_px = std::max(6, static_cast<int>(std::lround(outline::kTabTextPt * scale)));
   const auto tex = tabText(label.text, label.ink, pt_px, static_cast<int>(std::floor(*room * scale)));
-  if (!tex || tex->m_size.x <= 0 || tex->m_size.y <= 0) return;
-  const auto tab = outline::labelTab(ring, radius, tex->m_size.x / scale);
-  if (!tab) return;
+  if (!tex || tex->m_size.x <= 0 || tex->m_size.y <= 0) return std::nullopt;
+  const auto tab = outline::labelTab(ring, radius, tex->m_size.x / scale, label.go);
+  if (!tab) return std::nullopt;
 
   const auto px = [scale](const outline::Rect& r) {
     CBox b{r.x * scale, r.y * scale, r.w * scale, r.h * scale};
@@ -638,13 +647,34 @@ void drawOutlineTab(Render::CRenderContext& ctx, const PHLMONITOR& mon, const CB
   td.a = alpha;
   if (!clip_px.empty()) td.clipRegion = CRegion{clip_px};
   hc::addPass(ctx, makeUnique<CTexPassElement>(td));
+
+  if (!tab->go) return std::nullopt;
+  // The go-to button: a hairline in the ink, then the arrow centred in its square.
+  const CBox go = px(*tab->go);
+  CRectPassElement::SRectData rule;
+  const int rule_px = std::max(1, static_cast<int>(std::lround(outline::kTabGoRule * scale)));
+  rule.box = CBox{go.x, go.y + edge_px + 3.0 * scale, static_cast<double>(rule_px), go.h - edge_px - 6.0 * scale}.round();
+  rule.color = rgbaToHyprColor(label.ink, alpha * 0.45F);
+  rule.clipBox = clip_px;
+  hc::addPass(ctx, makeUnique<CRectPassElement>(rule));
+  if (const auto arrow = tabText(outline::kTabGoGlyph, label.ink, pt_px, static_cast<int>(go.w));
+      arrow && arrow->m_size.x > 0 && arrow->m_size.y > 0) {
+    CTexPassElement::SRenderData ad;
+    ad.tex = arrow;
+    ad.box = CBox{std::round(go.x + rule_px + (go.w - rule_px - arrow->m_size.x) / 2.0),
+                  std::round(go.y + (go.h + edge_px - arrow->m_size.y) / 2.0), arrow->m_size.x, arrow->m_size.y};
+    ad.a = alpha;
+    if (!clip_px.empty()) ad.clipRegion = CRegion{clip_px};
+    hc::addPass(ctx, makeUnique<CTexPassElement>(ad));
+  }
+  return tab->go;
 }
 
-void drawOutline(Render::CRenderContext& ctx, const PHLMONITOR& mon,
+std::optional<outline::Rect> drawOutline(Render::CRenderContext& ctx, const PHLMONITOR& mon,
                  const holodesk::canvas::Bounds& box_local, const outline::Outline& o,
                  const Config::CGradientValueData& colours, float alpha, const CBox& clip_px,
                  double corner_scale) {
-  if (!mon || !g_pHyprRenderer || box_local.width <= 0.0 || box_local.height <= 0.0) return;
+  if (!mon || !g_pHyprRenderer || box_local.width <= 0.0 || box_local.height <= 0.0) return std::nullopt;
   static auto PBORDERSIZE = CConfigValue<Config::INTEGER>("general:border_size");
   const double scale = mon->m_scale;
   const auto ring = outline::ringAround(o, box_local.x, box_local.y, box_local.width, box_local.height,
@@ -665,14 +695,14 @@ void drawOutline(Render::CRenderContext& ctx, const PHLMONITOR& mon,
   bd.alpha = alpha;
   hc::addPass(ctx, makeUnique<CClippedBorderPassElement>(std::move(bd)));
 
-  if (!o.label) return;
+  if (!o.label) return std::nullopt;
   if (o.label->style == outline::LabelStyle::kTab) {
     // On the ring's outer edge: Hyprland draws `stroke` (scaling it itself) outside the ring's box.
     const CBox outer = CBox{ring_box.x, ring_box.y, ring_box.width, ring_box.height}.expand(stroke);
-    drawOutlineTab(ctx, mon, outer, ring.radius + stroke, *o.label, alpha, clip_px);
-  } else {
-    drawOutlineLabel(ctx, mon, box_local, *o.label, colours, alpha, clip_px);
+    return drawOutlineTab(ctx, mon, outer, ring.radius + stroke, *o.label, alpha, clip_px);
   }
+  drawOutlineLabel(ctx, mon, box_local, *o.label, colours, alpha, clip_px);
+  return std::nullopt;
 }
 
 namespace {
@@ -969,10 +999,15 @@ void renderCardChromeOver(Render::CRenderContext& ctx, PHLMONITOR mon,
   // The card's outline (outline::forCard): an agent's window wears its ring here too, in the
   // window's own override colour, as in focus mode (window_outline.cpp sets it; a window rule or
   // set_prop colour wins over it there and here alike).
+  // A claim whose agent works from a window still open gets the go-to button on its tab, and the
+  // Map's input finds it where this drew it (drawnTabGoAt).
   const agent::Claim* claim = agentClaims().claims().empty() ? nullptr : agentClaimOn(w);
-  const auto card_outline = outline::forCard(highlight, claim);
+  const auto card_outline = outline::forCard(highlight, claim, claim && agentGotoWindow(w));
   const auto colours = outlineColours(card_outline, w);
-  if (colours) drawOutline(ctx, mon, card.bounds, card_outline, *colours, alpha, clip_px);
+  if (colours) {
+    if (const auto go = drawOutline(ctx, mon, card.bounds, card_outline, *colours, alpha, clip_px))
+      g_tab_go[mon->m_name].push_back({windowAddress(w), *go});
+  }
 
   // The agent's cursor: a ring where it last acted on the window, fading out (session.cpp keeps
   // damaging the Map while one shows), in the ring's colour.
@@ -1264,6 +1299,21 @@ void renderThumbnail(Render::CRenderContext& ctx, PHLMONITOR mon, const Workspac
   drawGroupThumbFrame(ctx, mon, st, d, alpha, theme);
 }
 
+void beginDrawnTabGo(const PHLMONITOR& mon) {
+  if (mon) g_tab_go[mon->m_name].clear();
+}
+
+PHLWINDOW drawnTabGoAt(const PHLMONITOR& mon, double x, double y) {
+  if (!mon) return nullptr;
+  const auto it = g_tab_go.find(mon->m_name);
+  if (it == g_tab_go.end()) return nullptr;
+  // The last drawn is on top.
+  for (auto go = it->second.rbegin(); go != it->second.rend(); ++go) {
+    if (outline::contains(go->box, x, y)) return windowAtAddress(go->window);
+  }
+  return nullptr;
+}
+
 std::optional<double> drawnGroupTitleWidth(WorkspaceId ws, holodesk::canvas::Id card_window) {
   const auto it = g_group_title_w.find({ws, card_window});
   if (it == g_group_title_w.end()) return std::nullopt;
@@ -1525,6 +1575,7 @@ void resetChromeCaches() noexcept {
   g_text_lru.clear();
   g_edit_lru.clear();
   g_group_title_w.clear();
+  g_tab_go.clear();
   g_breadcrumbs.clear();
   g_icon_files.clear();
   g_icon_textures.clear();

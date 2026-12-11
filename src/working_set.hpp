@@ -1312,7 +1312,9 @@ class WorkspaceCanvasState {
   // (their plugin ids) and groups' cards (groupCardId), in any level of this workspace. Nothing here
   // touches the user's working set: a working-set window is refused as an item, and a group holding
   // one is never closed, so an agent can't take the user's on-screen work into a group or close
-  // it. Each op is checked whole before anything moves. The Map may be open or closed; the
+  // it. Each op's items are checked whole before anything moves; a move the Map itself refuses
+  // partway (it holds no more cards) leaves the items before it where they went, and the reply
+  // says so. The Map may be open or closed; the
   // navigator follows each op as it follows the Map's own (followTreeChange), so the view and the
   // tiled level change only as those rules say.
 
@@ -1718,7 +1720,7 @@ class WorkspaceCanvasState {
 
  private:
   // An agent's items (agentCreateGroup, agentMoveItems): named once each (a repeat is dropped),
-  // every one a window or group here, and no working-set window among them.
+  // every one a window or group here, and no working-set window among them or inside them.
   AgentGroupResult checkAgentItems(std::vector<WindowId>& items) const {
     std::set<WindowId> seen;
     std::erase_if(items, [&](WindowId item) { return !seen.insert(item).second; });
@@ -1728,9 +1730,17 @@ class WorkspaceCanvasState {
         return refusal(AgentGroupError::kNoSuchGroup);
       if (!isGroupCard(item) && !ownsWindow(item)) return refusal(AgentGroupError::kNoSuchWindow);
     }
+    // A group's card counts by the windows inside it, at any depth, as agentCloseGroup's do: a
+    // group holding the user's working set is theirs to move, not an agent's.
     AgentGroupResult r;
-    for (const WindowId item : items)
-      if (active_.contains(item)) r.windows.push_back(item);
+    for (const WindowId item : items) {
+      if (!isGroupCard(item)) {
+        if (active_.contains(item)) r.windows.push_back(item);
+        continue;
+      }
+      for (const WindowId w : groupWindowsDeep(groupOfCard(item)))
+        if (active_.contains(w)) r.windows.push_back(w);
+    }
     if (!r.windows.empty()) r.error = AgentGroupError::kInWorkingSet;
     return r;
   }

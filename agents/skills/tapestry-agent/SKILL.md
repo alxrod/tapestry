@@ -254,9 +254,10 @@ tapestry agent group close g3                            # close every window in
 tapestry agent place g3 X Y                              # move the group's card
 ```
 
-- **Ids and titles.** Every group verb takes a group's id (`g3`: from
-  `group list`, or the `window_group` of a card in `cards --json` and
-  `open --json`) or its title. A title matches whole and in any case
+- **Ids and titles.** `group move`, `rename` and `close` and `--group`
+  take a group's id (`g3`: from `group list`, or the `window_group` of a
+  card in `cards --json` and `open --json`) or its title; `group create`
+  takes a title only, and `place` an id only. A title matches whole and in any case
   (`flights` finds "Flights"). `--group TITLE` and `group create TITLE` make
   the group, at the top level, when no group has that title, and add to the
   one that has it, so options of one kind opened one by one with one title

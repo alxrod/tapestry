@@ -2785,6 +2785,8 @@ echo '[{"id":"g1","title":"Bars","parent":"top","members":[],"x":0,"y":0,"w":900
 BROWSER_WINDOW_PID=1000 open_rc --group bars -- https://example.com/x
 check "  a title two groups have: refused before anything opens, listing their ids" \
   '[[ $rc == 1 && $err == *"titled \"bars\": g1, g2"* ]] && ! grep -q "claim-pid\|^chromium" "$log"'
+BROWSER_WINDOW_PID=1000 open_rc --group "" -- https://example.com/x
+check "  an empty --group (an unset variable): refused, nothing opened" '[[ $rc == 1 && $err == *"--group needs a title"* ]] && ! grep -q "claim-pid\|^chromium" "$log"'
 BROWSER_WINDOW_PID=1000 open_rc --group "Bars -- late" -- https://example.com/x
 check "  a title with -- as a word: refused before anything opens" '[[ $rc == 1 && $err == *"-- as a word"* ]] && ! grep -q "claim-pid\|^chromium" "$log"'
 rm -f "$fix/groups.json"

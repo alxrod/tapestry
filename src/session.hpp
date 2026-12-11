@@ -328,7 +328,7 @@ class MapSession {
   std::optional<std::pair<double, double>> mapCardSizeFor(WorkspaceId ws_id, PHLWINDOW w) const;
   void showWindow(PHLWINDOW w);
   void refreshMonitor(PHLMONITOR mon);
-  void politeCloseWindow(PHLWINDOW w);
+  bool politeCloseWindow(PHLWINDOW w);  // false when it couldn't be asked to close
   // After an agent's group op on `ws_id` (agent_cards.cpp), as onMapInputMutated after the Map's
   // own: a title being typed for a group that went ends, the group chrome kept for gone groups goes,
   // and a Map open there shows the level now viewed (`viewed_before` was the one before the op) and

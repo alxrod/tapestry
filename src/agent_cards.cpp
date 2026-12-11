@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // An agent's Map cards (`hyprctl tapestry-agent cards WORKSPACE | place ADDR X Y | present ADDR
 // [beside ADDR] [focus] | stow ADDR`): what is on a tapestry's Map, where an agent puts the windows
-// it opened for the user, so the options it gathers sit in clusters the user can take in at a
+// it opened for the user, so the options it gathers sit in groups the user can take in at a
 // glance, and the one it brings into the working set beside its terminal to show the user.
 //
 // Positions are canvas-core world units, the Map's own coordinates whether or not the Map is open:
@@ -11,8 +11,7 @@
 //
 // Window groups: every group is a Map of its own, its card one card in its parent's Map. A window's
 // x, y are in the Map of the level its card is in, and "window_group" names that level's group
-// ("g<n>", as tapestry-status lists them) or is null at the top: not "group", which the CLI's
-// `--group G` already uses for an agent's unlabelled clusters of cards. Groups' own cards aren't
+// ("g<n>", as tapestry-status lists them) or is null at the top. Groups' own cards aren't
 // listed: they are no windows. tapestry-status lists the groups, each with its card's x, y, w, h.
 //
 // The group verbs (`group-create WS ITEMS TITLE`, `group-move WS gN|top ITEMS`, `group-rename WS gN
@@ -228,7 +227,7 @@ std::string MapSession::agentGroupCreate(WorkspaceId ws_id, std::span<const agen
   const LevelId viewed = st->viewedLevel();
   const auto r = st->agentCreateGroup(std::move(ids), title, nowMs());
   afterAgentGroupOp(ws_id, *st, viewed);
-  if (!r.ok()) return groupErrorReply(*this, r, "couldn't make the group");
+  if (!r.ok()) return groupErrorReply(*this, r, "couldn't make the group; items already moved to the top level stay there");
   return agentGroupJson(*st, r.group);
 }
 
@@ -241,7 +240,7 @@ std::string MapSession::agentGroupMove(WorkspaceId ws_id, GroupId level, std::sp
   const LevelId viewed = st->viewedLevel();
   const auto r = st->agentMoveItems(level, std::move(ids), nowMs());
   afterAgentGroupOp(ws_id, *st, viewed);
-  return groupErrorReply(*this, r, "couldn't move them");
+  return groupErrorReply(*this, r, "couldn't move them all; those already moved stay there");
 }
 
 std::string MapSession::agentGroupRename(WorkspaceId ws_id, GroupId group, std::string_view title) {
@@ -265,11 +264,11 @@ std::string MapSession::agentGroupClose(WorkspaceId ws_id, GroupId group) {
   bool first = true;
   for (const WindowId wid : r.windows) {
     const auto w = findWindowById(wid);
-    if (!w) continue;
+    // Listed only when asked: an unmapped window, or an X11 one without WM_DELETE_WINDOW, isn't.
+    if (!w || !politeCloseWindow(w)) continue;
     if (!first) out += ',';
     first = false;
     out += std::format("\"0x{:x}\"", windowAddress(w));
-    politeCloseWindow(w);
   }
   return out + "]}";
 }

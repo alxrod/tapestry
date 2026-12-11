@@ -5641,6 +5641,11 @@ void TestAgentGroupOps() {
   CHECK(ws.agentMoveItems(news, {groupCardId(later)}, 90).error == AgentGroupError::kWouldNest);
   CHECK(ws.agentMoveItems(later, {groupCardId(later)}, 90).error == AgentGroupError::kWouldNest);
   CHECK(ws.agentMoveItems(news, {work}, 90).error == AgentGroupError::kInWorkingSet);
+  // A group holding the working set is the user's too: refused as an item, by the windows inside.
+  r = ws.agentMoveItems(later, {groupCardId(tiled)}, 90);
+  CHECK(r.error == AgentGroupError::kInWorkingSet && r.windows == std::vector<WindowId>{work});
+  CHECK(ws.agentCreateGroup({groupCardId(tiled), 6104}, "Work", 90).error == AgentGroupError::kInWorkingSet);
+  CHECK(ws.groupParent(tiled) == std::optional<LevelId>(kTopLevel));
   CHECK(ws.agentMoveItems(99, {6104}, 90).error == AgentGroupError::kNoSuchGroup);
   CHECK(ws.levelOf(work) == std::optional<LevelId>(tiled) && ws.groupParent(later) == std::optional<LevelId>(kTopLevel));
   CHECK(ws.agentMoveItems(kTopLevel, {6104}, 100).ok() && ws.levelOf(6104) == std::optional<LevelId>(kTopLevel));

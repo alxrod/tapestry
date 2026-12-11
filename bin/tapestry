@@ -3685,7 +3685,7 @@ agent_open() {
       --app) app=1 ;;
       --json) json=1 ;;
       --map | --working) [[ -z $mode ]] || usage 1; mode=${1#--} ;;
-      --group) (($# >= 2)) || usage 1; group=$2; shift ;;
+      --group) (($# >= 2)) || usage 1; [[ -n $2 ]] || agent_fail 1 "--group needs a title or a group id"; group=$2; shift ;;
       --) shift; break ;;
       -*) usage 1 ;;
       *) break ;;
@@ -3850,7 +3850,12 @@ agent_place() {
       --map | --working) [[ -z $mode ]] || usage 1; mode=${1#--} ;;
       --group | --beside)
         (($# >= 2)) || usage 1
-        if [[ $1 == --group ]]; then group=$2; else beside=$2; fi
+        if [[ $1 == --group ]]; then
+          [[ -n $2 ]] || agent_fail 1 "--group needs a title or a group id"
+          group=$2
+        else
+          beside=$2
+        fi
         shift
         ;;
       --json) json=1 ;;

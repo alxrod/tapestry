@@ -347,7 +347,7 @@ void PluginRuntime::install(HANDLE h) {
   installAspectLock(handle);
   installGlassesTime();
   installWindowOutline(handle);
-  installAgentClaims();
+  installAgentClaims(handle);
   installFocusBorrow(handle);
 
   // Once, after everything else loaded: which features are off, and why.

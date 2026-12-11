@@ -50,9 +50,8 @@ struct Label {
   bool operator==(const Label&) const = default;
 };
 
-// The agent's name on a tab in its colours (agent::colourOf); none for an unnamed agent.
+// The agent's name on a tab in its colours (agent::colourOf). Every claim names its agent.
 inline std::optional<Label> agentLabel(const agent::Claim& c) {
-  if (c.agent.empty()) return std::nullopt;
   const auto& colour = agent::colourOf(c);
   Label l;
   l.text = c.agent;

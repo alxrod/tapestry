@@ -10,6 +10,7 @@
 #include "agent.hpp"
 
 #include <hyprland/src/desktop/DesktopTypes.hpp>
+#include <hyprland/src/plugins/PluginAPI.hpp>
 
 #include <optional>
 #include <string>
@@ -37,7 +38,7 @@ PHLWINDOW windowAtAddress(agent::Address addr);
 std::string agentCommand(std::string_view args);
 
 // The claims, for `hyprctl tapestry-status`: a JSON array of {address, agent, colour (its ring,
-// #RRGGBB), age_s, idle_s, held}.
+// #RRGGBB), age_s, idle_s, expires_in_s (until the idle limit releases it)}.
 std::string agentClaimsJson();
 
 // The claim store, for the Map's cursor and placement to query (read-only).
@@ -71,8 +72,9 @@ const agent::Claim* agentClaimOn(const PHLWINDOW& w);
 void keepClaimedAwake(const PHLWINDOW& w);
 void keepClaimedWindowsAwake();
 
-// Nothing on a Hyprland without agent support (kAgentSupported).
-void installAgentClaims();
+// Registers `plugin:tapestry:agent_claim_idle_s` (how long a claim lasts without an action); nothing
+// else on a Hyprland without agent support (kAgentSupported).
+void installAgentClaims(HANDLE handle);
 // Ends every claim, so a plugin reload never leaves agent-coloured borders.
 void removeAgentClaims();
 

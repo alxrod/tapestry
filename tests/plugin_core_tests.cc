@@ -3122,6 +3122,15 @@ void TestAgentCommandParsing() {
   c = parseCommand("claim 0xabc " + std::string(62, 'a') + "\xF0\x9F\xA4\x96");
   CHECK(c && c->agent == std::string(62, 'a'));
   CHECK(jsonEscape("a\"b\\c\nd") == "a\\\"b\\\\c d");
+
+  c = parseCommand("user-pid 4242");
+  CHECK(c && c->verb == Verb::kUserPid && c->pid == 4242);
+  CHECK(!parseCommand("user-pid 0"));
+  CHECK(!parseCommand("user-pid 4242 3"));
+  CHECK(!parseCommand("user-pid x"));
+  c = parseCommand("refocus 0xabc");
+  CHECK(c && c->verb == Verb::kRefocus && c->address == 0xabc);
+  CHECK(!parseCommand("refocus 0xabc extra"));
 }
 
 // The group verbs: every one names the workspace, a list of items is one comma-joined token, and a

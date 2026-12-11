@@ -806,6 +806,8 @@ hyprctl tapestry-agent mark 0x55d0c3a1b2c0 640 360   # an action, at a window-lo
 hyprctl tapestry-agent release 0x55d0c3a1b2c0
 hyprctl tapestry-agent claim-pid 12345 3             # a process the agent just started, and its workspace
 hyprctl tapestry-agent claim-pid 12345 3 force       # ...its window the agent's even while the user is in that process
+hyprctl tapestry-agent user-pid 12345                # its next window is the user's (tapestry link)
+hyprctl tapestry-agent refocus 0x55d0c3a1b2c0        # the window loses focus and gets it back
 hyprctl tapestry-agent hold 0x55d0c3a1b2c0           # a claim with no idle limit (a page opened for the user)
 hyprctl tapestry-agent cards 3                       # workspace 3's Map cards, as JSON
 hyprctl tapestry-agent place 0x55d0c3a1b2c0 -4000 0  # a Map-only card's top-left, in Map world units
@@ -841,6 +843,18 @@ since its last action.
   lose it to the user (and the page would open in their working set, with their focus).
   `tapestry agent open` marks with `force`; without it, a window from the process the user is in
   stays the user's.
+- **`user-pid PID`** marks the process's next window as the user's, for 30 s and once: it opens
+  as any window of the user's would, whatever the agent did in that process. It shares
+  `claim-pid`'s slot, so for one process the mark set last wins. A link the user opens in a
+  browser whose every window is the agent's uses it (`tapestry link`).
+- **`refocus ADDR`** takes Hyprland's focus off the window and gives it back in one request, so
+  its app takes it as its active window again. An app keeps its own idea of which of its windows
+  is active, and that decides where it puts a link it is asked to open. After an agent types into
+  its hidden window of the user's browser through a [focus borrow](#focus-borrowing), the browser
+  can still count that window as its active one while Hyprland's focus is back on the user's
+  window, so the user's next link opens in the agent's window. Focusing the user's window again
+  does nothing in that state, as Hyprland already has it focused; losing focus and getting it back
+  does. `tapestry link` sends it before handing the browser a link.
 - **Window rules and `set_prop` win.** A claim sets the lowest-priority override, so a window rule
   or `set_prop` value for the border colour, focus on activate or render-unfocused on the same
   window takes precedence: on such a window the ring and the Map's cursor take that border colour
@@ -942,7 +956,11 @@ The agent's windows stay in the Map and off the user's focus:
   same way moments later), or when its process holds a `claim-pid` mark (the first window takes
   it) - unless the user's focused window belongs to that same process, or is the window it would
   follow or belongs to that window's process (a file chooser the user opens from a claimed window
-  is theirs). Such a window opens on the workspace
+  is theirs). In an app the user also works in (its process has a mapped window nobody claimed,
+  Map-only ones included), the 8 s rule doesn't apply: only the parent or a `claim-pid` mark makes
+  a new window the agent's, as a browser runs all its windows from one process. So the user's own
+  new browser window opens as theirs while an agent clicks in another window of that browser, and
+  a `user-pid` mark makes a window the user's in any case. Such a window opens on the workspace
   of the window the agent acted on (its parent first), or on the mark's workspace (made if
   Hyprland had deleted it while empty), or where it was opening when there is neither (a mark
   without a workspace, or the window it follows gone); on a tapestry it arrives Map-only, like a
@@ -988,8 +1006,11 @@ nothing. Known limits:
 - **A floating or modal dialog** with no window to follow (one from a `claim-pid` process, with
   no parent) appears where it opens, unfocused, over the working set, and not in the Map (the Map
   shows only tiled windows and the dialogs on their cards).
-- **One process for many windows** (a browser): within 8 s of an agent action in that process, a
-  window the user opens from it while focused elsewhere goes Map-only and unfocused too.
+- **One process for many windows** (a browser): while every window of that process is the
+  agent's, a window the user opens from it while focused elsewhere, within 8 s of an agent action
+  there, goes Map-only and unfocused too (`tapestry link` marks the user's with `user-pid`). Once
+  the user has a window of their own in it, the reverse: a popup the agent's click opens without a
+  parent (an OAuth sign-in window, say) opens as the user's.
 - **A claimed fullscreen window** brought in Map-only may go fullscreen again: Hyprland restores
   fullscreen after the move.
 - **A fullscreen window on the workspace an agent's window opens on is ended**, though the new

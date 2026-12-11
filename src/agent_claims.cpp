@@ -31,6 +31,7 @@
 #include <hyprland/src/config/ConfigValue.hpp>
 #include <hyprland/src/config/shared/complex/ComplexDataTypes.hpp>
 #include <hyprland/src/desktop/rule/windowRule/WindowRuleApplicator.hpp>
+#include <hyprland/src/desktop/state/FocusState.hpp>
 #include <hyprland/src/desktop/state/WindowState.hpp>
 #include <hyprland/src/desktop/view/Popup.hpp>
 #include <hyprland/src/desktop/view/WLSurface.hpp>
@@ -254,6 +255,22 @@ std::string agentCommand(std::string_view args) {
     case agent::Verb::kClaimPid:
       g_agent.store.claimPid(cmd->pid, now, cmd->workspace, cmd->force);
       break;
+    case agent::Verb::kUserPid:
+      g_agent.store.userPid(cmd->pid, now);
+      break;
+    case agent::Verb::kRefocus:
+      // tapestry link: the user's window loses Hyprland focus and gets it back, so its app takes
+      // it as its active window again (an agent's borrowed keys left another window of the app
+      // active in the app's own eyes, while Hyprland's focus never moved).
+      if (const auto w = findWindow(cmd->address)) {
+        if (Desktop::focusState()) {
+          Desktop::focusState()->fullWindowFocus(nullptr, Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE);
+          Desktop::focusState()->fullWindowFocus(w, Desktop::FOCUS_REASON_CLICK);
+        }
+      } else {
+        reply = "no such window";
+      }
+      break;
     case agent::Verb::kClaim:
       if (const auto w = findWindow(cmd->address)) {
         claimWindow(w, cmd->agent, now);
@@ -365,14 +382,27 @@ void guardAgentWindowFocus(const PHLWINDOW& w) {
   if (w) g_agent.store.markOpened(windowAddress(w), g_session.nowMs());
 }
 
-agent::OpenDecision agentOpenDecision(int pid, agent::Address parent, agent::Address focused,
-                                      std::optional<int> focused_pid) {
+agent::OpenDecision agentOpenDecision(agent::Address self, int pid, agent::Address parent,
+                                      agent::Address focused, std::optional<int> focused_pid) {
   if (g_agent.store.claims().empty() && g_agent.store.pidMarks().empty()) return {};
   std::vector<agent::ClaimedWindow> claimed;
   for (const auto& [addr, c] : g_agent.store.claims()) {
     if (const auto w = windowAtAddress(addr)) claimed.push_back({addr, static_cast<int>(hc::pid(w))});
   }
-  return agent::decideOpen(g_agent.store, pid, parent, claimed, focused, focused_pid, g_session.nowMs());
+  // A window of this process nobody claimed: the user works in this app too. A Map-only window is
+  // still mapped, so the user's own hidden ones count.
+  bool user_window = false;
+  if (pid > 0 && Desktop::windowState()) {
+    for (const auto& w : Desktop::windowState()->windows()) {
+      if (!w || !hc::mapped(w) || hc::overrideRedirect(w) || static_cast<int>(hc::pid(w)) != pid) continue;
+      const auto addr = windowAddress(w);
+      if (addr == self || g_agent.store.find(addr)) continue;
+      user_window = true;
+      break;
+    }
+  }
+  return agent::decideOpen(g_agent.store, pid, parent, claimed, focused, focused_pid, g_session.nowMs(),
+                           user_window);
 }
 
 const agent::Claim* agentClaimOn(const PHLWINDOW& w) {

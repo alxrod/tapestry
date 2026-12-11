@@ -208,9 +208,10 @@ void installDispatch(HANDLE handle) {
                   },
               }));
 
-  // tapestry-agent claim ADDR [agent] | hold ADDR | claim-pid PID [WORKSPACE] [force] | release ADDR |
-  // mark ADDR [x y] | cards WORKSPACE | place ADDR X Y | present | stow | group-create | group-move |
-  // group-rename | group-close | place WORKSPACE gN X Y (agent.hpp's kUsage; agent_claims.hpp)
+  // tapestry-agent claim ADDR [agent] | hold ADDR | claim-pid PID [WORKSPACE] [force] | user-pid PID |
+  // refocus ADDR | release ADDR | mark ADDR [x y] | cards WORKSPACE | place ADDR X Y | present | stow |
+  // group-create | group-move | group-rename | group-close | place WORKSPACE gN X Y (agent.hpp's
+  // kUsage; agent_claims.hpp)
   g_s1_cmds.push_back(HyprlandAPI::registerHyprCtlCommand(
       handle, IPC::Socket1::SCommand{
                   "tapestry-agent",

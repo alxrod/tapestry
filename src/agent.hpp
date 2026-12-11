@@ -4,10 +4,11 @@
 // are the agent's; and which layout targets arrive Map-only.
 //
 // `hyprctl tapestry-agent claim ADDR [agent] | hold ADDR | claim-pid PID [WORKSPACE] [force] |
-// release ADDR | mark ADDR [x y]` drives it (agent_claims.cpp); `cards WORKSPACE`, `place ADDR X Y`,
-// `present ADDR [beside ADDR] [focus]` and `stow ADDR` read and arrange the agent's windows in the
-// Map and the working set, and `group-create`, `group-move`, `group-rename`, `group-close` and
-// `place WORKSPACE gN X Y` organize them into window groups (agent_cards.cpp). A claim lasts until it is
+// user-pid PID | refocus ADDR | release ADDR | mark ADDR [x y]` drives it (agent_claims.cpp);
+// `cards WORKSPACE`, `place ADDR X Y`, `present ADDR [beside ADDR] [focus]` and `stow ADDR` read
+// and arrange the agent's windows in the Map and the working set, and `group-create`, `group-move`,
+// `group-rename`, `group-close` and `place WORKSPACE gN X Y` organize them into window groups
+// (agent_cards.cpp). A claim lasts until it is
 // released or goes two minutes without an action, and a held one (`hold`: a window the agent
 // opened to show the user, `tapestry agent open`) until it is released or closes; a claim and a mark are both actions, and a mark claims the window
 // first when it isn't claimed, so an expired claim heals on the agent's next action. Each claim
@@ -76,10 +77,11 @@ inline uint32_t nameHash(std::string_view name) {
 inline constexpr std::size_t kMaxAgentName = 64;
 
 inline constexpr std::string_view kUsage =
-    "usage: tapestry-agent claim ADDR [agent] | hold ADDR | claim-pid PID [WORKSPACE] [force] | release ADDR | "
-    "mark ADDR [x y] | cards WORKSPACE | place ADDR X Y | place WORKSPACE gN X Y | "
-    "present ADDR [beside ADDR] [focus] | stow ADDR | group-create WORKSPACE ITEM[,ITEM...] TITLE | "
-    "group-move WORKSPACE gN|top ITEM[,ITEM...] | group-rename WORKSPACE gN TITLE | group-close WORKSPACE gN";
+    "usage: tapestry-agent claim ADDR [agent] | hold ADDR | claim-pid PID [WORKSPACE] [force] | "
+    "user-pid PID | refocus ADDR | release ADDR | mark ADDR [x y] | cards WORKSPACE | place ADDR X Y | "
+    "place WORKSPACE gN X Y | present ADDR [beside ADDR] [focus] | stow ADDR | "
+    "group-create WORKSPACE ITEM[,ITEM...] TITLE | group-move WORKSPACE gN|top ITEM[,ITEM...] | "
+    "group-rename WORKSPACE gN TITLE | group-close WORKSPACE gN";
 
 // The largest group number a command may name ("g<n>"): groups are numbered from 1 per workspace, so
 // far fewer are ever made, and the bound keeps a group's card id (canvas_groups.hpp's groupCardId)
@@ -315,7 +317,7 @@ inline std::optional<Address> parseAddress(std::string_view s) {
 
 enum class Verb {
   kClaim, kHold, kClaimPid, kRelease, kMark, kCards, kPlace, kPresent, kStow,
-  kGroupCreate, kGroupMove, kGroupRename, kGroupClose, kPlaceGroup,
+  kGroupCreate, kGroupMove, kGroupRename, kGroupClose, kPlaceGroup, kUserPid, kRefocus,
 };
 
 // An item a group verb names: a window's address, or a group ("g<n>": `group` is n).
@@ -330,7 +332,7 @@ struct Command {
   Address address = 0;
   std::string agent;           // claim
   std::optional<Point> point;  // mark; place: the card's top-left, world units
-  int pid = 0;                 // claim-pid
+  int pid = 0;                 // claim-pid, user-pid
   std::optional<int> workspace;  // claim-pid, cards
   std::optional<Address> beside;  // present: the window it goes right of
   bool focus = false;             // present: and focus it
@@ -452,6 +454,14 @@ inline std::optional<Command> parseCommand(std::string_view args) {
     }
     return c;
   }
+  if (w[0] == "user-pid") {
+    if (w.size() != 2) return std::nullopt;
+    const auto pid = detail::positiveInt(w[1]);
+    if (!pid) return std::nullopt;
+    c.verb = Verb::kUserPid;
+    c.pid = *pid;
+    return c;
+  }
   // The group verbs: the workspace first, as every group is named only within its workspace.
   if (w[0] == "group-create" || w[0] == "group-move" || w[0] == "group-rename" || w[0] == "group-close" ||
       (w[0] == "place" && w.size() == 5)) {
@@ -520,9 +530,12 @@ inline std::optional<Command> parseCommand(std::string_view args) {
     truncateUtf8(c.agent, kMaxAgentName);
     return c;
   }
-  if (w[0] == "release" || w[0] == "hold" || w[0] == "stow") {
+  if (w[0] == "release" || w[0] == "hold" || w[0] == "stow" || w[0] == "refocus") {
     if (w.size() != 2) return std::nullopt;
-    c.verb = w[0] == "hold" ? Verb::kHold : w[0] == "stow" ? Verb::kStow : Verb::kRelease;
+    c.verb = w[0] == "hold"      ? Verb::kHold
+             : w[0] == "stow"    ? Verb::kStow
+             : w[0] == "refocus" ? Verb::kRefocus
+                                 : Verb::kRelease;
     return c;
   }
   if (w[0] == "present") {

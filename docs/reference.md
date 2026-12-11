@@ -369,12 +369,16 @@ pure black background. Black is unlit on the glasses, so in Vantablack windows l
 through and only their text and edges light up. Tapestry > Light Glasses Theme (`tapestry
 glasses-theme light`) goes back to Lupine. Tapestry > Laptop Theme on Glasses (`tapestry
 glasses-theme laptop`) turns the theme switch off: the glasses keep whatever theme the laptop has,
-a theme picked while wearing them stays, and only the bar becomes the island (the ground follows
-`dark_ground`). `tapestry glasses-theme` prints the choice and
+a theme picked while wearing them stays, and the glasses look like the laptop: the ground is your
+wallpaper under its dots, as on the laptop (below), and the bar stays a full-width strip, its
+widgets still gathered by the clock. `dark_ground` and `island` don't apply then. The island isn't
+kept over the wallpaper: the wallpaper under the bar can only be shown fully blurred, and it would
+meet the barely softened wallpaper below at a visible seam. `tapestry glasses-theme` prints the choice and
 `tapestry status` shows it. Chosen while the glasses show, it applies at once and unplugging still
 gives back your laptop theme; chosen while the laptop shows, it applies the next time the glasses
 take over. The choice is the flag `~/.local/state/tapestry/glasses-theme-dark` (or `glasses-theme-laptop`), kept across
-reloads, logins and `disable`. The ground is black with either theme. A theme change takes Omarchy several seconds, so the
+reloads, logins and `disable`; `tapestry.lua` hands it to the plugin as `glasses_laptop_theme` on
+every reload, and each choice reloads. The ground is black with either glasses theme. A theme change takes Omarchy several seconds, so the
 screen shows first and restyles a moment later; the glasses keep their scale through the reload
 that ends it. Without glasses Tapestry leaves your theme alone: the ground under the Map and
 behind focus mode's tiles is your theme's wallpaper with the dots on top, scrolling with the Map
@@ -384,7 +388,8 @@ stops. The dots there are white or black, whichever stands out more against the 
 wallpaper under them (read from `~/.local/state/omarchy/current/background`, again whenever it
 changes). Their colors are chosen when the Map settles and repeat every screen's width and height;
 while it moves each dot keeps its color, so the pattern travels with the dots, and they are
-colored afresh once it stops. On the glasses the ground stays black.
+colored afresh once it stops. On the glasses the ground stays black, unless they keep the
+laptop's theme.
 
 A theme can set the Map's colors itself, with these keys in its `colors.toml` (they keep their
 `canvas_` names, so themes that set them still work):
@@ -601,13 +606,13 @@ workspaces (dwindle, scrolling, floating) and the Map are unchanged.
   hand: quickshell, a headless sway) checks the plugin against the installed Omarchy one, loaded
   as the desktop loads it (Omarchy's shell directory as the config root, with its
   `OmarchyLoadPatch` pragma, which loads Omarchy's files as `qs://`) and with plain `file://` URLs.
-- **The bar as an island**: with the widgets gathered, the bar shows only around them, a pill with
+- **The bar as an island**: with the widgets gathered (and a glasses theme), the bar shows only around them, a pill with
   round ends, and the dotted ground carries on up either side of it. `bar glasses` puts
   a `tapestry.island` widget at each outer end of the group (a little padding), which
   reports where it is (`hyprctl tapestry-island DP-3 start 1310`), and the plugin fills the bar
   beyond them right after Hyprland draws it. The bar keeps its own colors, text and popups.
   `enable` installs the widget; `disable` puts the bar back and removes it.
-- **A dark ground**: on the glasses the ground is pure black (`#000000`, unlit and see-through on
+- **A dark ground**: on the glasses (in a glasses theme) the ground is pure black (`#000000`, unlit and see-through on
   them) with bigger, brighter dots further apart (`#6e6964`, 36 px apart), whatever the theme; on the
   laptop the Map's ground follows the theme. The dots fade out toward the
   screen's edges, easing in so they stay visible most of the way out: over 40% of its height at

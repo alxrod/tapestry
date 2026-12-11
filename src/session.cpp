@@ -1012,8 +1012,8 @@ MonitorMapFrame MapSession::groundPhase(PHLMONITOR mon) {
 CanvasTheme MapSession::themeFor(PHLMONITOR mon) const noexcept {
   auto theme = theme_;
   // On the glasses black is see-through, so a wallpaper there would hang in the room: they keep
-  // the plain ground.
-  theme.wallpaper = mon && !xrealGlassesOn(mon->m_name);
+  // the plain ground, unless they are in the laptop's theme (glasses_look.hpp).
+  theme.wallpaper = mon && glassesLook(mon).wallpaper;
   if (theme.wallpaper)
     theme.dots = {DotGroundTokens::kWallpaperGridPitchDip, DotGroundTokens::kWallpaperDotSolidRadiusDip,
                   DotGroundTokens::kWallpaperDotFadeRadiusDip};

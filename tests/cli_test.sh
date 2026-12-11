@@ -718,6 +718,33 @@ check "  and give Lupine back" '[[ $(<"$theme_name") == lupine ]]'
 "$cli" glasses-theme light >/dev/null
 echo tokyo-night >"$theme_name"
 "$cli" theme-changed tokyo-night
+# laptop: the glasses keep the laptop's look, its theme and its wallpaper ground. The plugin reads
+# the flag through tapestry.lua, so every choice reloads to hand it over at once.
+laptop_flag="$HOME/.local/state/tapestry/glasses-theme-laptop"
+: >"$log"
+"$cli" glasses-theme laptop >/dev/null
+check "laptop sets its flag and reloads, so the plugin draws the laptop's look" \
+  '[[ -f $laptop_flag && ! -e $dark_flag && $("$cli" glasses-theme) == laptop ]] && grep -q "omarchy-restart-hyprctl" "$log"'
+: >"$log"
+"$cli" glasses-theme dark >/dev/null
+check "dark drops the laptop flag and reloads" '[[ ! -e $laptop_flag && -f $dark_flag ]] && grep -q "omarchy-restart-hyprctl" "$log"'
+: >"$log"
+"$cli" glasses-theme light >/dev/null
+check "light drops both flags and reloads" '[[ ! -e $laptop_flag && ! -e $dark_flag ]] && grep -q "omarchy-restart-hyprctl" "$log"'
+# While the glasses show, the look changes with the theme, so the outgoing theme's wallpaper never
+# lights up on them: laptop reloads once the laptop's theme is back, a glasses theme before its own
+# goes on.
+"$cli" bar glasses
+: >"$log"
+"$cli" glasses-theme laptop >/dev/null
+check "laptop on the glasses: the laptop's theme back first, then the reload" \
+  '(( $(grep -n "omarchy theme set tokyo-night" "$log" | head -1 | cut -d: -f1) < $(grep -n "omarchy-restart-hyprctl" "$log" | tail -1 | cut -d: -f1) ))'
+: >"$log"
+"$cli" glasses-theme light >/dev/null
+check "light on the glasses: the reload first, then Lupine" \
+  '(( $(grep -n "omarchy-restart-hyprctl" "$log" | head -1 | cut -d: -f1) < $(grep -n "omarchy theme set lupine" "$log" | head -1 | cut -d: -f1) ))'
+"$cli" bar laptop
+check "  and unplugging still gives back the laptop theme" '[[ $(<"$theme_name") == tokyo-night ]]'
 
 # A disable the shell refuses leaves the plugin in place, so Omarchy can still give its own back.
 "$cli" enable >/dev/null

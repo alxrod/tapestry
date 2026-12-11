@@ -194,8 +194,13 @@ end
 -- XREAL wear detection: the flag decides, both ways. Set it with `tapestry wear on|off` (Trigger >
 -- Toggle in the Omarchy menu), not by hand; an older plugin binary registered it on by default, and
 -- this keeps that from leaving it on while `tapestry wear` says off.
+-- The laptop's look on the glasses works the same way: `tapestry glasses-theme laptop` (Tapestry >
+-- Laptop Theme on Glasses) writes the flag, and the plugin then draws the wallpaper ground and the
+-- whole bar on the glasses, as on the laptop, in place of the black ground and the island.
+local state_dir = xdg_dir("XDG_STATE_HOME", ".local/state") .. "/tapestry"
 hl.config({ plugin = { tapestry = {
-  xreal_wear_switch = exists(xdg_dir("XDG_STATE_HOME", ".local/state") .. "/tapestry/wear-switch-on"),
+  xreal_wear_switch = exists(state_dir .. "/wear-switch-on"),
+  glasses_laptop_theme = exists(state_dir .. "/glasses-theme-laptop"),
 } } })
 
 -- passkey-push on the glasses. cable-uhid-bridge shows a QR code window (app id cable-uhid-bridge)

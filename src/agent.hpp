@@ -30,6 +30,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -104,7 +105,6 @@ struct PidMark {
   double at_ms = 0;
   std::optional<int> workspace;  // a numbered workspace id; none: the window stays where it opens
   bool force = false;            // the window is the agent's even while the user is in that process
-  bool user = false;             // user-pid: the window is the user's (the agent's fields unused)
 };
 
 struct Claim {
@@ -136,6 +136,7 @@ class ClaimStore {
              std::optional<double> acted_ms = std::nullopt) {
     auto [it, added] = claims_.try_emplace(addr);
     if (added) it->second.claimed_ms = now_ms;
+    formerly_agents_.erase(addr);
     if (added || !agent.empty()) {
       it->second.agent = std::string(agent);
       it->second.colour = colourFor(it->second.agent, addr);
@@ -145,8 +146,28 @@ class ClaimStore {
     return added;
   }
 
-  // True when `addr` was claimed.
-  bool release(Address addr) { return claims_.erase(addr) != 0; }
+  // True when `addr` was claimed. The window stays one the agent used (formerlyAgents).
+  bool release(Address addr) {
+    if (claims_.erase(addr) == 0) return false;
+    formerly_agents_.insert(addr);
+    return true;
+  }
+
+  // The window at `addr` closed: its claim ends, and Hyprland may give the address to a new window,
+  // so nothing about it is kept. True when it was claimed.
+  bool windowClosed(Address addr) {
+    formerly_agents_.erase(addr);
+    return claims_.erase(addr) != 0;
+  }
+
+  // A window the agent held, whose claim was released or ran out of idle time, until it closes or
+  // the user focuses it by their own choice (userFocused). Mapped and unclaimed, it would otherwise
+  // count as the user's window of its app, and the agent's next popup there would open as theirs.
+  bool formerlyAgents(Address addr) const { return formerly_agents_.contains(addr); }
+
+  // The user focused `addr` by their own choice (a keybind, a focus dispatch, the pointer): it is
+  // theirs now, if it was the agent's before.
+  void userFocused(Address addr) { formerly_agents_.erase(addr); }
 
   // Claims `addr` (as claim, keeping any agent name) and holds it: it no longer lapses for being
   // idle. True when the window wasn't claimed before.
@@ -175,10 +196,20 @@ class ClaimStore {
     pid_marks_[pid] = PidMark{now_ms, workspace, force};
   }
 
-  // Marks `pid`'s next window, within kPidMarkMs, as the user's (user-pid): tapestry link asked
-  // the user's browser for a window while every window of it is the agent's. It shares claimPid's
-  // slot: whichever was set last for `pid` decides.
-  void userPid(int pid, double now_ms) { pid_marks_[pid] = PidMark{now_ms, std::nullopt, false, true}; }
+  // Marks `pid`'s next window, within kPidMarkMs, as the user's (user-pid): a link handler asked
+  // the user's browser for a window while every window of it is the agent's. Kept apart from the
+  // agent's pid marks, so a link and the agent opening a page don't undo each other's mark; a window
+  // that doesn't follow its parent takes a pending user mark before an agent's (decideOpen).
+  void userPid(int pid, double now_ms) { user_marks_[pid] = now_ms; }
+
+  // A window `pid` opened takes its user mark: once, and only within kPidMarkMs of it.
+  bool takeUserMark(int pid, double now_ms) {
+    const auto it = user_marks_.find(pid);
+    if (it == user_marks_.end()) return false;
+    const double at = it->second;
+    user_marks_.erase(it);
+    return now_ms - at < kPidMarkMs;
+  }
 
   // A window `pid` opened takes its mark: the mark once, and only within kPidMarkMs of it.
   std::optional<PidMark> takePidMark(int pid, double now_ms) {
@@ -210,12 +241,14 @@ class ClaimStore {
     for (auto it = claims_.begin(); it != claims_.end();) {
       if (!it->second.held && now_ms - it->second.last_action_ms >= kClaimIdleMs) {
         ended.push_back(it->first);
+        formerly_agents_.insert(it->first);
         it = claims_.erase(it);
       } else {
         ++it;
       }
     }
     std::erase_if(pid_marks_, [&](const auto& p) { return now_ms - p.second.at_ms >= kPidMarkMs; });
+    std::erase_if(user_marks_, [&](const auto& p) { return now_ms - p.second >= kPidMarkMs; });
     return ended;
   }
 
@@ -236,6 +269,8 @@ class ClaimStore {
     for (const auto& [addr, c] : claims_) all.push_back(addr);
     claims_.clear();
     pid_marks_.clear();
+    user_marks_.clear();
+    formerly_agents_.clear();
     return all;
   }
 
@@ -245,6 +280,7 @@ class ClaimStore {
   }
   const std::map<Address, Claim>& claims() const { return claims_; }
   const std::map<int, PidMark>& pidMarks() const { return pid_marks_; }
+  const std::map<int, double>& userMarks() const { return user_marks_; }
 
  private:
   // `agent`'s colour for its claim on `self`: the one its other windows have; else the first
@@ -268,6 +304,8 @@ class ClaimStore {
 
   std::map<Address, Claim> claims_;
   std::map<int, PidMark> pid_marks_;
+  std::map<int, double> user_marks_;  // user-pid: when each was set
+  std::set<Address> formerly_agents_;
 };
 
 // A mark's cursor is drawn until kMarkFadeMs after it.
@@ -604,15 +642,18 @@ struct OpenDecision {
 // the window it follows (none for a mark), dated by the action it came from. A forced pid mark
 // decides it alone: the agent's, on the mark's workspace, wherever the user is.
 // In a process the user also works in (`process_has_user_window`: it owns a mapped window nobody
-// claimed, besides this one), only the parent or a pid mark makes a window the agent's: one process
-// runs all of a browser's windows, so "the agent acted on a window of this process" says nothing
-// about who asked for this one. A user mark (user-pid) makes it the user's.
+// claimed and the agent never held, besides this one), only the parent or a pid mark makes a window
+// the agent's: one process runs all of a browser's windows, so "the agent acted on a window of this
+// process" says nothing about who asked for this one. A window that doesn't follow its parent takes
+// a pending user mark (user-pid) first, and is then the user's; one that does follow its parent
+// (an agent's dialog) leaves the user mark for the next window.
 inline OpenDecision decideOpen(ClaimStore& store, int pid, Address parent,
                                std::span<const ClaimedWindow> claimed, Address focused,
                                std::optional<int> focused_pid, double now_ms,
                                bool process_has_user_window = false) {
+  const bool follows_parent = parent && store.actedWithin(parent, kOpenFollowsActionMs, now_ms);
+  if (!follows_parent && pid > 0 && store.takeUserMark(pid, now_ms)) return {};
   const auto mark = pid > 0 ? store.takePidMark(pid, now_ms) : std::nullopt;
-  if (mark && mark->user) return {};
   OpenDecision d;
   if (mark && mark->force) {
     d.belongs_to_agent = true;
@@ -621,7 +662,7 @@ inline OpenDecision decideOpen(ClaimStore& store, int pid, Address parent,
     return d;
   }
   if (pid > 0 && focused_pid == pid) return {};
-  if (parent && store.actedWithin(parent, kOpenFollowsActionMs, now_ms)) {
+  if (follows_parent) {
     d.follow = parent;
   } else if (pid > 0 && !process_has_user_window) {
     std::optional<double> latest;

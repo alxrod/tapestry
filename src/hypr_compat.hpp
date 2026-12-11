@@ -72,6 +72,11 @@ inline bool unmanagedLike(const PHLWINDOW& w) {
   const auto t = w->backend().traits();
   return t.overrideRedirect || t.modal || t.transient;
 }
+// A Wayland window with a modal dialog open on it, which general:modal_parent_blocking keeps from
+// taking focus (CFocusState::fullWindowFocus's own test).
+inline bool waylandModalParent(const PHLWINDOW& w) {
+  return !w->backend().isX11() && w->backend().traits().hasModalChild;
+}
 inline void close(const PHLWINDOW& w) { w->backend().close(); }
 inline uint32_t x11ID(const PHLWINDOW& w) { return static_cast<uint32_t>(w->backend().clientID().id); }
 inline std::string title(const PHLWINDOW& w) { return w->metadata().title(); }
@@ -160,6 +165,9 @@ inline bool unmanagedLike(const PHLWINDOW& w) {
   }
   const auto tl = w->m_xdgSurface ? w->m_xdgSurface->m_toplevel.lock() : nullptr;
   return tl && ((tl->m_dialog && tl->m_dialog->modal) || tl->m_parent);
+}
+inline bool waylandModalParent(const PHLWINDOW& w) {
+  return w->m_xdgSurface && w->m_xdgSurface->m_toplevel && w->m_xdgSurface->m_toplevel->anyChildModal();
 }
 inline void close(const PHLWINDOW& w) { w->sendClose(); }
 inline uint32_t x11ID(const PHLWINDOW& w) { return w->m_xwaylandSurface ? w->m_xwaylandSurface->m_xID : 0; }

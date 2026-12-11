@@ -2148,6 +2148,9 @@ bool MapSession::keepFocusFromAgent(PHLWINDOW w, Desktop::eFocusReason reason) {
 
 void MapSession::onWindowActive(PHLWINDOW w, Desktop::eFocusReason reason) {
   if (w && keepFocusFromAgent(w, reason)) return;
+  if (const auto cause = focusCause(reason);
+      w && (cause == agent::FocusCause::kUserChoice || cause == agent::FocusCause::kPointer))
+    agentWindowFocusedByUser(w);
   // Focus on a dialog hidden with its Map-only window is focus on that window: it comes
   // into the working set the same way, and the dialog shows with it.
   if (w) {

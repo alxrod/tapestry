@@ -63,6 +63,10 @@ void claimOpeningWindow(const PHLWINDOW& w, std::string_view agent, double acted
 // (agent::refuseAgentFocus), so the pointer resting where it lands doesn't take the user's keyboard.
 void guardAgentWindowFocus(const PHLWINDOW& w);
 
+// The user focused `w` by their own choice (a keybind, a focus dispatch, the pointer), and it kept
+// the focus: a window the agent held before is the user's now (agent::ClaimStore::userFocused).
+void agentWindowFocusedByUser(const PHLWINDOW& w);
+
 // `w`'s claim, or nullptr when no agent holds it.
 const agent::Claim* agentClaimOn(const PHLWINDOW& w);
 

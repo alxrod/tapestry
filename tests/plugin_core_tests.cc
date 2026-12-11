@@ -3463,23 +3463,66 @@ void TestAgentWindowsOpen() {
     u.mark(kAgentWin, std::nullopt, 2000);
     u.userPid(900, 2100);
     auto o = decideOpen(u, 900, 0, one, 0, 300, 2500, false);
-    CHECK(!o.belongs_to_agent && u.pidMarks().empty());
+    CHECK(!o.belongs_to_agent && u.userMarks().empty());
     o = decideOpen(u, 900, 0, one, 0, 300, 2600, false);
     CHECK(o.belongs_to_agent && o.follow == kAgentWin);  // used up: the rule as before
-    // The last mark set for a pid wins: an agent mark after a user mark is the agent's.
-    u.userPid(900, 3000);
-    u.claimPid(900, 3100, 4, true);
+    // The parent rule comes first: a dialog of the agent's window stays the agent's, and the user
+    // mark waits for the next window.
+    u.userPid(900, 2700);
+    o = decideOpen(u, 900, kAgentWin, one, 0, 300, 2800, false);
+    CHECK(o.belongs_to_agent && o.follow == kAgentWin && u.userMarks().size() == 1);
+    o = decideOpen(u, 900, 0, one, 0, 300, 2900, false);
+    CHECK(!o.belongs_to_agent && u.userMarks().empty());
+    // A user mark and the agent's forced mark kept apart, whichever came last: the first window
+    // takes the user mark, the next the agent's.
+    u.claimPid(900, 3000, 4, true);
+    u.userPid(900, 3100);
     o = decideOpen(u, 900, 0, one, 0, 300, 3200, false);
-    CHECK(o.belongs_to_agent && o.workspace == 4);
-    u.claimPid(900, 3300, 4, true);
+    CHECK(!o.belongs_to_agent && u.userMarks().empty() && u.pidMarks().size() == 1);
+    o = decideOpen(u, 900, 0, one, 0, 300, 3300, false);
+    CHECK(o.belongs_to_agent && o.workspace == 4 && u.pidMarks().empty());
     u.userPid(900, 3400);
-    o = decideOpen(u, 900, 0, one, 0, 300, 3500, false);
+    u.claimPid(900, 3500, 4, true);
+    o = decideOpen(u, 900, 0, one, 0, 300, 3600, false);
     CHECK(!o.belongs_to_agent);
+    o = decideOpen(u, 900, 0, one, 0, 300, 3700, false);
+    CHECK(o.belongs_to_agent && o.workspace == 4);
     // A lapsed user mark is dropped: with the agent acting again, the window follows it.
     u.mark(kAgentWin, std::nullopt, 4000 + kPidMarkMs - 100);
     u.userPid(900, 4000);
     o = decideOpen(u, 900, 0, one, 0, 300, 4000 + kPidMarkMs, false);
-    CHECK(o.belongs_to_agent && o.follow == kAgentWin);
+    CHECK(o.belongs_to_agent && o.follow == kAgentWin && u.userMarks().empty());
+    // expire() drops lapsed user marks too.
+    u.userPid(900, 5000);
+    u.expire(5000 + kPidMarkMs);
+    CHECK(u.userMarks().empty());
+  }
+
+  // A window the agent held stays one it used once its claim ends (released, or idle too long),
+  // so it doesn't count as the user's window of its app: until it closes (Hyprland reuses
+  // addresses) or the user focuses it themselves.
+  {
+    ClaimStore f;
+    f.claim(0x50, "claude", 1000);
+    CHECK(!f.formerlyAgents(0x50));
+    CHECK(f.release(0x50) && f.formerlyAgents(0x50) && !f.find(0x50));
+    f.userFocused(0x50);
+    CHECK(!f.formerlyAgents(0x50));
+    f.claim(0x51, "claude", 1000);
+    CHECK(f.expire(1000 + kClaimIdleMs).size() == 1 && f.formerlyAgents(0x51));
+    CHECK(!f.windowClosed(0x51) && !f.formerlyAgents(0x51));
+    // Claimed again, it is the agent's as any claim; closing a claimed window keeps nothing.
+    f.claim(0x52, "claude", 1000);
+    f.release(0x52);
+    f.claim(0x52, "claude", 2000);
+    CHECK(f.find(0x52) && !f.formerlyAgents(0x52));
+    CHECK(f.windowClosed(0x52) && !f.find(0x52) && !f.formerlyAgents(0x52));
+    // A window nobody claimed never counts; releaseAll (plugin exit) forgets every one.
+    CHECK(!f.release(0x53) && !f.formerlyAgents(0x53));
+    f.claim(0x54, "claude", 1000);
+    f.release(0x54);
+    f.releaseAll();
+    CHECK(!f.formerlyAgents(0x54));
   }
 }
 

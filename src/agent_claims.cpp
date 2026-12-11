@@ -71,6 +71,8 @@ struct AgentClaims {
   agent::ClaimStore store;
   SP<CEventLoopTimer> expiryTimer;
   SP<CEventLoopTimer> frameTimer;  // frame callbacks for hidden claimed windows (sendHiddenFrames)
+  SP<CEventLoopTimer> refocusTimer;  // `refocus`: gives the focus back after kRefocusGap
+  PHLWINDOWREF refocusWindow;
   std::vector<CHyprSignalListener> listeners;
 };
 
@@ -207,6 +209,51 @@ void claimWindow(const PHLWINDOW& w, std::string_view agent, double now,
   ring(w);
 }
 
+// `refocus`: how long the window goes without focus before it gets it back. Hyprland only edits an
+// xdg toplevel's pending state when focus moves and sends one configure later in the same loop
+// turn, so taking focus away and giving it back at once reaches the app as one configure that
+// still says activated, and nothing changes for it. On an Omarchy VM, focus moved to another window
+// and back by separate hyprctl calls fixed Chrome's active window in 40 of 40 trials, and an
+// unfocus with the refocus 50 ms later in 20 of 20.
+constexpr auto kRefocusGap = std::chrono::milliseconds(50);
+
+// Whether Hyprland would refuse `w` focus: a no-focus rule, or a modal dialog open on it under
+// general:modal_parent_blocking (CFocusState::fullWindowFocus's own tests).
+bool refusesFocus(const PHLWINDOW& w) {
+  static auto PMODALPARENTBLOCKING = CConfigValue<Config::INTEGER>("general:modal_parent_blocking");
+  if (*PMODALPARENTBLOCKING && hc::waylandModalParent(w)) return true;
+  return w->m_ruleApplicator && w->m_ruleApplicator->noFocus().valueOrDefault();
+}
+
+// `refocus`, once kRefocusGap has passed: the window gets the focus back, unless it closed or
+// something else took the focus meanwhile. A focus dispatch's reason, as the user asked for it.
+void finishRefocus() {
+  const auto w = g_agent.refocusWindow.lock();
+  g_agent.refocusWindow.reset();
+  if (!w || !hc::mapped(w) || !Desktop::focusState() || Desktop::focusState()->window()) return;
+  Desktop::focusState()->fullWindowFocus(w, Desktop::FOCUS_REASON_DISPATCH_FOCUSWINDOW);
+}
+
+// `refocus ADDR`: only the focused window, so it never moves the user's focus anywhere new. Its
+// reply comes at once; the focus comes back kRefocusGap later (Hyprland's activewindow event says
+// when).
+std::string refocus(agent::Address addr) {
+  const auto w = findWindow(addr);
+  if (!w) return "no such window";
+  if (!Desktop::focusState() || Desktop::focusState()->window() != w) return "not focused";
+  if (refusesFocus(w) || !g_pEventLoopManager) return "can't refocus";
+  Desktop::focusState()->fullWindowFocus(nullptr, Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE);
+  g_agent.refocusWindow = w;
+  if (!g_agent.refocusTimer) {
+    g_agent.refocusTimer = makeShared<CEventLoopTimer>(
+        kRefocusGap, [](SP<CEventLoopTimer>, void*) { finishRefocus(); }, nullptr);
+    g_pEventLoopManager->addTimer(g_agent.refocusTimer);
+  } else {
+    g_agent.refocusTimer->updateTimeout(kRefocusGap);
+  }
+  return "ok";
+}
+
 void expireClaims(double now) {
   for (const auto addr : g_agent.store.expire(now)) unring(windowAtAddress(addr));
 }
@@ -259,17 +306,10 @@ std::string agentCommand(std::string_view args) {
       g_agent.store.userPid(cmd->pid, now);
       break;
     case agent::Verb::kRefocus:
-      // tapestry link: the user's window loses Hyprland focus and gets it back, so its app takes
+      // A link handler's: the user's window loses Hyprland focus and gets it back, so its app takes
       // it as its active window again (an agent's borrowed keys left another window of the app
       // active in the app's own eyes, while Hyprland's focus never moved).
-      if (const auto w = findWindow(cmd->address)) {
-        if (Desktop::focusState()) {
-          Desktop::focusState()->fullWindowFocus(nullptr, Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE);
-          Desktop::focusState()->fullWindowFocus(w, Desktop::FOCUS_REASON_CLICK);
-        }
-      } else {
-        reply = "no such window";
-      }
+      reply = refocus(cmd->address);
       break;
     case agent::Verb::kClaim:
       if (const auto w = findWindow(cmd->address)) {
@@ -384,25 +424,30 @@ void guardAgentWindowFocus(const PHLWINDOW& w) {
 
 agent::OpenDecision agentOpenDecision(agent::Address self, int pid, agent::Address parent,
                                       agent::Address focused, std::optional<int> focused_pid) {
-  if (g_agent.store.claims().empty() && g_agent.store.pidMarks().empty()) return {};
+  if (g_agent.store.claims().empty() && g_agent.store.pidMarks().empty() && g_agent.store.userMarks().empty())
+    return {};
   std::vector<agent::ClaimedWindow> claimed;
   for (const auto& [addr, c] : g_agent.store.claims()) {
     if (const auto w = windowAtAddress(addr)) claimed.push_back({addr, static_cast<int>(hc::pid(w))});
   }
-  // A window of this process nobody claimed: the user works in this app too. A Map-only window is
-  // still mapped, so the user's own hidden ones count.
+  // A window of this process nobody claimed and the agent never held: the user works in this app
+  // too. A Map-only window is still mapped, so the user's own hidden ones count.
   bool user_window = false;
   if (pid > 0 && Desktop::windowState()) {
     for (const auto& w : Desktop::windowState()->windows()) {
       if (!w || !hc::mapped(w) || hc::overrideRedirect(w) || static_cast<int>(hc::pid(w)) != pid) continue;
       const auto addr = windowAddress(w);
-      if (addr == self || g_agent.store.find(addr)) continue;
+      if (addr == self || g_agent.store.find(addr) || g_agent.store.formerlyAgents(addr)) continue;
       user_window = true;
       break;
     }
   }
   return agent::decideOpen(g_agent.store, pid, parent, claimed, focused, focused_pid, g_session.nowMs(),
                            user_window);
+}
+
+void agentWindowFocusedByUser(const PHLWINDOW& w) {
+  if (w) g_agent.store.userFocused(windowAddress(w));
 }
 
 const agent::Claim* agentClaimOn(const PHLWINDOW& w) {
@@ -423,10 +468,10 @@ void keepClaimedWindowsAwake() {
 void installAgentClaims() {
   g_agent.store = {};
   if constexpr (!kAgentSupported) return;
-  // A closed window's claim ends with it, so a new window at the same address starts unclaimed,
-  // and an X11 window mapped again later comes back without the ring.
+  // A closed window's claim ends with it, so a new window at the same address starts unclaimed (and
+  // not one the agent held), and an X11 window mapped again later comes back without the ring.
   g_agent.listeners.push_back(Event::bus()->m_events.window.close.listen([](PHLWINDOW w) {
-    if (!w || !g_agent.store.release(windowAddress(w))) return;
+    if (!w || !g_agent.store.windowClosed(windowAddress(w))) return;
     unsetOverrides(w);  // it is going away: nothing to draw again
     sleepIfHidden(w);
     scheduleExpiry();
@@ -439,6 +484,9 @@ void removeAgentClaims() {
   g_agent.expiryTimer.reset();
   if (g_agent.frameTimer && g_pEventLoopManager) g_pEventLoopManager->removeTimer(g_agent.frameTimer);
   g_agent.frameTimer.reset();
+  if (g_agent.refocusTimer && g_pEventLoopManager) g_pEventLoopManager->removeTimer(g_agent.refocusTimer);
+  g_agent.refocusTimer.reset();
+  g_agent.refocusWindow.reset();
   for (const auto addr : g_agent.store.releaseAll()) unring(windowAtAddress(addr));
 }
 

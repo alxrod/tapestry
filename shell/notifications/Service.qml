@@ -16,8 +16,14 @@
 // window): on the glasses it stands in for the hidden QR window, with the only Cancel on screen,
 // and the user started that sign-in a moment ago. Everything else keeps Omarchy's rule.
 // tests/notifications_quiet_test.sh checks it against the installed Omarchy plugin.
+//
+// And with tapestry's Map open, a click on a notification takes focus mode with only the
+// sender's window (`hyprctl tapestry-map window ADDR`): the Map glides to its card first. On any
+// answer but `ok` (no Map open on that window's tapestry, a window on another workspace, an
+// agent's window, an older plugin) Omarchy focuses it as always.
 import QtQuick
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Io
 import qs.Commons
 import "file:///usr/share/omarchy/shell/plugins/notifications" as Omarchy
@@ -103,6 +109,35 @@ Omarchy.Service {
       '  }\n' +
       '}\n',
       canvasNotifications, url.replace(/[^\/]*$/, "TapestryQuietException.qml"))
+  }
+
+  // Omarchy's click focuses the sender's window here, found by pid or source, or raised by the
+  // sender after its default action. Tapestry is asked first; its `ok` means it took the window.
+  function focusWindow(win) {
+    if (!win || !/^0x[0-9a-f]+$/i.test(String(win.address || ""))) return
+    if (mapBring.running) { omarchyFocusWindow(win); return }
+    mapBring.win = win
+    mapBring.answer = ""
+    mapBring.command = ["hyprctl", "tapestry-map", "window", String(win.address)]
+    mapBring.running = true
+  }
+  // Omarchy's own focusWindow (QML has no super call): by address, as a class is not an identity.
+  function omarchyFocusWindow(win) {
+    Hyprland.dispatch('hl.dsp.focus({window = hl.get_window("address:' + win.address + '")})')
+  }
+  Process {
+    id: mapBring
+    property var win: null
+    property string answer: ""
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: mapBring.answer = text
+    }
+    onExited: function(exitCode, exitStatus) {
+      var win = mapBring.win
+      mapBring.win = null
+      if (win && mapBring.answer.trim() !== "ok") canvasNotifications.omarchyFocusWindow(win)
+    }
   }
 
   function marginsFor(screenName) {

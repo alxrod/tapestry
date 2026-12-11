@@ -307,7 +307,10 @@ their cursor. Verify each action with `ui` or a fresh screenshot.
   theirs): `click` and `type` wait until the user pauses, then borrow that
   app's focus for a moment without them seeing it. That may take a few
   seconds; an action the user keeps you from for 30 s exits 1 with the reason.
-  Text is typed key by key by default. If the user's config makes an app paste
+  In a GTK or Qt app with one text field showing, `type` puts the whole text
+  in by accessibility at once and reads it back (`typed by accessibility`),
+  so a one-key shortcut there needs `--key`, not text;
+  elsewhere it is typed key by key by default. If the user's config makes an app paste
   your text instead (`method:paste`), check that it landed with `ui` or a
   fresh screenshot of the field: a paste can fail without an error. Never
   change that config yourself.

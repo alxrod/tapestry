@@ -35,6 +35,8 @@ if(BUILD_TESTING)
       COMMAND "${Python3_EXECUTABLE}" -B -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/xreal_ultrawide_test.py")
     add_test(NAME omarchy_canvas_xreal_wear
       COMMAND "${Python3_EXECUTABLE}" -B -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/xreal_wear_test.py")
+    add_test(NAME omarchy_canvas_a11y_text
+      COMMAND "${Python3_EXECUTABLE}" -B -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/a11y_text_test.py")
   endif()
 endif()
 
@@ -175,4 +177,6 @@ if(OMARCHY_CANVAS_BUILD_PLUGIN)
   install(PROGRAMS libexec/xreal-wear DESTINATION "${CMAKE_INSTALL_LIBDIR}/omarchy-tapestry")
   # Run by `tapestry agent option` and `arrange`: where an agent's option windows go in the Map.
   install(PROGRAMS libexec/tapestry-arrange DESTINATION "${CMAKE_INSTALL_LIBDIR}/omarchy-tapestry")
+  # Run by `tapestry agent type`: text into a GTK or Qt field by accessibility, before any keys.
+  install(PROGRAMS libexec/tapestry-a11y-text DESTINATION "${CMAKE_INSTALL_LIBDIR}/omarchy-tapestry")
 endif()

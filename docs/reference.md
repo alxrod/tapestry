@@ -1204,7 +1204,7 @@ tapestry agent claim --home ADDR [NAME]      # ...and move it to the agent's hom
 tapestry agent claim --pid PID               # ...or the next window that process opens, there
 tapestry agent release ADDR                  # stop
 tapestry agent click ADDR X Y [--button left|right|middle]
-tapestry agent type ADDR TEXT                # each character on your own keymap
+tapestry agent type ADDR TEXT                # by accessibility in GTK/Qt, else each character on your own keymap
 tapestry agent type ADDR --key COMBO         # ctrl+shift+t, Return, alt+F4 (deskpilot's chords)
 tapestry agent hypruse VERB [ARGS...]        # hypruse's verbs that leave your pointer and focus alone
 tapestry agent arrange [--json]              # lay the agent's Map groups out again
@@ -1658,6 +1658,36 @@ onblur validation, a typing indicator stopping). Caret and selection come back a
 
 A newline is text in a paste or commit, not a Return key.
 
+**Before any of these, accessibility.** For a GTK or Qt window (GNOME and KDE apps), `type` first
+asks `tapestry-a11y-text` (`/usr/lib/omarchy-tapestry`, with hypruse's accessibility module) to put
+the whole text into the window's one text field with AT-SPI `EditableText.InsertText`: no keys, no
+focus and no borrowing, one call whatever the length, and the field read back at once. As typing
+does, it replaces the field's selection (a GTK entry starts with all of its text selected), else
+goes in at the caret. The output says `typed by accessibility (GTK), read back exact`. It applies
+only when:
+
+- the toolkit is GTK or Qt (Qt apps answer only with the session's accessibility switch on, which
+  `tapestry enable` turns on). Chrome and Electron expose no `EditableText` on web fields, and a
+  hidden Chrome's tree lags by seconds, so a read-back there would prove nothing; Firefox isn't GTK
+  or Qt to this check;
+- exactly one editable text field is showing in that window (no toolkit says which field has focus
+  in a window without keyboard focus, so one field is the only place text surely goes), and it
+  isn't a password field. A window that also holds a field from another process (a web view's
+  page in a GTK 3 app) is skipped: the agent may mean the page's field;
+- the user's keyboard focus isn't in that window (the text would land at their caret).
+
+Line breaks go in whole only where the field says it's multi-line (GTK text views, Qt Widgets text
+edits). Any other field gets the text with its line breaks removed, since a one-line field can't
+hold one, and the output adds `line breaks removed: a one-line field`. Qt Quick says it of none of
+its fields, so a Qt field that doesn't say gets the text whole first: a Qt Quick text area reads the
+breaks back as U+2029 and keeps them; any other field is put back and gets the text without them.
+Text that is only line breaks goes by keys, which press Return.
+
+Otherwise nothing is sent, and `type` goes on with the method above; so it does when the text was
+sent but the field read back unchanged (a Qt web view's field takes none). If the field takes the
+text differently (a length limit, a filter), the helper puts back what it held and `type` exits 1
+rather than send it again by keys; if the put-back doesn't hold, the error says to check the field.
+
 ## Layout
 
 | Path | What |
@@ -1671,7 +1701,7 @@ A newline is text in a paste or commit, not a Return key.
 | `shell/welcome/` | The welcome window shell plugin: setup checklist, practice windows and the guided tour (`tour.js`) |
 | `config/tapestry-glasses.lua` | Defaults for focus mode on XREAL glasses, copied to `~/.config/hypr/` |
 | `bin/` | `tapestry` and the four-way `tapestry-layout-toggle` |
-| `libexec/` | `xreal-ultrawide`, the one-shot that switches XREAL glasses to ultrawide; `tapestry-arrange`, where an agent's Map group windows go in the Map |
+| `libexec/` | `xreal-ultrawide`, the one-shot that switches XREAL glasses to ultrawide; `tapestry-arrange`, where an agent's Map group windows go in the Map; `tapestry-a11y-text`, `tapestry agent type`'s accessibility route for GTK and Qt text fields |
 | `agents/skills/` | The `tapestry-agent` and `tapestry-present` skills for coding agents, installed to `/usr/share/omarchy-tapestry/skills/` and linked by `tapestry enable` (see [Agents](#agents)) |
 | `passkey-push/` | The `passkey-push` package: the script, its user service, launcher entry, Chromium extension and pairing panel |
 | `packaging/` | The split PKGBUILD (`omarchy-tapestry`, `passkey-push`) and their install scripts |

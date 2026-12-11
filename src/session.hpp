@@ -152,7 +152,7 @@ class MapSession {
   double nowMs() const noexcept;
   void onMapInputMutated(PHLMONITOR mon, WorkspaceCanvasState& state, double now);
   // Picks in the Map (input.cpp): whether any open Map holds one for `purpose`. Letting go of
-  // Ctrl sends each Ctrl pick to Working mode (commitMapPicks); letting go of Shift makes each
+  // SUPER sends each SUPER pick to focus mode (commitMapPicks); letting go of Shift makes each
   // Shift pick of two or more cards a window group and opens its title for typing
   // (commitGroupPicks).
   bool anyMapPick(PickPurpose purpose = PickPurpose::kFocusMode) const noexcept;
@@ -256,7 +256,7 @@ class MapSession {
   void followViewChange(WorkspaceId ws_id, WorkspaceCanvasState& st, const WindowRemoveOutcome& outcome);
   // Posts map-close with how it was left and the working set it left with.
   void postMapLeft(WorkspaceId ws, const WorkspaceCanvasState& st, tour::Leave how);
-  // True while commitMapPicks runs, so the Map's leave says it was a Ctrl pick.
+  // True while commitMapPicks runs, so the Map's leave says it was a SUPER pick.
   bool committing_picks_ = false;
   // beginTitleEdit's group: until its Map closes or the group goes (dropStaleTitleEdit).
   std::optional<GroupTitleEdit> title_edit_;

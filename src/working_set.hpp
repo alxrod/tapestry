@@ -328,8 +328,8 @@ inline AgentGroupResult refusal(AgentGroupError why) {
   return r;
 }
 
-// What a pick in the Map is gathering cards for (WorkspaceCanvasState::togglePick): Ctrl-clicks pick
-// windows to take to focus mode together; Shift-clicks pick cards, windows and groups, to make a
+// What a pick in the Map is gathering cards for (WorkspaceCanvasState::togglePick): SUPER-clicks
+// (and SUPER+A, every window) pick windows to take to focus mode together; Shift-clicks pick cards, windows and groups, to make a
 // window group of.
 enum class PickPurpose : std::uint8_t { kFocusMode, kGroup };
 // The fewest cards a Shift pick makes a group of.
@@ -382,7 +382,7 @@ class WorkspaceCanvasState {
   }
 
   // Picks in the Map: cards gathered one at a time (or by a marquee drawn with the modifier held),
-  // wherever they are in the level viewed, that act together when the modifier is let go. A Ctrl
+  // wherever they are in the level viewed, that act together when the modifier is let go. A SUPER
   // pick takes its windows to focus mode (commitPick); a Shift pick makes a window group of its
   // cards, windows and groups alike (groupPick). One pick at a time: picking for the other
   // purpose drops the one under way. In the order they were picked.
@@ -428,6 +428,19 @@ class WorkspaceCanvasState {
       if (top && pickable(top, purpose) && !isPicked(top)) picked_.push_back(top);
     }
     return true;
+  }
+
+  // SUPER+A in the Map: every window whose card is in the level viewed joins the focus-mode pick,
+  // as a SUPER marquee over the whole level would (a stack's top window; a group's card is no window
+  // to tile). Letting go of SUPER takes them all to focus mode. Returns whether anything is picked.
+  bool pickAll() {
+    if (!map_open_) return false;
+    pickFor(PickPurpose::kFocusMode);
+    for (const auto& card : engine_.layout().cards) {
+      const WindowId top = holodesk::canvas::Top(card);
+      if (top && pickable(top, PickPurpose::kFocusMode) && !isPicked(top)) picked_.push_back(top);
+    }
+    return picking();
   }
 
   // Shift let go: two or more picked cards become a group in the level viewed (createGroup, which
@@ -1586,7 +1599,7 @@ class WorkspaceCanvasState {
   // the trail was cut), one level down the path to it, so down, down reaches its focus mode as if
   // the user had climbed out of it. At the tiled level, closing the Map as Esc does. At any other
   // level (one clicked into) its windows go to focus mode: the ones focus mode last showed from
-  // it, else its window nearest the middle of the view, through the same commit as a Ctrl pick. A
+  // it, else its window nearest the middle of the view, through the same commit as a SUPER pick. A
   // level holding only groups has nothing to show: the Map stays (kNone).
   NavResult down(double now) {
     if (!map_open_) return {};
@@ -1914,7 +1927,7 @@ class WorkspaceCanvasState {
     return r;
   }
 
-  // Leave the Map with `windows` (in the level viewed) as through a Ctrl pick; if they can't share
+  // Leave the Map with `windows` (in the level viewed) as through a SUPER pick; if they can't share
   // the screen, the first of them alone.
   NavResult commitWindows(const std::vector<WindowId>& windows, double now) {
     NavResult r;

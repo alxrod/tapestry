@@ -5,7 +5,7 @@
   "version": "1.0.0",
   "author": "Tapestry",
   "license": "MIT",
-  "description": "Omarchy's own notifications, shown top-center under the clock while XREAL glasses are plugged in",
+  "description": "Omarchy's own notifications, shown top-center under the clock while XREAL glasses are plugged in; a click with the Map open brings the sender's window",
   "kinds": [
     "service"
   ],

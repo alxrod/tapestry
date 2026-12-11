@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -27,6 +28,24 @@
 namespace omarchy::canvas {
 
 // ---- The card's body ------------------------------------------------------------------------
+
+// The body is see-through: what lies behind the card (the ground, the wallpaper, other cards) is
+// blurred, and over it lies the colour the body had when it was opaque, the theme's background
+// tinted with this share of the title bar's, at kGroupBodyOpacity. A group inside it is the same
+// tint over the card's already blurred body, so it reads a shade deeper than the card.
+inline constexpr double kGroupBodyTitleShare = 0.45;
+inline constexpr double kGroupBodyOpacity = 0.6;
+
+// The body's tint (RGBA, alpha in the low byte) for a theme's background `bg` and title bar `bar`;
+// their own alphas are ignored.
+inline uint32_t groupBodyTint(uint32_t bg, uint32_t bar) {
+  const auto channel = [&](int shift) {
+    const double a = static_cast<double>((bg >> shift) & 0xFFu);
+    const double b = static_cast<double>((bar >> shift) & 0xFFu);
+    return static_cast<uint32_t>(std::lround(a + (b - a) * kGroupBodyTitleShare)) << shift;
+  };
+  return channel(24) | channel(16) | channel(8) | static_cast<uint32_t>(std::lround(255.0 * kGroupBodyOpacity));
+}
 
 // The thumbnails keep this far inside the card's body (below its title bar), and this far apart.
 inline constexpr double kGroupBodyPadDip = 10.0;

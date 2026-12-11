@@ -43,7 +43,7 @@ std::string cardJson(const PHLWINDOW& w, WorkspaceId ws_id, const WorkspaceCanva
   const auto bounds = st.itemBounds(wid).value_or(holodesk::canvas::Bounds{});
   const auto* claim = agentClaimOn(w);
   const std::string agent =
-      claim && !claim->agent.empty() ? std::format("\"{}\"", jsonEscape(claim->agent)) : "null";
+      claim ? std::format("\"{}\"", jsonEscape(claim->agent)) : "null";
   return std::format(
       "{{\"address\":\"0x{:x}\",\"class\":\"{}\",\"title\":\"{}\",\"pid\":{},\"workspace\":{},"
       "\"state\":\"{}\",\"claimed\":{},\"agent\":{},\"placed\":{},\"window_group\":{},"

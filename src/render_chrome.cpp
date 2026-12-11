@@ -1098,8 +1098,9 @@ void drawWindowThumb(Render::CRenderContext& ctx, const PHLMONITOR& mon, holodes
     drawOutline(ctx, mon, rect, *ring, *colours, alpha, clip_px, corner_scale);
 }
 
-// A group's thumbnail (nestedGroupShape): open, a small group card (its body tinted as the card's,
-// a title strip, its title), its members following in the plan; closed, an outline and its title.
+// A group's thumbnail (nestedGroupShape): open, a small group card (its body the card's tint, over
+// the card's already blurred body, so no blur of its own; a title strip, its title), its members
+// following in the plan; closed, an outline and its title.
 void drawGroupThumbFrame(Render::CRenderContext& ctx, const PHLMONITOR& mon, const WorkspaceCanvasState& st,
                          const ThumbDraw& d, float alpha, const CanvasTheme& theme) {
   const auto& rect = d.rect;
@@ -1108,8 +1109,8 @@ void drawGroupThumbFrame(Render::CRenderContext& ctx, const PHLMONITOR& mon, con
   const CBox clip_px = toMonitorPxBox(d.clip, scale);
   const int round_px = roundPx(rect, scale, d.corner_scale);
   if (d.group.open) {
-    emitRect(ctx, rect, clip_px, scale, rgbaToHyprColor(theme.map_bg, alpha), round_px);
-    emitRect(ctx, rect, clip_px, scale, rgbaToHyprColor(theme.titlebar_bg, alpha * 0.45f), round_px);
+    emitRect(ctx, rect, clip_px, scale, rgbaToHyprColor(groupBodyTint(theme.map_bg, theme.titlebar_bg), alpha),
+             round_px);
     // The strip, rounded at the top only: the rounded rect runs on below it and is clipped back.
     const CBox strip_clip = toMonitorPxBox(d.group.strip, scale).intersection(clip_px);
     if (!strip_clip.empty())
@@ -1173,15 +1174,22 @@ void renderGroupCard(Render::CRenderContext& ctx, PHLMONITOR mon, const holodesk
     return toMonitorPxBox(part, scale).intersection(clip_px);
   };
 
-  // The body, as a window's card has its window: the theme's background (the ground's colour on
-  // the glasses; off them the ground is the wallpaper), opaque like the backdrop under a window,
-  // tinted with the title bar's so the card reads as a card and not a hole in the ground; a drop
-  // target's lit up as the stack merge's target is. Its bottom corners are the card's, as
+  // The body, see-through (groupBodyTint): what lies behind the card blurred, as Hyprland blurs
+  // behind a translucent window, under the tint. The blur fades with the card. A drop target's lit
+  // up as the stack merge's target is. Its bottom corners are the card's, as
   // renderCardChromeUnder's content (square with the system's square corners).
   const auto& content = card.hits.content;
   const holodesk::canvas::Bounds body_ext{content.x, content.y - radius, content.width, content.height + radius};
-  emitRect(ctx, body_ext, clipTo(content), scale, rgbaToHyprColor(theme.map_bg, alpha), round_px);
-  emitRect(ctx, body_ext, clipTo(content), scale, rgbaToHyprColor(theme.titlebar_bg, alpha * 0.45f), round_px);
+  {
+    CRectPassElement::SRectData rd;
+    rd.box = toMonitorPxBox(body_ext, scale);
+    rd.color = rgbaToHyprColor(groupBodyTint(theme.map_bg, theme.titlebar_bg), alpha);
+    rd.round = round_px;
+    rd.blur = true;
+    rd.blurA = alpha;
+    rd.clipBox = clipTo(content);
+    if (!rd.clipBox.empty()) hc::addPass(ctx, makeUnique<CRectPassElement>(rd));
+  }
   if (look.drop_target)
     emitRect(ctx, body_ext, clipTo(content), scale, rgbaToHyprColor(theme.titlebar_fg, alpha * 0.18f), round_px);
 
@@ -1233,8 +1241,9 @@ void renderGroupCard(Render::CRenderContext& ctx, PHLMONITOR mon, const holodesk
     }
   }
 
-  // Its outline, over the rest, as a window card's (renderCardChromeOver).
-  const auto ring = outline::forCard(look.highlight || look.drop_target, nullptr);
+  // Its frame in the title bar's colour, over the rest, or a window card's highlight
+  // (renderCardChromeOver) when it is picked, selected or a drop target.
+  const auto ring = outline::forGroupCard(look.highlight || look.drop_target, theme.titlebar_bg);
   if (const auto colours = outlineColours(ring, nullptr))
     drawOutline(ctx, mon, card.bounds, ring, *colours, alpha, clip_px);
 }

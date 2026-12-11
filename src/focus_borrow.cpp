@@ -151,11 +151,15 @@ wl_client* clientOf(const PHLWINDOW& w) {
   return w->wlSurface()->resource()->client();
 }
 
-// Whether any window of `client` has a mapped popup (menu, <select> list, tooltip).
-bool popupOpen(wl_client* client) {
+// Whether `client` has a mapped popup (menu, <select> list, tooltip) that defers a borrow for `target`:
+// one the user can see and use (hc_::PopupDefers), not one in the agent's own window or in a window
+// the user can't see: hidden (Map-only, an inactive group tab) or on a workspace not on screen.
+bool popupOpen(wl_client* client, const PHLWINDOW& target) {
   if (!client || !Desktop::windowState()) return false;
   for (const auto& w : Desktop::windowState()->windows()) {
     if (!w || clientOf(w) != client || w->backend().isX11()) continue;
+    const bool unseen = w->isHidden() || !w->m_workspace || !w->m_workspace->isVisibleNotCovered();
+    if (!hc_::PopupDefers(w == target, unseen)) continue;
     const auto head = hc::popupHead(w);
     if (!head) continue;
     bool open = false;
@@ -214,7 +218,7 @@ std::string checkJson(std::string_view args) {
   if (const auto hl = kb ? Desktop::View::CWLSurface::fromResource(kb) : nullptr)
     seen.user_in_window = Desktop::View::CWindow::fromView(hl->view()) == w;
   seen.user_idle_ms = static_cast<uint64_t>(msSince(g_lastUserInput));
-  seen.popup_open = popupOpen(client);
+  seen.popup_open = popupOpen(client, w);
   seen.ime_composing = imeComposing(client);
   seen.button_held = g_buttonsHeld > 0;
   const auto held = physicallyPressed();

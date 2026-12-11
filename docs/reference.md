@@ -1613,9 +1613,10 @@ lent to it for a moment. The plugin's `tapestry-focus-borrow` brokers this for d
 
 1. **The user isn't in the app**: input goes straight through, as before.
 2. **The user is in the app**: the action waits until the user has been idle `idle` ms (no key,
-   button, scroll or motion). It also waits while the app has a menu or popup open, an input
-   method is composing in it, a key or button is held, or the user is in the agent's window itself.
-   It gives up after `wait` ms.
+   button, scroll or motion). It also waits while the app has a menu or popup open in a window the
+   user can see, an input method is composing in it, a key or button is held, or the user is in the
+   agent's window itself. It gives up after `wait` ms. A popup in the agent's own window, or in
+   another Map-only window, doesn't count: the agent's own Escape or choice is what closes it.
 3. **Borrow**: the plugin snapshots the user's window and draws the snapshot in its place, so the
    app's blur repaint (caret, selection colour) never shows. deskpilot enters the agent's window on
    the app's own keyboard or pointer, sends the input, and enters the user's surface again. The

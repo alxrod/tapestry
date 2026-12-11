@@ -146,6 +146,14 @@ void Decisions() {
   CHECK(DecideBorrow({BorrowMode::kRefuse}, seen).verdict == BorrowVerdict::kRefuse);
 }
 
+void Popups() {
+  // Only a popup the user can see and use defers: the agent's own dropdown never locks it out.
+  CHECK(PopupDefers(false, false));   // a menu open in the user's window
+  CHECK(!PopupDefers(true, false));   // the agent's <select>, in the window it acts on
+  CHECK(!PopupDefers(false, true));   // another Map-only window of the agent's, or one off screen
+  CHECK(!PopupDefers(true, true));
+}
+
 void Thaw() {
   const ThawPolicy policy;  // 1 commit, 16 ms, 250 ms cap
   CHECK(!ThawReady(policy, 0, 0));
@@ -163,6 +171,7 @@ int main() {
   Globs();
   Parsing();
   Decisions();
+  Popups();
   Thaw();
   std::cout << checks << " checks, " << failures << " failures\n";
   return failures ? 1 : 0;

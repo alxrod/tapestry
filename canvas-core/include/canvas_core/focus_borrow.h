@@ -64,7 +64,8 @@ struct BorrowObservation {
   bool user_pointer_in_app = false;   // the user's pointer is on a surface of the window's client
   bool user_in_window = false;        // the user's keyboard focus is on the agent's window itself
   std::uint64_t user_idle_ms = 0;     // since the user's last key, button, scroll or motion
-  bool popup_open = false;            // the client has a mapped xdg_popup (menu, <select>, tooltip)
+  bool popup_open = false;            // a mapped xdg_popup (menu, <select>, tooltip) of the client that
+                                      // defers the borrow (PopupDefers)
   bool ime_composing = false;         // an input method has a preedit (uncommitted text) in the client
   bool button_held = false;           // a user pointer button is down (drag, text selection)
   bool key_held = false;              // a user key is down
@@ -84,6 +85,13 @@ struct BorrowDecision {
 };
 
 BorrowDecision DecideBorrow(const BorrowPolicy& policy, const BorrowObservation& seen);
+
+// Whether a mapped popup of the app defers a borrow for the agent's window. The deferral keeps a
+// borrow from closing a menu the user has open, so only a popup the user can see and use counts. A
+// popup in the agent's own window is the agent's: waiting on it locks the agent out, since the
+// agent's own Escape or choice is what would close it. A popup in a window the user can't see (a
+// Map-only window, an inactive tab of a group, a workspace not on screen) is nobody's to use.
+bool PopupDefers(bool in_agents_window, bool user_cant_see_window);
 
 // When the snapshot of the user's window may be dropped after a borrow: once the app has
 // committed `min_commits` frames since its surface was entered again and `settle_ms` have passed,

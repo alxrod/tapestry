@@ -2612,22 +2612,37 @@ SIG='' RUN=$run TAPESTRY_AGENT_WORKSPACE=3 agent_rc home
 check "agent: an empty HYPRLAND_INSTANCE_SIGNATURE is the newest live Hyprland's, by its lock file" '[[ $rc == 0 && $(<"$fix/signature") == live ]]'
 
 : >"$log"
-TAPESTRY_AGENT_WORKSPACE=3 agent_rc claim 0xe1
-check "agent claim asks the plugin" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim 0xe1" "$log"'
-TAPESTRY_AGENT_WORKSPACE=3 agent_rc claim 0xe1 -codex
-check "  with the agent's name, even one like a flag (after hyprctl's --)" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim 0xe1 -codex" "$log"'
-TAPESTRY_AGENT_WORKSPACE=3 agent_rc claim --pid 4242
-check "agent claim --pid: the next window the process opens, on the agent's home" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim-pid 4242 3" "$log"'
-OMARCHY_CANVAS_AGENT_PID=103 agent_rc claim --pid 4242
-check "  the home as found, not only an override" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim-pid 4242 5" "$log"'
+# Every verb that claims or acts on a window needs the agent's name: none yet, refused before anything.
+for args in "claim 0xe1" "claim --home 0xa2" "claim --pid 4242" "open -- https://example.com" "click 0xe1 1 2" "type 0xe1 x" \
+  "hypruse click_ui OK --window 0xe1 --background"; do
+  read -r -a words <<<"$args"
+  TAPESTRY_AGENT_WORKSPACE=3 agent_rc "${words[@]}"
+  check "agent $args without a name: refused, exit 1, saying to attach --name" \
+    '[[ $rc == 1 && $err == *"computer use needs a name"* && $err == *"tapestry agent attach --name NAME"* ]] && ! grep -q "tapestry-agent\|deskpilot\|^hypruse\|^chromium" "$log"'
+done
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc release 0xe1
+check "  release needs none" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent release 0xe1" "$log"'
+TAPESTRY_AGENT_WORKSPACE=3 TAPESTRY_AGENT_NAME=-codex agent_rc claim 0xe1
+check "  a TAPESTRY_AGENT_NAME that isn't a name: refused" '[[ $rc == 1 && $err == *"TAPESTRY_AGENT_NAME=-codex isn'"'"'t a name"* ]]'
+# From here on, the window-started agent's name comes inline.
+export TAPESTRY_AGENT_NAME=codex
 : >"$log"
-TAPESTRY_AGENT_WORKSPACE=3 agent_rc claim --home 0xA2 -codex
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc claim 0xe1
+check "agent claim asks the plugin, under the agent's name" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim 0xe1 codex" "$log"'
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc claim 0xe1 mine
+check "  a name of its own: usage (the session's is the only one)" '[[ $rc == 1 ]] && ! grep -q "claim 0xe1 mine" "$log"'
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc claim --pid 4242
+check "agent claim --pid: the next window the process opens, on the agent's home" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim-pid 4242 codex 3" "$log"'
+OMARCHY_CANVAS_AGENT_PID=103 agent_rc claim --pid 4242
+check "  the home as found, not only an override" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim-pid 4242 codex 5" "$log"'
+: >"$log"
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc claim --home 0xA2
 move='hyprctl -- dispatch hl.dsp.window.move({ workspace = "3", window = "address:0xa2", follow = false })'
 check "agent claim --home: claims, then moves the window home without following it" \
-  '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim 0xa2 -codex" "$log" && grep -qxF "$move" "$log" && before "tapestry-agent claim 0xa2" "dispatch"'
+  '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim 0xa2 codex" "$log" && grep -qxF "$move" "$log" && before "tapestry-agent claim 0xa2" "dispatch"'
 : >"$log"
 TAPESTRY_AGENT_WORKSPACE=3 agent_rc claim --home 0xe1
-check "  a window already home is claimed, not moved" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim 0xe1" "$log" && ! grep -q dispatch "$log"'
+check "  a window already home is claimed, not moved" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim 0xe1 codex" "$log" && ! grep -q dispatch "$log"'
 : >"$log"
 TAPESTRY_AGENT_WORKSPACE=3 agent_rc claim --home 0x99
 check "  no such window: refused before anything is asked" '[[ $rc == 1 && $err == *"no window 0x99"* ]] && ! grep -q "tapestry-agent\|dispatch" "$log"'
@@ -2744,18 +2759,19 @@ BROWSER_WINDOW_PID=1000 open_rc -- https://example.com/flights
 check "agent open URL: a new window of the running browser, as the agent's; prints its address" \
   '[[ $rc == 0 && $out == 0xc0 ]] && grep -q "^chromium pid=[0-9]* \[--new-window\] \[https://example.com/flights\]$" "$log"'
 check "  its main process marked with force for the home, before the browser is asked" \
-  'grep -qx "hyprctl -- tapestry-agent claim-pid 1000 3 force" "$log" && before "claim-pid 1000 3 force" "chromium pid="'
+  'grep -qx "hyprctl -- tapestry-agent claim-pid 1000 codex 3 force" "$log" && before "claim-pid 1000 codex 3 force" "chromium pid="'
 check "  the renderer (a child of the browser) isn't marked" '! grep -q "claim-pid 1001" "$log"'
 started=$(sed -n 's/^chromium pid=\([0-9]*\) .*/\1/p' "$log")
 check "  the started process marked too: a transient user service's MainPID, not a scope in the caller's group" \
-  'grep -qx "hyprctl -- tapestry-agent claim-pid $started 3 force" "$log" && grep -q "^systemd-run --user --quiet --collect --unit=tapestry-open-[0-9]*-[0-9]* --property=ExitType=cgroup .*--setenv=PATH .*-- [^ ]*sh -c .* [^ ]*/tapestry-open-gate\.[^ ]* chromium --new-window https://example.com/flights$" "$log" && ! grep -q -- "--scope" "$log" && ! grep -q "^setsid" "$log"'
+  'grep -qx "hyprctl -- tapestry-agent claim-pid $started codex 3 force" "$log" && grep -q "^systemd-run --user --quiet --collect --unit=tapestry-open-[0-9]*-[0-9]* --property=ExitType=cgroup .*--setenv=PATH .*-- [^ ]*sh -c .* [^ ]*/tapestry-open-gate\.[^ ]* chromium --new-window https://example.com/flights$" "$log" && ! grep -q -- "--scope" "$log" && ! grep -q "^setsid" "$log"'
 check "  the started process runs only once it is marked, though its service manager resumes a stop" \
-  'before "claim-pid $started 3 force" "chromium pid=$started"'
-check "  held (no idle limit), never moved: it opened at home" 'grep -qx "hyprctl -- tapestry-agent hold 0xc0" "$log" && ! grep -q dispatch "$log"'
+  'before "claim-pid $started codex 3 force" "chromium pid=$started"'
+check "  claimed under the agent's name (not held: it lapses like any claim), never moved: it opened at home" \
+  'grep -qx "hyprctl -- tapestry-agent claim 0xc0 codex" "$log" && ! grep -q "tapestry-agent hold" "$log" && ! grep -q dispatch "$log"'
 check "  arrived Map-only: not stowed" '! grep -q "tapestry-agent stow" "$log"'
 BROWSER_SHOWN=1 BROWSER_WINDOW_PID=1000 open_rc -- https://example.com/shown
 check "  a window that arrived in the working set all the same goes back to the Map" \
-  '[[ $rc == 0 && $out == 0xc0 ]] && grep -qx "hyprctl -- tapestry-agent stow 0xc0" "$log" && before "tapestry-agent hold 0xc0" "tapestry-agent stow 0xc0"'
+  '[[ $rc == 0 && $out == 0xc0 ]] && grep -qx "hyprctl -- tapestry-agent stow 0xc0" "$log" && before "tapestry-agent claim 0xc0 codex" "tapestry-agent stow 0xc0"'
 BROWSER_WINDOW_PID=1000 open_rc --working -- https://example.com/result
 check "  --working: brought into the working set (as present), not stowed" \
   '[[ $rc == 0 && $out == 0xc0 ]] && grep -q "^hyprctl -- tapestry-agent present 0xc0" "$log" && ! grep -q "tapestry-agent stow" "$log"'
@@ -2770,7 +2786,7 @@ rm -f "$fix/groups.json"
 CARDS_REPLY='[{"address":"0xc0","state":"map","claimed":true,"placed":false,"window_group":"g1","x":0,"y":0,"w":1268.5,"h":968.3}]' \
   BROWSER_WINDOW_PID=1000 open_rc --group Bars --json -- https://example.com/bar
 check "  --group with a title no group has: a group of that title made at the top, holding the window" \
-  '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent group-create 3 0xc0 Bars" "$log" && before "tapestry-agent hold 0xc0" "group-create" && ! grep -q "tapestry-agent present\|tapestry-agent place" "$log"'
+  '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent group-create 3 0xc0 Bars" "$log" && before "tapestry-agent claim 0xc0 codex" "group-create" && ! grep -q "tapestry-agent present\|tapestry-agent place" "$log"'
 check "  --json: its card, which names the group (window_group)" '[[ $(jq -r .window_group <<<"$out") == g1 ]]'
 : >"$log"
 BROWSER_WINDOW_PID=1000 open_rc --group bars -- https://example.com/bar2
@@ -2818,14 +2834,14 @@ CARDS_REPLY="[]" BROWSER_WINDOW_PID=1000 open_rc --json -- https://example.com/x
 check "  --json with no card for it: fails, saying so" '[[ $rc == 1 && $err == *"0xc0 has no card"* ]]'
 BROWSER_WINDOW_PID=1000 BROWSER_WINDOW_WS=7 open_rc -- https://example.com/x
 check "  a window that opened elsewhere is claimed and moved home, the user's view left, then held" \
-  '[[ $rc == 0 && $out == 0xc0 ]] && grep -qF "window = \"address:0xc0\", follow = false" "$log" && before "dispatch" "tapestry-agent hold 0xc0"'
+  '[[ $rc == 0 && $out == 0xc0 ]] && grep -qF "window = \"address:0xc0\", follow = false" "$log" && before "dispatch" "tapestry-agent claim 0xc0 codex"'
 BROWSER_WINDOW_PID=4242 OPEN_WAIT=2 open_rc -- https://example.com/x
 check "  a new window of another process isn't taken for it: no window, exit 4" '[[ $rc == 4 && -z $out && $err == *"no new window"* ]]'
 NO_WINDOW=1 OPEN_WAIT=1 open_rc -- https://example.com/x
 check "  no window at all: exit 4, after the warm limit" '[[ $rc == 4 && -z $out && $err == *"within 1 s (it was already running)"* ]]'
 NO_USER_MANAGER=1 BROWSER_WINDOW_PID=1000 open_rc -- https://example.com/x
 check "  no user service manager: started under setsid -f, its own session, and marked" \
-  '[[ $rc == 0 ]] && ! grep -q "^systemd-run" "$log" && grep -q "^setsid -f [^ ]*sh -c .* chromium --new-window https://example.com/x$" "$log" && started=$(sed -n "s/^chromium pid=\([0-9]*\) .*/\1/p" "$log") && grep -qx "hyprctl -- tapestry-agent claim-pid $started 3 force" "$log"'
+  '[[ $rc == 0 ]] && ! grep -q "^systemd-run" "$log" && grep -q "^setsid -f [^ ]*sh -c .* chromium --new-window https://example.com/x$" "$log" && started=$(sed -n "s/^chromium pid=\([0-9]*\) .*/\1/p" "$log") && grep -qx "hyprctl -- tapestry-agent claim-pid $started codex 3 force" "$log"'
 SYSTEMD_RUN_FAIL=1 BROWSER_WINDOW_PID=1000 open_rc -- https://example.com/x
 check "  a service that won't start: setsid -f instead" '[[ $rc == 0 ]] && grep -q "^systemd-run" "$log" && grep -q "^setsid -f" "$log"'
 printf '[Desktop Entry]\nExec=firefox -P default %%u\n' >"$HOME/.local/share/applications/firefox.desktop"
@@ -2848,7 +2864,7 @@ check "  only omarchy-browser.desktop named anywhere: chromium, google-chrome-st
 rm -f "$abin/omarchy-launch-browser" "$abin/omarchy-cmd-default-browser"
 open_rc -- myapp --flag
 check "agent open CMD: runs it, marked with force for the home, and prints its window" \
-  '[[ $rc == 0 && $out == 0xc0 ]] && grep -q "^myapp pid=[0-9]* \[--flag\]$" "$log" && [[ $(grep -c "claim-pid [0-9]* 3 force" "$log") == 1 ]]'
+  '[[ $rc == 0 && $out == 0xc0 ]] && grep -q "^myapp pid=[0-9]* \[--flag\]$" "$log" && [[ $(grep -c "claim-pid [0-9]* codex 3 force" "$log") == 1 ]]'
 open_rc --app -- myapp
 check "  --app with a command: refused" '[[ $rc == 1 ]] && ! grep -q "claim-pid" "$log"'
 open_rc -- no-such-app
@@ -2873,7 +2889,7 @@ par_rc=0
 for i in "${par[@]}"; do wait "$i" || par_rc=1; done
 check "agent open run several at once: one at a time, each printing its own window" \
   '((par_rc == 0)) && [[ $(cat "$tmp"/par-[1-4] | grep -c "^0xd") == 4 && $(cat "$tmp"/par-[1-4] | sort -u | wc -l) == 4 ]]'
-check "  each window held, once" '[[ $(grep -c "tapestry-agent hold 0xd" "$log") == 4 && $(grep "tapestry-agent hold 0xd" "$log" | sort -u | wc -l) == 4 ]]'
+check "  each window claimed under the name, once" '[[ $(grep -c "tapestry-agent claim 0xd[0-9a-f]* codex" "$log") == 4 && $(grep "tapestry-agent claim 0xd" "$log" | sort -u | wc -l) == 4 ]]'
 exec 7>>"$fix/run/tapestry-agent-open-$UID.lock"
 flock 7
 OMARCHY_CANVAS_OPEN_LOCK_WAIT=1 BROWSER_WINDOW_PID=1000 open_rc -- https://example.com/x
@@ -2967,7 +2983,7 @@ check "  a hidden path at the global point (window at + local) with the button's
   '[[ $rc == 0 ]] && grep -qx "hyprctl -- deskpilot path 0xe1 hidden m110,70 d52 p273 r273" "$log"'
 check "  waits out the pending action" 'grep -qx "hyprctl -- deskpilot wait 7" "$log"'
 check "  marks before and after" \
-  'before "hyprctl -- tapestry-agent mark 0xe1 10 20" "hyprctl -- deskpilot path" && before "hyprctl -- deskpilot wait 7" "hyprctl -- tapestry-agent mark 0xe1 10 20"'
+  'before "hyprctl -- tapestry-agent mark 0xe1 codex 10 20" "hyprctl -- deskpilot path" && before "hyprctl -- deskpilot wait 7" "hyprctl -- tapestry-agent mark 0xe1 codex 10 20"'
 check "  shown on a monitor, no Map: the agent cursor glides there first" 'before "hyprctl -- deskpilot cursor 110 70" "hyprctl -- deskpilot path"'
 check "  an unclaimed or unnamed window: no agent= name (deskpilot's unnamed mint)" '! grep -q "agent=" "$log"'
 : >"$log"
@@ -3011,7 +3027,7 @@ check "  deskpilot's status not ok: refused with its answer, nothing sent" '[[ $
 FB_METHOD=keys TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 'hé 😀'
 check "agent type, method keys: each character its code point" '[[ $rc == 0 ]] && grep -qx "hyprctl -- deskpilot keys 0xe1 hidden 30 10 none t68 te9 t20 t1f600" "$log"'
 check "  marked before and after, with no point" \
-  '[[ $(grep -cx "hyprctl -- tapestry-agent mark 0xe1" "$log") == 2 ]] && before "hyprctl -- tapestry-agent mark 0xe1" "hyprctl -- deskpilot keys"'
+  '[[ $(grep -cx "hyprctl -- tapestry-agent mark 0xe1 codex" "$log") == 2 ]] && before "hyprctl -- tapestry-agent mark 0xe1 codex" "hyprctl -- deskpilot keys"'
 : >"$log"
 TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 --key ctrl+shift+T
 check "agent type --key: a chord pressed in order, released in reverse" '[[ $rc == 0 ]] && grep -qx "hyprctl -- deskpilot keys 0xe1 hidden 30 10 none +29 +42 p74 r74 -42 -29" "$log"'
@@ -3038,7 +3054,7 @@ pasted=$(sed -n 's/^hyprctl -- deskpilot paste 0xe1 hidden \([^ ]*\) 30 10 none 
 check "agent type: a long text is one paste request with ctrl+v (a plugin without the broker)" \
   '[[ $rc == 0 && -n $pasted && $out == "typed by paste (ctrl+v)" ]] && ! grep -q "deskpilot keys\|deskpilot stage" "$log"'
 check "  the text file is gone after" '[[ ! -e $pasted ]]'
-check "  marked before and after" '[[ $(grep -cx "hyprctl -- tapestry-agent mark 0xe1" "$log") == 2 ]]'
+check "  marked before and after" '[[ $(grep -cx "hyprctl -- tapestry-agent mark 0xe1 codex" "$log") == 2 ]]'
 : >"$log"
 FB_VERDICT=go FB_METHOD=paste TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
 check "  the user not in the app: the paste" '[[ $rc == 0 && $out == "typed by paste (ctrl+v)" ]] && grep -q "deskpilot paste 0xe1" "$log"'
@@ -3101,7 +3117,7 @@ check "  it skips (not GTK or Qt): the paste" '[[ $rc == 0 && $out == "typed by 
 A11Y_REPLY='{"result":"exact","why":"","toolkit":"GTK"}' FB_VERDICT=go TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "$long"
 check "  GTK, one field, read back exact: the whole text in one call, nothing else sent" \
   '[[ $rc == 0 && $out == "typed by accessibility (GTK), read back exact" ]] && ! grep -q "deskpilot keys\|deskpilot stage\|deskpilot paste" "$log"'
-check "  ... marked before and after all the same" '[[ $(grep -cx "hyprctl -- tapestry-agent mark 0xe1" "$log") == 2 ]]'
+check "  ... marked before and after all the same" '[[ $(grep -cx "hyprctl -- tapestry-agent mark 0xe1 codex" "$log") == 2 ]]'
 : >"$log"
 A11Y_REPLY='{"result":"exact","why":"line breaks removed: a one-line field","toolkit":"Qt"}' FB_VERDICT=go TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 $'a\nb'
 check "  line breaks removed for a one-line field: said so" '[[ $rc == 0 && $out == "typed by accessibility (Qt), read back exact; line breaks removed: a one-line field" ]]'
@@ -3265,7 +3281,7 @@ HYPR_VERSION_JSON=$(hypr_version 0.57.2 v0.57.2) TAPESTRY_AGENT_WORKSPACE=5 agen
 check "agent home on Hyprland 0.57: works as before" '[[ $rc == 0 && $out == 5 && -z $err ]]'
 : >"$log"
 HYPR_VERSION_JSON=$(hypr_version 0.57.2 v0.57.2) TAPESTRY_AGENT_WORKSPACE=3 agent_rc claim 0xe1
-check "  claim too" '[[ $rc == 0 ]] && grep -q "hyprctl -- tapestry-agent claim 0xe1" "$log" && [[ $(grep -c "hyprctl version" "$log") == 1 ]]'
+check "  claim too" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim 0xe1 codex" "$log" && [[ $(grep -c "hyprctl version" "$log") == 1 ]]'
 HYPR_VERSION_JSON='{"version":"","tag":"v0.57.0-34-g1a2b3c4"}' TAPESTRY_AGENT_WORKSPACE=5 agent_rc home
 check "a git build: its tag (git describe) when the version field is empty: 0.57 works" '[[ $rc == 0 && $out == 5 ]]'
 HYPR_VERSION_JSON='{"tag":"v0.56.0-12-gdeadbee"}' TAPESTRY_AGENT_WORKSPACE=5 agent_rc home
@@ -3282,6 +3298,7 @@ TAPESTRY_AGENT_WORKSPACE=5 agent_rc home
 check "  no answer: let through" '[[ $rc == 0 && $out == 5 ]]'
 HYPR_DOWN=1 HYPR_VERSION_JSON=$old_hypr TAPESTRY_AGENT_WORKSPACE=5 agent_rc home
 check "  Hyprland unreachable (a sandbox): still exit 5, not told to update" '[[ $rc == 5 && $err == *"outside your sandbox"* && $err != *"Omarchy 4.6"* ]]'
+unset TAPESTRY_AGENT_NAME
 
 
 # --- tapestry agent attach / detach ------------------------------------------------------------
@@ -3308,74 +3325,85 @@ rm -rf "$attach_dir"
 
 OMARCHY_CANVAS_AGENT_PID=808 agent_rc home
 check "agent home, not started from a tapestry: exit 4 says to run tapestry agent attach" \
-  '[[ $rc == 4 && -z $out && $err == *"not started from a tapestry"* && $err == *"run \`tapestry agent attach\` first"* ]]'
+  '[[ $rc == 4 && -z $out && $err == *"not started from a tapestry"* && $err == *"run \`tapestry agent attach --name NAME\` first"* ]]'
 : >"$log"
 OMARCHY_CANVAS_AGENT_PID=808 agent_rc attach
-check "agent attach: the tapestry on screen, as an export to eval" \
-  '[[ $rc == 0 && $out == "export TAPESTRY_AGENT_WORKSPACE=3" && $err == *"attached workspace 3 (the workspace on screen)"* && $err == *"tapestry agent detach"* ]]'
-check "  recorded for the session's anchor, the agent (claude, pid and start time), with a name" \
-  '[[ $(<"$attach_dir/806-1806") == $'"'"'workspace 3\nname claude-806\nanchor 806 claude'"'"' ]]'
+check "agent attach without --name: refused, nothing recorded (a name is never made up)" \
+  '[[ $rc == 1 && -z $out && $err == *"attach needs --name NAME"* && ! -e $attach_dir/806-1806 ]]'
+OMARCHY_CANVAS_AGENT_PID=808 agent_rc attach --name trip
+check "agent attach: the tapestry on screen and the name, as exports to eval" \
+  '[[ $rc == 0 && $out == $'"'"'export TAPESTRY_AGENT_WORKSPACE=3\nexport TAPESTRY_AGENT_NAME=trip'"'"' && $err == *"attached workspace 3 (the workspace on screen)"* && $err == *"as trip"* && $err == *"tapestry agent detach"* ]]'
+check "  recorded for the session's anchor, the agent (claude, pid and start time), with its name" \
+  '[[ $(<"$attach_dir/806-1806") == $'"'"'workspace 3\nname trip\nanchor 806 claude'"'"' ]]'
 check "  nothing asked of the plugin" '! grep -q "tapestry-agent" "$log"'
-check "  the export evals" '( eval "$out"; [[ $TAPESTRY_AGENT_WORKSPACE == 3 ]] )'
+check "  the exports eval" '( eval "$out"; [[ $TAPESTRY_AGENT_WORKSPACE == 3 && $TAPESTRY_AGENT_NAME == trip ]] )'
 OMARCHY_CANVAS_AGENT_PID=810 agent_rc home
 check "  a later command in a fresh shell finds it without the variable" '[[ $rc == 0 && $out == 3 && -z $err ]]'
 OMARCHY_CANVAS_AGENT_PID=813 agent_rc home
 check "  another session of the same server doesn't" '[[ $rc == 4 && $err == *"tapestry agent attach"* ]]'
 echo '[{"id":0,"focused":false,"activeWorkspace":{"id":3}},{"id":1,"focused":true,"activeWorkspace":{"id":5}}]' >"$fix/monitors.json"
-OMARCHY_CANVAS_AGENT_PID=810 agent_rc attach
+OMARCHY_CANVAS_AGENT_PID=810 agent_rc attach --name trip
 check "agent attach again: idempotent, the workspace kept though the screen moved on" \
-  '[[ $rc == 0 && $out == "export TAPESTRY_AGENT_WORKSPACE=3" && $err == *"attached to workspace 3 already, as claude-806"* && $(ls "$attach_dir" | wc -l) == 1 ]]'
-OMARCHY_CANVAS_AGENT_PID=813 agent_rc attach
-check "agent attach: of two monitors, the focused one's tapestry" '[[ $rc == 0 && $out == *"=5" && $(<"$attach_dir/811-1811") == *"name claude-811"* ]]'
+  '[[ $rc == 0 && $out == *"export TAPESTRY_AGENT_WORKSPACE=3"* && $err == *"attached to workspace 3 already, as trip"* && $(ls "$attach_dir" | wc -l) == 1 ]]'
+OMARCHY_CANVAS_AGENT_PID=813 TAPESTRY_AGENT_NAME=research agent_rc attach
+check "agent attach: of two monitors, the focused one's tapestry; TAPESTRY_AGENT_NAME names it when --name doesn't" \
+  '[[ $rc == 0 && $out == *"_WORKSPACE=5"* && $(<"$attach_dir/811-1811") == *"name research"* ]]'
 cp "$tmp/monitors.saved" "$fix/monitors.json"
 
 : >"$log"
 OMARCHY_CANVAS_AGENT_PID=810 agent_rc claim 0xe1
-check "agent claim, attached: under the session's name" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim 0xe1 claude-806" "$log"'
+check "agent claim, attached: under the session's name" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim 0xe1 trip" "$log"'
 : >"$log"
-OMARCHY_CANVAS_AGENT_PID=810 agent_rc claim 0xe1 mine
-check "  a name given wins" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim 0xe1 mine" "$log"'
+TAPESTRY_AGENT_NAME=mine OMARCHY_CANVAS_AGENT_PID=810 agent_rc claim 0xe1
+check "  TAPESTRY_AGENT_NAME inline wins over the session's" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim 0xe1 mine" "$log"'
 : >"$log"
 OMARCHY_CANVAS_AGENT_PID=810 agent_rc claim --home 0xa2
 check "  claim --home: named, and moved to the attached workspace" \
-  '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim 0xa2 claude-806" "$log" && grep -qF "workspace = \"3\", window = \"address:0xa2\"" "$log"'
+  '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim 0xa2 trip" "$log" && grep -qF "workspace = \"3\", window = \"address:0xa2\"" "$log"'
 : >"$log"
 TAPESTRY_AGENT_WORKSPACE=3 OMARCHY_CANVAS_AGENT_PID=810 agent_rc claim 0xe1
-check "  with the exported variable (a shell that runs on) too" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim 0xe1 claude-806" "$log"'
+check "  with the exported variable (a shell that runs on) too" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim 0xe1 trip" "$log"'
 : >"$log"
 TAPESTRY_AGENT_WORKSPACE=3 OMARCHY_CANVAS_AGENT_PID=808 agent_rc claim --pid 4242
-check "  claim --pid: the attached workspace" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim-pid 4242 3" "$log"'
+check "  claim --pid: the name and the attached workspace" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent claim-pid 4242 trip 3" "$log"'
+: >"$log"
+OMARCHY_CANVAS_AGENT_PID=810 agent_rc type 0xe1 --key Return
+check "  a key's marks carry the name" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent mark 0xe1 trip" "$log"'
 
-OMARCHY_CANVAS_AGENT_PID=813 agent_rc attach --workspace 7
+OMARCHY_CANVAS_AGENT_PID=813 agent_rc attach --name research --workspace 7
 check "agent attach --workspace: one that isn't a tapestry: exit 4, nothing changed" \
   '[[ $rc == 4 && $err == *"workspace 7 isn'"'"'t a tapestry"* && $(<"$attach_dir/811-1811") == "workspace 5"* ]]'
-OMARCHY_CANVAS_AGENT_PID=813 agent_rc attach --workspace 3 --name helper.1
+: >"$log"
+AGENT_CLAIMS='[{"address":"0xd1","agent":"research"},{"address":"0xd2","agent":"other"}]' \
+  OMARCHY_CANVAS_AGENT_PID=813 agent_rc attach --workspace 3 --name helper.1
 check "  a tapestry: the session moves there, under the name given" \
-  '[[ $rc == 0 && $out == *"=3" && $(<"$attach_dir/811-1811") == $'"'"'workspace 3\nname helper.1\nanchor 811 claude'"'"' ]]'
+  '[[ $rc == 0 && $out == *"_WORKSPACE=3"* && $(<"$attach_dir/811-1811") == $'"'"'workspace 3\nname helper.1\nanchor 811 claude'"'"' ]]'
+check "  its windows take the new name; another agent's keep theirs" \
+  '[[ $err == *"renamed from research"* ]] && grep -qx "hyprctl -- tapestry-agent claim 0xd1 helper.1" "$log" && ! grep -q "claim 0xd2" "$log"'
 OMARCHY_CANVAS_AGENT_PID=813 agent_rc window
 check "  agent window in an attached session: no window, exit 4" '[[ $rc == 4 && -z $out && $err == *"attach"* ]]'
 clients >"$fix/clients.json"
 : >"$log"
 BROWSER_WINDOW_PID=1000 OMARCHY_CANVAS_AGENT_PID=813 OMARCHY_CANVAS_OPEN_WAIT=15 agent_rc open -- https://example.com/x
-check "  agent open in an attached session: the window claimed under the session's name, then held" \
-  '[[ $rc == 0 && $out == 0xc0 ]] && grep -qx "hyprctl -- tapestry-agent claim 0xc0 helper.1" "$log" && before "claim 0xc0 helper.1" "hold 0xc0"'
+check "  agent open in an attached session: marked and claimed under the session's name, never held" \
+  '[[ $rc == 0 && $out == 0xc0 ]] && grep -q "claim-pid [0-9]* helper.1 3 force" "$log" && grep -qx "hyprctl -- tapestry-agent claim 0xc0 helper.1" "$log" && ! grep -q "hold 0xc0" "$log"'
 clients >"$fix/clients.json"
-OMARCHY_CANVAS_AGENT_PID=813 agent_rc attach --workspace x
+OMARCHY_CANVAS_AGENT_PID=813 agent_rc attach --name r --workspace x
 check "  not a workspace id: refused" '[[ $rc == 1 && $err == *"x isn'"'"'t a workspace id"* ]]'
 OMARCHY_CANVAS_AGENT_PID=813 agent_rc attach --name -x
 check "  a name that isn't letters, digits, dots, dashes and underscores: refused" '[[ $rc == 1 && $err == *"--name takes"* ]]'
 OMARCHY_CANVAS_AGENT_PID=813 agent_rc attach --bogus
 check "  an unknown flag: usage" '[[ $rc == 1 && $out == *"tapestry agent attach"* ]]'
-TAPESTRY_AGENT_WORKSPACE=5 OMARCHY_CANVAS_AGENT_PID=813 agent_rc attach
-check "  TAPESTRY_AGENT_WORKSPACE set: that one, as if named" '[[ $rc == 0 && $out == *"=5" ]]'
+TAPESTRY_AGENT_WORKSPACE=5 OMARCHY_CANVAS_AGENT_PID=813 agent_rc attach --name helper.1
+check "  TAPESTRY_AGENT_WORKSPACE set: that one, as if named" '[[ $rc == 0 && $out == *"_WORKSPACE=5"* ]]'
 
 OMARCHY_CANVAS_AGENT_PID=103 agent_rc home
 window_home=$out
-OMARCHY_CANVAS_AGENT_PID=103 agent_rc attach
+OMARCHY_CANVAS_AGENT_PID=103 agent_rc attach --name fix-bug
 check "agent attach from a tapestry window's agent: the home its window gives it, not the screen's" \
-  '[[ $rc == 0 && $window_home == 5 && $out == *"=5" && $err == *"window that started this agent"* && -f $attach_dir/102-1102 ]]'
+  '[[ $rc == 0 && $window_home == 5 && $out == *"_WORKSPACE=5"* && $err == *"window that started this agent"* && -f $attach_dir/102-1102 ]]'
 
-OMARCHY_CANVAS_AGENT_PID=722 agent_rc attach --workspace 5
+OMARCHY_CANVAS_AGENT_PID=722 agent_rc attach --workspace 5 --name pane
 check "agent attach in a tmux pane: the pane's shell is the session, not the tmux server" \
   '[[ $rc == 0 && -f $attach_dir/721-1721 && ! -e $attach_dir/700-1700 ]]'
 OMARCHY_CANVAS_AGENT_PID=722 agent_rc home
@@ -3383,14 +3411,14 @@ check "  its attachment wins over the window it would find" '[[ $rc == 0 && $out
 OMARCHY_CANVAS_AGENT_PID=724 agent_rc home
 check "  another pane of that server finds its own home, not the attachment" '[[ $rc == 0 && $out == 3 ]]'
 
-CODEX_THREAD_ID=thread-1 OMARCHY_CANVAS_AGENT_PID=803 agent_rc attach --workspace 5
+CODEX_THREAD_ID=thread-1 OMARCHY_CANVAS_AGENT_PID=803 agent_rc attach --workspace 5 --name thread
 check "agent attach under Codex's app server: per thread" '[[ $rc == 0 && -f $attach_dir/802-1802@thread-1 ]]'
 CODEX_THREAD_ID=thread-1 OMARCHY_CANVAS_AGENT_PID=803 agent_rc home
 check "  that thread finds it" '[[ $rc == 0 && $out == 5 ]]'
 CODEX_THREAD_ID=thread-2 OMARCHY_CANVAS_AGENT_PID=803 agent_rc home
 check "  another thread of the same server doesn't" '[[ $rc == 4 ]]'
 
-OMARCHY_CANVAS_AGENT_PID=830 agent_rc attach
+OMARCHY_CANVAS_AGENT_PID=830 agent_rc attach --name x
 check "agent attach run straight from the service manager: no session to key it on, exit 1" \
   '[[ $rc == 1 && $err == *"can'"'"'t tell which session"* && $err == *"TAPESTRY_AGENT_WORKSPACE=N"* ]]'
 
@@ -3399,18 +3427,18 @@ mkproc 811 801 claude 7777
 echo 'workspace 3' >"$attach_dir/4321-99"
 OMARCHY_CANVAS_AGENT_PID=813 agent_rc home
 check "agent home: a record of an earlier process with the anchor's pid isn't this session's" '[[ $rc == 4 ]]'
-OMARCHY_CANVAS_AGENT_PID=810 agent_rc attach
+OMARCHY_CANVAS_AGENT_PID=810 agent_rc attach --name trip
 check "agent attach drops the records of sessions that ended (pid gone or reused)" \
   '[[ $rc == 0 && ! -e $attach_dir/811-1811 && ! -e $attach_dir/4321-99 && -f $attach_dir/806-1806 ]]'
 mkproc 811 801 claude
 
 echo '[{"id":0,"activeWorkspace":{"id":7},"specialWorkspace":{"id":0}}]' >"$fix/monitors.json"
-OMARCHY_CANVAS_AGENT_PID=813 agent_rc attach
+OMARCHY_CANVAS_AGENT_PID=813 agent_rc attach --name research
 check "agent attach, no tapestry on screen: the most recently focused window's tapestry" \
-  '[[ $rc == 0 && $out == *"=5" && $err == *"most recently focused window"* ]]'
+  '[[ $rc == 0 && $out == *"_WORKSPACE=5"* && $err == *"most recently focused window"* ]]'
 echo '[{"id":3,"tiledLayout":"dwindle"},{"id":5,"tiledLayout":"scrolling"},{"id":7,"tiledLayout":"dwindle"}]' >"$fix/workspaces.json"
 rm -f "$attach_dir/811-1811"
-OMARCHY_CANVAS_AGENT_PID=813 agent_rc attach
+OMARCHY_CANVAS_AGENT_PID=813 agent_rc attach --name research
 check "agent attach, no tapestry at all: exit 4, saying how to make one" \
   '[[ $rc == 4 && -z $out && $err == *"no tapestry to attach"* && $err == *"--workspace N"* && ! -e $attach_dir/811-1811 ]]'
 OMARCHY_CANVAS_AGENT_PID=810 agent_rc home
@@ -3420,17 +3448,22 @@ echo "$tapestries" >"$fix/workspaces.json"
 cp "$tmp/monitors.saved" "$fix/monitors.json"
 
 : >"$log"
-AGENT_CLAIMS='[{"address":"0xe1","agent":"claude-806","age_s":1.0,"idle_s":1.0},{"address":"0xa2","agent":"other","age_s":1.0,"idle_s":1.0},{"address":"0xc1","agent":"claude-806","age_s":1.0,"idle_s":1.0}]' \
+AGENT_CLAIMS='[{"address":"0xe1","agent":"trip","age_s":1.0,"idle_s":1.0},{"address":"0xa2","agent":"other","age_s":1.0,"idle_s":1.0},{"address":"0xc1","agent":"trip","age_s":1.0,"idle_s":1.0}]' \
   OMARCHY_CANVAS_AGENT_PID=810 agent_rc detach
-check "agent detach: releases the session's claims, forgets it, prints an unset to eval" \
-  '[[ $rc == 0 && $out == "unset TAPESTRY_AGENT_WORKSPACE" && $err == *"released 2"* && ! -e $attach_dir/806-1806 ]] &&
+check "agent detach: releases every window claimed under the session's name, forgets it, prints an unset to eval" \
+  '[[ $rc == 0 && $out == "unset TAPESTRY_AGENT_WORKSPACE TAPESTRY_AGENT_NAME" && $err == *"released 2"* && ! -e $attach_dir/806-1806 ]] &&
    grep -qx "hyprctl -- tapestry-agent release 0xe1" "$log" && grep -qx "hyprctl -- tapestry-agent release 0xc1" "$log" && ! grep -q "release 0xa2" "$log"'
 OMARCHY_CANVAS_AGENT_PID=808 agent_rc home
 check "  the session has no home after it" '[[ $rc == 4 && $err == *"tapestry agent attach"* ]]'
 OMARCHY_CANVAS_AGENT_PID=808 agent_rc detach
-check "  detach again: nothing to do, exit 0" '[[ $rc == 0 && $out == "unset TAPESTRY_AGENT_WORKSPACE" && $err == *"nothing to detach"* ]]'
-OMARCHY_CANVAS_AGENT_PID=808 agent_rc attach
-AGENT_REPLY="refused" AGENT_CLAIMS='[{"address":"0xe1","agent":"claude-806","age_s":1.0,"idle_s":1.0}]' \
+check "  detach again: nothing to do, exit 0" '[[ $rc == 0 && $out == "unset TAPESTRY_AGENT_WORKSPACE TAPESTRY_AGENT_NAME" && $err == *"nothing to detach"* ]]'
+: >"$log"
+AGENT_CLAIMS='[{"address":"0xe1","agent":"fix-bug"},{"address":"0xc1","agent":"trip"}]' \
+  TAPESTRY_AGENT_NAME=fix-bug OMARCHY_CANVAS_AGENT_PID=808 agent_rc detach
+check "  with no attachment but TAPESTRY_AGENT_NAME: that name's windows released all the same" \
+  '[[ $rc == 0 && $err == *"released 1"* ]] && grep -qx "hyprctl -- tapestry-agent release 0xe1" "$log" && ! grep -q "release 0xc1" "$log"'
+OMARCHY_CANVAS_AGENT_PID=808 agent_rc attach --name trip
+AGENT_REPLY="refused" AGENT_CLAIMS='[{"address":"0xe1","agent":"trip","age_s":1.0,"idle_s":1.0}]' \
   OMARCHY_CANVAS_AGENT_PID=808 agent_rc detach
 check "  a release that fails: exit 1, the session forgotten all the same" '[[ $rc == 1 && $err == *"refused"* && ! -e $attach_dir/806-1806 ]]'
 OMARCHY_CANVAS_AGENT_PID=808 agent_rc detach extra

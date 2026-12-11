@@ -29,6 +29,7 @@
 #include "window_outline.hpp"
 
 #include <hyprland/src/config/ConfigValue.hpp>
+#include <hyprland/src/config/values/types/IntValue.hpp>
 #include <hyprland/src/config/shared/complex/ComplexDataTypes.hpp>
 #include <hyprland/src/desktop/rule/windowRule/WindowRuleApplicator.hpp>
 #include <hyprland/src/desktop/state/WindowState.hpp>
@@ -68,6 +69,7 @@ using Desktop::Types::PRIORITY_LAYOUT;
 
 struct AgentClaims {
   agent::ClaimStore store;
+  SP<Config::Values::CIntValue> idleSeconds;  // plugin:tapestry:agent_claim_idle_s
   SP<CEventLoopTimer> expiryTimer;
   SP<CEventLoopTimer> frameTimer;  // frame callbacks for hidden claimed windows (sendHiddenFrames)
   std::vector<CHyprSignalListener> listeners;
@@ -206,7 +208,13 @@ void claimWindow(const PHLWINDOW& w, std::string_view agent, double now,
   ring(w);
 }
 
+// The idle limit as configured now (a config reload may have changed it).
+void syncIdleLimit() {
+  if (g_agent.idleSeconds) g_agent.store.setIdleMs(static_cast<double>(g_agent.idleSeconds->value()) * 1000.0);
+}
+
 void expireClaims(double now) {
+  syncIdleLimit();
   for (const auto addr : g_agent.store.expire(now)) unring(windowAtAddress(addr));
 }
 
@@ -222,6 +230,7 @@ void expireNow() {
 void scheduleExpiry() {
   scheduleFrames();
   if (!g_pEventLoopManager) return;
+  syncIdleLimit();
   const auto next = g_agent.store.nextExpiry();
   if (!next) {
     if (g_agent.expiryTimer) g_agent.expiryTimer->updateTimeout(std::nullopt);
@@ -252,7 +261,7 @@ std::string agentCommand(std::string_view args) {
   std::string reply = "ok";
   switch (cmd->verb) {
     case agent::Verb::kClaimPid:
-      g_agent.store.claimPid(cmd->pid, now, cmd->workspace, cmd->force);
+      g_agent.store.claimPid(cmd->pid, cmd->agent, now, cmd->workspace, cmd->force);
       break;
     case agent::Verb::kClaim:
       if (const auto w = findWindow(cmd->address)) {
@@ -263,19 +272,11 @@ std::string agentCommand(std::string_view args) {
       break;
     case agent::Verb::kMark:
       if (const auto w = findWindow(cmd->address)) {
-        if (g_agent.store.mark(cmd->address, cmd->point, now)) {
+        if (g_agent.store.mark(cmd->address, cmd->agent, cmd->point, now)) {
           ring(w);
         } else {
           damageMap(w);  // the Map's cursor moved
         }
-      } else {
-        reply = "no such window";
-      }
-      break;
-    case agent::Verb::kHold:
-      if (const auto w = findWindow(cmd->address)) {
-        g_agent.store.hold(cmd->address, now);
-        ring(w);
       } else {
         reply = "no such window";
       }
@@ -343,9 +344,10 @@ std::string agentClaimsJson() {
   for (const auto& [addr, c] : g_agent.store.claims()) {
     if (out.size() > 1) out += ',';
     out += std::format("{{\"address\":\"0x{:x}\",\"agent\":\"{}\",\"colour\":\"#{:06X}\",\"age_s\":{:.1f},"
-                       "\"idle_s\":{:.1f},\"held\":{}}}",
+                       "\"idle_s\":{:.1f},\"expires_in_s\":{:.1f}}}",
                        addr, jsonEscape(c.agent), agent::colourOf(c).ring >> 8, (now - c.claimed_ms) / 1000.0,
-                       (now - c.last_action_ms) / 1000.0, c.held ? "true" : "false");
+                       (now - c.last_action_ms) / 1000.0,
+                       std::max(0.0, c.last_action_ms + g_agent.store.idleMs() - now) / 1000.0);
   }
   return out + "]";
 }
@@ -390,8 +392,15 @@ void keepClaimedWindowsAwake() {
   }
 }
 
-void installAgentClaims() {
+void installAgentClaims(HANDLE handle) {
   g_agent.store = {};
+  // Registered on every Hyprland, so a config that sets it loads without an error where agents
+  // aren't supported.
+  g_agent.idleSeconds = makeShared<Config::Values::CIntValue>(
+      "plugin:tapestry:agent_claim_idle_s",
+      "Seconds an agent's claim on a window lasts without an action before it is released",
+      static_cast<Config::INTEGER>(agent::kClaimIdleMs / 1000.0), Config::Values::SIntValueOptions{.min = 1});
+  HyprlandAPI::addConfigValueV2(handle, g_agent.idleSeconds);
   if constexpr (!kAgentSupported) return;
   // A closed window's claim ends with it, so a new window at the same address starts unclaimed,
   // and an X11 window mapped again later comes back without the ring.
@@ -410,6 +419,7 @@ void removeAgentClaims() {
   if (g_agent.frameTimer && g_pEventLoopManager) g_pEventLoopManager->removeTimer(g_agent.frameTimer);
   g_agent.frameTimer.reset();
   for (const auto addr : g_agent.store.releaseAll()) unring(windowAtAddress(addr));
+  g_agent.idleSeconds.reset();
 }
 
 }  // namespace omarchy::canvas

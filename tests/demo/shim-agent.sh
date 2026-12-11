@@ -38,6 +38,9 @@ log=$out/steps.tsv
 rm -f "$out/summary"
 trip=$HOME/Work/nyc-trip
 mkdir -p "$trip"
+# Every claim carries the agent's name (its windows' label), as `tapestry agent attach --name`
+# would give a real agent's session.
+export TAPESTRY_AGENT_NAME=${TAPESTRY_AGENT_NAME:-nyc-trip}
 
 # ---- the CLI contract: every `tapestry agent` call the shim makes, in one place -----------------
 # Shapes from the demo CLI contract (draft of 2026-12-08: window, open, cards, place, present,
@@ -97,7 +100,7 @@ agent_open() {
     OPENED=$(first_addr "open-$1")
   elif ! has_verb open; then
     OPENED=$(open_window "$3")
-    if [[ -n $OPENED ]]; then step "claim-$1" claim tapestry agent claim --home "$OPENED" "$1" || true
+    if [[ -n $OPENED ]]; then step "claim-$1" claim tapestry agent claim --home "$OPENED" || true
     else printf 'FAIL\topen-%s\tthe browser opened no window\n' "$1" | tee -a "$log"; fail=$((fail + 1)); fi
   fi
 }

@@ -23,8 +23,9 @@ category, and write the result as a page they can keep. Nothing enters the
 user's working set while you work: only the finished result page, at the
 very end. Their focus, pointer and keyboard never move.
 
-**Load `tapestry-agent` first.** It covers `tapestry agent home` (and
-`tapestry agent attach` when `home` exits 4), claiming,
+**Load `tapestry-agent` first.** It covers naming your session and finding
+your home (`tapestry agent attach --name NAME`), releasing windows and
+`detach` at the end, claiming,
 `tapestry agent click|type`, running outside your sandbox, bookings and the
 exit codes; none of that is repeated here. Find your home before anything
 else; if you end up with none (attach finds no tapestry either), this skill

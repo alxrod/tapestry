@@ -1915,8 +1915,11 @@ EOF2
 # hyprctl: the fixtures above; HYPR_DOWN: can't connect. Logged as called, `--` included.
 # version -j prints $HYPR_VERSION_JSON (nothing when unset: a version that can't be read).
 # tapestry-agent answers $AGENT_REPLY (ok); its cards $CARDS_REPLY ([]), its place $PLACE_REPLY (the
-# point asked for, as JSON); present and stow $PRESENT_REPLY ({}); tapestry-status lists $AGENT_CLAIMS
-# ([]) as agent_claims. deskpilot is loaded once dp-loaded exists (DP_STATUS:
+# point asked for, as JSON; for a group, {"id","x","y"}); present and stow $PRESENT_REPLY ({});
+# group-close $CLOSE_REPLY ({"closing":[]}); group-create adds a group to $AGENT_FIX/groups.json
+# after GROUP_CREATE_DELAY seconds and answers it (GROUP_CREATE_REPLY: that instead).
+# tapestry-status lists $AGENT_CLAIMS ([]) as agent_claims, and workspace 3 with groups.json's
+# groups ([] without one). deskpilot is loaded once dp-loaded exists (DP_STATUS:
 # its status answer); a path first answers with ticket 7 (DP_TWO_TICKETS: wait 7 answers ticket 8;
 # DP_PENDING_FOREVER: every wait answers ticket 7 again). GONE_AFTER_ACTION: the window closes on
 # the path (a click on Cancel), so tapestry-agent answers "no such window" from then on.
@@ -1926,16 +1929,30 @@ echo "hyprctl $*" >>"$CALLS"
 printf '%s\n' "${HYPRLAND_INSTANCE_SIGNATURE-}" >"$AGENT_FIX/signature"
 if [[ -n ${HYPR_DOWN:-} ]]; then echo "Couldn't connect to the Hyprland socket"; exit 1; fi
 [[ ${1:-} != -- ]] || shift
+[[ ${1:-} != -j ]] || shift
 case "$1 ${2:-}" in
   "version -j") [[ -z ${HYPR_VERSION_JSON:-} ]] || echo "$HYPR_VERSION_JSON" ;;
   "clients -j") cat "$AGENT_FIX/clients.json" ;;
   "workspaces -j") cat "$AGENT_FIX/workspaces.json" ;;
   "monitors -j") cat "$AGENT_FIX/monitors.json" ;;
-  tapestry-status*) printf '{"any_map_open":%s,"workspaces":[],"agent_claims":%s}\n' "${MAP_OPEN:-false}" "${AGENT_CLAIMS:-[]}" ;;
+  tapestry-status*)
+    groups=$(cat "$AGENT_FIX/groups.json" 2>/dev/null || echo '[]')
+    printf '{"any_map_open":%s,"workspaces":[{"id":3,"groups":%s}],"agent_claims":%s}\n' "${MAP_OPEN:-false}" "$groups" "${AGENT_CLAIMS:-[]}" ;;
   "tapestry-agent cards") echo "${CARDS_REPLY:-[]}" ;;
+  "tapestry-agent group-create")
+    if [[ -n ${GROUP_CREATE_REPLY:-} ]]; then echo "$GROUP_CREATE_REPLY"; exit 0; fi
+    sleep "${GROUP_CREATE_DELAY:-0}"
+    groups=$(cat "$AGENT_FIX/groups.json" 2>/dev/null || echo '[]')
+    id=g$(($(jq length <<<"$groups") + 1))
+    jq -c --arg id "$id" --arg items "$4" --arg t "${*:5}" '. + [{id: $id, title: $t, parent: "top", members: ($items | split(",")), x: 100, y: 200, w: 1180, h: 740}]' \
+      <<<"$groups" >"$AGENT_FIX/groups.json"
+    jq -c --arg id "$id" 'first(.[] | select(.id == $id) | {id, title, parent, x, y, w, h})' "$AGENT_FIX/groups.json" ;;
+  "tapestry-agent group-close") if [[ -n ${CLOSE_REPLY:-} ]]; then echo "$CLOSE_REPLY"; else echo '{"closing":[]}'; fi ;;
   "tapestry-agent present" | "tapestry-agent stow") if [[ -n ${PRESENT_REPLY:-} ]]; then echo "$PRESENT_REPLY"; else echo '{}'; fi ;;
   "tapestry-agent place")
-    if [[ -n ${PLACE_REPLY:-} ]]; then echo "$PLACE_REPLY"; else printf '{"x":%s,"y":%s}\n' "$4" "$5"; fi ;;
+    if [[ -n ${PLACE_REPLY:-} ]]; then echo "$PLACE_REPLY"
+    elif [[ $4 == g* ]]; then printf '{"id":"%s","x":%s,"y":%s}\n' "$4" "$5" "$6"
+    else printf '{"x":%s,"y":%s}\n' "$4" "$5"; fi ;;
   tapestry-agent*)
     if [[ -f $AGENT_FIX/dp-acted ]]; then echo "no such window"; else echo "${AGENT_REPLY:-ok}"; fi ;;
   dispatch*) echo "${DISPATCH_REPLY:-ok}" ;;
@@ -3409,6 +3426,124 @@ for args in attach detach; do
 done
 rm -rf "$attach_dir"
 
+# Window groups: `agent group create|move|rename|close|list` and `place gN X Y`, each one
+# `hyprctl tapestry-agent group-*` request with the home put in. The fake's tapestry-status lists
+# workspace 3's groups from groups.json; its group-create adds one there.
+clients >"$fix/clients.json"
+groups_file="$fix/groups.json"
+gr() { TAPESTRY_AGENT_WORKSPACE=3 agent_rc group "$@"; }
+rm -f "$groups_file"
+: >"$log"
+gr create Flights 0xE1 0xc1
+check "agent group create: one request, the home put in, the items comma-joined, the title last" \
+  '[[ $rc == 0 && $out == g1 ]] && grep -qx "hyprctl -- tapestry-agent group-create 3 0xe1,0xc1 Flights" "$log"'
+check "  the title looked up first, in tapestry-status" 'grep -qx "hyprctl -j tapestry-status" "$log" && before "tapestry-status" "group-create"'
+: >"$log"
+gr create "  flights " 0xa1 --json
+check "  a title a group has already (any case, spaces around it dropped): the items join it, no second group" \
+  '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent group-move 3 g1 0xa1" "$log" && ! grep -q group-create "$log" &&
+    jq -e ".id == \"g1\" and .title == \"Flights\" and .parent == \"top\" and .x == 100 and (has(\"members\") | not)" <<<"$out" >/dev/null'
+: >"$log"
+gr create "Trip to New York" g1 0xc1 --json
+check "  a title of several words is the rest of the request, a group id an item; --json: the new group" \
+  '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent group-create 3 g1,0xc1 Trip to New York" "$log" &&
+    jq -e ".id == \"g2\" and .title == \"Trip to New York\" and .w == 1180" <<<"$out" >/dev/null'
+gr create Flights
+check "  a title and no items: usage" '[[ $rc == 1 ]]'
+: >"$log"
+gr create Hotels 0xa2
+check "  a window on another workspace: refused, nothing asked" '[[ $rc == 1 && $err == *"0xa2 is on workspace 5, not your home 3"* ]] && ! grep -q group-create "$log"'
+gr list
+check "agent group list: ID PARENT X Y W H TITLE per group" \
+  '[[ $rc == 0 && $out == $'"'"'g1 top 100 200 1180 740 Flights\ng2 top 100 200 1180 740 Trip to New York'"'"' ]]'
+gr list --json
+check "  --json: tapestry-status's entries, members included" '[[ $rc == 0 ]] && jq -e "length == 2 and .[0].members == [\"0xe1\", \"0xc1\"]" <<<"$out" >/dev/null'
+gr list --all
+check "  anything else: usage" '[[ $rc == 1 ]]'
+
+# The resolver: a group id as given, else the one group with that title (any case, whole).
+echo '[{"id":"g1","title":"Flights","parent":"top","members":[],"x":0,"y":0,"w":900,"h":600},
+  {"id":"g2","title":"flights","parent":"top","members":[],"x":1000,"y":0,"w":900,"h":600},
+  {"id":"g3","title":"Hotels","parent":"top","members":["0xe1"],"x":2000,"y":0,"w":900,"h":600},
+  {"id":"g4","title":"Hotels near the park","parent":"g3","members":[],"x":0,"y":0,"w":900,"h":600}]' >"$groups_file"
+: >"$log"
+gr move hotels 0xc1
+check "agent group move: a title names its group, whatever its case" '[[ $rc == 0 && $out == g3 ]] && grep -qx "hyprctl -- tapestry-agent group-move 3 g3 0xc1" "$log"'
+: >"$log"
+gr move Hotel 0xc1
+check "  only a whole title: none matches, exit 1, nothing asked" \
+  '[[ $rc == 1 && $err == *"no window group titled \"Hotel\" on workspace 3"* ]] && ! grep -q group-move "$log"'
+gr move FLIGHTS 0xc1
+check "  a title two groups have: exit 1, listing their ids, nothing asked" \
+  '[[ $rc == 1 && $err == *"several window groups on workspace 3 are titled \"FLIGHTS\": g1, g2"* ]] && ! grep -q group-move "$log"'
+: >"$log"
+gr move g2 0xc1
+check "  a group id as given, tapestry-status not read" '[[ $rc == 0 && $out == g2 ]] && grep -qx "hyprctl -- tapestry-agent group-move 3 g2 0xc1" "$log" && ! grep -q tapestry-status "$log"'
+: >"$log"
+gr move hotels g4 g1
+check "  groups nest: group ids as items" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent group-move 3 g3 g4,g1" "$log"'
+: >"$log"
+gr move top g4 0xc1
+check "  top: out to the top level" '[[ $rc == 0 && $out == top ]] && grep -qx "hyprctl -- tapestry-agent group-move 3 top g4,0xc1" "$log"'
+AGENT_REPLY="would nest a group in itself" gr move g4 g3
+check "  the plugin's refusal: exit 1 with its reason" '[[ $rc == 1 && $err == *"group-move: would nest a group in itself"* ]]'
+gr move g3
+check "  no items: usage" '[[ $rc == 1 ]]'
+: >"$log"
+gr rename hotels "Hotels by the park"
+check "agent group rename: the new title is the rest of the request" '[[ $rc == 0 && $out == g3 ]] && grep -qx "hyprctl -- tapestry-agent group-rename 3 g3 Hotels by the park" "$log"'
+: >"$log"
+gr rename g3 "Bars -- late"
+check "  a title with -- as a word: refused (hyprctl would drop it), nothing asked" '[[ $rc == 1 && $err == *"can'"'"'t have -- as a word"* ]] && ! grep -q group-rename "$log"'
+gr rename g3 "   "
+check "  an empty title: refused" '[[ $rc == 1 && $err == *"can'"'"'t be empty"* ]]'
+gr rename g3 "$(printf 'x%.0s' {1..65})"
+check "  65 characters: refused" '[[ $rc == 1 && $err == *"64 characters at most"* && $err == *"has 65"* ]]'
+: >"$log"
+gr rename g3 "$(printf 'é%.0s' {1..64})"
+check "  64 characters of two bytes each: taken" '[[ $rc == 0 ]] && grep -q "group-rename 3 g3 éé" "$log"'
+gr rename g3 $'two\nlines'
+check "  a line break: refused" '[[ $rc == 1 && $err == *"one line of text"* ]]'
+gr rename g3 $'caf\xe9'
+check "  bytes that aren't UTF-8: refused" '[[ $rc == 1 && $err == *"is UTF-8 text"* ]]'
+gr rename g3 G7
+check "  a title that reads as a group id: refused" '[[ $rc == 1 && $err == *"would read as a group id or the top level"* ]]'
+: >"$log"
+CLOSE_REPLY='{"closing":["0xe1","0xc1"]}' gr close hotels
+check "agent group close: each window it closes, one per line" \
+  '[[ $rc == 0 && $out == $'"'"'0xe1\n0xc1'"'"' ]] && grep -qx "hyprctl -- tapestry-agent group-close 3 g3" "$log"'
+CLOSE_REPLY='{"closing":["0xe1","0xc1"]}' gr close --json g3
+check "  --json: the plugin's answer" '[[ $rc == 0 ]] && jq -e ".closing == [\"0xe1\", \"0xc1\"]" <<<"$out" >/dev/null'
+CLOSE_REPLY='in the working set: 0xe1' gr close g3
+check "  a group holding a working-set window: refused, exit 1, saying which" '[[ $rc == 1 && $err == *"group-close: in the working set: 0xe1"* ]]'
+gr close
+check "  no group: usage" '[[ $rc == 1 ]]'
+gr frobnicate g3
+check "agent group with another sub-verb: usage" '[[ $rc == 1 ]]'
+: >"$log"
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc place g3 -2000 150.5
+check "agent place gN X Y: the group's card, the home put in; prints where it went" \
+  '[[ $rc == 0 && $out == "-2000 150.5" ]] && grep -qx "hyprctl -- tapestry-agent place 3 g3 -2000 150.5" "$log"'
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc place g3 10 20 --json
+check "  --json: the group" '[[ $rc == 0 ]] && jq -e ".id == \"g3\" and .x == 10" <<<"$out" >/dev/null'
+PLACE_REPLY="no such group" TAPESTRY_AGENT_WORKSPACE=3 agent_rc place g9 10 20
+check "  a group the home doesn't have: exit 1, the plugin's reason" '[[ $rc == 1 && $err == *"no such group"* ]]'
+
+# Two creates of one title at once (an agent's parallel calls): the second waits for the first's
+# group and joins it, so a title stays one group.
+if command -v flock >/dev/null 2>&1; then
+  rm -f "$groups_file"
+  : >"$log"
+  TAPESTRY_AGENT_WORKSPACE=3 GROUP_CREATE_DELAY=1 agent group create Bars 0xe1 >"$tmp/create-1" 2>&1 &
+  p1=$!
+  TAPESTRY_AGENT_WORKSPACE=3 GROUP_CREATE_DELAY=1 agent group create bars 0xc1 >"$tmp/create-2" 2>&1 &
+  p2=$!
+  wait "$p1" "$p2"
+  check "two creates of one title at once: one group, the other joins it" \
+    '[[ $(jq length "$groups_file") == 1 && $(grep -c "group-create" "$log") == 1 && $(grep -c "group-move 3 g1 " "$log") == 1 ]]'
+fi
+rm -f "$groups_file"
+
 # Map groups: `agent place ADDR --map --group G` (and `open --group`, which places through it) and
 # `agent arrange`. The verbs they build on (agent window, open, cards, place X Y) come from other
 # changes: a fake CLI stands in for them (OMARCHY_CANVAS_AGENT_CLI), keeping the Map's cards in
@@ -3711,7 +3846,9 @@ check "tapestry-arrange: every combination of 0..3 flights, 0..3 trains, 0..4 re
 # The skills name only real CLI: every `tapestry agent VERB` (and `tapestry agent hypruse VERB`) a
 # SKILL.md shows, in a code block or an inline code span, is one cmd_agent (agent_hypruse)
 # dispatches and the usage text lists, and every --flag shown with it (before a bare --) is in that
-# verb's usage entry (for hypruse's verbs, in agent_hypruse, which checks them). Verbs another
+# verb's usage entry (for hypruse's verbs, in agent_hypruse, which checks them). `group`'s
+# sub-verbs likewise: each one agent_group dispatches and the usage text lists, its flags in that
+# sub-verb's own entry. Verbs another
 # change is still adding are named in skill_pending: skipped with a note while bin/tapestry lacks
 # them, checked in full (flags too) once it has them. A skill leaves draft with skill_pending empty.
 skill_pending=""
@@ -3724,11 +3861,18 @@ agent_usage=$(awk '/^#   tapestry / { on = /^#   tapestry agent / } on' "$cli")
 agent_verbs=" $(fn_body cmd_agent | case_words | tr '\n' ' ') "
 hypruse_verbs=" $(fn_body agent_hypruse | case_words | tr '\n' ' ') "
 hypruse_flags=$(fn_body agent_hypruse | grep -oE -- '--[a-z][a-z0-9-]*' | sort -u)
-# usage_flags VERB: the --flags in the usage entries that show VERB as a tapestry agent verb.
+group_subs=" $(fn_body agent_group | case_words | tr '\n' ' ') "
+# usage_flags VERB [SUB]: the --flags in the usage entries that show VERB as a tapestry agent verb
+# (the first word of the entry, or of a ` | ` alternative in it), with its continuation lines; with
+# SUB, only the entries that show SUB as VERB's sub-verb (the word after it).
 usage_flags() {
-  awk -v v="$1" '
-    /^#   tapestry agent / { keep = 0; n = split($0, w, /[ |]+/); for (i = 1; i <= n; i++) if (w[i] == v) keep = 1 }
-    keep' <<<"$agent_usage" | grep -oE -- '--[a-z][a-z0-9-]*' | sort -u
+  awk -v v="$1" -v s="${2:-}" '
+    /^#   tapestry agent / {
+      keep = 0; entry = $0; sub(/^#   tapestry agent /, "", entry)
+      n = split(entry, alt, / [|] /)
+      for (i = 1; i <= n; i++) { split(alt[i], w, " "); if (w[1] == v && (s == "" || w[2] == s)) keep = 1 }
+    }
+    keep' <<<"$agent_usage" | grep -oE -- '--[a-z][a-z0-9-]*' | sort -u || true
 }
 # skill_commands FILE: each `tapestry agent ...` the file shows, one per line: from code blocks
 # (less a trailing # comment) and from inline code spans elsewhere.
@@ -3774,6 +3918,17 @@ for skill_md in "$root"/agents/skills/*/SKILL.md; do
         for flag in $flags; do
           grep -qxF -- "$flag" <<<"$hypruse_flags" || lint_err+="$skill_name: tapestry agent hypruse ... $flag isn't checked by agent_hypruse; "
         done
+      elif [[ $verb == group && ${words[3]:-} =~ ^[a-z] ]]; then
+        IFS='|' read -r -a subs <<<"${words[3]}"
+        for sub in "${subs[@]}"; do
+          if [[ $group_subs != *" $sub "* ]] || ! grep -qE "^#   tapestry agent group $sub( |$)" <<<"$agent_usage"; then
+            lint_err+="$skill_name: tapestry agent group $sub isn't a sub-verb agent_group dispatches and the usage lists; "
+            continue
+          fi
+          for flag in $flags; do
+            grep -qxF -- "$flag" <<<"$(usage_flags group "$sub")" || lint_err+="$skill_name: tapestry agent group $sub $flag isn't in its usage; "
+          done
+        done
       else
         for flag in $flags; do
           grep -qxF -- "$flag" <<<"$(usage_flags "$verb")" || lint_err+="$skill_name: tapestry agent $verb $flag isn't in $verb's usage; "
@@ -3788,6 +3943,9 @@ check "the skills show only tapestry agent verbs and flags bin/tapestry has" '[[
 printf '```bash\ntapestry agent frobnicate ADDR\ntapestry agent click ADDR 1 2 --twice\n```\n' >"$tmp/bad-skill.md"
 bad_cmds=$(skill_commands "$tmp/bad-skill.md")
 check "  (the lint's extraction sees both lines of a bad skill)" '[[ $(grep -c . <<<"$bad_cmds") == 2 && $agent_verbs != *" frobnicate "* ]] && ! usage_flags click | grep -qx -- --twice && usage_flags click | grep -qx -- --button'
+check "  (group's sub-verbs: the real ones only, each with its own flags)" \
+  '[[ $group_subs == *" create "* && $group_subs == *" list "* && $group_subs != *" frobnicate "* ]] &&
+    usage_flags group create | grep -qx -- --json && ! usage_flags group move | grep -qx -- --json && ! usage_flags close | grep -qx -- --json'
 
 # tapestry-present states its limits in words an agent can't miss.
 present_md="$root/agents/skills/tapestry-present/SKILL.md"

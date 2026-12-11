@@ -115,7 +115,9 @@ Omarchy.Service {
   // sender after its default action. Tapestry is asked first; its `ok` means it took the window.
   function focusWindow(win) {
     if (!win || !/^0x[0-9a-f]+$/i.test(String(win.address || ""))) return
-    if (mapBring.running) { omarchyFocusWindow(win); return }
+    // A click while tapestry is still answering an earlier one: this newer choice wins, so the
+    // earlier one's fallback is dropped (else an `ignored` arriving after it would focus that one).
+    if (mapBring.running) { mapBring.win = null; omarchyFocusWindow(win); return }
     mapBring.win = win
     mapBring.answer = ""
     mapBring.command = ["hyprctl", "tapestry-map", "window", String(win.address)]

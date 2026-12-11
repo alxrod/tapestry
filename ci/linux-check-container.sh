@@ -72,7 +72,7 @@ touch /tmp/fake-plugin.so
 OMARCHY_CANVAS_PLUGIN=/tmp/fake-plugin.so lua /src/tests/tapestry_lua_test.lua /src/lua/tapestry.lua
 
 step "CLI scripts"
-shellcheck -s bash /src/bin/tapestry /src/bin/tapestry-layout-toggle /src/tests/cli_test.sh /src/ci/*.sh
+shellcheck -s bash /src/bin/tapestry /src/bin/tapestry-layout-toggle /src/bin/tapestry-link /src/tests/cli_test.sh /src/ci/*.sh
 bash /src/tests/cli_test.sh ${OMARCHY_BIN:+"$OMARCHY_BIN"} | tail -n 1
 
 step "install.sh, tapestry update and the release scripts (sealed: scratch HOME and /, fake pacman and sudo, release on loopback)"
@@ -110,6 +110,7 @@ passkey_pkg=$(ls /tmp/pkgsrc/packaging/passkey-push-*-any.pkg.tar.zst)
 cp "$canvas_pkg" "$passkey_pkg" /out/
 check_contents "$canvas_pkg" 'usr/bin/tapestry
 usr/bin/tapestry-layout-toggle
+usr/bin/tapestry-link
 usr/lib/omarchy-tapestry/install.sh
 usr/lib/omarchy-tapestry/omarchy-tapestry.so
 usr/lib/omarchy-tapestry/tapestry-a11y-text

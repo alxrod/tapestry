@@ -270,6 +270,9 @@ mkdir -p "${browser_entry%/*}"
 printf '%s\n' '[Desktop Entry]' 'Version=1.0' 'Name=Browser' 'Exec=omarchy-launch-browser %U' 'Type=Application' \
   'MimeType=x-scheme-handler/http;x-scheme-handler/https;' >"$browser_entry"
 cp "$browser_entry" "$tmp/browser-entry.orig"
+# Omarchy's ~/.bashrc, whose rc sets BROWSER=omarchy-launch-browser.
+printf '%s\n' '[[ $- != *i* ]] && return' 'source "$OMARCHY_PATH/default/bash/rc"' '' '# Add your own exports here.' >"$HOME/.bashrc"
+cp "$HOME/.bashrc" "$tmp/bashrc.orig"
 "$cli" enable >/dev/null
 stub="$HOME/.local/state/omarchy/toggles/hypr/tapestry.lua"
 check "enable writes the toggle stub" 'grep -qF "dofile(\"$OMARCHY_CANVAS_LUA\")" "$stub"'
@@ -316,6 +319,8 @@ theme_hook="$HOME/.config/omarchy/hooks/theme-set.d/60-tapestry"
 check "enable adds the theme-set hook" 'grep -q "tapestry theme-changed" "$theme_hook"'
 check "enable points Omarchy's browser entry at tapestry link, saving its own command" \
   'grep -qx "Exec=tapestry link %U" "$browser_entry" && [[ $(<"$HOME/.local/state/tapestry/link-exec") == "omarchy-launch-browser %U" ]]'
+check "  and ends ~/.bashrc with the line that points BROWSER at tapestry-link, the rest as it was" \
+  'diff <(head -n -1 "$HOME/.bashrc") "$tmp/bashrc.orig" >/dev/null && tail -n 1 "$HOME/.bashrc" | grep -q "then BROWSER=tapestry-link; fi # tapestry: "'
 # refresh: a copied plugin file that differs from the package is brought up to date.
 echo stale >"$dock/Dock.qml"
 "$cli" refresh
@@ -330,6 +335,7 @@ echo stale >"$omnibar/i18n/en.json"
 check "bar (run after every plugin load) refreshes the copies" 'cmp -s "$omnibar/i18n/en.json" "$OMARCHY_CANVAS_OMNIBAR/i18n/en.json"'
 "$cli" status >"$tmp/status" 2>&1
 check "status: web links go through tapestry" 'grep -qx "web links: through tapestry (Omarchy.s browser entry runs tapestry link %U)" "$tmp/status"'
+check "  and terminal tools' links too" 'grep -qx "terminal tools. links: through tapestry (a line in ~/.bashrc sets BROWSER=tapestry-link in new terminals)" "$tmp/status"'
 cp "$tmp/browser-entry.orig" "$browser_entry"
 "$cli" status >"$tmp/status" 2>&1
 check "  Omarchy's entry copied over (omarchy-refresh-applications): status says so, and how to fix it" \
@@ -396,11 +402,13 @@ check "disable leaves the theme alone" '[[ $(<"$theme_name") == tokyo-night ]]'
 check "disable removes the theme-set hook" '[[ ! -e $theme_hook ]]'
 check "disable gives Omarchy's browser entry its own command back, exactly" \
   'cmp -s "$browser_entry" "$tmp/browser-entry.orig" && [[ ! -e $HOME/.local/state/tapestry/link-exec ]]'
+check "disable takes tapestry's line out of ~/.bashrc, leaving it exactly as it was" 'cmp -s "$HOME/.bashrc" "$tmp/bashrc.orig"'
 "$cli" bar laptop
 rm -f "$HOME/.local/state/tapestry/screen"
 check "  bar while disabled leaves the entry Omarchy's" 'cmp -s "$browser_entry" "$tmp/browser-entry.orig"'
 "$cli" status >"$tmp/status" 2>&1
 check "  status: Omarchy's own" 'grep -qx "web links: Omarchy.s own (its browser entry runs omarchy-launch-browser %U)" "$tmp/status"'
+check "  and terminal tools' links Omarchy's own" 'grep -qx "terminal tools. links: Omarchy.s own (BROWSER=omarchy-launch-browser)" "$tmp/status"'
 mv "$browser_entry" "$tmp/browser-entry.away"
 "$cli" status >"$tmp/status" 2>&1
 check "  status with no Omarchy browser entry: not through tapestry" 'grep -q "^web links: not through tapestry (no Omarchy browser entry at " "$tmp/status"'
@@ -3944,6 +3952,56 @@ check "no omarchy-browser.desktop (links aren't routed through it): register doe
 lclients "$(lclient 0xc0 600 kitty 0)"
 link_rc https://example.com/g
 check "  and tapestry link still delivers, through Omarchy's launcher" '[[ $rc == 0 ]] && grep -qx "omarchy-launch-browser \[https://example.com/g\] link=1" "$log"'
+
+# Terminal tools: tapestry's line in ~/.bashrc points $BROWSER at tapestry-link.
+lrc="$lhome/.bashrc"
+printf '%s\n' '[[ $- != *i* ]] && return' 'source "$OMARCHY_PATH/default/bash/rc"' '' 'alias p=python' >"$tmp/link-bashrc.orig"
+cp "$tmp/link-bashrc.orig" "$lrc"
+link_rc --register
+check "link --register: ~/.bashrc ends with tapestry's BROWSER line, the rest as it was" \
+  '[[ $rc == 0 ]] && diff <(head -n -1 "$lrc") "$tmp/link-bashrc.orig" >/dev/null && [[ $(grep -c "# tapestry: " "$lrc") == 1 ]]'
+bashrc_line=$(tail -n 1 "$lrc")
+# shell_browser BROWSER PATH: $BROWSER after tapestry's line runs in bash with that PATH alone.
+shell_browser() {
+  env BROWSER="$1" PATH="$2" "$BASH" -c "$bashrc_line"$'\n''printf %s "$BROWSER"'
+}
+printf '#!/bin/sh\n' >"$tmp/tapestry-link"; chmod +x "$tmp/tapestry-link"
+check "  the line: Omarchy's BROWSER becomes tapestry-link" '[[ $(shell_browser omarchy-launch-browser "$tmp") == tapestry-link ]]'
+check "  a BROWSER of the user's own stays" '[[ $(shell_browser firefox "$tmp") == firefox ]]'
+check "  without tapestry-link installed (removed without disable), Omarchy's stays" \
+  '[[ $(shell_browser omarchy-launch-browser "$tmp/none") == omarchy-launch-browser ]]'
+rm -f "$tmp/tapestry-link"
+before_mtimes=$(mtimes "$lrc")
+link_rc --register
+check "  registering again writes nothing" '[[ $(mtimes "$lrc") == "$before_mtimes" ]]'
+{ cat "$tmp/link-bashrc.orig"; echo "export BROWSER=old # tapestry: ${bashrc_line#*# tapestry: }"; echo 'alias q=exit'; } >"$lrc"
+link_rc --register
+check "  an older line of tapestry's (by its mark) is replaced, not kept beside it" \
+  '[[ $(grep -c "# tapestry: " "$lrc") == 1 && $(tail -n 1 "$lrc") == "$bashrc_line" ]] && grep -qx "alias q=exit" "$lrc"'
+link_rc --unregister
+check "link --unregister: tapestry's line leaves ~/.bashrc; nothing else changes" \
+  '[[ $rc == 0 ]] && diff <(cat "$tmp/link-bashrc.orig"; echo "alias q=exit") "$lrc" >/dev/null'
+cp "$tmp/link-bashrc.orig" "$lrc"
+before_mtimes=$(mtimes "$lrc")
+link_rc --unregister
+check "  a ~/.bashrc without it isn't written" '[[ $rc == 0 && $(mtimes "$lrc") == "$before_mtimes" ]]'
+mv "$lrc" "$tmp/link-bashrc.real"
+ln -s "$tmp/link-bashrc.real" "$lrc"
+link_rc --register
+check "  a ~/.bashrc that is a link stays one, and gets the line" '[[ -L $lrc && $(tail -n 1 "$tmp/link-bashrc.real") == "$bashrc_line" ]]'
+link_rc --unregister
+check "  and loses it through the link" '[[ -L $lrc ]] && cmp -s "$tmp/link-bashrc.real" "$tmp/link-bashrc.orig"'
+rm -f "$lrc"
+link_rc --register
+check "  no ~/.bashrc: none is made" '[[ $rc == 0 && ! -e $lrc ]]'
+# tapestry-link: `tapestry link` by the tapestry beside it.
+lclients "$(lclient 0xb0 1500 google-chrome 3)" "$(lclient 0xc0 600 kitty 0)"
+echo '{"address":"0xc0"}' >"$lfix/active.json"
+: >"$log"
+HOME="$lhome" XDG_DATA_HOME="" XDG_DATA_DIRS="$lfix/share" XDG_CURRENT_DESKTOP=Hyprland PATH="$lbin:$abin:$PATH" \
+  AGENT_FIX="$lfix" HYPRLAND_INSTANCE_SIGNATURE=test "$root/bin/tapestry-link" https://example.com/gh && rc=0 || rc=$?
+check "tapestry-link URL: tapestry link, so the user's own window, then Omarchy's launcher" \
+  '[[ $rc == 0 ]] && grep -qF "address:0xb0" "$log" && grep -qx "omarchy-launch-browser \[https://example.com/gh\] link=1" "$log"'
 
 present_md="$root/agents/skills/tapestry-present/SKILL.md"
 check "tapestry-present: at most 3 flights, 3 trains, 4 restaurants, 4 bars" \

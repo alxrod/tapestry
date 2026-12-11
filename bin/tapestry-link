@@ -1,0 +1,10 @@
+#!/bin/bash
+
+# What $BROWSER names in a tapestry user's terminals: `tapestry enable` adds a line to ~/.bashrc
+# that sets it in place of Omarchy's omarchy-launch-browser. Tools that open a page through
+# $BROWSER (gh, Python's webbrowser and the sign-in flows built on it) then hand the link to
+# `tapestry link`, which opens it in the user's own browser window, never one an agent holds. A
+# command of its own because those tools run $BROWSER as a single program with the URL after it.
+# Runs the tapestry beside it, so a dev-mode link runs the checkout's.
+
+exec "$(dirname "$(readlink -f "$0")")/tapestry" link "$@"

@@ -64,7 +64,8 @@
 #   tapestry glasses-simulate  Say whether it is on, where, and for how long
 #   tapestry link [URL...]   Open web links in your own browser window, never an agent's (none:
 #                            open the browser); what Omarchy's browser entry runs for web links
-#                            while tapestry is enabled
+#                            while tapestry is enabled, and terminal tools' $BROWSER
+#                            (tapestry-link) runs
 #   tapestry agent home      For a coding agent: the tapestry workspace it was started from.
 #                            Every agent verb exits 4 when the agent wasn't started from a
 #                            tapestry and has none attached, and 5 when it must run outside the
@@ -208,6 +209,15 @@ LINK_ENTRY="${XDG_DATA_HOME:-$HOME/.local/share}/applications/omarchy-browser.de
 LINK_SAVED="$STATE_HOME/tapestry/link-exec"
 LINK_EXEC_TAPESTRY="tapestry link %U"
 LINK_EXEC_OMARCHY="omarchy-launch-browser %U"
+# Terminal tools (gh, Python's webbrowser) skip that entry: they run $BROWSER, which Omarchy's
+# bash setup sets to omarchy-launch-browser in each interactive shell, and only there (set for the
+# whole session, it would stop xdg-settings changing the default browser). So while tapestry is
+# enabled a line in ~/.bashrc, after Omarchy's, makes it tapestry-link (`tapestry link`), and only
+# when it is Omarchy's own and tapestry-link is installed: a BROWSER of the user's own stays, and a
+# line left behind by a package removed without `disable` does nothing.
+BASHRC="$HOME/.bashrc"
+LINK_BASHRC_MARK="# tapestry: terminal tools' web links go through tapestry link; 'tapestry disable' removes this line"
+LINK_BASHRC_LINE="if [[ \${BROWSER:-} == omarchy-launch-browser ]] && command -v tapestry-link >/dev/null; then BROWSER=tapestry-link; fi $LINK_BASHRC_MARK"
 HYPRLAND_BIN=${OMARCHY_CANVAS_HYPRLAND:-/usr/bin/Hyprland}
 YAY=${OMARCHY_CANVAS_YAY:-yay}
 # install.sh, as the package ships it: downloads and installs prebuilt packages (or builds the
@@ -277,7 +287,7 @@ THEME_HOOK="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/hooks/theme-set.d/60-tapes
 # watcher at the checkout. All user-level; nothing under /usr changes.
 DEV_STATE="$STATE_HOME/tapestry/dev"
 DEV_BIN="$STATE_HOME/tapestry/dev-bin"
-DEV_COMMANDS=(tapestry tapestry-layout-toggle)
+DEV_COMMANDS=(tapestry tapestry-layout-toggle tapestry-link)
 DEV_MARK='-- tapestry dev:'
 PASSKEY_UNIT="passkey-push.service"
 PASSKEY_DROPIN="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$PASSKEY_UNIT.d/tapestry-dev.conf"
@@ -716,6 +726,7 @@ cmd_refresh() {
   if [[ -f $STUB ]]; then
     skill_sync
     link_register
+    link_shell_register
     agent_tools_prepare
   fi
   welcome_upgrade
@@ -1146,6 +1157,40 @@ link_unregister() {
   rm -f "$LINK_SAVED"
 }
 
+# Writes ~/.bashrc in place (so one that is a link stays one) without tapestry's line, found by its
+# mark, and with LINE at its end when one is given.
+bashrc_write() { # bashrc_write [LINE]
+  local tmp rc=0
+  tmp=$(mktemp "${TMPDIR:-/tmp}/tapestry-bashrc.XXXXXX") || return 1
+  # grep exits 1 when it keeps no line: a file of nothing but tapestry's.
+  grep -vF -- "$LINK_BASHRC_MARK" "$BASHRC" >"$tmp" || (($? == 1)) || rc=1
+  if ((rc == 0)) && [[ -n ${1:-} ]]; then
+    printf '%s\n' "$1" >>"$tmp" || rc=1
+  fi
+  if ((rc == 0)); then cat "$tmp" >"$BASHRC" || rc=1; fi
+  rm -f "$tmp"
+  return "$rc"
+}
+
+# enable and refresh: ~/.bashrc ends with LINK_BASHRC_LINE (an older line of tapestry's, by its
+# mark, replaced); nothing is written when the line is there already. No ~/.bashrc: nothing to
+# do, as no Omarchy shell setup runs to set BROWSER. Not bar's, unlike the entry: Omarchy doesn't
+# write over ~/.bashrc, so a line gone is one the user removed, and only an enable or refresh of
+# theirs puts it back. Never fatal.
+link_shell_register() {
+  [[ -f $BASHRC ]] || return 0
+  ! grep -qxF -- "$LINK_BASHRC_LINE" "$BASHRC" 2>/dev/null || return 0
+  bashrc_write "$LINK_BASHRC_LINE" 2>/dev/null ||
+    echo "tapestry: couldn't add tapestry's line to $BASHRC, so links from terminal tools (gh, Python) may still land in an agent's browser window" >&2
+}
+
+# disable: tapestry's line (by its mark) leaves ~/.bashrc; the rest stays as it was.
+link_shell_unregister() {
+  [[ -f $BASHRC ]] && grep -qF -- "$LINK_BASHRC_MARK" "$BASHRC" 2>/dev/null || return 0
+  bashrc_write 2>/dev/null ||
+    echo "tapestry: couldn't remove tapestry's line from $BASHRC (it ends with \"$LINK_BASHRC_MARK\"); remove it yourself" >&2
+}
+
 # Status: whether web links go through `tapestry link`.
 link_status() {
   local exec
@@ -1160,6 +1205,13 @@ link_status() {
     echo "web links: not through tapestry: Omarchy's browser entry was copied over (it runs ${exec:-nothing}); 'tapestry refresh' takes it back"
   else
     echo "web links: Omarchy's own (its browser entry runs ${exec:-nothing})"
+  fi
+  if [[ -f $BASHRC ]] && grep -qxF -- "$LINK_BASHRC_LINE" "$BASHRC" 2>/dev/null; then
+    echo "terminal tools' links: through tapestry (a line in $(home_short "$BASHRC") sets BROWSER=tapestry-link in new terminals)"
+  elif [[ -f $STUB && -f $BASHRC ]]; then
+    echo "terminal tools' links: not through tapestry ($(home_short "$BASHRC") has no line of tapestry's); 'tapestry refresh' adds it"
+  else
+    echo "terminal tools' links: Omarchy's own (BROWSER=omarchy-launch-browser)"
   fi
 }
 
@@ -1263,8 +1315,8 @@ link_deliver() {
 # refresh's part, and disable's.
 cmd_link() {
   case ${1:-} in
-    --register) link_register; return ;;
-    --unregister) link_unregister; return ;;
+    --register) link_register; link_shell_register; return ;;
+    --unregister) link_unregister; link_shell_unregister; return ;;
   esac
   local clients claimed mine theirs
   if [[ -n ${TAPESTRY_LINK:-} ]]; then
@@ -1331,6 +1383,7 @@ cmd_enable() {
   hook_add
   theme_hook_add
   link_register
+  link_shell_register
   reload
   load_plugin
   refresh_shell
@@ -1386,6 +1439,7 @@ cmd_disable() {
   clone_remove "$WELCOME_ID"
   menu_remove
   link_unregister
+  link_shell_unregister
   theme_remove
   rm -f "$THEME_BEFORE" "$SCREEN"
   # A tapestry default would otherwise stay saved for a layout that no longer loads.

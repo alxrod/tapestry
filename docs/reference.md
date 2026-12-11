@@ -1083,6 +1083,23 @@ entry since, and save the command they found.
 which skips `omarchy-browser.desktop`, never sees tapestry, so `SUPER+B`, web apps and
 `tapestry agent open` reach the browser as before.
 
+Terminal tools go around that entry: `gh browse`, `gh auth login`, and Python's `webbrowser`
+(which sign-in flows such as `gcloud auth login` and Jupyter use) run the command in `$BROWSER`.
+Omarchy's bash setup sets `BROWSER=omarchy-launch-browser` in each interactive shell, and only
+there: set for the whole session, it would stop `xdg-settings` changing the default browser. So
+`enable` also adds one line to the end of `~/.bashrc`, after Omarchy's setup, which makes it
+`tapestry-link`, a command that runs `tapestry link`:
+
+```sh
+if [[ ${BROWSER:-} == omarchy-launch-browser ]] && command -v tapestry-link >/dev/null; then BROWSER=tapestry-link; fi # tapestry: …
+```
+
+It changes only Omarchy's own value, so a `BROWSER` you set yourself stays, and it does nothing
+once the package is gone. `refresh` adds it back if it is missing; `bar` doesn't, so a line you
+delete stays deleted until you run `enable` or `refresh`. `disable` removes it, and the rest of
+`~/.bashrc` stays as it was (a link stays a link). Terminals already open keep the old value until
+you open a new one. `tapestry status` says which it is (`terminal tools' links:`).
+
 Limits:
 
 - No `omarchy-browser.desktop` in `~/.local/share/applications` (an Omarchy that doesn't route
@@ -1100,10 +1117,11 @@ Limits:
   the browser puts it.
 - The plugin doesn't say which windows an agent held once and let go. A hidden window that isn't
   claimed now may be one, and it is picked when no visible window of yours is open.
-- Links from tools that open the browser through `$BROWSER` (Omarchy sets it to
-  `omarchy-launch-browser`: `gh browse`, Python's `webbrowser`, `git web--browse`) and from
-  Omarchy's own direct callers of `omarchy-launch-browser` (`omarchy-clipboard-open`, the Tailscale
-  and Agents panels) go around the entry, so they can still land in an agent's window.
+- Omarchy's own direct callers of `omarchy-launch-browser` (opening a copied URL with
+  `omarchy-clipboard-open`, the Tailscale panel's sign-in, the Agents panel's add-account button)
+  go around both, so their links can still land in an agent's window.
+- `$BROWSER` is set only in bash started with `~/.bashrc`. Another shell (zsh, fish), or a
+  `~/.bashrc` that doesn't run Omarchy's setup, keeps whatever it sets.
 - Removing the package without `tapestry disable` leaves the entry running `tapestry link`, which
   is gone with it, so web links stop opening until the entry is Omarchy's again:
   `omarchy-refresh-applications` copies Omarchy's launchers back, this entry included (or copy it

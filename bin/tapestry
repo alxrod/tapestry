@@ -1923,7 +1923,7 @@ AGENT_ATTACH_HINT="run \`tapestry agent attach\` first: it gives this session a 
 # in borrow that app's focus through the plugin's `tapestry-focus-borrow` instead of being refused
 # (the fork's focus-borrow branch). A named agent's cursor takes the colour tapestry gives the agent
 # (`color=` after `agent=`; the fork's agent-colour branch).
-DESKPILOT_PIN=7d77d5731409d2dea87c3cd4a4ad49a9da449f7e
+DESKPILOT_PIN=625cde82896bdcb636742826a874614c94167a59
 DESKPILOT_SPEC="deskpilot @ git+https://github.com/alxrod/deskpilot@$DESKPILOT_PIN"
 # deskpilot's REQUEST_BYTES: the longest request Hyprland reads in one piece. A longer key sequence
 # is staged ahead in parts that size (deskpilot's Plugin._keys).
@@ -3047,16 +3047,25 @@ deskpilot_ready() {
 # wait on (`deskpilot wait N`), since hyprctl stops reading after five seconds. Exits on a refusal,
 # and on an action still pending after DESKPILOT_WAIT_SECONDS.
 dp_call() {
-  local reply ticket error since=$SECONDS
+  dp_try "$@" || agent_fail 1 "deskpilot refused: $DP_ERROR"
+}
+
+# dp_call, except that deskpilot's own refusal returns 1 with DP_ERROR and DP_CODE (its "code":
+# owns_clipboard, uncertain, ...) set, for a caller that has another way. Everything else exits.
+DP_ERROR="" DP_CODE=""
+dp_try() {
+  local reply ticket since=$SECONDS
+  DP_ERROR="" DP_CODE=""
   reply=$(hyprctl -- deskpilot "$@" 2>&1) || true
   while :; do
     [[ $reply != "unknown request" ]] || agent_fail 1 "deskpilot's plugin is no longer loaded; run the command again"
     jq -e 'type == "object"' >/dev/null 2>&1 <<<"$reply" || agent_fail 1 "unexpected answer from deskpilot: ${reply:0:200}"
     if ! jq -e '.ok == true' >/dev/null <<<"$reply"; then
-      error=$(jq -r '.error // "refused"' <<<"$reply")
+      DP_ERROR=$(jq -r '.error // "refused"' <<<"$reply")
+      DP_CODE=$(jq -r '.code // ""' <<<"$reply")
       # A build of other source than the pin's may take other requests.
-      [[ $error != usage:* ]] || agent_fail 1 "incompatible deskpilot build loaded; '$DP plugin load' replaces it (it answered: $error)"
-      agent_fail 1 "deskpilot refused: $error"
+      [[ $DP_ERROR != usage:* ]] || agent_fail 1 "incompatible deskpilot build loaded; '$DP plugin load' replaces it (it answered: $DP_ERROR)"
+      return 1
     fi
     ticket=$(jq -r '.pending // empty' <<<"$reply")
     [[ -n $ticket ]] || return 0
@@ -3262,13 +3271,67 @@ agent_type() {
     deskpilot_ready
     agent_mark "$AGENT_TARGET_ADDR" || exit 1
   fi
-  local method=keys
-  [[ $kind != text ]] || method=$(agent_text_method "$AGENT_TARGET_ADDR")
-  case $method in
-    paste* | ime) agent_type_chunk "$AGENT_TARGET_ADDR" "$method" "$input" ;;
-    *) dp_keys "$AGENT_TARGET_ADDR" "${words[@]}" ;;
-  esac
+  if [[ $kind == text ]]; then
+    agent_type_text "$AGENT_TARGET_ADDR" "$input" "${words[@]}"
+  else
+    dp_keys "$AGENT_TARGET_ADDR" "${words[@]}"
+  fi
   agent_mark_after "$AGENT_TARGET_ADDR"
+}
+
+# TEXT (with its key WORDS) to ADDR once accessibility didn't take it, printing the route taken:
+# - The app's method (plugin:tapestry:focus_borrow's method:, paste unless set): a paste offers the
+#   text to ADDR's app alone and sends one chord, whatever the length, ctrl+shift+v in a window
+#   tagged terminal (as Omarchy's universal paste picks). deskpilot keeps the offer until the app
+#   has read it, and never holds the user's input more than 150 ms meanwhile. ime commits it while
+#   borrowing the user's focus, so it applies only then; keys type it.
+# - Keys when deskpilot refuses the paste before offering anything (owns_clipboard: the app holds the
+#   user's clipboard and would paste that). Any other refusal may come after the offer, so it stops
+#   rather than risk the text twice; `uncertain` says the paste may not have landed.
+# Keys send a newline as Return, which can submit a form, and so does a terminal reading a paste
+# without bracketed paste: multi-line text is refused on those routes.
+agent_type_text() {
+  local addr=$1 text=$2
+  shift 2
+  local method terminal=false chord
+  # Text that is only line breaks is Return presses: a paste of it would press nothing.
+  if [[ -z ${text//[$'\r\n']/} ]]; then
+    dp_keys "$addr" "$@"
+    echo "typed by keys (only line breaks, so Return)"
+    return
+  fi
+  method=$(agent_text_method "$addr")
+  if jq -e '(.tags // []) | any(startswith("terminal"))' >/dev/null 2>&1 <<<"$AGENT_TARGET"; then terminal=true; fi
+  case $method in
+    keys)
+      dp_keys "$addr" "$@"
+      echo "typed by keys (the app's method)"
+      return
+      ;;
+    ime)
+      agent_type_chunk "$addr" ime "$text"
+      echo "typed by ime (borrowing the app's focus)"
+      return
+      ;;
+  esac
+  chord=${method#paste }
+  if $terminal && [[ $chord == ctrl+v ]]; then chord=ctrl+shift+v; fi
+  if [[ $text == *$'\n'* ]] && $terminal; then
+    agent_fail 1 "$addr is a terminal, and a pasted newline can run a command there; send the lines one at a time"
+  fi
+  if agent_type_chunk "$addr" "paste $chord" "$text" try; then
+    echo "typed by paste ($chord)"
+    return
+  fi
+  case $DP_CODE in
+    owns_clipboard) ;;
+    uncertain) agent_fail 1 "the paste may not have landed: $DP_ERROR" ;;
+    *) agent_fail 1 "deskpilot refused: $DP_ERROR" ;;
+  esac
+  [[ $text != *$'\n'* ]] ||
+    agent_fail 1 "the paste was refused ($DP_ERROR), and keys would send each newline as Return; send the lines one at a time"
+  dp_keys "$addr" "$@"
+  echo "typed by keys (the paste was refused: $DP_ERROR)"
 }
 
 # Text by accessibility first (tapestry-a11y-text), for a GTK or Qt window with one text field the
@@ -3302,36 +3365,42 @@ agent_a11y_text() {
 }
 
 # How text goes to ADDR: the plugin's per-app method (plugin:tapestry:focus_borrow's method: and
-# chord:), when the user is in ADDR's app so that sending it borrows their focus. Otherwise keys,
-# which borrow nothing and work everywhere. Prints keys, ime, or paste CHORD.
+# chord:); paste with ctrl+v from a plugin without the broker. ime only while the user is in ADDR's
+# app, so that sending it borrows their focus (deskpilot commits it only then); paste otherwise.
+# Prints keys, ime, or paste CHORD.
 agent_text_method() {
-  local verdict method
-  verdict=$(hyprctl -- tapestry-focus-borrow check "$1" 0 2>/dev/null | jq -r '.verdict // empty' 2>/dev/null) || true
-  [[ $verdict == borrow || $verdict == wait ]] || { echo keys; return; }
+  local method verdict
   method=$(hyprctl -- tapestry-focus-borrow method "$1" 2>/dev/null |
-    jq -r 'if .method == "paste" then "paste \(.chord)" elif .method == "ime" then "ime" else "keys" end' 2>/dev/null) || true
-  echo "${method:-keys}"
+    jq -r 'if .method == "paste" then "paste \(.chord)" elif .method == "ime" then "ime" elif .method == "keys" then "keys" else empty end' 2>/dev/null) || true
+  if [[ $method == ime ]]; then
+    verdict=$(hyprctl -- tapestry-focus-borrow check "$1" 0 2>/dev/null | jq -r '.verdict // empty' 2>/dev/null) || true
+    [[ $verdict == borrow || $verdict == wait ]] || method=""
+  fi
+  echo "${method:-paste ctrl+v}"
 }
 
-# TEXT to ADDR in one piece while the app's focus is borrowed: a paste (the text offered to that app
-# alone, then CHORD; the user's clipboard stays theirs) or one input-method commit. A newline is
-# text here, not a Return key.
+# TEXT to ADDR in one piece: a paste (the text offered to that app alone, then CHORD; the user's
+# clipboard stays theirs) or one input-method commit while the app's focus is borrowed. A newline
+# is text here, not a Return key. With a fourth argument `try`, deskpilot's refusal returns 1
+# (DP_CODE, DP_ERROR) instead of exiting.
 agent_type_chunk() {
-  local addr=$1 method=$2 text=$3 file events line
+  local addr=$1 method=$2 text=$3 mode=${4:-} file events line rc=0
   file=$(mktemp "$AGENT_RUNTIME/tapestry-agent-text.XXXXXX") || agent_fail 1 "couldn't write the text to paste"
   # shellcheck disable=SC2064 # the path now: the trap runs after this function returns or fails
   trap "rm -f -- '$file'" EXIT
   printf '%s' "$text" >"$file"
   if [[ $method == ime ]]; then
     events=(+42 -42)
-    dp_call ime "$addr" hidden "$file" "$AGENT_KEY_HOLD_MS" "$AGENT_KEY_GAP_MS" none "${events[@]}"
+    dp_try ime "$addr" hidden "$file" "$AGENT_KEY_HOLD_MS" "$AGENT_KEY_GAP_MS" none "${events[@]}" || rc=1
   else
     line=$(agent_key_words chord "${method#paste }") || agent_fail 1 "couldn't read the paste chord ${method#paste }"
     [[ $line != '!'* ]] || agent_fail 1 "${line#!}"
     read -r -a events <<<"$line"
-    dp_call paste "$addr" hidden "$file" "$AGENT_KEY_HOLD_MS" "$AGENT_KEY_GAP_MS" none "${events[@]}"
+    dp_try paste "$addr" hidden "$file" "$AGENT_KEY_HOLD_MS" "$AGENT_KEY_GAP_MS" none "${events[@]}" || rc=1
   fi
   rm -f "$file"
+  ((rc == 0)) || [[ $mode == try ]] || agent_fail 1 "deskpilot refused: $DP_ERROR"
+  return $rc
 }
 
 # claim --home ADDR [NAME]: claim the window, then move it to the home workspace without following

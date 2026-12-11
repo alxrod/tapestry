@@ -1631,32 +1631,40 @@ onblur validation, a typing indicator stopping). Caret and selection come back a
 
 | Setting (`hl.config({ plugin = { tapestry = { ... } } })`) | Default | What |
 | --- | --- | --- |
-| `focus_borrow` | `""` | Per-app rules, first match wins: `APP=borrow\|wait-until-user-leaves-app\|refuse [idle:MS] [wait:MS] [method:keys\|paste\|ime] [chord:CHORD]; ...`. `APP` is a class glob (`*`, `?`); `*=...` sets the rest. Defaults: `borrow idle:1500 wait:30000 method:keys chord:ctrl+v` |
+| `focus_borrow` | `""` | Per-app rules, first match wins: `APP=borrow\|wait-until-user-leaves-app\|refuse [idle:MS] [wait:MS] [method:keys\|paste\|ime] [chord:CHORD]; ...`. `APP` is a class glob (`*`, `?`); `*=...` sets the rest. Defaults: `borrow idle:1500 wait:30000 method:paste chord:ctrl+v` |
 | `focus_borrow_freeze` | `1` | Draw the user's window from a snapshot during a borrow |
 | `focus_borrow_defer` | `button,key,popup,ime` | Which states defer a borrow |
 | `focus_borrow_ack_every` | `32` | Key events between waits for the app's ack |
 | `focus_borrow_hold_ms`, `focus_borrow_gap_ms` | `0`, `0` | Key hold and keystroke gap while borrowed |
 | `focus_borrow_thaw_commits`, `_thaw_settle_ms`, `_thaw_max_ms` | `2`, `32`, `400` | When the snapshot goes |
 
-**Agents type with keys by default.** `paste` and `ime` are opt-in per app (`method:` in
-`focus_borrow`), and off unless set:
+**Agents paste text by default.** `tapestry agent type ADDR TEXT` sends text that accessibility
+(below) didn't take by the app's `method`:
 
-- A paste can fail without an error: the app reads the offer in its own time, and nothing tells the
-  compositor when it has pasted. An agent using it must check that the text landed (a `ui` read or
-  a screenshot of the field).
-- `ime` stays off until its interplay with fcitx5 is understood: with `--enable-wayland-ime`, a
-  user's textarea once got a run of stray Enters.
+- **`paste`**, the default, offers the text to that app alone and sends `chord`: one request
+  whatever the length, about 40 ms for 3 KB into Chrome, where keys take about three seconds. A
+  window tagged `terminal` gets `ctrl+shift+v` (as Omarchy's universal paste picks), and
+  multi-line text into one is refused, since a pasted newline can run a command. The user's
+  clipboard stays theirs. If the app owns it (they last copied there), the app would paste that
+  instead, so deskpilot refuses with `owns_clipboard` before offering anything, and `type` falls
+  back to keys (refusing multi-line text, whose newlines keys would send as Return). Any other
+  refusal stops `type`, as the text may already be offered.
+- **`keys`** types it, for an app a paste doesn't suit.
+- **`ime`** commits the text in one text-input-v3 `commit_string`, only while borrowing the user's
+  focus (otherwise it's pasted). Chrome and Electron accept it only when started with
+  `--enable-wayland-ime`, and it stays opt-in until its interplay with fcitx5 is understood: with
+  `--enable-wayland-ime`, a user's textarea once got a run of stray Enters.
 
-`tapestry agent type` uses the app's `method` when the user is in the window's app:
+A newline is text in a paste or commit, not a Return key. The output says which route the text
+took (`typed by paste (ctrl+v)`).
 
-- **`paste`** offers the text to that app alone and sends `chord` (`ctrl+shift+v` for a terminal).
-  The user's clipboard stays theirs. If the app itself owns it, it is first copied byte for byte in
-  every type and served by the compositor.
-- **`ime`** commits the text in one text-input-v3 `commit_string`. Chrome and Electron accept it
-  only when started with `--enable-wayland-ime`.
-- **`keys`** types it.
-
-A newline is text in a paste or commit, not a Return key.
+deskpilot keeps a paste's offer until the app has read it for the chord (some 25 ms in Chrome),
+including when the user moves into the app meanwhile, so the user's clipboard never lands in the
+agent's page. The user's own paste into that app waits for it, never more than 150 ms. If the
+app is still busy then, it is offered no clipboard until the agent's paste lands: the user's paste
+pastes nothing (they paste again), and `type` exits 1 saying the agent's may not have landed.
+deskpilot holds no other input of the user's for a paste, and a borrowed keystroke the app is slow
+to acknowledge gives way after 140 ms, so the user is never held up more than 150 ms.
 
 **Before any of these, accessibility.** For a GTK or Qt window (GNOME and KDE apps), `type` first
 asks `tapestry-a11y-text` (`/usr/lib/omarchy-tapestry`, with hypruse's accessibility module) to put
@@ -1683,10 +1691,10 @@ its fields, so a Qt field that doesn't say gets the text whole first: a Qt Quick
 breaks back as U+2029 and keeps them; any other field is put back and gets the text without them.
 Text that is only line breaks goes by keys, which press Return.
 
-Otherwise nothing is sent, and `type` goes on with the method above; so it does when the text was
-sent but the field read back unchanged (a Qt web view's field takes none). If the field takes the
+Otherwise nothing is sent, and `type` goes on with the method above (a paste, by default); so it
+does when the text was sent but the field read back unchanged (a Qt web view's field takes none). If the field takes the
 text differently (a length limit, a filter), the helper puts back what it held and `type` exits 1
-rather than send it again by keys; if the put-back doesn't hold, the error says to check the field.
+rather than send it again; if the put-back doesn't hold, the error says to check the field.
 
 ## Layout
 

@@ -6,8 +6,8 @@ description: >
   will want to look at themselves: "show me options", "find me", "compare",
   "plan a trip", flights or trains to pick from, restaurants or bars to choose
   between. Research with web search and fetch tools, not browser windows;
-  open an option's page in the Map (grouped in unlabelled clusters) once you
-  have decided to include it; and present one thing in the user's working
+  open an option's page in the Map, in a titled window group per kind
+  ("Flights", "Hotels", "Restaurants"), once you have decided to include it; and present one thing in the user's working
   set, the finished result page, at the end. Bookings stop at the final confirm step. A plain factual question
   doesn't qualify. Needs the tapestry-agent skill: load it first.
 license: MIT
@@ -36,8 +36,8 @@ doesn't apply, so answer in text.
 |---|---|---|
 | research: finding and comparing candidates | web search, fetch and your other non-computer-use tools | no window |
 | a working window, only when you need a real browser (a site that needs one or blocks fetching, a booking to drive) | `tapestry agent open -- URL` | map mode, never in the working set, never an option; `tapestry agent close ADDR` when done |
-| an option you have decided to include | `tapestry agent open --group G -- URL`, as soon as you decide | map mode, in its Map group |
-| a decided option already open as a working window (a booking at its review screen, a flight at its cart) | `tapestry agent place ADDR --map --group G` | map mode, in its Map group |
+| an option you have decided to include | `tapestry agent open --group TITLE -- URL`, as soon as you decide | map mode, in its window group |
+| a decided option already open as a working window (a booking at its review screen, a flight at its cart) | `tapestry agent place ADDR --map --group TITLE` | map mode, in its window group |
 | the finished product (the itinerary page) | `tapestry agent place PAGE_ADDR --working`, alone, last | the user's working set |
 
 Run every command one at a time, waiting for each. Keep working windows few
@@ -50,7 +50,7 @@ few").
 |---|---|
 | options the user will look at and pick from: "show me", "find me options", "compare", "plan a trip", "where should we eat" | this skill |
 | a plain factual question: "how long is the train to New York?", "what time does it open?" | answer in text; open nothing |
-| one known page: "open the Amtrak site" | `tapestry agent open -- URL`; no clusters |
+| one known page: "open the Amtrak site" | `tapestry agent open -- URL`; no group |
 
 ## 2. Research with tools, then open each option you decide on
 
@@ -68,22 +68,29 @@ then, even while you are still working on the rest: the Map fills in as
 you decide, not as you explore.
 
 ```bash
-tapestry agent open --group bars -- URL                 # an option you decided on
-tapestry agent place ADDR --map --group restaurants     # one already open as a working window, e.g. a staged booking
+tapestry agent open --group Bars -- URL                 # an option you decided on
+tapestry agent place ADDR --map --group Restaurants     # one already open as a working window, e.g. a staged booking
 ```
 
 Each option is one window showing that one candidate, never a search
 results page that lists several, and never a page you are still deciding
-about. Clusters carry no labels and no titles; don't add any (no title
-pages, no note windows): position is the grouping.
+about. Options go into titled window groups, one per kind, and the title is
+the label the user reads on the group's card: title it as they would say it
+("Flights", "Trains", "Hotels", "Restaurants", "Bars"; "Return flights" for
+a second leg), and use the same title for every option of that kind so they
+share one group (a title matches in any case). Don't add title pages or note
+windows. Window groups are shared by title (see `tapestry-agent`): a
+"Flights" group already in the Map is the one you add to. `open --json`
+prints the card with its group's id (`window_group`); after a title is
+refused as several groups' (exit 1), use the id of the one you mean.
 
 | group | at most |
 |---|---|
-| `flights` | 3 flights |
-| `trains` | 3 trains |
-| `restaurants` | 4 restaurants |
-| `bars` | 4 bars |
-| another kind (`hotels`: a short lowercase key) | 4 |
+| Flights | 3 flights |
+| Trains | 3 trains |
+| Restaurants | 4 restaurants |
+| Bars | 4 bars |
+| another kind (Hotels: a title in words) | 4 |
 
 Never put more than that in a group. When a better candidate turns up for a
 full group, **swap, don't add**: `tapestry agent close ADDR` the weaker
@@ -92,7 +99,11 @@ option's window, then open the better one into the group.
 `open` prints the address and nothing else on stdout. Exit 4 is either no
 home (as for every verb) or no window for the page within 15 seconds: run it
 once more, then skip that option. `place` exits 1 when the window can't go
-there (stderr says why).
+there (stderr says why). Don't move option windows within their group. If it
+helps the user, place the groups themselves: `tapestry agent group list`
+shows each group's card (`ID PARENT X Y W H TITLE`, in Map world units), and
+`tapestry agent place gN X Y` moves one, say the transport groups to one side
+of the result page and the places to the other.
 
 ## 3. Write the result as one HTML page
 
@@ -112,7 +123,7 @@ setInterval(() => { if (!document.hasFocus()) { sessionStorage.setItem("y", scro
 ```
 
 Link every option it mentions to its page. Open the page early (it stays
-Map-only until step 4), so the clusters gather around it:
+Map-only until step 4), in no group:
 
 ```bash
 tapestry agent open --app -- file:///home/USER/Documents/tapestry/nyc-new-year.html   # prints its address
@@ -154,7 +165,7 @@ When the user asks you to book, or the plan says to, do it in a window you
 screen, keep switching to other sites or providers when one blocks you (at
 least three before you call it blocked), and stop before the final button.
 Then put that window in its group: `tapestry agent place ADDR --map --group
-G` (step 2). It stays in the Map; never in working mode.
+TITLE` (step 2). It stays in the Map; never in working mode.
 
 - **Always stop at the final confirm step.** Never press the final
   confirm, book, pay, reserve or place-order button. Never complete a real

@@ -5808,7 +5808,7 @@ void TestAgentPlacesGroupCards() {
 }
 
 // The close X sits at the right end of every card's title bar, a group's too. The minus sits left
-// of it on a window's card inside a group; a window's card at the top and every group's card have
+// of it on a window's card inside a group and on every group's card; a window's card at the top has
 // none.
 void TestCardHeaderBadges() {
   PresentedCard card;
@@ -5829,21 +5829,19 @@ void TestCardHeaderBadges() {
   CHECK(hitCardControl(card, {inside.close_badge.x + 5, inside.close_badge.y + 5}, true) ==
         CardControlHit::kClose);
 
-  // A group's card: the X where a window's is, and no minus, at the top as inside a group. Its
-  // title (with the pencil's room) runs up to the X, as a window's at the top does.
+  // A group's card: the X where a window's is and a minus where a window's inside a group is, at
+  // the top as inside a group. Its title (with the pencil's room) stops short of the minus.
   card.window = groupCardId(3);
   for (const bool nested : {false, true}) {
     const auto group = computeCardHeaderLayout(card, nested);
     CHECK(group.close_badge == top.close_badge);
-    CHECK(group.minus_badge.width == 0);
+    CHECK(group.minus_badge == inside.minus_badge);
     CHECK(std::abs(group.title_text.x - top.title_text.x) < 1e-9);
-    CHECK(std::abs(group.title_text.right() + kBadgeSizeDip + kPencilGapDip - top.title_text.right()) < 1e-9);
-    CHECK(group.pencil_badge.right() <= group.close_badge.x);
+    CHECK(std::abs(group.title_text.right() + kBadgeSizeDip + kPencilGapDip - inside.title_text.right()) < 1e-9);
+    CHECK(group.pencil_badge.right() <= group.minus_badge.x);
     CHECK(hitCardControl(card, {group.close_badge.x + 5, group.close_badge.y + 5}, nested) ==
           CardControlHit::kClose);
-    // Where a window's minus would be inside a group: no minus (the pencil, before the title is
-    // measured, sits at the end of the title's room, there).
-    CHECK(hitCardControl(card, minus, nested) != CardControlHit::kMinus);
+    CHECK(hitCardControl(card, minus, nested) == CardControlHit::kMinus);
   }
   // A stacked card keeps its stack badge left of them.
   card.window = 4301;
@@ -6380,7 +6378,7 @@ void TestGroupCardPencil() {
   const auto unmeasured = computeCardHeaderLayout(card);
   CHECK(unmeasured.pencil_badge.width > 0);
   CHECK(unmeasured.title_text.right() <= unmeasured.pencil_badge.x);
-  CHECK(unmeasured.pencil_badge.right() <= unmeasured.close_badge.x);
+  CHECK(unmeasured.minus_badge.width > 0 && unmeasured.pencil_badge.right() <= unmeasured.minus_badge.x);
 
   const auto short_title = computeCardHeaderLayout(card, false, 60.0);
   CHECK(short_title.title_text == unmeasured.title_text);  // the title's room doesn't depend on it
@@ -6393,6 +6391,9 @@ void TestGroupCardPencil() {
   const Point on_pencil{short_title.pencil_badge.x + 4, short_title.pencil_badge.y + 4};
   CHECK(hitCardControl(card, on_pencil, false, 60.0) == CardControlHit::kPencil);
   CHECK(hitCardControl(card, on_pencil, false, 200.0) == CardControlHit::kNone);  // the pencil moved on
+  // However long the title, the minus stays the minus: the title is cut short before the pencil's room.
+  const Point on_minus{short_title.minus_badge.x + 4, short_title.minus_badge.y + 4};
+  CHECK(hitCardControl(card, on_minus, false, 5000.0) == CardControlHit::kMinus);
   CHECK(hitCardControl(card, {short_title.close_badge.x + 4, short_title.close_badge.y + 4}, false, 60.0) ==
         CardControlHit::kClose);
 

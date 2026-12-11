@@ -360,6 +360,9 @@ struct NavResult {
   // viewedLevel() is not what it was before the call: whatever the action, the engine changed
   // (levelsGeneration() moved too). For kCloseMap and kCommitted the Map is closing anyway.
   bool level_changed = false;
+  // The level changed under a group op (the group viewed emptied and went), not by moving between
+  // levels: the Map shows the new one at once, without the move between them (session.cpp).
+  bool forced = false;
   WorkingSetDiff diff;  // kCloseMap and kCommitted
 };
 

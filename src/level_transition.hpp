@@ -94,9 +94,10 @@ inline holodesk::canvas::Bounds mix(const holodesk::canvas::Bounds& a, const hol
 
 // The frame `move` of the way from the places `from` to `to` (on the move's curve; a curve that
 // overshoots may take it past 1) and `fade` of the way (evenly, 0 to 1), in drawing order: what
-// fades out first, then what fades in, then what moves, on top, outer before inner as `to` has
-// them. A moving item isn't held to a group's body on its way: only to `draw_box`. Whatever has
-// faded wholly out is left out.
+// fades out first, under everything, then everything of the level shown in its own order, what
+// fades in and what moves alike, so a group's card is drawn before the members inside it and the
+// last frame is drawn as the Map draws that level. A moving item isn't held to a group's body on
+// its way: only to `draw_box`. Whatever has faded wholly out is left out.
 inline std::vector<Drawn> blend(const Places& from, const Places& to, double move, double fade,
                                 const holodesk::canvas::Bounds& draw_box) {
   fade = std::clamp(fade, 0.0, 1.0);
@@ -114,14 +115,13 @@ inline std::vector<Drawn> blend(const Places& from, const Places& to, double mov
     keep(q, Role::kLeaving);
   }
   for (const auto& p : to) {
-    if (was.contains(p.item)) continue;
-    Place q = p;
-    q.alpha = p.alpha * fade;
-    keep(q, Role::kArriving);
-  }
-  for (const auto& p : to) {
     const auto it = was.find(p.item);
-    if (it == was.end()) continue;
+    if (it == was.end()) {
+      Place q = p;
+      q.alpha = p.alpha * fade;
+      keep(q, Role::kArriving);
+      continue;
+    }
     const Place& a = *it->second;
     Place q = p;
     q.rect = mix(a.rect, p.rect, move);

@@ -6542,6 +6542,18 @@ void TestLevelTransition() {
   CHECK(find(end, 3)->place.rect == inside[0].rect && find(end, 3)->place.card == 1.0);
   CHECK(find(end, groupCardId(5))->place.card == 1.0 && find(end, 6)->place.card == 0.0);
 
+  // A group's members that only the level shown has (its thumbnail was too small to hold them) are
+  // drawn after its card, not under its body.
+  const lt::Places closed{inside[2]};  // group 5's card alone, its window not drawn
+  const auto opening = lt::blend(closed, inside, 0.5, 0.5, view);
+  const auto index_of = [&](Id id) {
+    for (std::size_t i = 0; i < opening.size(); ++i)
+      if (opening[i].place.item == id) return i;
+    return opening.size();
+  };
+  CHECK(find(opening, 6)->role == lt::Role::kArriving && find(opening, groupCardId(5))->role == lt::Role::kMoving);
+  CHECK(index_of(groupCardId(5)) < index_of(6));
+
   // Climbing out is the same in reverse: the level above fades in.
   const auto back = lt::blend(inside, top, 0.3, 0.3, view);
   CHECK(find(back, 1)->role == lt::Role::kArriving && std::abs(find(back, 1)->place.alpha - 0.3) < 1e-9);

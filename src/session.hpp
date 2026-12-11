@@ -252,7 +252,9 @@ class MapSession {
   void finishMapClose(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanvasState& st, const WorkingSetDiff& diff);
   // The Map on `mon` now views another level: its engine gets the work area and its cards their
   // windows' sizes at once, rather than at the next frame, so a FrameWindow just after it lands.
-  void showViewedLevel(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanvasState& st);
+  // `cut`: any move between levels running on `mon` stops, and the level shows at once (a level a
+  // group op changed); navigation starts its own move first (beginLevelSwitch) and keeps it.
+  void showViewedLevel(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanvasState& st, bool cut = true);
   // A window left `ws_id`'s Map (closed, moved, floated, pruned): if it was the last of the window
   // group the open Map showed, the Map shows the level that held it (showViewedLevel).
   void followViewChange(WorkspaceId ws_id, WorkspaceCanvasState& st, const WindowRemoveOutcome& outcome);

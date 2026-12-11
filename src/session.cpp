@@ -773,12 +773,20 @@ void MapSession::beginLevelSwitch(PHLMONITOR mon, WorkspaceId ws_id, const Works
   next.from_camera_x = frame.camera_x;
   next.from_camera_y = frame.camera_y;
   const auto running = level_switches_.find(mon.get());
-  if (running != level_switches_.end() && running->second.workspace == ws_id && !running->second.drawn.empty()) {
+  const bool continues = running != level_switches_.end() && running->second.workspace == ws_id;
+  if (continues && !running->second.drawn.empty()) {
     // Partway through another: from where it drew everything last, its ground included.
     next.from = level_transition::placesDrawn(running->second.drawn);
     next.cards = std::move(running->second.cards);
     next.from_camera_x = running->second.camera_x;
     next.from_camera_y = running->second.camera_y;
+  } else if (continues) {
+    // Another began since the last frame and has drawn nothing yet: from where that one started.
+    next.from = std::move(running->second.from);
+    next.cards = std::move(running->second.cards);
+    next.from_frame = std::move(running->second.from_frame);
+    next.from_camera_x = running->second.from_camera_x;
+    next.from_camera_y = running->second.from_camera_y;
   } else {
     next.from = level_transition::placesOf(frame.presentation.cards, frame.draw_box,
                                            [&](GroupId g) { return levelMembers(st, g); });
@@ -830,9 +838,13 @@ void MapSession::drawLevelSwitch(Render::CRenderContext& ctx, PHLMONITOR mon, Mo
                                  double fade) {
   auto& sw = level_switches_.at(mon.get());
 
-  // 1) The ground.
+  // 1) The ground. Its pitch in world units as the ground draws it, each tile rounded to whole
+  // pixels: unrounded, the difference over two cameras thousands of units apart would move the dots
+  // off where the level left drew them on the first frame.
   const double zoom = holodesk::canvas::MapScale(frame.map_viewport);
-  const double pitch = zoom > 0.0 ? theme.dots.pitch_dip * canvasGridScale(zoom) / zoom : 0.0;
+  const auto dots =
+      computeDotGround(frame.map_viewport, frame.draw_box, frame.camera_x, frame.camera_y, mon->m_scale, theme.dots);
+  const double pitch = zoom > 0.0 && mon->m_scale > 0.0 ? dots.tile_px / (mon->m_scale * zoom) : 0.0;
   sw.camera_x = level_transition::glide(sw.from_camera_x, frame.camera_x, pitch, move);
   sw.camera_y = level_transition::glide(sw.from_camera_y, frame.camera_y, pitch, move);
   const double cam_x = frame.camera_x, cam_y = frame.camera_y;
@@ -848,14 +860,19 @@ void MapSession::drawLevelSwitch(Render::CRenderContext& ctx, PHLMONITOR mon, Mo
   sw.drawn = level_transition::blend(sw.from, to, move, fade, frame.draw_box);
   std::map<holodesk::canvas::Id, const holodesk::canvas::PresentedCard*> live;
   for (const auto& card : frame.presentation.cards) live[card.window] = &card;
-  // Its card in the level shown, else as the level left had it: a member only ever a thumbnail
-  // has none, and needs none.
-  const auto card_of = [&](holodesk::canvas::Id item) -> const holodesk::canvas::PresentedCard* {
-    if (const auto l = live.find(item); l != live.end()) return l->second;
-    if (const auto c = sw.cards.find(item); c != sw.cards.end()) return &c->second;
-    return nullptr;
+  // Its card in the level shown, else as the level left had it (`old`: that level's header, the
+  // minus inside a group): a member only ever a thumbnail has none, and needs none.
+  struct Template {
+    const holodesk::canvas::PresentedCard* card = nullptr;
+    bool old = false;
+  };
+  const auto card_of = [&](holodesk::canvas::Id item) -> Template {
+    if (const auto l = live.find(item); l != live.end()) return {l->second, false};
+    if (const auto c = sw.cards.find(item); c != sw.cards.end()) return {&c->second, true};
+    return {};
   };
   const bool inside_group = st.viewedLevel() != kTopLevel;
+  const bool left_inside_group = !sw.from_frame.breadcrumb_path.empty();  // levelPath(top) is empty
   const double now = nowMs();
   for (const auto& d : sw.drawn) {
     const auto& p = d.place;
@@ -867,12 +884,13 @@ void MapSession::drawLevelSwitch(Render::CRenderContext& ctx, PHLMONITOR mon, Mo
       // Its card's chrome as far as it is a card, its thumbnail's frame for the rest; never its
       // members, each a place of its own.
       if (p.card > 0.0)
-        if (const auto* tpl = card_of(p.item)) {
+        if (const auto* tpl = card_of(p.item).card) {
           auto card = level_transition::cardMapped(*tpl, tpl->bounds, p.rect);
-          card.opacity = alpha * p.card;
+          card.opacity = tpl->opacity * alpha * p.card;
           GroupCardLook look;
           look.workspace = frame.workspace_id;
-          look.highlight = !st.activeWindows().empty() && st.isAncestorOrSelf(group, st.tiledLevel());
+          look.highlight =
+              tpl->selected || (!st.activeWindows().empty() && st.isAncestorOrSelf(group, st.tiledLevel()));
           look.members = false;
           look.now = now;
           renderGroupCard(ctx, mon, card, st, look, frame.draw_box, theme);
@@ -884,18 +902,30 @@ void MapSession::drawLevelSwitch(Render::CRenderContext& ctx, PHLMONITOR mon, Mo
     }
     auto w = findWindowById(p.item);
     if (!w || !hc::mapped(w)) continue;
-    // A window's surface as a thumbnail draws it, the same at either end, under and over it its
-    // card's chrome scaled with it, as far as it is a card.
+    // A window: its card's chrome scaled with it, under and over it, as far as it is a card. Its
+    // surface is drawn as a card draws it (square under the title bar, the app's frame callbacks
+    // sent while it is in view) once it is more card than thumbnail, else as a thumbnail draws it,
+    // so each end matches the Map's own frame.
+    const auto tpl = card_of(p.item);
     std::optional<holodesk::canvas::PresentedCard> chrome;
-    if (p.card > 0.0)
-      if (const auto* tpl = card_of(p.item)) {
-        chrome = level_transition::cardMapped(*tpl, tpl->hits.content, p.rect);
-        chrome->opacity = alpha * p.card;
-      }
+    if (p.card > 0.0 && tpl.card) {
+      chrome = level_transition::cardMapped(*tpl.card, tpl.card->hits.content, p.rect);
+      chrome->opacity = tpl.card->opacity * alpha * p.card;
+    }
     const bool active = st.activeWindows().contains(p.item);
-    if (chrome) renderCardChromeUnder(ctx, mon, *chrome, w, active, p.clip, theme, inside_group);
-    renderThumbnail(ctx, mon, st, p.item, p.rect, p.clip, p.depth, p.corner_scale, alpha, theme);
-    if (chrome) renderCardChromeOver(ctx, mon, *chrome, w, active || chrome->selected, p.clip, theme);
+    if (chrome)
+      renderCardChromeUnder(ctx, mon, *chrome, w, active, p.clip, theme, tpl.old ? left_inside_group : inside_group);
+    if (chrome && p.card >= 0.5) {
+      auto body = *chrome;
+      body.opacity = tpl.card->opacity * alpha;
+      renderNativeCardSurface(ctx, mon, w, body, p.clip, !st.isHiddenWindow(p.item));
+    } else {
+      renderThumbnail(ctx, mon, st, p.item, p.rect, p.clip, p.depth, p.corner_scale, alpha, theme);
+    }
+    if (chrome) {
+      renderCardChromeOver(ctx, mon, *chrome, w, active || chrome->selected, p.clip, theme);
+      if (p.card >= 0.5) drawAgentDialogs(ctx, mon, *chrome, w, p.clip, theme);
+    }
   }
 
   // 3) The marquee and drop highlight; the breadcrumbs and edge markers cross-fading.
@@ -957,6 +987,11 @@ MonitorMapFrame MapSession::groundPhase(PHLMONITOR mon) {
       ground.map_viewport = it->second.map_viewport;
       ground.camera_x = it->second.camera_x;
       ground.camera_y = it->second.camera_y;
+      // While the Map moves between levels, where the switch's gliding ground has its dots.
+      if (const auto sw = level_switches_.find(mon.get()); sw != level_switches_.end() && !sw->second.drawn.empty()) {
+        ground.camera_x = sw->second.camera_x;
+        ground.camera_y = sw->second.camera_y;
+      }
       return ground;
     }
   }
@@ -1209,7 +1244,8 @@ void MapSession::finishMapClose(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanv
   postMapLeft(ws_id, st, tour::Leave::kDismiss);
 }
 
-void MapSession::showViewedLevel(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanvasState& st) {
+void MapSession::showViewedLevel(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanvasState& st, bool cut) {
+  if (cut && mon) level_switches_.erase(mon.get());
   const double now = nowMs();
   // The descent lands the tiled level's windows in their cards, which this Map doesn't show.
   descents_.erase(mon.get());
@@ -1252,12 +1288,13 @@ bool MapSession::applyNavigation(PHLMONITOR mon, WorkspaceCanvasState& st, const
       // Refused, or the Map stays: still open on another level if the move left one viewed (Esc
       // with no window anywhere goes back to the tiled level's Map and stays there).
       if (!result.level_changed || !st.mapOpen()) return false;
-      beginLevelSwitch(mon, *ws_id, st);
-      showViewedLevel(mon, *ws_id, st);
+      // A level a group op changed shows at once; any other change of level moves.
+      if (!result.forced) beginLevelSwitch(mon, *ws_id, st);
+      showViewedLevel(mon, *ws_id, st, /*cut=*/result.forced);
       return true;
     case NavAction::kSwitchedLevel:
       beginLevelSwitch(mon, *ws_id, st);
-      showViewedLevel(mon, *ws_id, st);
+      showViewedLevel(mon, *ws_id, st, /*cut=*/false);
       return true;
     case NavAction::kCloseMap:
       finishMapClose(mon, *ws_id, st, result.diff);

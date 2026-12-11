@@ -6,8 +6,8 @@ trips and restaurants in Map-only browser windows grouped by category, presents 
 beside its terminal, and drives two bookings up to (never past) the final confirm: a restaurant's
 reservation, and a return flight home (NYC to Boston on Sunday Jan 3 or Monday Jan 4 2027, the
 economical option, through Google Flights to the airline's or agency's checkout). The return
-flight joined the prompt on 2026-12-08: `prompt.txt`, `sites.env` (two return searches, cluster
-`return`), the guard's flight-purchase patterns, `GUARD.md` and the shim's return steps all
+flight joined the prompt on 2026-12-08: `prompt.txt`, `sites.env` (two return searches, window group
+`Return flights`), the guard's flight-purchase patterns, `GUARD.md` and the shim's return steps all
 carry it.
 
 Nothing here is part of the product. The product verbs the demo needs (`tapestry agent window`,

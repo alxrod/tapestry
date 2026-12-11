@@ -92,9 +92,7 @@ option's window, then open the better one into the group.
 `open` prints the address and nothing else on stdout. Exit 4 is either no
 home (as for every verb) or no window for the page within 15 seconds: run it
 once more, then skip that option. `place` exits 1 when the window can't go
-there (stderr says why). If the groups have been moved about,
-`tapestry agent arrange` lays them all out again; don't move option windows
-yourself.
+there (stderr says why).
 
 ## 3. Write the result as one HTML page
 

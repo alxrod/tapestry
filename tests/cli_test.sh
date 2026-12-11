@@ -2761,18 +2761,36 @@ check "  --working: brought into the working set (as present), not stowed" \
   '[[ $rc == 0 && $out == 0xc0 ]] && grep -q "^hyprctl -- tapestry-agent present 0xc0" "$log" && ! grep -q "tapestry-agent stow" "$log"'
 BROWSER_WINDOW_PID=1000 open_rc --map -- https://example.com/scratch
 check "  --map: the default, said out loud" '[[ $rc == 0 && $out == 0xc0 ]] && ! grep -q "tapestry-agent present\|tapestry-agent stow" "$log"'
-open_rc --working --group bars -- https://example.com/x
-check "  --working with --group: refused, nothing opened" '[[ $rc == 1 && $err == *"--group places a window in a Map group"* ]] && ! grep -q "claim-pid" "$log"'
+open_rc --working --group Bars -- https://example.com/x
+check "  --working with --group: refused, nothing opened" '[[ $rc == 1 && $err == *"--group puts a window in a window group"* ]] && ! grep -q "claim-pid" "$log"'
 open_rc --map --working -- https://example.com/x
 check "  --map with --working: usage" '[[ $rc == 1 ]] && ! grep -q "claim-pid" "$log"'
-open_rc --group Bars -- https://example.com/x
-check "  a group is a short lowercase name" '[[ $rc == 1 && $err == *"--group Bars: a group is a short lowercase name"* ]] && ! grep -q "claim-pid" "$log"'
-OMARCHY_CANVAS_ARRANGE="$root/libexec/tapestry-arrange" \
-  CARDS_REPLY='[{"address":"0xc0","state":"map","claimed":true,"placed":false,"x":50000,"y":0,"w":1268.5,"h":968.3}]' \
-  BROWSER_WINDOW_PID=1000 open_rc --group bars -- https://example.com/bar
-check "  --group: the new window joins that Map group, placed in the Map" \
-  '[[ $rc == 0 && $out == 0xc0 ]] && grep -q "^hyprctl -- tapestry-agent place 0xc0 " "$log" && grep -qx 0xc0 "$fix"/run/tapestry/agent-clusters/3-*/bars && ! grep -q "tapestry-agent present" "$log"'
-rm -rf "$fix/run/tapestry/agent-clusters"
+# --group G: the window goes into window group G once it is held, G looked up again then.
+rm -f "$fix/groups.json"
+CARDS_REPLY='[{"address":"0xc0","state":"map","claimed":true,"placed":false,"window_group":"g1","x":0,"y":0,"w":1268.5,"h":968.3}]' \
+  BROWSER_WINDOW_PID=1000 open_rc --group Bars --json -- https://example.com/bar
+check "  --group with a title no group has: a group of that title made at the top, holding the window" \
+  '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent group-create 3 0xc0 Bars" "$log" && before "tapestry-agent hold 0xc0" "group-create" && ! grep -q "tapestry-agent present\|tapestry-agent place" "$log"'
+check "  --json: its card, which names the group (window_group)" '[[ $(jq -r .window_group <<<"$out") == g1 ]]'
+: >"$log"
+BROWSER_WINDOW_PID=1000 open_rc --group bars -- https://example.com/bar2
+check "  --group with a title a group has (any case): the window joins it; prints its address" \
+  '[[ $rc == 0 && $out == 0xc0 ]] && grep -qx "hyprctl -- tapestry-agent group-move 3 g1 0xc0" "$log" && ! grep -q group-create "$log"'
+BROWSER_WINDOW_PID=1000 open_rc --group g1 -- https://example.com/bar3
+check "  --group with a group id: into that group" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent group-move 3 g1 0xc0" "$log"'
+BROWSER_WINDOW_PID=1000 open_rc --group g7 -- https://example.com/x
+check "  a group id the home doesn't have: refused, nothing opened" \
+  '[[ $rc == 1 && $err == *"no window group g7 on workspace 3"* ]] && ! grep -q "claim-pid\|^chromium" "$log"'
+echo '[{"id":"g1","title":"Bars","parent":"top","members":[],"x":0,"y":0,"w":900,"h":600},{"id":"g2","title":"BARS","parent":"top","members":[],"x":0,"y":0,"w":900,"h":600}]' >"$fix/groups.json"
+BROWSER_WINDOW_PID=1000 open_rc --group bars -- https://example.com/x
+check "  a title two groups have: refused before anything opens, listing their ids" \
+  '[[ $rc == 1 && $err == *"titled \"bars\": g1, g2"* ]] && ! grep -q "claim-pid\|^chromium" "$log"'
+BROWSER_WINDOW_PID=1000 open_rc --group "Bars -- late" -- https://example.com/x
+check "  a title with -- as a word: refused before anything opens" '[[ $rc == 1 && $err == *"-- as a word"* ]] && ! grep -q "claim-pid\|^chromium" "$log"'
+rm -f "$fix/groups.json"
+GROUP_CREATE_REPLY="in the working set: 0xc0" BROWSER_WINDOW_PID=1000 open_rc --group Bars -- https://example.com/x
+check "  filing that fails after the window opened: exit 1, naming the window and how to file it" \
+  '[[ $rc == 1 && $err == *"in the working set: 0xc0"* && $err == *"0xc0 opened Map-only, in no group"* && $err == *"group move G 0xc0"* ]]'
 BROWSER_WINDOW_PID=1000 open_rc https://example.com/trains
 check "  without --: the same" '[[ $rc == 0 && $out == 0xc0 ]] && grep -q "\[--new-window\] \[https://example.com/trains\]" "$log"'
 mv "$proc/1000" "$tmp/proc-1000" && mv "$proc/1001" "$tmp/proc-1001"
@@ -3544,225 +3562,44 @@ if command -v flock >/dev/null 2>&1; then
 fi
 rm -f "$groups_file"
 
-# Map groups: `agent place ADDR --map --group G` (and `open --group`, which places through it) and
-# `agent arrange`. The verbs they build on (agent window, open, cards, place X Y) come from other
-# changes: a fake CLI stands in for them (OMARCHY_CANVAS_AGENT_CLI), keeping the Map's cards in
-# $optfix/cards.json. open adds a Map-only card far off (x 50000) and prints its address; place
-# moves a card exactly where asked and prints `X Y`. FAKE_WINDOW: the agent's terminal (none:
-# window exits 4); FAKE_PLACE_FAILS: place refuses.
-optfix="$tmp/option"
-mkdir -p "$optfix"
-cat >"$optfix/fake-cli" <<'EOF2'
-#!/usr/bin/env bash
-st=$FAKE_AGENT
-echo "fake $*" >>"$CALLS"
-[[ ${1:-} == agent ]] || exit 1
-shift
-case ${1:-} in
-  window) [[ -n ${FAKE_WINDOW:-} ]] || { echo "tapestry: no window" >&2; exit 4; }; echo "$FAKE_WINDOW" ;;
-  open)
-    if [[ -n ${FAKE_OPEN_RC:-} ]]; then echo "tapestry: fake open fails" >&2; exit "$FAKE_OPEN_RC"; fi
-    # The app open starts keeps every descriptor open runs with: the session lock must not be one.
-    if [[ -e /proc/$$/fd/9 ]]; then echo "fake agent open: fd 9 inherited" >>"$CALLS"; fi
-    n=$(($(cat "$st/n" 2>/dev/null || echo 0) + 1))
-    echo "$n" >"$st/n"
-    addr=$(printf '0xa%03x' "$n")
-    jq --arg a "$addr" '. + [{address: $a, state: "map", claimed: true, placed: false, x: 50000, y: 0, w: 1268.5, h: 968.3}]' \
-      "$st/cards.json" >"$st/cards.new" && mv "$st/cards.new" "$st/cards.json"
-    echo "$addr" ;;
-  cards) [[ ${2:-} == --json ]] || exit 1; cat "$st/cards.json" ;;
-  place)
-    if [[ -n ${FAKE_PLACE_FAILS:-} ]]; then echo "tapestry: fake place refuses" >&2; exit 1; fi
-    # FAKE_PLACE_GROW="W H": a card placed for the first time takes its window's size, as the real
-    # one does for a page that arrived Map-only before it took the agent's window size.
-    read -r gw gh <<<"${FAKE_PLACE_GROW:-0 0}"
-    jq --arg a "$2" --argjson x "$3" --argjson y "$4" --argjson gw "$gw" --argjson gh "$gh" \
-      'map(if .address == $a then (if $gw > 0 and .placed == false then .w = $gw | .h = $gh else . end) | .x = $x | .y = $y | .placed = true else . end)' \
-      "$st/cards.json" >"$st/cards.new" && mv "$st/cards.new" "$st/cards.json"
-    echo "$3 $4" ;;
-  *) exit 1 ;;
-esac
-EOF2
-chmod +x "$optfix/fake-cli"
-export OMARCHY_CANVAS_AGENT_CLI="$optfix/fake-cli" OMARCHY_CANVAS_ARRANGE="$root/libexec/tapestry-arrange" FAKE_AGENT="$optfix"
-export FAKE_WINDOW=0x5612ab
-echo "$tapestries" >"$fix/workspaces.json"
-# The agent's terminal, in the working set: the anchor.
-anchor_card='{"address":"0x5612ab","state":"working","claimed":false,"placed":false,"x":0,"y":900,"w":1100,"h":1000}'
-echo "[$anchor_card]" >"$optfix/cards.json"
-clusters="$fix/run/tapestry/agent-clusters/3-0x5612ab"
-# win ADDR [STATE CLAIMED [AGENT]]: a window of the home, in hyprctl's clients and, with a STATE,
-# as a card in the fake Map.
-win() {
-  jq --arg a "$1" '. + [{address: $a, mapped: true, hidden: true, at: [0, 0], size: [800, 600], workspace: {id: 3, name: "3"},
-    class: "chromium", title: "Review", pid: 4321, xwayland: false, focusHistoryID: -1}]' "$fix/clients.json" >"$fix/clients.new" &&
-    mv "$fix/clients.new" "$fix/clients.json"
-  [[ -n ${2:-} ]] || return 0
-  jq --arg a "$1" --arg s "$2" --argjson c "$3" --arg n "${4:-}" '. + [{address: $a, state: $s, claimed: $c,
-    agent: (if $n == "" then null else $n end), placed: false, x: 50000, y: 0, w: 1268.5, h: 968.3}]' \
-    "$optfix/cards.json" >"$optfix/cards.new" && mv "$optfix/cards.new" "$optfix/cards.json"
+# place --map [--group G] / --working [--beside ADDR], and close: windows of the home between map
+# mode, window groups and the working set.
+win() { # win ADDR [shown]: a window of the home in hyprctl's clients, Map-only (hidden) unless shown
+  jq --arg a "$1" --argjson h "$([[ ${2:-} == shown ]] && echo false || echo true)" '. + [{address: $a, mapped: true, hidden: $h,
+    at: [0, 0], size: [800, 600], workspace: {id: 3, name: "3"}, class: "chromium", title: "Review", pid: 4321,
+    xwayland: false, focusHistoryID: -1}]' "$fix/clients.json" >"$fix/clients.new" && mv "$fix/clients.new" "$fix/clients.json"
 }
 pl() { TAPESTRY_AGENT_WORKSPACE=3 agent_rc place "$@"; }
-# grp GROUP: a new Map-only window of the home (the fake open's next address), placed in GROUP.
-grp() {
-  local a
-  a=$("$optfix/fake-cli" agent open -- x)
-  win "$a"
-  pl "$a" --map --group "$1"
-}
-# card_at ADDR: `X Y` of that card in the fake Map.
-card_at() { jq -r --arg a "$1" 'first(.[] | select(.address == $a) | "\(.x) \(.y)") // "none"' "$optfix/cards.json"; }
 clients >"$fix/clients.json"
-
+win 0xc101
+win 0xc110 shown
+rm -f "$groups_file"
 : >"$log"
-grp flights
-check "agent place --map --group: a Map window joins the group, prints its address and nothing else" \
-  '[[ $rc == 0 && $out == 0xa001 && -z $err ]] && ! grep -q "tapestry-agent stow\|tapestry-agent present" "$log"'
-check "  records it in its group's file, by home workspace and terminal" '[[ $(<"$clusters/flights") == 0xa001 ]]'
-check "  and places it left of the working set" \
-  'grep -q "^fake agent place 0xa001 " "$log" && read -r x y < <(card_at 0xa001) && jq -en "$x + 1268.5 < 0" >/dev/null'
-grp flights
-grp flights
-for n in 1 2 3; do grp trains; done
-for n in 1 2 3 4; do grp restaurants; done
-for n in 1 2 3; do grp bars; done
-cp "$optfix/cards.json" "$tmp/cards.before"
-grp bars
-check "  a window added to a group moves none placed before" \
-  '[[ $rc == 0 && $out == 0xa00e ]] && [[ $(jq -c "map(select(.address != \"0xa00e\")) | map([.address, .x, .y])" "$optfix/cards.json") == "$(jq -c "map([.address, .x, .y])" "$tmp/cards.before")" ]]'
-
-# The layout: four clusters, transport left (flights nearest), places right (restaurants nearest),
-# no cards overlapping (24 apart at least), clusters a card width + 96 apart, inside the band.
-layout_ok() {
-  python3 -I - "$optfix/cards.json" "$clusters" <<'PY'
-import json, sys, os, itertools
-cards = {c["address"]: c for c in json.load(open(sys.argv[1]))}
-groups = {g: [a for a in open(os.path.join(sys.argv[2], g)).read().split() if a in cards]
-          for g in ("flights", "trains", "restaurants", "bars") if os.path.exists(os.path.join(sys.argv[2], g))}
-def box(addrs):
-    cs = [cards[a] for a in addrs]
-    return (min(c["x"] for c in cs), min(c["y"] for c in cs), max(c["x"] + c["w"] for c in cs), max(c["y"] + c["h"] for c in cs))
-b = {g: box(a) for g, a in groups.items() if a}
-anchor = box(["0x5612ab"])
-ok = b["trains"][2] < b["flights"][0] and b["flights"][2] < anchor[0] and anchor[2] < b["restaurants"][0] and b["restaurants"][2] < b["bars"][0]
-for p, q in itertools.combinations(list(cards.values()), 2):
-    ok &= p["x"] + p["w"] + 24 <= q["x"] or q["x"] + q["w"] + 24 <= p["x"] or p["y"] + p["h"] + 24 <= q["y"] or q["y"] + q["h"] + 24 <= p["y"]
-for p, q in itertools.combinations(b.values(), 2):
-    ok &= p[2] + 1364 <= q[0] or q[2] + 1364 <= p[0]
-ok &= all(0 <= c["y"] and c["y"] + c["h"] <= 2905 for c in cards.values())
-sys.exit(0 if ok else 1)
-PY
-}
-check "the groups: flights, trains left; restaurants, bars right; apart; no overlaps; in the band" 'layout_ok'
-
-# Stale membership: a window closed since is dropped, and its slot is the next one's.
-gone_at=$(card_at 0xa009)
-jq 'map(select(.address != "0xa009"))' "$optfix/cards.json" >"$optfix/cards.new" && mv "$optfix/cards.new" "$optfix/cards.json"
-grp restaurants
-check "a closed window is dropped from its group, and the next one takes its slot" \
-  '[[ $rc == 0 && $out == 0xa00f ]] && ! grep -qx 0xa009 "$clusters/restaurants" && [[ $(grep -c . "$clusters/restaurants") == 4 && $(card_at 0xa00f) == "$gone_at" ]]'
-
-# A place that fails leaves the window where it is, recorded, and says which move failed.
-FAKE_PLACE_FAILS=1 grp hotels
-check "a failed place: exit 1, the window left where it opened, still in its group" \
-  '[[ $rc == 1 && -z $out && $err == *"couldn'"'"'t move 0xa010 (hotels) to "*" in the Map"* && $(card_at 0xa010) == "50000 0" && $(<"$clusters/hotels") == 0xa010 ]]'
-grp hotels
-check "  a group of another name is a cluster of its own, placed beyond the others (x > 9000)" \
-  '[[ $rc == 0 ]] && layout_ok && read -r x y < <(card_at 0xa011) && jq -en "$x > 9000" >/dev/null'
-
-# A page whose card comes out of place bigger than its cluster's cells (its window took the agent's
-# size): every cluster is laid out again around the sizes the cards have, and none overlaps.
-FAKE_PLACE_GROW="1700 1150" grp museums
-check "a card that place makes bigger than its cell: the groups are laid out again, still apart" \
-  '[[ $rc == 0 && $(jq ".clusters.museums.w" "$clusters/.layout.json") == 1700 ]] && layout_ok'
-
-# A group holds any number of windows: one past the size its cluster was laid out for lays the
-# groups out again around the bigger cluster.
-grp flights
-check "a 4th flight: the flights cluster grows (laid out for 4), the groups still apart" \
-  '[[ $rc == 0 && $(grep -c . "$clusters/flights") == 4 && $(jq ".clusters.flights.max" "$clusters/.layout.json") == 4 ]] && layout_ok'
-
-# arrange: everything back in its slot after the user moved cards about. A first arrange settles
-# the hotel whose place failed above.
-TAPESTRY_AGENT_WORKSPACE=3 agent_rc arrange
-check "agent arrange places what an earlier place missed" '[[ $rc == 0 && $(card_at 0xa010) != "50000 0" ]] && layout_ok'
-cp "$optfix/cards.json" "$tmp/cards.arranged"
-jq 'map(if .state == "map" then .x = (.x + 777) | .y = 0 else . end)' "$optfix/cards.json" >"$optfix/cards.new" && mv "$optfix/cards.new" "$optfix/cards.json"
-TAPESTRY_AGENT_WORKSPACE=3 agent_rc arrange
-check "agent arrange puts every window of a group back, one line per card" \
-  '[[ $rc == 0 && $(grep -c . <<<"$out") == $(cat "$clusters"/* | grep -c .) && $out == *"bars 0xa00b "* ]] && layout_ok &&
-    [[ $(jq -c "map([.address, .x, .y])" "$optfix/cards.json") == "$(jq -c "map([.address, .x, .y])" "$tmp/cards.arranged")" ]]'
-TAPESTRY_AGENT_WORKSPACE=3 agent_rc arrange --json
-check "  --json: a list of {group, address, x, y}" '[[ $rc == 0 ]] && jq -e "length > 10 and all(.[]; (.group | type) == \"string\" and (.x | type) == \"number\")" <<<"$out" >/dev/null'
-TAPESTRY_AGENT_WORKSPACE=3 agent_rc arrange --all
-check "  anything else is a usage error" '[[ $rc == 1 ]]'
-
-# No terminal (agent window exits 4): the session is the home workspace alone.
-FAKE_WINDOW="" grp bars
-check "no terminal window: the groups are kept under HOME-none" '[[ $rc == 0 && $(<"$fix/run/tapestry/agent-clusters/3-none/bars") == "$out" ]]'
-# An attached session (tapestry agent attach) has no terminal either: its name keeps its groups
-# apart from another attached session's on the same workspace.
-OMARCHY_CANVAS_AGENT_PID=810 agent_rc attach --workspace 3 --name planner
-a=$("$optfix/fake-cli" agent open -- x)
-win "$a"
-FAKE_WINDOW="" OMARCHY_CANVAS_AGENT_PID=810 agent_rc place "$a" --map --group bars
-check "  an attached session's: under HOME-NAME, the name attach gave it" '[[ $rc == 0 && $(<"$fix/run/tapestry/agent-clusters/3-planner/bars") == "$out" ]]'
-OMARCHY_CANVAS_AGENT_PID=810 agent_rc detach
-
-# place --map [--group G] / --working [--beside ADDR], and close: windows of the home between map
-# mode, the Map's groups and the working set.
-opens() { grep -c "^fake agent open" "$log" || true; }
-win 0xc101 map true
+pl 0xc101 --map --group Shows
+check "agent place --map --group: a Map-only window into a new group of that title; prints its address and nothing else" \
+  '[[ $rc == 0 && $out == 0xc101 && -z $err ]] && grep -qx "hyprctl -- tapestry-agent group-create 3 0xc101 Shows" "$log" && ! grep -q "tapestry-agent stow\|tapestry-agent present" "$log"'
 : >"$log"
-pl 0xc101 --map --group shows
-check "agent place --map --group: an existing window joins the group, placed in the Map, nothing opened" \
-  '[[ $rc == 0 && $out == 0xc101 && $(opens) == 0 ]] && grep -qx 0xc101 "$clusters/shows" && grep -q "^fake agent place 0xc101 " "$log" && ! grep -q "stow\|present" "$log"'
-pl 0xc101 --map --group museums
-check "  into another group: out of the first" '[[ $rc == 0 ]] && grep -qx 0xc101 "$clusters/museums" && ! [[ -f $clusters/shows ]]'
-# (The windows of the other sessions above, without a terminal and attached, go first: each session
-# lays its groups out on its own, so theirs sit where this session's bars are.)
-others=$(cat "$fix"/run/tapestry/agent-clusters/3-none/* "$fix"/run/tapestry/agent-clusters/3-planner/* 2>/dev/null | jq -Rsc 'split("\n") | map(select(. != ""))')
-jq --argjson o "$others" 'map(select(.address as $a | $o | index($a) | not))' "$optfix/cards.json" >"$optfix/cards.new" && mv "$optfix/cards.new" "$optfix/cards.json"
-for n in 1 2 3 4 5; do win "0xc2$n" map true; pl "0xc2$n" --map --group big; done
-check "  a group holds any number: a 5th window lays the groups out again, apart" \
-  '[[ $rc == 0 && $(grep -c . "$clusters/big") == 5 && $(jq ".clusters.big.max" "$clusters/.layout.json") == 5 ]] && layout_ok'
-# A window in one of the user's window groups (`cards` says its window_group) is clustered in that
-# group's own Map, which has its own coordinates: only that level's cards anchor it and stand in
-# its way, the top's layout is left alone, and arrange puts it back there.
-win 0xc3ff working false
-win 0xc301 map true
-jq 'map(if .address == "0xc3ff" then .window_group = "g7" | .x = 100000 | .y = 900 | .w = 1100 | .h = 1000
-        elif .address == "0xc301" then .window_group = "g7" else . end)' "$optfix/cards.json" >"$optfix/cards.new" &&
-  mv "$optfix/cards.new" "$optfix/cards.json"
-cp "$clusters/.layout.json" "$tmp/layout.top"
-jq -c 'map(select(.window_group == null) | [.address, .x, .y])' "$optfix/cards.json" >"$tmp/cards.top"
-pl 0xc301 --map --group bars
-check "agent place --map --group in a window group: laid out in that group's Map, beside its own cards" \
-  '[[ $rc == 0 && -s $clusters/.layout-g7.json ]] && read -r x y < <(card_at 0xc301) && jq -en "$x > 101100 and $x < 110000" >/dev/null'
-check "  the top Map's cards and layout untouched" \
-  'cmp -s "$clusters/.layout.json" "$tmp/layout.top" && [[ $(jq -c "map(select(.window_group == null) | [.address, .x, .y])" "$optfix/cards.json") == "$(<"$tmp/cards.top")" ]]'
-TAPESTRY_AGENT_WORKSPACE=3 agent_rc arrange
-cp "$optfix/cards.json" "$tmp/cards.arranged"
-jq 'map(if .address == "0xc301" then .x = 3000 else . end)' "$optfix/cards.json" >"$optfix/cards.new" && mv "$optfix/cards.new" "$optfix/cards.json"
-TAPESTRY_AGENT_WORKSPACE=3 agent_rc arrange
-check "  arrange lays each level out in its own Map: the grouped window goes back beside its group's cards" \
-  '[[ $rc == 0 && $(jq -c "map([.address, .x, .y])" "$optfix/cards.json") == "$(jq -c "map([.address, .x, .y])" "$tmp/cards.arranged")" ]] &&
-    read -r x y < <(card_at 0xc301) && jq -en "$x > 101100" >/dev/null'
-jq 'map(select(.window_group == null))' "$optfix/cards.json" >"$optfix/cards.new" && mv "$optfix/cards.new" "$optfix/cards.json"
-win 0xc110 working true
-jq 'map(if .address == "0xc110" then .hidden = false else . end)' "$fix/clients.json" >"$fix/clients.new" && mv "$fix/clients.new" "$fix/clients.json"
+pl 0xc101 --map --group " shows"
+check "  the title again (any case): into that group" '[[ $rc == 0 ]] && grep -qx "hyprctl -- tapestry-agent group-move 3 g1 0xc101" "$log" && ! grep -q group-create "$log"'
+: >"$log"
+CARDS_REPLY='[{"address":"0xc110","state":"map","window_group":"g1","x":0,"y":0,"w":10,"h":10}]' pl 0xc110 --map --group g1 --json
+check "  a window in the working set: stowed first, then into the group; --json: its card" \
+  '[[ $rc == 0 && $(jq -r .window_group <<<"$out") == g1 ]] && before "tapestry-agent stow 0xc110" "group-move 3 g1 0xc110"'
+echo '[{"id":"g1","title":"Shows","parent":"top","members":[],"x":0,"y":0,"w":900,"h":600},{"id":"g2","title":"shows","parent":"top","members":[],"x":0,"y":0,"w":900,"h":600}]' >"$groups_file"
+: >"$log"
+pl 0xc110 --map --group Shows
+check "  a title two groups have: refused before the window moves" '[[ $rc == 1 && $err == *"g1, g2"* ]] && ! grep -q "tapestry-agent stow\|group-" "$log"'
+rm -f "$groups_file"
 : >"$log"
 pl 0xc110 --map
-check "  --map: a window in the working set goes to the Map (stow)" '[[ $rc == 0 && $out == 0xc110 ]] && grep -qx "hyprctl -- tapestry-agent stow 0xc110" "$log"'
+check "  --map: a window in the working set goes to the Map (stow)" '[[ $rc == 0 && $out == 0xc110 ]] && grep -qx "hyprctl -- tapestry-agent stow 0xc110" "$log" && ! grep -q "group-" "$log"'
 : >"$log"
 pl 0xc101 --working
 check "agent place --working: into the working set (as present)" '[[ $rc == 0 && $out == 0xc101 ]] && grep -q "^hyprctl -- tapestry-agent present 0xc101" "$log"'
-pl 0xc101 --working --group shows
-check "  --working with --group: refused" '[[ $rc == 1 && $err == *"--group places a window in a Map group"* ]]'
+pl 0xc101 --working --group Shows
+check "  --working with --group: refused" '[[ $rc == 1 && $err == *"--group puts a window in a window group"* ]]'
 pl 0xc101 --map --beside 0xc110
 check "  --map with --beside: refused" '[[ $rc == 1 && $err == *"--beside places a window in the working set"* ]]'
-pl 0xc101 --map --group Shows
-check "  a group is a short lowercase name" '[[ $rc == 1 && $err == *"--group Shows: a group is a short lowercase name"* ]]'
 pl 0xc101 --map 10 20
 check "  a mode with X Y: usage" '[[ $rc == 1 ]]'
 pl 0xc101
@@ -3779,69 +3616,9 @@ TAPESTRY_AGENT_WORKSPACE=3 agent_rc close
 check "  nothing to close: usage" '[[ $rc == 1 ]]'
 TAPESTRY_AGENT_WORKSPACE=3 agent_rc option --group bars https://example.com/x
 check "agent option is gone: usage" '[[ $rc == 1 ]]'
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc arrange
+check "agent arrange is gone (window groups replace its clusters): usage" '[[ $rc == 1 ]]'
 clients >"$fix/clients.json"
-unset OMARCHY_CANVAS_AGENT_CLI OMARCHY_CANVAS_ARRANGE FAKE_AGENT FAKE_WINDOW
-
-# tapestry-arrange alone, over every count from none to the most in each of the four groups, added
-# in the order an agent finds them (one of each in turn), around four anchors and none: no two
-# cards closer than 24, every card in the band, clusters a card width + 96 apart and 192 from the
-# anchor (so a marquee around one reaches no other), and an arrange afterwards moves nothing.
-cat >"$tmp/arrange-property.py" <<'PY'
-import importlib.machinery, importlib.util, itertools, sys, json
-path = sys.argv[1]
-loader = importlib.machinery.SourceFileLoader("arr", path)
-spec = importlib.util.spec_from_loader("arr", loader); arr = importlib.util.module_from_spec(spec); loader.exec_module(arr)
-W, H = arr.CELL_W, arr.CELL_H
-anchors = {
-  "two working cards mid-band": [dict(address="0xt", state="working", claimed=False, x=0, y=900, w=1100, h=1000),
-                                 dict(address="0xa", state="working", claimed=False, x=1150, y=900, w=1268.5, h=968.3)],
-  "a working card at the band's top": [dict(address="0xt", state="working", claimed=False, x=-500, y=0, w=1500, h=700)],
-  "a working card at the band's bottom": [dict(address="0xt", state="working", claimed=False, x=0, y=2205, w=1500, h=700)],
-  "only the result page, Map-only": [dict(address="0xp", state="map", claimed=True, x=3000, y=2000, w=1268.5, h=905)],
-  "no cards": [],
-}
-groups = ["flights", "trains", "restaurants", "bars"]
-maxes = dict(flights=3, trains=3, restaurants=4, bars=4)
-fails = 0; n = 0
-def sep(a, b, d):  # boxes at least d apart (either axis)
-    return a[2] + d <= b[0] or b[2] + d <= a[0] or a[3] + d <= b[1] or b[3] + d <= a[1]
-for aname, anchor in anchors.items():
-    for counts in itertools.product(*(range(maxes[g] + 1) for g in groups)):
-        n += 1
-        cards = [dict(c) for c in anchor]; member = {g: [] for g in groups}; layout = None; k = 0
-        # interleaved: round-robin, as an agent finds them
-        order = [g for i in range(4) for g, c in zip(groups, counts) if i < c]
-        for g in order:
-            k += 1; addr = f"0x{k:x}0"
-            cards.append(dict(address=addr, state="map", claimed=True, x=99999, y=0, w=W, h=H))
-            member[g].append(addr)
-            res = arr.arrange(dict(mode="add", cards=cards, groups=member, others=[], maxes={}, layout=layout, new=addr))
-            layout = res["layout"]
-            for a, x, y, _g in res["places"]:
-                c = next(c for c in cards if c["address"] == a); c["x"], c["y"] = x, y
-        bad = []
-        for a, b in itertools.combinations(cards, 2):
-            if arr.overlaps(a["x"], a["y"], a["w"], a["h"], b): bad.append(f"overlap {a['address']} {b['address']}")
-        for c in cards:
-            if c["y"] < 0 or c["y"] + c["h"] > 2905: bad.append(f"out of band {c['address']}")  # kBandHeight, not the helper's copy
-        boxes = {g: arr.bbox([c for c in cards if c["address"] in member[g]]) for g in groups if member[g]}
-        boxes["anchor"] = arr.bbox(anchor)
-        boxes = {g: b for g, b in boxes.items() if b}
-        for (g1, b1), (g2, b2) in itertools.combinations(boxes.items(), 2):
-            d = (192 if "anchor" in (g1, g2) else W + 96) - 0.5
-            if not sep(b1, b2, d): bad.append(f"marquee {g1}~{g2}")
-        # an arrange now (all) doesn't move anything
-        res = arr.arrange(dict(mode="all", cards=cards, groups=member, others=[], maxes={}, layout=layout))
-        for a, x, y, _g in res["places"]:
-            c = next(c for c in cards if c["address"] == a)
-            if (c["x"], c["y"]) != (x, y): bad.append(f"arrange moved {a}")
-        if bad:
-            fails += 1
-            if fails < 5: print(aname, counts, bad[:4])
-sys.exit(1 if fails else 0)
-PY
-check "tapestry-arrange: every combination of 0..3 flights, 0..3 trains, 0..4 restaurants, 0..4 bars keeps clusters apart" \
-  'python3 -I "$tmp/arrange-property.py" "$root/libexec/tapestry-arrange"'
 
 # The skills name only real CLI: every `tapestry agent VERB` (and `tapestry agent hypruse VERB`) a
 # SKILL.md shows, in a code block or an inline code span, is one cmd_agent (agent_hypruse)

@@ -109,7 +109,7 @@ say "trusted $trip (codex, claude)"
   echo "of them. How to open pages and what to show the user is in the tapestry skills."
   echo
   for id in "${SITES[@]}"; do
-    url_var=SITE_${id}_URL cl_var=SITE_${id}_CLUSTER note_var=SITE_${id}_NOTE
+    url_var=SITE_${id}_URL cl_var=SITE_${id}_GROUP note_var=SITE_${id}_NOTE
     note=${!note_var:-}
     printf -- '- %s (%s): %s%s\n' "$id" "${!cl_var}" "${!url_var}" "${note:+ ($note)}"
   done

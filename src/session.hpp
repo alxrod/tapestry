@@ -46,6 +46,9 @@ struct CanvasTheme {
   uint32_t titlebar_fg = 0xC0CAF5FFu;
   // The ground's grid (themeFor sets the glasses' own).
   DotStyle dots;
+  // The ground is the wallpaper under its dots, blurred while it moves, the dots white or black
+  // against it (themeFor: everywhere but the glasses, where the ground stays black).
+  bool wallpaper = false;
 };
 
 struct MonitorMapFrame {
@@ -293,6 +296,7 @@ class MapSession {
   void adoptWorkspaceWindows(WorkspaceId ws_id, PHLMONITOR mon, double now);
   void attachWorkspaceIdListener(PHLWORKSPACE ws);
   void handleWorkspaceIdChanged(PHLWORKSPACE ws, WorkspaceId old_id);
+  void renumberGroupChrome(WorkspaceId old_id, WorkspaceId new_id);
   void carryCanvasLayout(PHLWORKSPACE ws, WorkspaceId new_id);
   void addCarriedLayoutRule(PHLWORKSPACE ws, WorkspaceId id);
   void dropCarriedLayout(hc::Workspace* ws);
@@ -312,18 +316,6 @@ class MapSession {
   void arrangeWorkingSet(WorkspaceId ws_id, WorkspaceCanvasState& state, double now, bool force);
   // The card a Map-only window gets on that workspace's Map, in world units (its window's size).
   std::optional<std::pair<double, double>> mapCardSizeFor(WorkspaceId ws_id, PHLWINDOW w) const;
-  struct PublishedSizes {
-    uint32_t configuration = 0;
-    std::map<WindowId, std::pair<double, double>> sizes;
-    double scale = 1.3;  // world units per logical pixel for every card (mapCardScale)
-    // levelsGeneration() when published: a level switch or a card moved between levels leaves an
-    // engine without the sizes published since, so they go again whatever changed.
-    uint64_t levels_generation = 0;
-    // Each window's size as last published, in whichever level's Map: whether a publication
-    // brings a new size (and so re-lays out the working set) or only the same ones again.
-    std::map<WindowId, std::pair<double, double>> window_sizes;
-  };
-  std::map<WorkspaceId, PublishedSizes> published_sizes_;
   void showWindow(PHLWINDOW w);
   void refreshMonitor(PHLMONITOR mon);
   void politeCloseWindow(PHLWINDOW w);

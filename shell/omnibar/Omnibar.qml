@@ -29,7 +29,7 @@ Stock.Menu {
   detailRowHeight: 52
   rowSpacing: 2
   contentMargin: 16
-  property int radius: 14
+  property int radius: Style.cornerRadius   // the system's window corners (decoration:rounding)
   property int inputPx: 19
   property int labelPx: 14
   property int detailPx: 11

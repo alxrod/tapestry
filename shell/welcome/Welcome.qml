@@ -353,7 +353,7 @@ Item {
         id: box
         implicitWidth: 18
         implicitHeight: 18
-        radius: 3
+        radius: Style.cornerRadius > 0 ? 3 : 0
         color: "transparent"
         border.color: Commons.Color.foreground
         border.width: 1

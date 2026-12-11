@@ -22,10 +22,13 @@ namespace omarchy::canvas {
 std::optional<Config::CGradientValueData> outlineColours(const outline::Outline& o, const PHLWINDOW& w);
 
 // Draws `o` around `box_local` (monitor-local logical px, the window's or card's own box) in
-// `colours` at `alpha`, clipped to `clip_px` (device px), with its label if it has one.
+// `colours` at `alpha`, clipped to `clip_px` (device px), with its label if it has one. The box's
+// corners are a card's (canvasCornerRadius) times `corner_scale`: a nested group's thumbnails are
+// scaled-down cards, their ring with them.
 void drawOutline(Render::CRenderContext& ctx, const PHLMONITOR& mon,
                  const holodesk::canvas::Bounds& box_local, const outline::Outline& o,
-                 const Config::CGradientValueData& colours, float alpha, const CBox& clip_px);
+                 const Config::CGradientValueData& colours, float alpha, const CBox& clip_px,
+                 double corner_scale = 1.0);
 
 // Draws a kTab label on a ring whose outer edge is `outer` (monitor-local logical px), rounded
 // `radius` there, at `alpha`, clipped to `clip_px` (device px; empty: unclipped). Nothing when the

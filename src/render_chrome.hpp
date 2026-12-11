@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-// Map-only scrolling black dotted ground (9 KB 1-tile GL_REPEAT) + native Omarchy chrome.
+// The Map's scrolling dotted ground (9 KB 1-tile GL_REPEAT, over the wallpaper off the glasses) +
+// native Omarchy chrome.
 #pragma once
 
 #include "breadcrumb.hpp"
@@ -22,6 +23,10 @@ namespace omarchy::canvas {
 
 void renderDotGroundPass(Render::CRenderContext& ctx, PHLMONITOR mon, const MonitorMapFrame& frame,
                          const CanvasTheme& theme);
+
+// The wallpaper ground on this monitor is still blurred, or easing back to sharp: it needs frames
+// until it is sharp, though nothing else moves.
+bool groundBlurSettling(const PHLMONITOR& mon) noexcept;
 
 void renderCardChromeUnder(Render::CRenderContext& ctx, PHLMONITOR mon,
                            const holodesk::canvas::PresentedCard& card, PHLWINDOW w,
@@ -96,6 +101,9 @@ const breadcrumb::Layout* drawnBreadcrumb(WorkspaceId ws);
 bool drawnBreadcrumbLit(WorkspaceId ws);
 // Forget the breadcrumbs of the workspaces `keep` says no to (their Maps closed).
 void pruneBreadcrumbs(const std::function<bool(WorkspaceId)>& keep);
+// Workspace `old_id` is now `new_id` (renumberWorkspaceKeys): its group title widths and drawn
+// breadcrumb move with it, and those of the workspace `new_id` was go.
+void renumberDrawnGroupChrome(WorkspaceId old_id, WorkspaceId new_id);
 
 // Look up the icon files of these window classes for the Map's edge markers, replacing what an
 // earlier lookup found for them, so a frame only decodes a known file. Called as the Map opens.

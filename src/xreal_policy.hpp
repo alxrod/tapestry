@@ -690,14 +690,19 @@ inline Settings simulatedWearSettings(Settings s) {
 struct Simulation {
   std::string connector;
   std::optional<int64_t> until_ms;  // ends on its own then; none: until `off` or the session ends
+  // Switched to the glasses' 32:9 mode (kUltrawideWidth x kUltrawideHeight) as One-family glasses
+  // are after a plug, and back to its own mode at the end: the screen changes shape both ways.
+  bool ultrawide = false;
 };
 
-// `hyprctl tapestry-xreal-simulate on CONNECTOR [SECONDS] | off | worn | unworn | status`.
+// `hyprctl tapestry-xreal-simulate on CONNECTOR [SECONDS] [ultrawide] | off | worn | unworn |
+// status`.
 struct SimulateRequest {
   enum class Verb { kOn, kOff, kWorn, kUnworn, kStatus };
   Verb verb = Verb::kStatus;
   std::string connector;
   std::optional<int64_t> seconds;
+  bool ultrawide = false;
 };
 
 inline std::optional<SimulateRequest> parseSimulate(std::string_view args) {
@@ -720,13 +725,18 @@ inline std::optional<SimulateRequest> parseSimulate(std::string_view args) {
     req.verb = words[0] == "worn" ? SimulateRequest::Verb::kWorn : SimulateRequest::Verb::kUnworn;
     return req;
   }
-  if (words[0] != "on" || words.size() < 2 || words.size() > 3) return std::nullopt;
+  if (words[0] != "on" || words.size() < 2) return std::nullopt;
+  if (words.size() > 2 && words.back() == "ultrawide") {
+    req.ultrawide = true;
+    words.pop_back();
+  }
+  if (words.size() > 3) return std::nullopt;
   // Connector names end up in command lines and Lua: plain ones only.
   const auto plain = [](char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' ||
            c == '.';
   };
-  if (words[1].size() > 64 || !std::ranges::all_of(words[1], plain)) return std::nullopt;
+  if (words[1].size() > 64 || !std::ranges::all_of(words[1], plain) || words[1] == "ultrawide") return std::nullopt;
   req.verb = SimulateRequest::Verb::kOn;
   req.connector = std::string(words[1]);
   if (words.size() == 3) {

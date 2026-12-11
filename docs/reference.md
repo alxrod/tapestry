@@ -42,9 +42,9 @@ checks. Contributors and agents working on the code: see [AGENTS.md](../AGENTS.m
   in Map again. Three fingers up opens the Map; three fingers down do nothing on a
   tapestry (elsewhere they keep Omarchy's meaning: the Omarchy menu, switching workspace). With
   `laptop = false` in `tapestry-glasses.lua`, the laptop tiles focus mode with dwindle instead.
-- **Rounded corners**: every window on a tapestry has rounded corners (12 px), in
-  focus mode and as a card in the Map, while the rest of Omarchy stays square. Set
-  `hl.config({ plugin = { tapestry = { rounding = 16 } } })` for another radius, 0 for square;
+- **Corners**: windows on a tapestry, in focus mode and as cards in the Map, have the same
+  corners as every other window: Hyprland's `decoration:rounding` (square in Omarchy). Set
+  `hl.config({ plugin = { tapestry = { rounding = 12 } } })` to round them on tapestries only;
   a window rule's own rounding wins.
 - **No floating windows**: on a tapestry every app window is a card in the canvas. One that a
   window rule floats as it opens (Omarchy floats its own TUIs and pickers by class) opens tiled
@@ -366,14 +366,21 @@ gives back your laptop theme; chosen while the laptop shows, it applies the next
 take over. The choice is the flag `~/.local/state/tapestry/glasses-theme-dark`, kept across
 reloads, logins and `disable`. The ground is black with either theme. A theme change takes Omarchy several seconds, so the
 screen shows first and restyles a moment later; the glasses keep their scale through the reload
-that ends it. Without glasses Tapestry leaves your theme alone, and the Map's dots sit on your
-theme's background.
+that ends it. Without glasses Tapestry leaves your theme alone: the ground under the Map and
+behind focus mode's tiles is your theme's wallpaper with the dots on top, scrolling with the Map
+while the wallpaper stays put. At rest the wallpaper is slightly dimmed and softened; while the Map
+moves it blurs fully (Hyprland's `decoration:blur` size and passes), easing back a moment after it
+stops. The dots there are white or black, whichever stands out more against the part of the
+wallpaper under them (read from `~/.local/state/omarchy/current/background`, again whenever it
+changes). Their colors are chosen when the Map settles and repeat every screen's width and height;
+while it moves each dot keeps its color, so the pattern travels with the dots, and they are
+colored afresh once it stops. On the glasses the ground stays black.
 
 A theme can set the Map's colors itself, with these keys in its `colors.toml` (they keep their
 `canvas_` names, so themes that set them still work):
 
 ```toml
-canvas_map_bg = "#ececec"       # the ground (default: the theme's background)
+canvas_map_bg = "#ececec"       # the plain ground (glasses with glasses_dark_ground off) and behind cards (default: the theme's background)
 canvas_map_dot = "#c6c6c6"      # its dots (default: the background, 12% toward the foreground)
 canvas_titlebar_bg = "#ffffff"  # card titlebars (default: the theme's lighter_background)
 canvas_titlebar_fg = "#212121"  # their text (default: the theme's foreground)
@@ -648,7 +655,10 @@ a small group card: its title on a strip along the top and its own members' thum
 group inside that the same way, smaller each level. One too small to read (under 24 px on its
 shorter side), or four levels down, shows only its outline and its title (just the outline when it
 is under 9 px tall or 18 px wide). The card gets the active border when it is picked, is the drop
-target of a card you're dragging, or holds the windows focus mode shows.
+target of a card you're dragging, or holds the windows focus mode shows. Its corners, its
+outline's and its thumbnails' are a window card's (see Corners above: square in Omarchy), a nested
+group's thumbnails rounded less as they get smaller when the corners are round. The breadcrumb
+stays a pill.
 
 **Going in.** Click the group's body once (a left click; a right-click there does nothing, and a
 drag from the body doesn't go in). The Map then shows only that group's members and
@@ -753,7 +763,8 @@ For an app that doesn't tag itself, a window rule that adds the tag works the sa
 - **Fullscreen and maximized**: the window is as large as its shape allows on the monitor (or in
   the work area, maximized), centered. It is never stretched wider or taller than its shape, and
   it is still a fullscreen window: keys, focus and the bar behave as usual. The rest of the
-  monitor (or work area) shows the Map's dotted ground, not the wallpaper, on any workspace.
+  monitor (or work area) shows the Map's dotted ground (over the wallpaper, off the glasses) on
+  any workspace.
 - **Focus mode on the glasses**: the window's column is as wide as its shape needs at the row's
   full height.
 - **The Map**: cards are drawn at their window's size, so the card keeps the shape too.
@@ -1048,6 +1059,7 @@ already showing for plugged-in glasses:
 ```sh
 tapestry glasses-simulate on                       # the focused monitor, until off or logout
 tapestry glasses-simulate on --monitor eDP-1 --for 30m   # a named one, ending on its own
+tapestry glasses-simulate on --monitor HEADLESS-2 --ultrawide  # switched to 32:9, as the glasses
 tapestry glasses-simulate                          # on or off, where, and the time left
 tapestry glasses-simulate unworn                   # off the head: black, the laptop's bar
 tapestry glasses-simulate worn                     # back on the head, as before
@@ -1071,6 +1083,22 @@ yes for it:
 - Focus mode as a row, at the glasses' window widths.
 
 `off` ends it as an unplug does: the bar and your theme come back through `tapestry bar laptop`.
+
+**One switch, no steps in between.** Going into glasses mode and back changes the theme, the bar,
+the ground and the rows, each on its own clock (a theme set returns before every app has
+redrawn). The plugin holds a still picture of every screen as it was over the whole change, until
+`tapestry bar` has finished and the apps have had a moment to restyle, then fades it into the
+result in a third of a second. The screen is still for those few seconds instead of stepping
+through the change. It needs Hyprland 0.57; on 0.56 the change shows as it happens.
+
+**The 32:9 switch.** `--ultrawide` also switches the monitor to 3840x1080 at the glasses'
+ultrawide scale (`xreal_ultrawide_scale`), as One-family glasses switch after a plug, and back to
+its own mode, place and scale at `off`. The screen changes shape both ways; under the still
+picture it shows centered on black, then fades into the new shape. It needs a monitor that offers
+3840x1080, or a headless output (`hyprctl output create headless NAME`), which can show any mode;
+anything else refuses, rather than falling back to some other mode. On a second monitor the
+simulation takes the workspace over as glasses do, and it stays there after `off`, since the
+monitor stays (real glasses leave); `hyprctl output remove NAME` brings it back to the panel.
 
 **Off the head and back on.** `unworn` and `worn` take the simulated glasses off and put them back
 on through the plugin's own wear path, the one `xreal-wear` drives on real glasses (`hyprctl

@@ -22,8 +22,10 @@
 #include "map_gestures.hpp"
 #include "map_only_park.hpp"
 #include "outline.hpp"
+#include "screen_cover_policy.hpp"
 #include "title_edit.hpp"
 #include "tour_events.hpp"
+#include "wallpaper_contrast.hpp"
 #include "working_row.hpp"
 #include "working_set.hpp"
 #include "xreal_edge_fade.hpp"
@@ -1121,6 +1123,61 @@ void TestMapCardsFollowWindows() {
   for (const auto& pc : frame.cards) CHECK(pc.hits.resize.width == 0 && pc.hits.resize_left.width == 0);
 }
 
+// A workspace renumbered (a monitor going: 2 becomes 12) keeps its engine, and the count of the
+// sizes published to it goes with it. When the count stayed with the old number, the engine
+// refused every later publication as not newer than its last. Windows tracked since then had no
+// size, so canvas-core drew no card for them, though each card was still there to click: the Map
+// showed only the windows it had sizes for from before.
+void TestMapSizesFollowRenumberedWorkspace() {
+  const auto presented = [](CanvasEngine& engine, Id window) {
+    const auto frame = engine.Project(1000);
+    return std::ranges::any_of(frame.cards, [&](const PresentedCard& c) { return c.window == window; });
+  };
+  using Published = WorkspaceCanvasState::Publication;
+  WorkspaceCanvasManager mgr;
+  auto* ws = &mgr.ensureState(2, {0, 26, 1280, 774});
+  CHECK(ws->admitWindow(1, false, 10));  // T3, put away
+  CHECK(ws->admitWindow(2, false, 20));  // Chromium, put away
+  ws->setMapOpen(true);
+  std::map<WindowId, std::pair<double, double>> sizes{{1, {1256, 750}}, {2, {621, 750}}};
+  CHECK(ws->publishNativeSizes(sizes, 1.3) == Published::kPublished);
+  CHECK(ws->publishNativeSizes(sizes, 1.3) == Published::kUnchanged);
+  sizes[2] = {620, 750};
+  CHECK(ws->publishNativeSizes(sizes, 1.3) == Published::kPublished);
+  CHECK(ws->publishedSizes().configuration == 2);
+
+  // Another workspace already numbered 12 with sizes of its own, published more often.
+  auto* other = &mgr.ensureState(12, {0, 26, 1280, 774});
+  CHECK(other->admitWindow(7, true, 10));
+  for (double w = 600; w < 605; ++w)
+    CHECK(other->publishNativeSizes({{7, {w, 750}}}, 1.3) == Published::kPublished);
+
+  // 2 becomes 12, replacing it: the count is still 2's, with 2's engine.
+  CHECK(mgr.renameWorkspace(2, 12));
+  ws = mgr.findState(12);
+  CHECK(ws && ws->publishedSizes().configuration == 2);
+
+  // A terminal opens there and is tiled: its size is taken, and its card is drawn at it.
+  CHECK(ws->admitWindow(3, true, 30));
+  sizes[3] = {1256, 750};
+  CHECK(ws->publishNativeSizes(sizes, 1.3) == Published::kPublished);
+  CHECK(ws->publishedSizes().refusals == 0);
+  CHECK(presented(ws->engine(), 3));
+  CHECK(std::abs(WindowCard(ws->engine().layout(), 3)->bounds.width - 1256 * 1.3) < 0.01);
+  // The windows it had sizes for before still show, at their new sizes.
+  CHECK(presented(ws->engine(), 1) && presented(ws->engine(), 2));
+  CHECK(std::abs(WindowCard(ws->engine().layout(), 2)->bounds.width - 620 * 1.3) < 0.01);
+
+  // A new state for a number starts the count again with its new engine.
+  mgr.eraseWorkspace(12);
+  ws = &mgr.ensureState(12, {0, 26, 1280, 774});
+  CHECK(ws->publishedSizes().configuration == 0 && ws->publishedSizes().scale == 0);
+  CHECK(ws->admitWindow(3, true, 40));
+  ws->setMapOpen(true);
+  CHECK(ws->publishNativeSizes({{3, {1256, 750}}}, 1.3) == Published::kPublished);
+  CHECK(presented(ws->engine(), 3));
+}
+
 void TestMapFollowsStackedTiling() {
   WorkspaceCanvasManager mgr;
   auto* ws = &mgr.ensureState(1, {0, 26, 1280, 774});
@@ -1777,8 +1834,14 @@ void TestXrealSimulation() {
   const auto timed = parseSimulate("on  HDMI-A-1  1800 ");
   CHECK(timed && timed->connector == "HDMI-A-1" && timed->seconds == std::optional<int64_t>(1800));
   CHECK(parseSimulate("on Virtual-1 604800"));
+  CHECK(!plain->ultrawide && !timed->ultrawide);
+  const auto wide_on = parseSimulate("on HEADLESS-2 ultrawide");
+  CHECK(wide_on && wide_on->connector == "HEADLESS-2" && wide_on->ultrawide && !wide_on->seconds);
+  const auto wide_timed = parseSimulate("on HEADLESS-2 60 ultrawide");
+  CHECK(wide_timed && wide_timed->ultrawide && wide_timed->seconds == std::optional<int64_t>(60));
   for (const char* bad : {"on", "on a;b", "on x 0", "on x 604801", "on x -5", "on x 12abc", "on x 1 2",
-                          "off now", "bogus", "on $(id)"}) {
+                          "off now", "bogus", "on $(id)", "on ultrawide", "on x ultrawide 60",
+                          "on x 1 2 ultrawide"}) {
     CHECK(!parseSimulate(bad));
   }
 
@@ -3669,6 +3732,10 @@ void TestOutline() {
   const auto tour_ring = ol::ringAround(tour, 100, 50, 400, 300, 12);
   CHECK(near(tour_ring.x, 96) && near(tour_ring.y, 46) && near(tour_ring.w, 408) && near(tour_ring.h, 308));
   CHECK(near(tour_ring.radius, 16));
+  // Square windows (the system's corners): square rings, the tour's too, gap or not.
+  CHECK(near(ol::ringAround(ol::forCard(true, nullptr), 100, 50, 400, 300, 0).radius, 0));
+  const auto square_tour = ol::ringAround(tour, 100, 50, 400, 300, 0);
+  CHECK(near(square_tour.radius, 0) && near(square_tour.x, 96) && near(square_tour.w, 408));
   CHECK(ol::forTour("x", screen).label->style == ol::LabelStyle::kCornerPill);
 
   // A tab stands on the ring's top edge, starting past the rounded corner, its bottom on the ring,
@@ -4349,6 +4416,92 @@ void TestGroupCardsAreNotWindows() {
 
 // The plugin learns of every change of engine: the level viewed, cards moving between levels,
 // and a view the model changed itself because a group it showed went.
+// A workspace renumbered while one of its groups is viewed keeps its whole level table: the groups,
+// the level viewed, each level's engine, and the count of the sizes published to them, so the next
+// publication to any level's engine is taken and its cards drawn. The same sizes again after a level
+// switch still go (the engine swapped in lacks the ones published since it was left) but move no
+// card; a size that is new does.
+void TestRenumberedWorkspaceKeepsItsLevels() {
+  using Published = WorkspaceCanvasState::Publication;
+  using holodesk::canvas::WindowCard;
+  const auto presented = [](holodesk::canvas::CanvasEngine& engine, holodesk::canvas::Id item) {
+    const auto frame = engine.Project(1000);
+    return std::ranges::any_of(frame.cards,
+                               [&](const holodesk::canvas::PresentedCard& c) { return c.window == item; });
+  };
+  WorkspaceCanvasManager mgr;
+  auto* ws = &mgr.ensureState(2, {0, 26, 1280, 774});
+  for (WindowId w : {1, 2, 3}) CHECK(ws->admitWindow(w, /*tiled=*/true, 10));
+  const GroupId g = ws->createGroup(kTopLevel, {1, 2}, 20);
+  CHECK(g != 0);
+  ws->setMapOpen(true);
+  const std::map<WindowId, std::pair<double, double>> top{{3, {600, 750}}};
+  std::map<WindowId, std::pair<double, double>> inside{{1, {600, 750}}, {2, {620, 750}}};
+  CHECK(ws->publishNativeSizes(top, 1.0) == Published::kPublished);
+  // The group's card is held at its fixed size.
+  const auto gc = ws->itemBounds(groupCardId(g));
+  CHECK(gc && std::abs(gc->width - kGroupCardWidth) < 0.01 && std::abs(gc->height - kGroupCardHeight) < 0.01);
+  CHECK(ws->swapToLevel(g, 30));
+  CHECK(ws->publishNativeSizes(inside, 1.0) == Published::kPublished);
+  CHECK(ws->swapToLevel(kTopLevel, 40));
+  CHECK(ws->publishNativeSizes(top, 1.0) == Published::kRepublished);
+  CHECK(ws->publishNativeSizes(top, 1.0) == Published::kUnchanged);
+  CHECK(ws->swapToLevel(g, 50));
+  CHECK(ws->publishNativeSizes(inside, 1.0) == Published::kRepublished);
+  CHECK(ws->publishedSizes().configuration == 4);
+
+  // Another workspace already numbered 12, published more often.
+  auto* other = &mgr.ensureState(12, {0, 26, 1280, 774});
+  CHECK(other->admitWindow(7, true, 10));
+  for (double w = 600; w < 607; ++w)
+    CHECK(other->publishNativeSizes({{7, {w, 750}}}, 1.0) == Published::kPublished);
+
+  // 2 becomes 12, replacing it, while the group is viewed: everything moves with it.
+  CHECK(mgr.renameWorkspace(2, 12));
+  CHECK(mgr.findState(2) == nullptr);
+  ws = mgr.findState(12);
+  CHECK(ws && !ws->ownsWindow(7));
+  CHECK_TREE(*ws);
+  CHECK(ws->viewedLevel() == g && ws->hasLevel(g) && ws->groupsAt(kTopLevel) == std::vector<GroupId>{g});
+  CHECK(ws->levelOf(1) == std::optional<LevelId>(g) && ws->levelOf(3) == std::optional<LevelId>(kTopLevel));
+  CHECK(ws->engineFor(kTopLevel) != nullptr);
+  CHECK(ws->publishedSizes().configuration == 4);
+
+  // A window in the group is resized there: taken, and drawn at it.
+  inside[2] = {640, 750};
+  CHECK(ws->publishNativeSizes(inside, 1.0) == Published::kPublished);
+  CHECK(ws->publishedSizes().refusals == 0);
+  CHECK(presented(ws->engine(), 2) && std::abs(WindowCard(ws->engine().layout(), 2)->bounds.width - 640) < 0.01);
+  // Back at the top, whose engine waited in the level table through the renumbering: taken too.
+  CHECK(ws->swapToLevel(kTopLevel, 60));
+  CHECK(ws->publishNativeSizes(top, 1.0) == Published::kRepublished);
+  CHECK(presented(ws->engine(), 3) && presented(ws->engine(), groupCardId(g)));
+  // A terminal opens there: its card gets its size.
+  CHECK(ws->admitWindow(4, true, 70));
+  CHECK(ws->publishNativeSizes({{3, {600, 750}}, {4, {500, 750}}}, 1.0) == Published::kPublished);
+  CHECK(presented(ws->engine(), 4) && std::abs(WindowCard(ws->engine().layout(), 4)->bounds.width - 500) < 0.01);
+  CHECK(ws->publishedSizes().refusals == 0);
+}
+
+// What the group chrome keeps by workspace number follows a renumbered workspace, and what the
+// replaced number kept goes.
+void TestRenumberWorkspaceKeys() {
+  std::map<WorkspaceId, int> blends{{2, 20}, {12, 120}, {3, 30}};
+  renumberWorkspaceKeys(blends, 2, 12);
+  CHECK((blends == std::map<WorkspaceId, int>{{12, 20}, {3, 30}}));
+  renumberWorkspaceKeys(blends, 12, 12);
+  CHECK((blends == std::map<WorkspaceId, int>{{12, 20}, {3, 30}}));
+  renumberWorkspaceKeys(blends, 5, 3);  // nothing kept for 5: 3's goes all the same
+  CHECK((blends == std::map<WorkspaceId, int>{{12, 20}}));
+
+  using Key = std::pair<WorkspaceId, holodesk::canvas::Id>;
+  std::map<Key, double> widths{{{2, 7}, 1.0}, {{2, 8}, 2.0}, {{12, 7}, 9.0}, {{3, 7}, 3.0}};
+  renumberWorkspaceKeys(widths, 2, 12);
+  CHECK((widths == std::map<Key, double>{{{12, 7}, 1.0}, {{12, 8}, 2.0}, {{3, 7}, 3.0}}));
+  renumberWorkspaceKeys(widths, 12, 2);
+  CHECK((widths == std::map<Key, double>{{{2, 7}, 1.0}, {{2, 8}, 2.0}, {{3, 7}, 3.0}}));
+}
+
 void TestLevelsGeneration() {
   WorkspaceCanvasManager mgr;
   auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
@@ -6127,7 +6280,109 @@ void TestGroupTitleHover() {
   CHECK(!outline::forThumbnail(nullptr));
 }
 
+// Off the glasses the dots take the ink with the most contrast against the wallpaper under them,
+// and the ground blurs only while the camera moves.
+void TestScreenCover() {
+  using namespace omarchy::canvas::cover;
+  const Timing t{};
+  // Held whole until the switch is done and has settled, then eased out over the fade.
+  Hold h{1000, std::nullopt};
+  CHECK(heldAlpha(h, 1000, t) == 1.0);
+  CHECK(heldAlpha(h, 1000 + t.max_ms - 1, t) == 1.0);
+  h.done_ms = 3000;
+  CHECK(fadeFrom(h, t) == 3000 + t.settle_ms);
+  CHECK(heldAlpha(h, 3000 + t.settle_ms, t) == 1.0);
+  const double mid = heldAlpha(h, 3000 + t.settle_ms + t.fade_ms / 2, t);
+  CHECK(mid > 0.4 && mid < 0.6);
+  CHECK(heldAlpha(h, 3000 + t.settle_ms + t.fade_ms, t) == 0.0);
+  CHECK(!over(h, 3000 + t.settle_ms + t.fade_ms - 1, t));
+  CHECK(over(h, 3000 + t.settle_ms + t.fade_ms, t));
+  // Never done: the hold still ends at its limit.
+  const Hold stuck{1000, std::nullopt};
+  CHECK(fadeFrom(stuck, t) == 1000 + t.max_ms);
+  CHECK(over(stuck, 1000 + t.max_ms + t.fade_ms, t));
+  // Done late, near the limit: the limit wins.
+  const Hold late{1000, 1000 + t.max_ms - 10};
+  CHECK(fadeFrom(late, t) == 1000 + t.max_ms);
+  // A screen that changed shape: the held frame whole, never enlarged, centered.
+  const Rect same = heldBox(1920, 1080, 1920, 1080);
+  CHECK(same.x == 0 && same.y == 0 && same.w == 1920 && same.h == 1080);
+  const Rect wider = heldBox(1920, 1080, 3840, 1080);
+  CHECK(wider.x == 960 && wider.y == 0 && wider.w == 1920 && wider.h == 1080);
+  const Rect narrower = heldBox(3840, 1080, 1920, 1080);
+  CHECK(narrower.x == 0 && narrower.y == 270 && narrower.w == 1920 && narrower.h == 540);
+  CHECK(heldBox(0, 1080, 1920, 1080).w == 0);
+  // The fade only goes down.
+  double prev = 1.0;
+  for (int64_t ms = fadeFrom(h, t); ms <= fadeFrom(h, t) + t.fade_ms; ms += 10) {
+    const double a = heldAlpha(h, ms, t);
+    CHECK(a <= prev);
+    prev = a;
+  }
+}
+
+void TestWallpaperContrast() {
+  namespace wp = omarchy::canvas::wallpaper;
+  CHECK(near(wp::luminance(0, 0, 0), 0.0) && near(wp::luminance(255, 255, 255), 1.0));
+  CHECK(!wp::darkInkOn(wp::luminance(20, 20, 30)));      // a dark wallpaper: light dots
+  CHECK(wp::darkInkOn(wp::luminance(230, 225, 210)));    // a light one: dark dots
+  CHECK(!wp::darkInkOn(0.17) && wp::darkInkOn(0.19));    // the crossover, about 0.18
+
+  // Cover, centered: a 2:1 image on a square screen shows its middle half.
+  const auto mid = wp::coverToImage(50, 50, 100, 100, 200, 100);
+  CHECK(near(mid.u, 0.5) && near(mid.v, 0.5));
+  CHECK(near(wp::coverToImage(0, 0, 100, 100, 200, 100).u, 0.25));
+  CHECK(near(wp::coverToImage(100, 100, 100, 100, 200, 100).u, 0.75));
+
+  // An image dark on the left and light on the right, pooled and laid on a screen of its shape.
+  const int iw = 64, ih = 32;
+  std::vector<uint8_t> px(static_cast<size_t>(iw) * ih * 4, 0);
+  for (int y = 0; y < ih; ++y)
+    for (int x = 0; x < iw; ++x) {
+      const uint8_t v = x < iw / 2 ? 15 : 240;
+      uint8_t* p = &px[(static_cast<size_t>(y) * iw + x) * 4];
+      p[0] = p[1] = p[2] = v;
+      p[3] = 255;
+    }
+  const auto grid = wp::poolLuma(px.data(), iw, ih, iw * 4, 2, 1, 0, 16);
+  CHECK(grid.valid() && grid.w == 16 && grid.h == 8);
+  const auto dark = wp::darkPatches(grid, 1600, 800, 4, 2);
+  CHECK(dark.size() == 8);
+  CHECK(dark[0] == 0 && dark[1] == 0 && dark[2] == 1 && dark[3] == 1);  // light dots left, dark right
+  CHECK(dark[4] == 0 && dark[7] == 1);
+  // On a screen narrower than the image only its middle shows: the split stays in the middle.
+  const auto narrow = wp::darkPatches(grid, 800, 800, 4, 1);
+  CHECK(narrow[0] == 0 && narrow[1] == 0 && narrow[2] == 1 && narrow[3] == 1);
+  CHECK(std::ranges::all_of(wp::darkPatches({}, 100, 100, 3, 3), [](uint8_t v) { return v == 0; }));
+
+  // The ink pattern: worked out for the cells over the screen, then repeating on the dot grid, so a
+  // dot keeps its ink as the ground moves. Cells of 400 DIPs over the 1600 x 800 screen above.
+  const auto map = wp::buildInkMap(grid, 1600, 800, 0, 0, 400, 4, 2, 10, -3);
+  CHECK(map.valid() && map.cols == 4 && map.rows == 2);
+  CHECK(!map.darkAt(10, -3) && !map.darkAt(11, -3) && map.darkAt(12, -3) && map.darkAt(13, -2));
+  CHECK(map.darkAt(10 + 4 + 2, -3) == map.darkAt(12, -3));   // a pattern's width on, the same ink
+  CHECK(map.darkAt(10 - 4 + 3, -3 + 2 * 5) == map.darkAt(13, -3));
+  CHECK(!wp::InkMap{}.darkAt(0, 0));
+  // A dim over the wallpaper can tip a mid-bright patch to light dots.
+  CHECK(wp::darkIn(grid, 1600, 800, 1200, 0, 1600, 400) && !wp::darkIn(grid, 1600, 800, 1200, 0, 1600, 400, 0.1));
+
+  // Blur: on while the camera moves, held briefly, then back to sharp.
+  wp::BlurState s;
+  CHECK(near(wp::stepBlur(s, 0, 0, 1, 0), 0));           // first sight: still
+  CHECK(near(wp::stepBlur(s, 0, 0, 1, 16), 0));          // nothing moved
+  CHECK(wp::stepBlur(s, 10, 0, 1, 32) > 0.1);            // a pan
+  for (double t = 48; t <= 160; t += 16) wp::stepBlur(s, 10 + t, 0, 1, t);
+  CHECK(near(s.amount, 1));                              // fully blurred while it keeps moving
+  CHECK(near(wp::stepBlur(s, 170, 0, 1, 200), 1));       // held just after it stops
+  double t = 200;
+  while (t < 1000 && s.amount > 0) wp::stepBlur(s, 170, 0, 1, t += 16);
+  CHECK(near(s.amount, 0) && t > 400 && t < 800);        // sharp again a few hundred ms later
+  CHECK(wp::stepBlur(s, 170, 0, 0.5, t + 16) > 0);       // a zoom counts as moving too
+}
+
 int main() {
+  TestWallpaperContrast();
+  TestScreenCover();
   TestGroupCardPencil();
   TestGroupBodyAndBlend();
   TestNestedGroupThumbs();
@@ -6158,6 +6413,8 @@ int main() {
   TestGroupCardsAreNotWindows();
   TestGroupTreeStaysWhole();
   TestLevelsGeneration();
+  TestRenumberedWorkspaceKeepsItsLevels();
+  TestRenumberWorkspaceKeys();
   TestRefusedGroupMovesChangeNothing();
   TestNavigatorUpAndBackDown();
   TestNavigatorDownIntoAnotherGroup();
@@ -6225,6 +6482,7 @@ int main() {
   TestMapFollowsFourTileLayout();
   TestMapCloseMovesNothingElse();
   TestMapCardsFollowWindows();
+  TestMapSizesFollowRenumberedWorkspace();
   TestMapFollowsStackedTiling();
   TestArrangementFromTileRects();
   TestMapFollowsTiling();

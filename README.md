@@ -16,8 +16,8 @@ Needs Omarchy, on any channel (Hyprland 0.56 or newer). Site: https://tapestry.a
 - **Tapestry layout**: `SUPER+L` cycles a workspace through dwindle, scrolling, floating and
   tapestry. The windows you pick in the Map sit in a row that scrolls sideways
   with three fingers.
-- **Map** (`SUPER+E` opens it): every window as a card on an infinite dotted ground. Pan, drag,
-  resize, pick.
+- **Map** (`SUPER+E` opens it): every window as a card on an infinite dotted ground over your
+  wallpaper. Pan, drag, resize, pick.
 - **Window groups**: Shift+click cards in the Map to gather them into a named group, a card with a
   Map of its own inside. Groups nest.
 - **Glasses mode**: on XREAL glasses the bar becomes an island at the clock, the theme switches to
@@ -175,7 +175,7 @@ The compiled plugin, cable-uhid-bridge, and the helpers under `/usr` stay packag
 those need a package build. Details:
 [docs/reference.md](docs/reference.md#testing-a-branch-dev-mode).
 
-No XREAL glasses at hand? `tapestry glasses-simulate on [--for 30m]` shows the focused monitor as
+No XREAL glasses at hand? `tapestry glasses-simulate on [--for 30m] [--ultrawide]` shows the focused monitor as
 the glasses would (island bar, glasses theme, black dotted ground, edge fade) until
 `tapestry glasses-simulate off` or logout. What it can't simulate:
 [docs/reference.md](docs/reference.md#glasses-mode-without-glasses).

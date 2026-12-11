@@ -478,6 +478,42 @@ class WorkspaceCanvasState {
     return true;
   }
 
+  // The window sizes last given to the engine of the Map viewed as its native geometry, and the
+  // scale its cards are at. Each publication is the engine's next configuration, and an engine
+  // refuses one that isn't newer than the last it took: the count is kept here, with the engines it
+  // numbers (the viewed one and every level's waiting in the level table), so it moves with them
+  // when a workspace is renumbered and starts again only with a new workspace state. It is the
+  // workspace's, not a level's, so it only grows for each level's engine too (canvas-core takes any
+  // later configuration).
+  struct PublishedSizes {
+    std::uint32_t configuration = 0;
+    // The last publication's sizes: the windows whose cards were in the Map viewed then.
+    std::map<WindowId, std::pair<double, double>> sizes;
+    double scale = 0;  // world units per logical pixel; 0 until the first publication
+    std::uint32_t refusals = 0;  // publications the engine refused since the last it took
+    // levelsGeneration() when published: a level switch or a card moved between levels leaves an
+    // engine without the sizes published since, so they go again whatever changed.
+    std::uint64_t levels_generation = 0;
+    // Each window's size as last published, in whichever level's Map: whether a publication
+    // brings a new size (and so re-lays out the working set) or only the same ones again.
+    std::map<WindowId, std::pair<double, double>> window_sizes;
+  };
+  const PublishedSizes& publishedSizes() const noexcept { return published_; }
+
+  enum class Publication {
+    kUnchanged,    // the same sizes to the same engine: nothing given
+    kWindowsLeft,  // only windows gone from an open Map: nothing given, nothing moves
+    kPublished,    // taken, and a card's size or the card scale is new
+    kRepublished,  // taken, every size as before: a level switch or a group op alone, no card moved
+    kRefused,      // the engine refused it: the cards of windows new since the last one stay blank
+  };
+
+  // Give the Map viewed every window's size there (logical pixels) as a card at `scale`, and its
+  // group cards their fixed size (nativeCardConstraints, below the class). kPublished or
+  // kRepublished when the engine took it (its cards now have these sizes); only kPublished brings
+  // a size that is new, which lays the working set out again.
+  Publication publishNativeSizes(std::map<WindowId, std::pair<double, double>> sizes, double scale);
+
   // A window joins this workspace's Map: in the working set (`tiled`), or Map-only. A Map-only
   // window's card goes beside the working set where the Map opens (mapOnlyCardBounds), at
   // `card_size` (world units) when it is known; any other new card where canvas-core puts a new
@@ -1987,6 +2023,7 @@ class WorkspaceCanvasState {
   // The group under the card being dragged, as the pointer last moved (dropTarget).
   GroupId drop_target_ = 0;
   GroupId hovered_title_ = 0;  // trackTitleHover
+  PublishedSizes published_;
   bool map_open_ = false;
   // The group tree. levels_ always holds kTopLevel; viewed_ is the level whose Map is in engine_.
   std::map<LevelId, Level> levels_;
@@ -2028,6 +2065,78 @@ inline std::map<holodesk::canvas::Id, holodesk::canvas::NativeWindowConstraint> 
   for (const GroupId g : st.groupsAt(viewed))
     out.emplace(groupCardId(g), fixed(kGroupCardWidth / scale, kGroupCardHeight / scale));
   return out;
+}
+
+inline WorkspaceCanvasState::Publication WorkspaceCanvasState::publishNativeSizes(
+    std::map<WindowId, std::pair<double, double>> sizes, double scale) {
+  auto& pub = published_;
+  if (pub.configuration != 0 && pub.levels_generation == levels_generation_) {
+    if (pub.sizes == sizes) return Publication::kUnchanged;
+    // A window leaving an open Map (closed, moved away, floated) resizes no other window: the
+    // tiling is frozen while the Map is open, and removeWindow already took its card away.
+    // Publishing again would lay the working set out again, which scrolls the Map back to it when
+    // the user had scrolled part of it off screen: the other cards, their scale and the scroll stay
+    // as they are. Only while no card moved between levels (levelsGeneration): a level switch, a
+    // group op, or a group emptied by the close republishes.
+    if (map_open_ && onlyWindowsLeft(pub.sizes, sizes)) {
+      pub.sizes = std::move(sizes);
+      return Publication::kWindowsLeft;
+    }
+  }
+  // Whether a window's size is new: one sized for the first time, or not the size it was last
+  // published at in whichever level's Map. A level switch or a group op alone republishes the same
+  // sizes, which moves no card and must not snap hand-dragged working-set cards back. A new card
+  // scale resizes every card as a new window size would (a window that joins or leaves the level
+  // viewed can change it).
+  const bool sizes_changed = scale != pub.scale || std::ranges::any_of(sizes, [&](const auto& entry) {
+                               const auto it = pub.window_sizes.find(entry.first);
+                               return it == pub.window_sizes.end() || it->second != entry.second;
+                             });
+  auto observations = nativeCardConstraints(*this, sizes, scale);
+  std::erase_if(observations, [&](const auto& o) { return !engine_.TrackNativeWindow(o.first); });
+  // A refusal leaves every window tracked above without a size: canvas-core then draws no card for
+  // it, though the card is still there to click.
+  if (!engine_.PublishNativeGeometry({1, pub.configuration + 1}, std::move(observations), 1.0)) {
+    ++pub.refusals;
+    return Publication::kRefused;
+  }
+  pub.refusals = 0;
+  ++pub.configuration;
+  pub.sizes = std::move(sizes);
+  pub.scale = scale;
+  pub.levels_generation = levels_generation_;
+  std::erase_if(pub.window_sizes, [&](const auto& entry) { return !ownsWindow(entry.first); });
+  for (const auto& [wid, wh] : pub.sizes) pub.window_sizes[wid] = wh;
+  return sizes_changed ? Publication::kPublished : Publication::kRepublished;
+}
+
+// What is kept per workspace outside its WorkspaceCanvasState (the group cards' title widths, the
+// breadcrumb drawn, the blends into a group's card) follows it when Omarchy renumbers it, as
+// WorkspaceCanvasManager::renameWorkspace moves the state: `old_id`'s entries go to `new_id`, and
+// whatever `new_id` held goes, as the state it belonged to did. Keyed by the workspace, or by a
+// pair whose first is the workspace.
+template <typename V>
+void renumberWorkspaceKeys(std::map<WorkspaceId, V>& m, WorkspaceId old_id, WorkspaceId new_id) {
+  if (old_id == new_id) return;
+  m.erase(new_id);
+  auto node = m.extract(old_id);
+  if (!node) return;
+  node.key() = new_id;
+  m.insert(std::move(node));
+}
+template <typename T, typename V>
+void renumberWorkspaceKeys(std::map<std::pair<WorkspaceId, T>, V>& m, WorkspaceId old_id, WorkspaceId new_id) {
+  if (old_id == new_id) return;
+  std::erase_if(m, [&](const auto& e) { return e.first.first == new_id; });
+  std::vector<typename std::map<std::pair<WorkspaceId, T>, V>::node_type> moved;
+  for (auto it = m.begin(); it != m.end();) {
+    if (it->first.first == old_id) moved.push_back(m.extract(it++));
+    else ++it;
+  }
+  for (auto& node : moved) {
+    node.key().first = new_id;
+    m.insert(std::move(node));
+  }
 }
 
 class WorkspaceCanvasManager {

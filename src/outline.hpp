@@ -148,8 +148,11 @@ struct Ring {
   double radius = 0;  // its corners, logical px (the box's own corner radius, plus the gap)
 };
 
+// A square box (the system's corners are square) gets a square ring: the gap rounds only corners
+// that are already round.
 inline Ring ringAround(const Outline& o, double x, double y, double w, double h, double corner_radius) {
   Ring r{x - o.gap, y - o.gap, w + 2.0 * o.gap, h + 2.0 * o.gap, 0};
+  if (!(corner_radius > 0.0)) return r;
   r.radius = std::max(0.0, std::min({corner_radius + o.gap, r.w / 2.0, r.h / 2.0}));
   return r;
 }

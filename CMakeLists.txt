@@ -80,6 +80,7 @@ if(OMARCHY_CANVAS_BUILD_PLUGIN)
     src/render_native.cpp
     src/render_chrome.cpp
     src/xreal.cpp
+    src/screen_cover.cpp
     src/canvas_algorithm.cpp
     src/glasses_row.cpp
     src/glasses_island.cpp

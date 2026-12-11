@@ -200,7 +200,6 @@ void MapSession::uninstall() {
     pending_monitor_reconcile_seq_ = 0;
   }
   fullscreen_restore_.clear();
-  published_sizes_.clear();
   close_holds_.clear();
   descents_.clear();
   close_fades_.clear();
@@ -295,7 +294,24 @@ void MapSession::handleWorkspaceIdChanged(PHLWORKSPACE ws, WorkspaceId old_id) {
   }
 
   carryCanvasLayout(ws, new_id);
-  manager_.renameWorkspace(old_id, new_id);
+  if (manager_.renameWorkspace(old_id, new_id)) renumberGroupChrome(old_id, new_id);
+}
+
+// The workspace's state moved to its new number, its level table and the count of the sizes
+// published to its engines with it (renameWorkspace): what the group chrome keeps for it by number
+// goes along, and whatever was kept for the state the new number replaced goes.
+void MapSession::renumberGroupChrome(WorkspaceId old_id, WorkspaceId new_id) {
+  renumberWorkspaceKeys(group_blends_, old_id, new_id);
+  renumberDrawnGroupChrome(old_id, new_id);
+  if (!title_edit_) return;
+  if (title_edit_->workspace == old_id) {
+    title_edit_->workspace = new_id;
+  } else if (title_edit_->workspace == new_id) {
+    // Its group's workspace is gone, and the number is now another's, whose groups are numbered
+    // apart: nothing to name.
+    title_edit_.reset();
+    ++title_edit_generation_;
+  }
 }
 
 // Omarchy gives each monitor its own block of ten workspace numbers, and when a monitor goes
@@ -436,6 +452,12 @@ Vector2D appliedLogicalSize(const PHLWINDOW& w) noexcept {
   return w->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
 }
 
+// The scale `state`'s cards are at now (publishNativeSizes); 1.3 before its first publication.
+double cardScale(const WorkspaceCanvasState* state) noexcept {
+  const double scale = state ? state->publishedSizes().scale : 0;
+  return scale > 0 ? scale : kNativeLogicalToWorld;
+}
+
 }  // namespace
 
 // The card `w` gets on `ws_id`'s Map, in world units: its window's size at the scale that Map's
@@ -443,12 +465,11 @@ Vector2D appliedLogicalSize(const PHLWINDOW& w) noexcept {
 std::optional<std::pair<double, double>> MapSession::mapCardSizeFor(WorkspaceId ws_id, PHLWINDOW w) const {
   const auto size = appliedLogicalSize(w);
   if (size.x < 1 || size.y < 1) return std::nullopt;
-  const auto it = published_sizes_.find(ws_id);
-  const double scale = it != published_sizes_.end() ? it->second.scale : kNativeLogicalToWorld;
+  const double scale = cardScale(manager_.findState(ws_id));
   return std::pair{std::round(size.x) * scale, std::round(size.y) * scale};
 }
 
-void MapSession::arrangeWorkingSet(WorkspaceId ws_id, WorkspaceCanvasState& state, double now, bool force) {
+void MapSession::arrangeWorkingSet(WorkspaceId /*ws_id*/, WorkspaceCanvasState& state, double now, bool force) {
   std::vector<std::pair<WindowId, holodesk::canvas::Bounds>> tiles;
   for (WindowId wid : state.activeWindows()) {
     auto w = findWindowById(wid);
@@ -457,9 +478,7 @@ void MapSession::arrangeWorkingSet(WorkspaceId ws_id, WorkspaceCanvasState& stat
     const auto size = w->size(Desktop::View::IGeometric::GEOMETRIC_GOAL);
     tiles.emplace_back(wid, holodesk::canvas::Bounds{pos.x, pos.y, size.x, size.y});
   }
-  const auto published = published_sizes_.find(ws_id);
-  const double scale = published != published_sizes_.end() ? published->second.scale : kNativeLogicalToWorld;
-  state.arrangeMapLikeTiles(tiles, scale, now, force);
+  state.arrangeMapLikeTiles(tiles, cardScale(&state), now, force);
 }
 
 void MapSession::publishNativeSizes(WorkspaceId ws_id, WorkspaceCanvasState& state, double now) {
@@ -473,56 +492,29 @@ void MapSession::publishNativeSizes(WorkspaceId ws_id, WorkspaceCanvasState& sta
     if (size.x < 1 || size.y < 1) continue;
     sizes[wid] = {std::round(size.x), std::round(size.y)};
   }
-  auto& published = published_sizes_[ws_id];
-  if (published.configuration != 0 && published.levels_generation == state.levelsGeneration()) {
-    if (published.sizes == sizes) return;
-    // A window leaving an open Map (closed, moved away, floated) resizes no other window: the
-    // tiling is frozen while the Map is open, and removeWindow already took its card away.
-    // Publishing again would lay the working set out again (arrangeWorkingSet), which scrolls the
-    // Map back to it when the user had scrolled part of it off screen: the other cards, their
-    // scale and the scroll stay as they are. Only while no card moved between levels
-    // (levelsGeneration): a level switch, a group op, or a group emptied by the close republishes.
-    if (state.mapOpen() && state.onlyWindowsLeft(published.sizes, sizes)) {
-      published.sizes = std::move(sizes);
-      return;
-    }
+  const double scale = mapCardScale(sizes, state.engine().policy());
+  const auto outcome = state.publishNativeSizes(std::move(sizes), scale);
+  if (outcome == WorkspaceCanvasState::Publication::kRefused) {
+    // Its windows' cards stay blank until one is taken. Logged once, not each frame it's retried.
+    if (state.publishedSizes().refusals == 1)
+      Log::logger->log(Log::WARN, std::format("tapestry: workspace {}'s Map refused its windows' sizes "
+                                              "(configuration {})",
+                                              ws_id, state.publishedSizes().configuration + 1));
+    return;
   }
-  // Whether a window's size is new: one sized for the first time, or not the size it was last
-  // published at in whichever level's Map. A level switch or a group op alone republishes the
-  // same sizes, which moves no card and must not snap hand-dragged working-set cards back.
-  bool sizes_changed = std::ranges::any_of(sizes, [&](const auto& entry) {
-    const auto it = published.window_sizes.find(entry.first);
-    return it == published.window_sizes.end() || it->second != entry.second;
-  });
-
-  auto& engine = state.engine();
-  const double scale = mapCardScale(sizes, engine.policy());
-  // A new card scale resizes every card as a new window size would (a window that joins or leaves
-  // the level viewed can change it), so the working set is laid out again then too.
-  sizes_changed |= scale != published.scale;
-  // The window's size is the card's, and the Map never asks the app for another: a minimum and
-  // maximum of the size itself leave canvas-core no resize to request (one the plugin never sends
-  // would hold the card at the size it asked for), and no corners to resize the card by. A window
-  // group's card is held at its fixed size the same way.
-  auto observations = nativeCardConstraints(state, sizes, scale);
-  std::erase_if(observations, [&](const auto& o) { return !engine.TrackNativeWindow(o.first); });
-  // Each publication is a new configuration of the same session. The count is the workspace's, so
-  // it only grows for each level's engine too (canvas-core takes any later configuration).
-  if (engine.PublishNativeGeometry({1, published.configuration + 1}, std::move(observations), 1.0)) {
-    ++published.configuration;
-    published.sizes = std::move(sizes);
-    published.scale = scale;
-    published.levels_generation = state.levelsGeneration();
-    std::erase_if(published.window_sizes, [&](const auto& entry) { return !state.ownsWindow(entry.first); });
-    for (const auto& [wid, wh] : published.sizes) published.window_sizes[wid] = wh;
-    // Cards an agent placed go back where it put them (WorkspaceCanvasState::reapplyPlacements).
-    state.reapplyPlacements(now);
-    // canvas-core re-fits cards to new sizes with its own collision repair, which can nudge the
-    // working set out of its tiled arrangement: lay it out again while the Map shows it (the tiled
-    // level's Map; another level's holds none of its cards).
-    if (sizes_changed && state.mapOpen() && state.viewedLevel() == state.tiledLevel())
-      arrangeWorkingSet(ws_id, state, now, /*force=*/true);
-  }
+  if (outcome != WorkspaceCanvasState::Publication::kPublished &&
+      outcome != WorkspaceCanvasState::Publication::kRepublished)
+    return;
+  // Cards an agent placed go back where it put them (WorkspaceCanvasState::reapplyPlacements).
+  state.reapplyPlacements(now);
+  // canvas-core re-fits cards to new sizes with its own collision repair, which can nudge the
+  // working set out of its tiled arrangement: lay it out again while the Map shows it (the tiled
+  // level's Map; another level's holds none of its cards). Only for a size that is new: the same
+  // sizes again after a level switch or a group op move no card, and must not snap hand-dragged
+  // working-set cards back.
+  if (outcome == WorkspaceCanvasState::Publication::kPublished && state.mapOpen() &&
+      state.viewedLevel() == state.tiledLevel())
+    arrangeWorkingSet(ws_id, state, now, /*force=*/true);
 }
 
 std::optional<TargetArrangement> MapSession::resolveArrangement(const WorkingArrangement& a) {
@@ -554,7 +546,6 @@ void MapSession::pruneNonCanvasWorkspaces() {
   }
   for (WorkspaceId id : gone) {
     fullscreen_restore_.erase(id);
-    published_sizes_.erase(id);
     manager_.eraseWorkspace(id);
   }
 }
@@ -766,10 +757,11 @@ bool MapSession::mapDrawsWindow(PHLWINDOW w, PHLMONITOR mon) const noexcept {
   return it->second.waits(w);
 }
 
-// A canvas workspace in working mode keeps the Map's dotted ground behind its tiles instead of
-// the wallpaper, at the Map's camera so the dots don't jump when the Map opens or closes. So does
-// the area a fullscreen or maximized window leaves uncovered because it keeps its shape (an aspect
-// tag, aspect_lock.cpp), on any workspace: all of the monitor when fullscreen.
+// A canvas workspace in working mode keeps the Map's dotted ground behind its tiles (over the
+// wallpaper, off the glasses), at the Map's camera so the dots don't jump when the Map
+// opens or closes. So does the area a fullscreen or maximized window leaves uncovered because it
+// keeps its shape (an aspect tag, aspect_lock.cpp), on any workspace: all of the monitor when
+// fullscreen.
 void MapSession::drawWorkingGround(Render::CRenderContext& ctx, PHLMONITOR mon) {
   if (!mon || monitorYieldsMap(mon)) return;
   const auto ws_id = activeNumberedWorkspaceId(mon);
@@ -823,6 +815,12 @@ MonitorMapFrame MapSession::groundPhase(PHLMONITOR mon) {
 
 CanvasTheme MapSession::themeFor(PHLMONITOR mon) const noexcept {
   auto theme = theme_;
+  // On the glasses black is see-through, so a wallpaper there would hang in the room: they keep
+  // the plain ground.
+  theme.wallpaper = mon && !xrealGlassesOn(mon->m_name);
+  if (theme.wallpaper)
+    theme.dots = {DotGroundTokens::kWallpaperGridPitchDip, DotGroundTokens::kWallpaperDotSolidRadiusDip,
+                  DotGroundTokens::kWallpaperDotFadeRadiusDip};
   if (glassesDarkGround(mon)) {
     theme.map_bg = DotGroundTokens::kGlassesDeskRgba;
     theme.map_dot = DotGroundTokens::kGlassesDotRgba;
@@ -2284,6 +2282,8 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
     // animation for.
     if (!quiet_closes_.empty()) endQuietCloses();
     pruneNonCanvasWorkspaces();
+    // The ground's blur eases in and out over a few frames after the camera stops.
+    if (groundBlurSettling(mon)) damageMapViewport(mon);
     // Before beginRender() takes this frame's damage: the tour's highlights where they moved.
     if (!tour_highlights_.empty() || tour_drawn_.contains(mon.get())) damageTourHighlights(mon);
     // Whatever path showed or hid a dialog's window (a focus, the stack's next card, a layout
@@ -2431,7 +2431,10 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
     if (!st) return;
 
     // 4-phase single-pass Map draw:
-    // 1) Scrolling black dotted ground (opaqueRegion culls wallpaper underneath)
+    // 1) The scrolling dotted ground: over the dimmed wallpaper off the glasses (blurred while the
+    //    camera moves, a level switch's cut included), opaque and culling the wallpaper on them.
+    //    Every card, window group cards and their thumbnails among them, and the breadcrumb go on
+    //    top of it, sharp.
     const auto theme = themeFor(mon);
     renderDotGroundPass(ctx, mon, it->second, theme);
     // 2) Per-card interleaved back-to-front: stack edges -> Omarchy header -> native surface -> border
@@ -2560,7 +2563,7 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
   if (event.stage == RENDER_POST) {
     const auto it = frames_.find(mon.get());
     if ((it != frames_.end() && it->second.valid && it->second.needs_next_frame) ||
-        close_fades_.contains(mon.get())) {
+        close_fades_.contains(mon.get()) || groundBlurSettling(mon)) {
       // Called unconditionally while m_renderingActive == true -> sets m_pendingFrame = true ->
       // Renderer.cpp:2506 schedules next VSync even on empty-damage ease-out tails!
       mon->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_ANIMATION);
@@ -2581,7 +2584,11 @@ std::string MapSession::debugJson() const {
   for (const auto& [id, st] : manager_.states()) {
     if (!first_ws) out += ',';
     first_ws = false;
-    out += std::format("{{\"id\":{},\"map_open\":{},\"windows\":[", id, st.mapOpen() ? "true" : "false");
+    // The engine's native-size configuration, and how many publications it has refused since the
+    // last it took: refused ones leave the cards of windows new since then blank.
+    out += std::format("{{\"id\":{},\"map_open\":{},\"sizes_configuration\":{},\"sizes_refused\":{},\"windows\":[",
+                       id, st.mapOpen() ? "true" : "false", st.publishedSizes().configuration,
+                       st.publishedSizes().refusals);
     std::vector<std::pair<WindowId, bool>> owned;
     for (WindowId w : st.activeWindows()) owned.emplace_back(w, false);
     for (WindowId w : st.hiddenWindows()) owned.emplace_back(w, true);
@@ -2612,9 +2619,9 @@ std::string MapSession::debugJson() const {
         const auto& b = *card;
         out += std::format(",\"card_world\":[{:.1f},{:.1f},{:.1f},{:.1f}]", b.x, b.y, b.width, b.height);
         // The card's size as the window's last published size gives it, and whether it has it.
-        if (const auto pub = published_sizes_.find(id); pub != published_sizes_.end()) {
-          if (const auto size = pub->second.sizes.find(wid); size != pub->second.sizes.end()) {
-            const double ew = size->second.first * pub->second.scale, eh = size->second.second * pub->second.scale;
+        if (const auto& pub = st.publishedSizes(); pub.configuration != 0) {
+          if (const auto size = pub.sizes.find(wid); size != pub.sizes.end()) {
+            const double ew = size->second.first * pub.scale, eh = size->second.second * pub.scale;
             out += std::format(",\"card_expected\":[{:.1f},{:.1f}],\"card_matches\":{}", ew, eh,
                                std::abs(b.width - ew) < 0.5 && std::abs(b.height - eh) < 0.5 ? "true" : "false");
           }

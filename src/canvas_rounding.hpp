@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
-// Slightly rounded windows on canvas workspaces, in Working mode and in the Map
-// (plugin:tapestry:rounding, logical pixels; 0 turns it off).
+// Optional rounded windows on canvas workspaces, in Working mode and in the Map
+// (plugin:tapestry:rounding, logical pixels). Off by default: windows keep Hyprland's own
+// decoration:rounding, like every other window on the system.
 //
 // Working mode: right before Hyprland draws a window, the window gets the rounding at the layout's
 // priority, the lowest there is, so a window rule's own rounding still wins; off a canvas

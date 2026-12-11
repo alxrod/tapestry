@@ -3997,6 +3997,7 @@ void TestTourEvents() {
   CHECK(leaveName(Leave::kMarquee) == "marquee");
   CHECK(leaveName(Leave::kDismiss) == "dismiss");
   CHECK(leaveName(Leave::kLaunch) == "launch");
+  CHECK(leaveName(Leave::kNotification) == "notification");
   CHECK(cardsJson("eDP-1", false, {}) == R"({"monitor":"eDP-1","map_open":false,"cards":[]})");
   CHECK(cardsJson("eDP-1", true, {{"a1", 10.4, 20, 300, 200, true}, {"b2", 0, 0, 1, 1, false}}) ==
         R"({"monitor":"eDP-1","map_open":true,"cards":[)"

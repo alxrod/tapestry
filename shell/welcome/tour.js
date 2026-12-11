@@ -159,6 +159,7 @@ function hintFor(s, ev) {
   if (step !== "pick" && step !== "pick-other" && step !== "multi") return ""
   if (ev.how === "dismiss") return "You left the Map without picking anything. Open the Map and try again."
   if (ev.how === "launch") return "That opened an app. Open the Map and try again."
+  if (ev.how === "notification") return "That opened a notification's window. Open the Map and try again."
   var took = names(s, ev.windows)
   var phrase = took === "" ? "That didn't take any windows." : "That took " + took + "."
   if (step === "pick") return phrase + " Open the Map and click just one of the numbered windows."

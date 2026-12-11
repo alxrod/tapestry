@@ -103,6 +103,11 @@ class MapSession {
   // goes to Working mode on its own. False, and the omnibar launches the app as usual, with no
   // Map open on `mon` or no such window there.
   bool bringAppWindow(std::span<const std::string> app_ids, PHLMONITOR mon = nullptr);
+  // A notification's sender window (`hyprctl tapestry-map window ADDR`, the notifications plugin):
+  // with the Map open on its tapestry, the camera glides to its card and the Map leaves with only
+  // it. False (the shell focuses it as Omarchy does) for a window with no card in an open Map, or
+  // an agent's.
+  bool bringWindow(PHLWINDOW w);
   std::string statusJson() const;
   // `tapestry-agent cards WORKSPACE`: every card on that tapestry's Map, open or closed, as a JSON
   // array (agent_cards.cpp); `[]` for a workspace with no Map.
@@ -475,14 +480,18 @@ class MapSession {
   void drawCloseFade(Render::CRenderContext& ctx, PHLMONITOR mon);
   uint64_t pending_focus_fix_seq_ = 0;
   uint64_t pending_agent_focus_seq_ = 0;
-  // A window bringAppWindow centred in the Map, until the camera reaches it.
+  // A window bringAppWindow or bringWindow centred in the Map, until the camera reaches it.
   struct PendingBring {
     PHLMONITORREF monitor;
     WorkspaceId workspace = 0;
     WindowId window = 0;
+    tour::Leave how = tour::Leave::kLaunch;
   };
   std::optional<PendingBring> pending_bring_;
   SP<CEventLoopTimer> bring_timer_;
+  // Glide the open Map on `mon` to `wid`'s card (showing its level first), then leave with only it.
+  void bringToCard(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanvasState& st, WindowId wid,
+                   tour::Leave how);
   void finishBring();
   // Windows tapestry gave no initial focus (an agent's; hc::setNoInitialFocus), to take it back on unmap.
   std::vector<PHLWINDOWREF> agent_no_initial_focus_;

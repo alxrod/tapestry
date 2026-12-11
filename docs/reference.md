@@ -38,6 +38,9 @@ checks. Contributors and agents working on the code: see [AGENTS.md](../AGENTS.m
   glides to the card of the app's window you used last, then leaves the Map with just that
   window. This applies to apps that open a new window for each launch, such as a terminal or a
   browser, as well (`hyprctl tapestry-map app ID...`, with the window classes the app can have).
+  Clicking a notification while the Map is open does the same with the window that sent it: the
+  Map glides to its card, then leaves with just that window (`hyprctl tapestry-map window ADDR`).
+  A sender on another workspace, or a click with the Map closed, is focused as Omarchy does.
 - **Window groups**: Shift+click or Shift+marquee cards in the Map and let go of Shift to gather
   them into a named group, one card with its own Map inside. Groups nest. See
   [Window groups](#window-groups).
@@ -592,8 +595,9 @@ workspaces (dwindle, scrolling, floating) and the Map are unchanged.
   keeps any other change made to the bar meanwhile. `tapestry bar glasses` and `bar laptop`
   do the same by hand, to try it without the glasses. The notifications are Omarchy's own: `enable`
   installs `tapestry.notifications`, a shell plugin that subclasses the built-in one and only
-  moves the deck while the bar is gathered, and lets passkey-push's sign-in notification through
-  Do Not Disturb; `disable` gives Omarchy's back. `tests/notifications_quiet_test.sh` (run by
+  moves the deck while the bar is gathered, lets passkey-push's sign-in notification through
+  Do Not Disturb, and takes a click to the Map while it is open (see the Map, above); `disable`
+  gives Omarchy's back. `tests/notifications_quiet_test.sh` (run by
   hand: quickshell, a headless sway) checks the plugin against the installed Omarchy one, loaded
   as the desktop loads it (Omarchy's shell directory as the config root, with its
   `OmarchyLoadPatch` pragma, which loads Omarchy's files as `qs://`) and with plain `file://` URLs.
@@ -1636,8 +1640,9 @@ afterwards.
 
 **The tour's events.** The plugin posts the Map's state changes to Hyprland's event socket, so the
 tour never polls: `tapestry>>map-open,WS`; `tapestry>>map-close,WS,HOW,ADDR...`, where HOW is
-`pick`, `super-pick` (SUPER-clicks or `SUPER+A`), `marquee`, `dismiss` or `launch` and the addresses are the resulting working
-set; `tapestry>>map-pan,WS` at the end of a pan gesture, and at most twice a second while a mouse
+`pick`, `super-pick` (SUPER-clicks or `SUPER+A`), `marquee`, `dismiss`, `launch` or `notification`
+and the addresses are the resulting working set; `tapestry>>map-pan,WS` at the end of a pan
+gesture, and at most twice a second while a mouse
 wheel turns (a wheel has no end); `tapestry>>card-moved,WS,ADDR` at the release of a card drag
 that changed its bounds; and `tapestry>>row-scroll,WS` when a row swipe settles, and when keyboard
 focus (`SUPER+arrows`) scrolls the row to the focused window; `tapestry>>row-full-width,WS` and
@@ -1761,7 +1766,7 @@ rather than send it again; if the put-back doesn't hold, the error says to check
 | `canvas-core/` | The canvas engine (pure C++20, from HoloDesk's layout core) and its tests |
 | `src/` | The Hyprland plugin: `tapestry` layout, Map session, input, rendering |
 | `lua/tapestry.lua` | Loaded through Omarchy's toggles folder; loads the plugin and binds keys |
-| `shell/notifications/` | The notifications shell plugin: Omarchy's own, top-center in glasses mode |
+| `shell/notifications/` | The notifications shell plugin: Omarchy's own, top-center in glasses mode; a click with the Map open brings the sender's window |
 | `shell/dock/` | The dock shell plugin: Omarchy's own, never shown on a tapestry |
 | `shell/omnibar/` | The menu shell plugin: the omnibar on tapestries, Omarchy's own menu elsewhere; also its Jev server (`server/`, not packaged) and plan |
 | `shell/welcome/` | The welcome window shell plugin: setup checklist, practice windows and the guided tour (`tour.js`) |

@@ -83,7 +83,7 @@ open_one() {
   if ! command -v hypruse >/dev/null; then
     hyprctl -- dispatch "hl.dsp.window.move({ workspace = \"$OFFSCREEN\", window = \"address:$addr\", follow = false })" >/dev/null
   fi
-  tapestry agent claim --home "$addr" "capacity" >/dev/null || die "couldn't claim $addr"
+  TAPESTRY_AGENT_NAME=capacity tapestry agent claim --home "$addr" >/dev/null || die "couldn't claim $addr"
   echo "$addr $url" >>"$state/windows"
 }
 
@@ -135,7 +135,7 @@ timeit() {
 reclaim() {
   local addr
   [[ -s $state/windows ]] || return 0
-  while read -r addr _; do tapestry agent claim "$addr" capacity >/dev/null 2>&1; done <"$state/windows"
+  while read -r addr _; do TAPESTRY_AGENT_NAME=capacity tapestry agent claim "$addr" >/dev/null 2>&1; done <"$state/windows"
 }
 
 # A display Omarchy turned off when idle (no input reaches a VM between steps) composites nothing,

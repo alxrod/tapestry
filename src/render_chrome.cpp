@@ -422,10 +422,18 @@ RenderTextLru g_text_lru;
 // churn through a few slots of their own instead of pushing the cards' titles out of g_text_lru.
 RenderTextLru g_edit_lru(8);
 
-// The minus on a window's card inside a group (a true minus sign, level with the X's middle) and a
-// group's pencil.
+// The minus on a window's card inside a group and on every group's card (a true minus sign, level
+// with the X's middle) and a group's pencil.
 const std::string kMinusGlyph = "\u2212";
 const std::string kPencilGlyph = "\u270E";
+
+// The go-to buttons the Map drew on each monitor's latest frame, by the claimed window whose tab
+// carries it (drawnTabGoAt).
+struct DrawnTabGo {
+  agent::Address window = 0;
+  outline::Rect box;  // monitor-local logical px
+};
+std::map<std::string, std::vector<DrawnTabGo>> g_tab_go;
 
 // How wide each group card's title was drawn last, by workspace and card (drawnGroupTitleWidth).
 std::map<std::pair<WorkspaceId, holodesk::canvas::Id>, double> g_group_title_w;
@@ -598,18 +606,19 @@ void topRoundedRect(Render::CRenderContext& ctx, const CBox& box, int round_px, 
 
 }  // namespace
 
-void drawOutlineTab(Render::CRenderContext& ctx, const PHLMONITOR& mon, const CBox& outer, double radius,
-                    const outline::Label& label, float alpha, const CBox& clip_px) {
-  if (!mon || label.text.empty() || !(alpha > 0.F) || !g_pHyprRenderer) return;
+std::optional<outline::Rect> drawOutlineTab(Render::CRenderContext& ctx, const PHLMONITOR& mon, const CBox& outer,
+                                            double radius, const outline::Label& label, float alpha,
+                                            const CBox& clip_px) {
+  if (!mon || label.text.empty() || !(alpha > 0.F) || !g_pHyprRenderer) return std::nullopt;
   const double scale = mon->m_scale;
   const outline::Rect ring{outer.x, outer.y, outer.w, outer.h};
-  const auto room = outline::tabTextRoom(ring, radius);
-  if (!room) return;
+  const auto room = outline::tabTextRoom(ring, radius, label.go);
+  if (!room) return std::nullopt;
   const int pt_px = std::max(6, static_cast<int>(std::lround(outline::kTabTextPt * scale)));
   const auto tex = tabText(label.text, label.ink, pt_px, static_cast<int>(std::floor(*room * scale)));
-  if (!tex || tex->m_size.x <= 0 || tex->m_size.y <= 0) return;
-  const auto tab = outline::labelTab(ring, radius, tex->m_size.x / scale);
-  if (!tab) return;
+  if (!tex || tex->m_size.x <= 0 || tex->m_size.y <= 0) return std::nullopt;
+  const auto tab = outline::labelTab(ring, radius, tex->m_size.x / scale, label.go);
+  if (!tab) return std::nullopt;
 
   const auto px = [scale](const outline::Rect& r) {
     CBox b{r.x * scale, r.y * scale, r.w * scale, r.h * scale};
@@ -638,13 +647,34 @@ void drawOutlineTab(Render::CRenderContext& ctx, const PHLMONITOR& mon, const CB
   td.a = alpha;
   if (!clip_px.empty()) td.clipRegion = CRegion{clip_px};
   hc::addPass(ctx, makeUnique<CTexPassElement>(td));
+
+  if (!tab->go) return std::nullopt;
+  // The go-to button: a hairline in the ink, then the arrow centred in its square.
+  const CBox go = px(*tab->go);
+  CRectPassElement::SRectData rule;
+  const int rule_px = std::max(1, static_cast<int>(std::lround(outline::kTabGoRule * scale)));
+  rule.box = CBox{go.x, go.y + edge_px + 3.0 * scale, static_cast<double>(rule_px), go.h - edge_px - 6.0 * scale}.round();
+  rule.color = rgbaToHyprColor(label.ink, alpha * 0.45F);
+  rule.clipBox = clip_px;
+  hc::addPass(ctx, makeUnique<CRectPassElement>(rule));
+  if (const auto arrow = tabText(outline::kTabGoGlyph, label.ink, pt_px, static_cast<int>(go.w));
+      arrow && arrow->m_size.x > 0 && arrow->m_size.y > 0) {
+    CTexPassElement::SRenderData ad;
+    ad.tex = arrow;
+    ad.box = CBox{std::round(go.x + rule_px + (go.w - rule_px - arrow->m_size.x) / 2.0),
+                  std::round(go.y + (go.h + edge_px - arrow->m_size.y) / 2.0), arrow->m_size.x, arrow->m_size.y};
+    ad.a = alpha;
+    if (!clip_px.empty()) ad.clipRegion = CRegion{clip_px};
+    hc::addPass(ctx, makeUnique<CTexPassElement>(ad));
+  }
+  return tab->go;
 }
 
-void drawOutline(Render::CRenderContext& ctx, const PHLMONITOR& mon,
+std::optional<outline::Rect> drawOutline(Render::CRenderContext& ctx, const PHLMONITOR& mon,
                  const holodesk::canvas::Bounds& box_local, const outline::Outline& o,
                  const Config::CGradientValueData& colours, float alpha, const CBox& clip_px,
                  double corner_scale) {
-  if (!mon || !g_pHyprRenderer || box_local.width <= 0.0 || box_local.height <= 0.0) return;
+  if (!mon || !g_pHyprRenderer || box_local.width <= 0.0 || box_local.height <= 0.0) return std::nullopt;
   static auto PBORDERSIZE = CConfigValue<Config::INTEGER>("general:border_size");
   const double scale = mon->m_scale;
   const auto ring = outline::ringAround(o, box_local.x, box_local.y, box_local.width, box_local.height,
@@ -665,14 +695,14 @@ void drawOutline(Render::CRenderContext& ctx, const PHLMONITOR& mon,
   bd.alpha = alpha;
   hc::addPass(ctx, makeUnique<CClippedBorderPassElement>(std::move(bd)));
 
-  if (!o.label) return;
+  if (!o.label) return std::nullopt;
   if (o.label->style == outline::LabelStyle::kTab) {
     // On the ring's outer edge: Hyprland draws `stroke` (scaling it itself) outside the ring's box.
     const CBox outer = CBox{ring_box.x, ring_box.y, ring_box.width, ring_box.height}.expand(stroke);
-    drawOutlineTab(ctx, mon, outer, ring.radius + stroke, *o.label, alpha, clip_px);
-  } else {
-    drawOutlineLabel(ctx, mon, box_local, *o.label, colours, alpha, clip_px);
+    return drawOutlineTab(ctx, mon, outer, ring.radius + stroke, *o.label, alpha, clip_px);
   }
+  drawOutlineLabel(ctx, mon, box_local, *o.label, colours, alpha, clip_px);
+  return std::nullopt;
 }
 
 namespace {
@@ -969,10 +999,15 @@ void renderCardChromeOver(Render::CRenderContext& ctx, PHLMONITOR mon,
   // The card's outline (outline::forCard): an agent's window wears its ring here too, in the
   // window's own override colour, as in focus mode (window_outline.cpp sets it; a window rule or
   // set_prop colour wins over it there and here alike).
+  // A claim whose agent works from a window still open gets the go-to button on its tab, and the
+  // Map's input finds it where this drew it (drawnTabGoAt).
   const agent::Claim* claim = agentClaims().claims().empty() ? nullptr : agentClaimOn(w);
-  const auto card_outline = outline::forCard(highlight, claim);
+  const auto card_outline = outline::forCard(highlight, claim, claim && agentGotoWindow(w));
   const auto colours = outlineColours(card_outline, w);
-  if (colours) drawOutline(ctx, mon, card.bounds, card_outline, *colours, alpha, clip_px);
+  if (colours) {
+    if (const auto go = drawOutline(ctx, mon, card.bounds, card_outline, *colours, alpha, clip_px))
+      g_tab_go[mon->m_name].push_back({windowAddress(w), *go});
+  }
 
   // The agent's cursor: a ring where it last acted on the window, fading out (session.cpp keeps
   // damaging the Map while one shows), in the ring's colour.
@@ -1098,8 +1133,9 @@ void drawWindowThumb(Render::CRenderContext& ctx, const PHLMONITOR& mon, holodes
     drawOutline(ctx, mon, rect, *ring, *colours, alpha, clip_px, corner_scale);
 }
 
-// A group's thumbnail (nestedGroupShape): open, a small group card (its body tinted as the card's,
-// a title strip, its title), its members following in the plan; closed, an outline and its title.
+// A group's thumbnail (nestedGroupShape): open, a small group card (its body the card's tint, over
+// the card's already blurred body, so no blur of its own; a title strip, its title), its members
+// following in the plan; closed, an outline and its title.
 void drawGroupThumbFrame(Render::CRenderContext& ctx, const PHLMONITOR& mon, const WorkspaceCanvasState& st,
                          const ThumbDraw& d, float alpha, const CanvasTheme& theme) {
   const auto& rect = d.rect;
@@ -1108,8 +1144,8 @@ void drawGroupThumbFrame(Render::CRenderContext& ctx, const PHLMONITOR& mon, con
   const CBox clip_px = toMonitorPxBox(d.clip, scale);
   const int round_px = roundPx(rect, scale, d.corner_scale);
   if (d.group.open) {
-    emitRect(ctx, rect, clip_px, scale, rgbaToHyprColor(theme.map_bg, alpha), round_px);
-    emitRect(ctx, rect, clip_px, scale, rgbaToHyprColor(theme.titlebar_bg, alpha * 0.45f), round_px);
+    emitRect(ctx, rect, clip_px, scale, rgbaToHyprColor(groupBodyTint(theme.map_bg, theme.titlebar_bg), alpha),
+             round_px);
     // The strip, rounded at the top only: the rounded rect runs on below it and is clipped back.
     const CBox strip_clip = toMonitorPxBox(d.group.strip, scale).intersection(clip_px);
     if (!strip_clip.empty())
@@ -1173,15 +1209,22 @@ void renderGroupCard(Render::CRenderContext& ctx, PHLMONITOR mon, const holodesk
     return toMonitorPxBox(part, scale).intersection(clip_px);
   };
 
-  // The body, as a window's card has its window: the theme's background (the ground's colour on
-  // the glasses; off them the ground is the wallpaper), opaque like the backdrop under a window,
-  // tinted with the title bar's so the card reads as a card and not a hole in the ground; a drop
-  // target's lit up as the stack merge's target is. Its bottom corners are the card's, as
+  // The body, see-through (groupBodyTint): what lies behind the card blurred, as Hyprland blurs
+  // behind a translucent window, under the tint. The blur fades with the card. A drop target's lit
+  // up as the stack merge's target is. Its bottom corners are the card's, as
   // renderCardChromeUnder's content (square with the system's square corners).
   const auto& content = card.hits.content;
   const holodesk::canvas::Bounds body_ext{content.x, content.y - radius, content.width, content.height + radius};
-  emitRect(ctx, body_ext, clipTo(content), scale, rgbaToHyprColor(theme.map_bg, alpha), round_px);
-  emitRect(ctx, body_ext, clipTo(content), scale, rgbaToHyprColor(theme.titlebar_bg, alpha * 0.45f), round_px);
+  {
+    CRectPassElement::SRectData rd;
+    rd.box = toMonitorPxBox(body_ext, scale);
+    rd.color = rgbaToHyprColor(groupBodyTint(theme.map_bg, theme.titlebar_bg), alpha);
+    rd.round = round_px;
+    rd.blur = true;
+    rd.blurA = alpha;
+    rd.clipBox = clipTo(content);
+    if (!rd.clipBox.empty()) hc::addPass(ctx, makeUnique<CRectPassElement>(rd));
+  }
   if (look.drop_target)
     emitRect(ctx, body_ext, clipTo(content), scale, rgbaToHyprColor(theme.titlebar_fg, alpha * 0.18f), round_px);
 
@@ -1205,12 +1248,15 @@ void renderGroupCard(Render::CRenderContext& ctx, PHLMONITOR mon, const holodesk
   // Its X closes every window inside it (input.cpp), drawn as a window's.
   if (header.close_badge.width > 0.0)
     emitText(ctx, "×", header.close_badge, clip_px, scale, theme.titlebar_fg, 12, true, alpha);
+  // Its minus unpacks it a level up (input.cpp), drawn as a window's.
+  if (header.minus_badge.width > 0.0)
+    emitText(ctx, kMinusGlyph, header.minus_badge, clip_px, scale, theme.titlebar_fg, 12, true, alpha);
 
   // The members, laid out as the group's own Map has them (group_thumbs.hpp). A group among them is
   // drawn as a small group card with its own members inside it, in turn, until they would be too
   // small to read (drawGroupMember). Only the group cards in view are drawn, so a window is drawn
   // at most once a frame however deep it sits.
-  if (const auto* eng = st.engineFor(group)) {
+  if (const auto* eng = look.members ? st.engineFor(group) : nullptr) {
     const auto body = groupBodyRect(card);
     std::vector<holodesk::canvas::Bounds> inner;
     std::vector<holodesk::canvas::Id> items;
@@ -1230,10 +1276,42 @@ void renderGroupCard(Render::CRenderContext& ctx, PHLMONITOR mon, const holodesk
     }
   }
 
-  // Its outline, over the rest, as a window card's (renderCardChromeOver).
-  const auto ring = outline::forCard(look.highlight || look.drop_target, nullptr);
+  // Its frame in the title bar's colour, over the rest, or a window card's highlight
+  // (renderCardChromeOver) when it is picked, selected or a drop target.
+  const auto ring = outline::forGroupCard(look.highlight || look.drop_target, theme.titlebar_bg);
   if (const auto colours = outlineColours(ring, nullptr))
     drawOutline(ctx, mon, card.bounds, ring, *colours, alpha, clip_px);
+}
+
+void renderThumbnail(Render::CRenderContext& ctx, PHLMONITOR mon, const WorkspaceCanvasState& st,
+                     holodesk::canvas::Id item, const holodesk::canvas::Bounds& rect,
+                     const holodesk::canvas::Bounds& clip, int depth, double corner_scale, float alpha,
+                     const CanvasTheme& theme) {
+  if (!mon || !g_pHyprRenderer || !(alpha > 0.0f)) return;
+  if (!isGroupCard(item)) {
+    drawWindowThumb(ctx, mon, item, rect, clip, alpha, theme, corner_scale);
+    return;
+  }
+  if (!st.hasLevel(groupOfCard(item))) return;
+  const int level = std::max(1, depth);
+  ThumbDraw d{item, rect, clip, level, nestedGroupShape(rect, level)};
+  d.corner_scale = corner_scale;
+  drawGroupThumbFrame(ctx, mon, st, d, alpha, theme);
+}
+
+void beginDrawnTabGo(const PHLMONITOR& mon) {
+  if (mon) g_tab_go[mon->m_name].clear();
+}
+
+PHLWINDOW drawnTabGoAt(const PHLMONITOR& mon, double x, double y) {
+  if (!mon) return nullptr;
+  const auto it = g_tab_go.find(mon->m_name);
+  if (it == g_tab_go.end()) return nullptr;
+  // The last drawn is on top.
+  for (auto go = it->second.rbegin(); go != it->second.rend(); ++go) {
+    if (outline::contains(go->box, x, y)) return windowAtAddress(go->window);
+  }
+  return nullptr;
 }
 
 std::optional<double> drawnGroupTitleWidth(WorkspaceId ws, holodesk::canvas::Id card_window) {
@@ -1497,6 +1575,7 @@ void resetChromeCaches() noexcept {
   g_text_lru.clear();
   g_edit_lru.clear();
   g_group_title_w.clear();
+  g_tab_go.clear();
   g_breadcrumbs.clear();
   g_icon_files.clear();
   g_icon_textures.clear();

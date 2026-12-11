@@ -8,6 +8,7 @@
 #include "dot_ground.hpp"
 #include "edge_markers.hpp"
 #include "group_chrome.hpp"
+#include "level_transition.hpp"
 #include "title_edit.hpp"
 #include "tour_events.hpp"
 #include "working_row.hpp"
@@ -38,6 +39,7 @@
 namespace omarchy::canvas {
 
 struct TargetArrangement;  // canvas_algorithm.hpp
+struct BreadcrumbPointer;  // render_chrome.hpp
 
 struct CanvasTheme {
   uint32_t map_bg = 0x121110FFu;
@@ -47,7 +49,7 @@ struct CanvasTheme {
   // The ground's grid (themeFor sets the glasses' own).
   DotStyle dots;
   // The ground is the wallpaper under its dots, blurred while it moves, the dots white or black
-  // against it (themeFor: everywhere but the glasses, where the ground stays black).
+  // against it (themeFor: everywhere but glasses in a glasses theme, where it stays black).
   bool wallpaper = false;
 };
 
@@ -106,8 +108,9 @@ class MapSession {
   // A notification's sender window (`hyprctl tapestry-map window ADDR`, the notifications plugin):
   // with the Map open on its tapestry, the camera glides to its card and the Map leaves with only
   // it. False (the shell focuses it as Omarchy does) for a window with no card in an open Map, or
-  // an agent's.
-  bool bringWindow(PHLWINDOW w);
+  // an agent's. `how`: the tour's leave kind (an agent tab's go-to button brings the agent's own
+  // window the same way, agentGoto).
+  bool bringWindow(PHLWINDOW w, tour::Leave how = tour::Leave::kNotification);
   std::string statusJson() const;
   // `tapestry-agent cards WORKSPACE`: every card on that tapestry's Map, open or closed, as a JSON
   // array (agent_cards.cpp); `[]` for a workspace with no Map.
@@ -255,7 +258,9 @@ class MapSession {
   void finishMapClose(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanvasState& st, const WorkingSetDiff& diff);
   // The Map on `mon` now views another level: its engine gets the work area and its cards their
   // windows' sizes at once, rather than at the next frame, so a FrameWindow just after it lands.
-  void showViewedLevel(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanvasState& st);
+  // `cut`: any move between levels running on `mon` stops, and the level shows at once (a level a
+  // group op changed); navigation starts its own move first (beginLevelSwitch) and keeps it.
+  void showViewedLevel(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanvasState& st, bool cut = true);
   // A window left `ws_id`'s Map (closed, moved, floated, pruned): if it was the last of the window
   // group the open Map showed, the Map shows the level that held it (showViewedLevel).
   void followViewChange(WorkspaceId ws_id, WorkspaceCanvasState& st, const WindowRemoveOutcome& outcome);
@@ -474,6 +479,34 @@ class MapSession {
     PHLANIMVAR<float> progress;
   };
   std::map<Monitor::CMonitor*, CloseFade> close_fades_;
+  // Moving between window-group levels in the open Map (level_transition.hpp): where the level left
+  // drew everything, its cards (their title bars on the way), its breadcrumb and edge markers (they
+  // fade out), the ground's camera there, and the move's progress on windowsMove. `drawn` and
+  // `camera_x`/`camera_y` are what the last frame drew, where a switch made before this one is over
+  // starts from.
+  struct LevelSwitch {
+    WorkspaceId workspace = 0;
+    level_transition::Places from;
+    std::map<holodesk::canvas::Id, holodesk::canvas::PresentedCard> cards;
+    MonitorMapFrame from_frame;
+    double from_camera_x = 0.0, from_camera_y = 0.0;
+    PHLANIMVAR<float> progress;
+    std::vector<level_transition::Drawn> drawn;
+    double camera_x = 0.0, camera_y = 0.0;
+  };
+  std::map<Monitor::CMonitor*, LevelSwitch> level_switches_;
+  // Navigation is about to show another level of `ws_id`'s open Map on `mon` (applyNavigation): the
+  // switch starts from the frame drawn last, or from where a running one drew things last.
+  void beginLevelSwitch(PHLMONITOR mon, WorkspaceId ws_id, const WorkspaceCanvasState& st);
+  // How far the switch on `mon` has got: {the move, on windowsMove's curve; the fade, even}. None
+  // once it is over or isn't this workspace's (then it is dropped).
+  std::optional<std::pair<double, double>> levelSwitchProgress(PHLMONITOR mon, WorkspaceId ws_id);
+  // The switch's frame in place of the Map's ground and cards (RENDER_PRE_WINDOWS).
+  void drawLevelSwitch(Render::CRenderContext& ctx, PHLMONITOR mon, MonitorMapFrame& frame,
+                       const WorkspaceCanvasState& st, const CanvasTheme& theme, double move, double fade);
+  // Where the pointer is for the breadcrumb `frame` shows (its link under the pointer lights up).
+  BreadcrumbPointer breadcrumbPointerOn(PHLMONITOR mon, const MonitorMapFrame& frame,
+                                        const WorkspaceCanvasState& st);
   void beginCloseFade(PHLMONITOR mon, WorkspaceId ws_id, const MonitorMapFrame& frame);
   // The opacity left on those cards (1 down to 0) while the fade on `mon` runs.
   std::optional<double> closeFadeOpacity(PHLMONITOR mon, WorkspaceId ws_id);

@@ -3,9 +3,11 @@
 // `tapestry bar glasses` gathers at the center, and the dotted ground carries on either side.
 // Two tapestry.island bar widgets mark the island's ends and report them here
 // (`hyprctl tapestry-island`); right after Hyprland draws the bar, the ground is drawn over the rest.
-// The glasses also keep the dark ground whatever the theme: black is see-through on them.
+// The glasses also keep the dark ground whatever the theme: black is see-through on them. In the
+// laptop's theme (glasses_laptop_theme) they look like the laptop instead: glasses_look.hpp.
 #pragma once
 
+#include "glasses_look.hpp"
 #include "hypr_compat.hpp"
 #include <hyprland/src/desktop/view/LayerSurface.hpp>
 #include <hyprland/src/output/Monitor.hpp>
@@ -17,8 +19,12 @@ namespace omarchy::canvas {
 void installGlassesIsland(HANDLE handle);
 void removeGlassesIsland(HANDLE handle);
 
+// This monitor's ground and bar: the laptop's look, or the glasses' (glasses_look.hpp), from
+// plugin:tapestry:glasses_laptop_theme, glasses_dark_ground and glasses_island.
+glasses_look::Look glassesLook(const PHLMONITOR& mon) noexcept;
+
 // The ground on this monitor is the dark default, not the theme's (plugin:tapestry:
-// glasses_dark_ground, on XREAL glasses only).
+// glasses_dark_ground, on XREAL glasses only, unless they are in the laptop's theme).
 bool glassesDarkGround(const PHLMONITOR& mon) noexcept;
 
 // Redraw the island's strip on this monitor (the Map moved the dots it carries on).

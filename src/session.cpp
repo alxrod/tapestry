@@ -202,6 +202,7 @@ void MapSession::uninstall() {
   fullscreen_restore_.clear();
   close_holds_.clear();
   descents_.clear();
+  level_switches_.clear();
   close_fades_.clear();
   if (pending_focus_fix_seq_ != 0 && g_pEventLoopManager) {
     g_pEventLoopManager->removeDoLater(pending_focus_fix_seq_);
@@ -669,6 +670,17 @@ double evenFade(const PHLANIMVAR<float>& progress) {
   return t * t * (3.0 - 2.0 * t);  // smoothstep: no hard edge at either end
 }
 
+// A group's own Map's cards, each card's top item and its bounds, in its cards' order: what
+// renderGroupCard lays its thumbnails out from.
+std::vector<std::pair<holodesk::canvas::Id, holodesk::canvas::Bounds>> levelMembers(
+    const WorkspaceCanvasState& st, GroupId group) {
+  std::vector<std::pair<holodesk::canvas::Id, holodesk::canvas::Bounds>> out;
+  if (const auto* eng = st.engineFor(group))
+    for (const auto& c : eng->layout().cards)
+      if (const auto top = holodesk::canvas::Top(c)) out.emplace_back(top, c.bounds);
+  return out;
+}
+
 }  // namespace
 
 void MapSession::beginCloseFade(PHLMONITOR mon, WorkspaceId ws_id, const MonitorMapFrame& frame) {
@@ -744,6 +756,73 @@ void MapSession::drawCloseFade(Render::CRenderContext& ctx, PHLMONITOR mon) {
   }
   // The markers fade with these cards.
   renderEdgeMarkers(ctx, mon, closingMarkers(frame, *st), theme, static_cast<float>(*opacity));
+}
+
+void MapSession::beginLevelSwitch(PHLMONITOR mon, WorkspaceId ws_id, const WorkspaceCanvasState& st) {
+  if (!mon) return;
+  const auto fit = frames_.find(mon.get());
+  if (fit == frames_.end() || !fit->second.valid || fit->second.workspace_id != ws_id ||
+      !Animation::mgr() || !Config::animationTree()) {
+    level_switches_.erase(mon.get());  // nothing drawn to move from: the level cuts, as before
+    return;
+  }
+  const auto& frame = fit->second;
+  LevelSwitch next;
+  next.workspace = ws_id;
+  next.from_frame = frame;
+  next.from_camera_x = frame.camera_x;
+  next.from_camera_y = frame.camera_y;
+  const auto running = level_switches_.find(mon.get());
+  if (running != level_switches_.end() && running->second.workspace == ws_id && !running->second.drawn.empty()) {
+    // Partway through another: from where it drew everything last, its ground included.
+    next.from = level_transition::placesDrawn(running->second.drawn);
+    next.cards = std::move(running->second.cards);
+    next.from_camera_x = running->second.camera_x;
+    next.from_camera_y = running->second.camera_y;
+  } else {
+    next.from = level_transition::placesOf(frame.presentation.cards, frame.draw_box,
+                                           [&](GroupId g) { return levelMembers(st, g); });
+  }
+  for (const auto& card : frame.presentation.cards) next.cards[card.window] = card;
+  Animation::mgr()->createAnimation(0.F, next.progress,
+                                    Config::animationTree()->getAnimationPropertyConfig("windowsMove"),
+                                    AVARDAMAGE_NONE);
+  *next.progress = 1.F;
+  level_switches_[mon.get()] = std::move(next);
+}
+
+std::optional<std::pair<double, double>> MapSession::levelSwitchProgress(PHLMONITOR mon, WorkspaceId ws_id) {
+  if (!mon) return std::nullopt;
+  const auto it = level_switches_.find(mon.get());
+  if (it == level_switches_.end()) return std::nullopt;
+  const auto& sw = it->second;
+  if (sw.workspace != ws_id || !sw.progress || !sw.progress->isBeingAnimated()) {
+    level_switches_.erase(it);
+    damageMapViewport(mon);  // the frame after draws the level as the Map always does
+    return std::nullopt;
+  }
+  return std::pair{static_cast<double>(sw.progress->value()), evenFade(sw.progress)};
+}
+
+BreadcrumbPointer MapSession::breadcrumbPointerOn(PHLMONITOR mon, const MonitorMapFrame& frame,
+                                                  const WorkspaceCanvasState& st) {
+  BreadcrumbPointer pointer;
+  if (g_pInputManager) {
+    const auto at = g_pInputManager->getMouseCoordsInternal();
+    if (mon->logicalBox().containsPoint(at)) {
+      pointer.at = holodesk::canvas::Point{at.x - mon->m_position.x, at.y - mon->m_position.y};
+      pointer.map_has_pointer = mapHasPointerAt(at, mon);
+      pointer.on_marker = edge_markers::at(frame.markers, *pointer.at) != 0;
+    }
+  }
+  pointer.gesture_active = st.engine().gesture().kind != holodesk::canvas::GestureKind::kIdle;
+  return pointer;
+}
+
+void MapSession::drawLevelSwitch(Render::CRenderContext& ctx, PHLMONITOR mon, MonitorMapFrame& frame,
+                                 const WorkspaceCanvasState& st, const CanvasTheme& theme, double move,
+                                 double fade) {
+  (void)ctx; (void)mon; (void)frame; (void)st; (void)theme; (void)move; (void)fade;
 }
 
 bool MapSession::mapDrawsWindow(PHLWINDOW w, PHLMONITOR mon) const noexcept {
@@ -958,6 +1037,7 @@ bool MapSession::openMap(PHLMONITOR mon) {
         if (const auto w = findWindowById(id)) classes.push_back(hc::appID(w));
     warmAppIcons(classes);
   }
+  level_switches_.erase(mon.get());
   beginDescent(mon, ws_id, std::move(tiles));
 
   // Clear keyboard focus off dwindle windows while Map is open (never stealing qconsole/dialogs).
@@ -1089,9 +1169,11 @@ bool MapSession::applyNavigation(PHLMONITOR mon, WorkspaceCanvasState& st, const
       // Refused, or the Map stays: still open on another level if the move left one viewed (Esc
       // with no window anywhere goes back to the tiled level's Map and stays there).
       if (!result.level_changed || !st.mapOpen()) return false;
+      beginLevelSwitch(mon, *ws_id, st);
       showViewedLevel(mon, *ws_id, st);
       return true;
     case NavAction::kSwitchedLevel:
+      beginLevelSwitch(mon, *ws_id, st);
       showViewedLevel(mon, *ws_id, st);
       return true;
     case NavAction::kCloseMap:
@@ -2241,6 +2323,7 @@ void MapSession::onMonitorRemoved(PHLMONITOR mon) {
   if (mon) frames_.erase(mon.get());
   if (mon) descents_.erase(mon.get());
   if (mon) close_fades_.erase(mon.get());
+  if (mon) level_switches_.erase(mon.get());
   if (!g_pEventLoopManager) return;
   if (pending_monitor_reconcile_seq_ != 0) {
     g_pEventLoopManager->removeDoLater(pending_monitor_reconcile_seq_);
@@ -2299,6 +2382,7 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
     frame.drawn_this_frame = false;
     frame.needs_next_frame = false;
     if (!isMapOpenOn(mon)) {
+      level_switches_.erase(mon.get());  // a level switch lives only while its Map is open
       if (holding) {
         frame = close_holds_[mon.get()].frame;  // the Map as it was when it closed
         frame.drawn_this_frame = false;
@@ -2404,8 +2488,8 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
             return d.hidden_by_tapestry && d.anchor.lock() == w && cursor_on(d.dialog.lock());
           });
         });
-    frame.needs_next_frame =
-        st->engine().animating(now) || descentProgress(mon, *ws_id).has_value() || agent_cursor || blending;
+    frame.needs_next_frame = st->engine().animating(now) || descentProgress(mon, *ws_id).has_value() ||
+                             agent_cursor || blending || levelSwitchProgress(mon, *ws_id).has_value();
     frame.valid = true;
 
     // Add damage BEFORE beginRender() snapshots m_damage so animating frames never stall!
@@ -2540,16 +2624,7 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
       // Where in the groups the Map is: the breadcrumb, under the markers (input takes a marker's
       // press first). The link under the pointer lights up where a press there would be the
       // breadcrumb's (input's rules); every move redraws the Map.
-      BreadcrumbPointer pointer;
-      if (g_pInputManager) {
-        const auto at = g_pInputManager->getMouseCoordsInternal();
-        if (mon->logicalBox().containsPoint(at)) {
-          pointer.at = holodesk::canvas::Point{at.x - mon->m_position.x, at.y - mon->m_position.y};
-          pointer.map_has_pointer = mapHasPointerAt(at, mon);
-          pointer.on_marker = edge_markers::at(it->second.markers, *pointer.at) != 0;
-        }
-      }
-      pointer.gesture_active = st->engine().gesture().kind != holodesk::canvas::GestureKind::kIdle;
+      const auto pointer = breadcrumbPointerOn(mon, it->second, *st);
       renderBreadcrumb(ctx, mon, it->second, theme, static_cast<float>(fade_in), &pointer);
       renderEdgeMarkers(ctx, mon, it->second, theme, static_cast<float>(fade_in));
     } else {

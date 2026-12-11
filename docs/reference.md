@@ -840,6 +840,8 @@ hyprctl tapestry-agent release 0x55d0c3a1b2c0
 hyprctl tapestry-agent claim-pid 12345 nyc-flights 3        # a process the agent just started, and its workspace
 hyprctl tapestry-agent claim-pid 12345 nyc-flights 3 force  # ...its window the agent's even while the user is in that process
 hyprctl tapestry-agent claim 0x55d0c3a1b2c0 nyc-flights from 0x55d0c3a1a000  # and the window the agent works from
+hyprctl tapestry-agent user-pid 12345                       # its next window is the user's (a link handler)
+hyprctl tapestry-agent refocus 0x55d0c3a1b2c0               # the focused window loses focus and gets it back
 hyprctl tapestry-agent cards 3                       # workspace 3's Map cards, as JSON
 hyprctl tapestry-agent place 0x55d0c3a1b2c0 -4000 0  # a Map-only card's top-left, in Map world units
 hyprctl tapestry-agent present 0x55d0c3a1b2c0 beside 0x55d0c3a1c000  # into the working set, right of it
@@ -885,6 +887,27 @@ the idle limit releases it (`expires_in_s`) and the window its agent works from 
   lose it to the user (and the page would open in their working set, with their focus).
   `tapestry agent open` marks with `force`; without it, a window from the process the user is in
   stays the user's.
+- **`user-pid PID`** marks the process's next window as the user's, for 30 s and once: it opens
+  as any window of the user's would, whatever the agent did in that process. It is kept apart from
+  `claim-pid` marks, so one doesn't undo the other: a new window takes a pending user mark first
+  and the next one the agent's. A window whose parent the agent acted on in the last 8 s (an
+  agent's dialog) stays the agent's and leaves the user mark for the next. A link handler uses it
+  when every window of the user's browser is the agent's.
+- **`refocus ADDR`** takes Hyprland's focus off the focused window and gives it back 50 ms later,
+  so its app takes it as its active window again. An app keeps its own idea of which of its
+  windows is active, and that decides where it puts a link it is asked to open. After an agent
+  types into its hidden window of the user's browser through a [focus borrow](#focus-borrowing),
+  the browser can still count that window as its active one while Hyprland's focus is back on the
+  user's window, so the user's next link opens in the agent's window. Focusing the user's window
+  again does nothing in that state, as Hyprland already has it focused, and so does losing focus
+  and getting it back at once: the app hears of both as one change that ends where it began. The
+  gap is what makes the app see it. It replies `ok` at once, and Hyprland's `activewindow` event
+  says when the focus is back. The focus doesn't come back if, in those 50 ms, the window closed,
+  the focus changed again, a Map opened on its monitor, or its workspace went out of view. A
+  window that isn't the focused one gets `not focused`, and one Hyprland wouldn't focus again (a
+  no-focus rule, or a modal dialog open on it while `general:modal_parent_blocking` is on) or
+  wouldn't let go of (a lock screen, or a layer surface holding the keyboard) gets `can't
+  refocus`; neither loses focus.
 - **Window rules and `set_prop` win.** A claim sets the lowest-priority override, so a window rule
   or `set_prop` value for the border colour, focus on activate or render-unfocused on the same
   window takes precedence: on such a window the ring and the Map's cursor take that border colour
@@ -990,6 +1013,14 @@ The agent's windows stay in the Map and off the user's focus:
   its app can't take focus by activating it, and the claim ends like any other. That claim
   carries the agent action the window came from rather than counting as a new one, so windows
   opening one after another don't keep each other matching past those 8 s.
+- **In an app the user also works in** (its process has a mapped window, Map-only ones included,
+  that no agent has claimed, now or before), the same-process rule above doesn't apply: only the parent or a
+  `claim-pid` mark makes a new window the agent's, as a browser runs all its windows from one
+  process. So the user's own new browser window opens as theirs while an agent clicks in another
+  window of that browser. A window an agent claimed doesn't become the user's when the claim ends
+  (`release`, or two minutes idle): it stays out of this count until it closes or the user focuses
+  it themselves (a keybind, a focus dispatch, the pointer). A `user-pid` mark makes the next window
+  the user's in any app, unless that window's parent is one the agent acted on.
 - **A dialog the agent's app opens** (a file chooser, or any window that opens floating) stays
   with the window it belongs to (its parent, else the window it followed), on that window's
   workspace. Wherever it is hidden, no key reaches it: Hyprland's own refocusing moves the
@@ -1026,8 +1057,14 @@ nothing. Known limits:
 - **A floating or modal dialog** with no window to follow (one from a `claim-pid` process, with
   no parent) appears where it opens, unfocused, over the working set, and not in the Map (the Map
   shows only tiled windows and the dialogs on their cards).
-- **One process for many windows** (a browser): within 8 s of an agent action in that process, a
-  window the user opens from it while focused elsewhere goes Map-only and unfocused too.
+- **One process for many windows** (a browser): while every window of that process is the
+  agent's, a window the user opens from it while focused elsewhere, within 8 s of an agent action
+  there, goes Map-only and unfocused too (a link handler marks the user's with `user-pid`). Once
+  the user has a window of their own in it, the reverse: a popup the agent's click opens without a
+  parent (an OAuth sign-in window, say) opens as the user's. A window the user was working in
+  while an agent had it claimed doesn't count as theirs for this after the claim ends, until they
+  focus it again. A link the user opens and an agent's `claim-pid` mark on the same browser within
+  moments of each other can swap their two windows.
 - **A claimed fullscreen window** brought in Map-only may go fullscreen again: Hyprland restores
   fullscreen after the move.
 - **A fullscreen window on the workspace an agent's window opens on is ended**, though the new

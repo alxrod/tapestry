@@ -47,9 +47,11 @@ const agent::ClaimStore& agentClaims();
 
 // A window opening now, from process `pid` with parent window `parent` (0: none), while the user's
 // focused window is `focused` (0: none) of process `focused_pid`: whether it is the agent's and
-// where it goes (agent::decideOpen, on the session clock). Takes that process's pid mark.
-agent::OpenDecision agentOpenDecision(int pid, agent::Address parent, agent::Address focused,
-                                      std::optional<int> focused_pid);
+// where it goes (agent::decideOpen, on the session clock). Takes that process's pid mark. `self`:
+// the opening window, which doesn't count as the user's (a mapped window of `pid` nobody claimed
+// means the user works in that app too, and the follow-by-process rule doesn't apply).
+agent::OpenDecision agentOpenDecision(agent::Address self, int pid, agent::Address parent,
+                                      agent::Address focused, std::optional<int> focused_pid);
 
 // Claims a window an agent's app just opened (an agentOpenDecision match), as `claim` would, for
 // `agent`, with its last action at `acted_ms` (the action it came from, so claiming it doesn't
@@ -64,6 +66,9 @@ void claimOpeningWindow(const PHLWINDOW& w, std::string_view agent, double acted
 // (agent::refuseAgentFocus), so the pointer resting where it lands doesn't take the user's keyboard.
 void guardAgentWindowFocus(const PHLWINDOW& w);
 
+// The user focused `w` by their own choice (a keybind, a focus dispatch, the pointer), and it kept
+// the focus: a formerly claimed window is the user's now (agent::ClaimStore::userFocused).
+void agentWindowFocusedByUser(const PHLWINDOW& w);
 // Where the go-to button on `w`'s name tab takes the user: the window the agent holding `w` works
 // from (its claim's `from`), while it is open and isn't `w` itself; nullptr when there is none,
 // and then the tab has no button.

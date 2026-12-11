@@ -4,7 +4,7 @@
 // are the agent's; and which layout targets arrive Map-only.
 //
 // `hyprctl tapestry-agent claim ADDR AGENT | claim-pid PID AGENT [WORKSPACE] [force] |
-// release ADDR | mark ADDR AGENT [x y]`, each claiming verb with an optional `from ADDR` (the
+// user-pid PID | refocus ADDR | release ADDR | mark ADDR AGENT [x y]`, each claiming verb with an optional `from ADDR` (the
 // window the agent works from: its terminal), drives it (agent_claims.cpp); `cards WORKSPACE`, `place ADDR X Y`,
 // `present ADDR [beside ADDR] [focus]` and `stow ADDR` read and arrange the agent's windows in the
 // Map and the working set, and `group-create`, `group-move`, `group-rename`, `group-close` and
@@ -33,6 +33,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -94,7 +95,8 @@ inline bool validAgentName(std::string_view name) {
 }
 
 inline constexpr std::string_view kUsage =
-    "usage: tapestry-agent claim ADDR AGENT | claim-pid PID AGENT [WORKSPACE] [force] | release ADDR | "
+    "usage: tapestry-agent claim ADDR AGENT | claim-pid PID AGENT [WORKSPACE] [force] | user-pid PID | "
+    "refocus ADDR | release ADDR | "
     "mark ADDR AGENT [x y] | cards WORKSPACE | place ADDR X Y | place WORKSPACE gN X Y | "
     "present ADDR [beside ADDR] [focus] | stow ADDR | group-create WORKSPACE ITEM[,ITEM...] TITLE | "
     "group-move WORKSPACE gN|top ITEM[,ITEM...] | group-rename WORKSPACE gN TITLE | group-close WORKSPACE gN";
@@ -153,6 +155,7 @@ class ClaimStore {
              std::optional<double> acted_ms = std::nullopt, std::optional<Address> origin = std::nullopt) {
     auto [it, added] = claims_.try_emplace(addr);
     if (added) it->second.claimed_ms = now_ms;
+    formerly_claimed_.erase(addr);
     if (added || it->second.agent != agent) {
       it->second.agent = std::string(agent);
       it->second.colour = colourFor(it->second.agent, addr);
@@ -165,8 +168,29 @@ class ClaimStore {
     return added;
   }
 
-  // True when `addr` was claimed.
-  bool release(Address addr) { return claims_.erase(addr) != 0; }
+  // True when `addr` was claimed. The window stays one the agent used (formerlyClaimed).
+  bool release(Address addr) {
+    if (claims_.erase(addr) == 0) return false;
+    formerly_claimed_.insert(addr);
+    return true;
+  }
+
+  // The window at `addr` closed: its claim ends, and Hyprland may give the address to a new window,
+  // so nothing about it is kept. True when it was claimed.
+  bool windowClosed(Address addr) {
+    formerly_claimed_.erase(addr);
+    return claims_.erase(addr) != 0;
+  }
+
+  // Whether `addr` is formerly claimed: its claim was released or ran out of idle time, and since
+  // then it hasn't closed nor been focused by the user's own choice (userFocused). Mapped and
+  // unclaimed, it would otherwise count as the user's window of its app, and the agent's next popup
+  // there would open as theirs.
+  bool formerlyClaimed(Address addr) const { return formerly_claimed_.contains(addr); }
+
+  // The user focused `addr` by their own choice (a keybind, a focus dispatch, the pointer): it is
+  // theirs now, if it was the agent's before.
+  void userFocused(Address addr) { formerly_claimed_.erase(addr); }
 
   // The window `origin` closed: the claims of the agent that worked from it forget it (their tabs
   // lose the go-to button). Returns those claims' windows, to draw again.
@@ -200,6 +224,21 @@ class ClaimStore {
   void claimPid(int pid, std::string_view agent, double now_ms, std::optional<int> workspace = std::nullopt,
                 bool force = false, std::optional<Address> origin = std::nullopt) {
     pid_marks_[pid] = PidMark{std::string(agent), origin, now_ms, workspace, force};
+  }
+
+  // Marks `pid`'s next window, within kPidMarkMs, as the user's (user-pid): a link handler asked
+  // the user's browser for a window while every window of it is the agent's. Kept apart from the
+  // agent's pid marks, so a link and the agent opening a page don't undo each other's mark; a window
+  // that doesn't follow its parent takes a pending user mark before an agent's (decideOpen).
+  void userPid(int pid, double now_ms) { user_marks_[pid] = now_ms; }
+
+  // A window `pid` opened takes its user mark: once, and only within kPidMarkMs of it.
+  bool takeUserMark(int pid, double now_ms) {
+    const auto it = user_marks_.find(pid);
+    if (it == user_marks_.end()) return false;
+    const double at = it->second;
+    user_marks_.erase(it);
+    return now_ms - at < kPidMarkMs;
   }
 
   // A window `pid` opened takes its mark: the mark once, and only within kPidMarkMs of it.
@@ -236,12 +275,14 @@ class ClaimStore {
     for (auto it = claims_.begin(); it != claims_.end();) {
       if (now_ms - it->second.last_action_ms >= idle_ms_) {
         ended.push_back(it->first);
+        formerly_claimed_.insert(it->first);
         it = claims_.erase(it);
       } else {
         ++it;
       }
     }
     std::erase_if(pid_marks_, [&](const auto& p) { return now_ms - p.second.at_ms >= kPidMarkMs; });
+    std::erase_if(user_marks_, [&](const auto& p) { return now_ms - p.second >= kPidMarkMs; });
     return ended;
   }
 
@@ -261,6 +302,8 @@ class ClaimStore {
     for (const auto& [addr, c] : claims_) all.push_back(addr);
     claims_.clear();
     pid_marks_.clear();
+    user_marks_.clear();
+    formerly_claimed_.clear();
     return all;
   }
 
@@ -270,6 +313,7 @@ class ClaimStore {
   }
   const std::map<Address, Claim>& claims() const { return claims_; }
   const std::map<int, PidMark>& pidMarks() const { return pid_marks_; }
+  const std::map<int, double>& userMarks() const { return user_marks_; }
 
  private:
   // `agent`'s colour for its claim on `self`: the one its other windows have; else the first
@@ -292,6 +336,8 @@ class ClaimStore {
 
   std::map<Address, Claim> claims_;
   std::map<int, PidMark> pid_marks_;
+  std::map<int, double> user_marks_;  // user-pid: when each was set
+  std::set<Address> formerly_claimed_;
   double idle_ms_ = kClaimIdleMs;
 };
 
@@ -342,7 +388,7 @@ inline std::optional<Address> parseAddress(std::string_view s) {
 
 enum class Verb {
   kClaim, kClaimPid, kRelease, kMark, kCards, kPlace, kPresent, kStow,
-  kGroupCreate, kGroupMove, kGroupRename, kGroupClose, kPlaceGroup,
+  kGroupCreate, kGroupMove, kGroupRename, kGroupClose, kPlaceGroup, kUserPid, kRefocus,
 };
 
 // An item a group verb names: a window's address, or a group ("g<n>": `group` is n).
@@ -357,7 +403,7 @@ struct Command {
   Address address = 0;
   std::string agent;           // claim, claim-pid, mark: a validAgentName
   std::optional<Point> point;  // mark; place: the card's top-left, world units
-  int pid = 0;                 // claim-pid
+  int pid = 0;                 // claim-pid, user-pid
   std::optional<int> workspace;  // claim-pid, cards
   std::optional<Address> beside;  // present: the window it goes right of
   std::optional<Address> origin;  // claim, claim-pid, mark: `from ADDR`, the window the agent works from
@@ -478,6 +524,14 @@ inline std::optional<Command> parseCommand(std::string_view args) {
     }
     return c;
   }
+  if (w[0] == "user-pid") {
+    if (w.size() != 2) return std::nullopt;
+    const auto pid = detail::positiveInt(w[1]);
+    if (!pid) return std::nullopt;
+    c.verb = Verb::kUserPid;
+    c.pid = *pid;
+    return c;
+  }
   // The group verbs: the workspace first, as every group is named only within its workspace.
   if (w[0] == "group-create" || w[0] == "group-move" || w[0] == "group-rename" || w[0] == "group-close" ||
       (w[0] == "place" && w.size() == 5)) {
@@ -543,9 +597,11 @@ inline std::optional<Command> parseCommand(std::string_view args) {
     c.agent = std::string(w[2]);
     return c;
   }
-  if (w[0] == "release" || w[0] == "stow") {
+  if (w[0] == "release" || w[0] == "stow" || w[0] == "refocus") {
     if (w.size() != 2) return std::nullopt;
-    c.verb = w[0] == "stow" ? Verb::kStow : Verb::kRelease;
+    c.verb = w[0] == "stow"      ? Verb::kStow
+             : w[0] == "refocus" ? Verb::kRefocus
+                                 : Verb::kRelease;
     return c;
   }
   if (w[0] == "present") {
@@ -616,9 +672,18 @@ struct OpenDecision {
 // opens from a claimed window is theirs). It is then claimed like `claim`, for the agent holding
 // the window it follows or the mark's agent, dated by the action it came from. A forced pid mark
 // decides it alone: the agent's, on the mark's workspace, wherever the user is.
+// In a process the user also works in (`process_has_user_window`: it owns a mapped window that is
+// neither claimed nor formerly claimed (ClaimStore::formerlyClaimed), besides this one), only the parent or a pid mark makes a window
+// the agent's: one process runs all of a browser's windows, so "the agent acted on a window of this
+// process" says nothing about who asked for this one. A window that doesn't follow its parent takes
+// a pending user mark (user-pid) first, and is then the user's; one that does follow its parent
+// (an agent's dialog) leaves the user mark for the next window.
 inline OpenDecision decideOpen(ClaimStore& store, int pid, Address parent,
                                std::span<const ClaimedWindow> claimed, Address focused,
-                               std::optional<int> focused_pid, double now_ms) {
+                               std::optional<int> focused_pid, double now_ms,
+                               bool process_has_user_window = false) {
+  const bool follows_parent = parent && store.actedWithin(parent, kOpenFollowsActionMs, now_ms);
+  if (!follows_parent && pid > 0 && store.takeUserMark(pid, now_ms)) return {};
   const auto mark = pid > 0 ? store.takePidMark(pid, now_ms) : std::nullopt;
   OpenDecision d;
   if (mark && mark->force) {
@@ -630,9 +695,9 @@ inline OpenDecision decideOpen(ClaimStore& store, int pid, Address parent,
     return d;
   }
   if (pid > 0 && focused_pid == pid) return {};
-  if (parent && store.actedWithin(parent, kOpenFollowsActionMs, now_ms)) {
+  if (follows_parent) {
     d.follow = parent;
-  } else if (pid > 0) {
+  } else if (pid > 0 && !process_has_user_window) {
     std::optional<double> latest;
     for (const auto& c : claimed) {
       if (c.pid != pid || !store.actedWithin(c.address, kOpenFollowsActionMs, now_ms)) continue;

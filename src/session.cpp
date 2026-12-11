@@ -1819,7 +1819,7 @@ void MapSession::onWindowOpenEarly(PHLWINDOW w) {
     if (focused) focused_pid = static_cast<int>(hc::pid(focused));
   }
   const auto decision =
-      agentOpenDecision(static_cast<int>(hc::pid(w)), windowAddress(hc::parent(w)),
+      agentOpenDecision(windowAddress(w), static_cast<int>(hc::pid(w)), windowAddress(hc::parent(w)),
                         windowAddress(focused), focused_pid);
   if (!decision.belongs_to_agent) {
     if (!agentClaims().claims().empty())
@@ -2034,8 +2034,8 @@ void MapSession::onToplevelParentSet(PHLWINDOW w) {
   // Floating first: the decision takes a pid mark, which a window left alone shouldn't use up.
   const auto parent = hc::parent(w);
   if (!parent || !hc::isFloating(w)) return;
-  const auto decision = agentOpenDecision(static_cast<int>(hc::pid(w)), windowAddress(parent),
-                                          opened->focused, opened->focused_pid);
+  const auto decision = agentOpenDecision(windowAddress(w), static_cast<int>(hc::pid(w)),
+                                          windowAddress(parent), opened->focused, opened->focused_pid);
   if (!decision.belongs_to_agent) return;
   LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: a window's parent came after it opened; it is an agent's");
   const AgentOpen open{.window = w,
@@ -2350,6 +2350,9 @@ bool MapSession::keepFocusFromAgent(PHLWINDOW w, Desktop::eFocusReason reason) {
 
 void MapSession::onWindowActive(PHLWINDOW w, Desktop::eFocusReason reason) {
   if (w && keepFocusFromAgent(w, reason)) return;
+  if (const auto cause = focusCause(reason);
+      w && (cause == agent::FocusCause::kUserChoice || cause == agent::FocusCause::kPointer))
+    agentWindowFocusedByUser(w);
   // Focus on a dialog hidden with its Map-only window is focus on that window: it comes
   // into the working set the same way, and the dialog shows with it.
   if (w) {

@@ -380,19 +380,19 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
     }
   }
 
-  // While a group's title is typed, a press on its title bar (but its minus) is taken, so it
-  // neither drags the group nor ends the typing; a press anywhere else keeps what was typed, then
-  // does what it always does.
+  // While a group's title is typed, a press on its title bar (but its X) is taken, so it neither
+  // drags the group nor ends the typing; a press anywhere else keeps what was typed, then does what
+  // it always does (on the X: closes the group's windows).
   if (pressed && g_session.titleEdit()) {
     const GroupId editing = g_session.titleEdit()->group;
     if (btn == 1 && g_session.titleEditOn(mon) && st->titleBarAt(local, now) == editing) {
-      bool on_minus = false;
+      bool on_close = false;
       for (const auto& card : st->engine().Project(now).cards)
         if (card.window == groupCardId(editing))
-          on_minus = hitCardControl(card, local, st->viewedLevel() != kTopLevel,
+          on_close = hitCardControl(card, local, /*inside_group=*/false,
                                     drawnGroupTitleWidth(g_session.titleEdit()->workspace, card.window)) ==
-                     CardControlHit::kMinus;
-      if (!on_minus) {
+                     CardControlHit::kClose;
+      if (!on_close) {
         g_pick_press = true;
         info.cancelled = true;
         return;
@@ -467,7 +467,7 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
           return;
         }
         if (hit == CardControlHit::kMinus) {
-          // Out of the group it is in, a level up; a group's card at the top comes apart.
+          // A window's card out of the group it is in, a level up.
           const LevelId viewed = st->viewedLevel();
           st->minusItem(it->window, now);
           followGroupOp(mon, *st, viewed);
@@ -476,7 +476,17 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
           return;
         }
         if (hit == CardControlHit::kClose) {
-          st->engine().PerformForWindow(it->window, holodesk::canvas::Action::kClose, now);
+          // A window's card asks it to close; a group's asks every window inside it, at any depth.
+          // onMapInputMutated hands the closes to the apps.
+          st->closeItem(it->window, now);
+          if (isGroupCard(it->window)) {
+            // As the windows close, the emptied groups go and the view may move up a level: the
+            // second press of a fast double-press (and its release) is nobody's, so it can't land
+            // on whatever card is then under it, another group's X included.
+            g_ignore_presses_until_ms = now + kDoubleClickMs;
+            g_pick_press = true;
+            g_clicks.reset();
+          }
           g_session.onMapInputMutated(mon, *st, now);
           info.cancelled = true;
           return;

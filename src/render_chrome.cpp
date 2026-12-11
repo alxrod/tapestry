@@ -422,7 +422,8 @@ RenderTextLru g_text_lru;
 // churn through a few slots of their own instead of pushing the cards' titles out of g_text_lru.
 RenderTextLru g_edit_lru(8);
 
-// The minus on a card's title bar (a true minus sign, level with the X's middle) and a group's pencil.
+// The minus on a window's card inside a group (a true minus sign, level with the X's middle) and a
+// group's pencil.
 const std::string kMinusGlyph = "\u2212";
 const std::string kPencilGlyph = "\u270E";
 
@@ -1185,7 +1186,7 @@ void renderGroupCard(Render::CRenderContext& ctx, PHLMONITOR mon, const holodesk
     emitRect(ctx, body_ext, clipTo(content), scale, rgbaToHyprColor(theme.titlebar_fg, alpha * 0.18f), round_px);
 
   // The title bar, as a window's.
-  const auto plain = computeCardHeaderLayout(card, look.inside_group);
+  const auto plain = computeCardHeaderLayout(card);
   emitRect(ctx, {plain.bar.x, plain.bar.y, plain.bar.width, plain.bar.height + 2.0 * radius}, clipTo(plain.bar),
            scale, rgbaToHyprColor(theme.titlebar_bg, alpha), round_px);
   double title_w = 0.0;
@@ -1197,12 +1198,13 @@ void renderGroupCard(Render::CRenderContext& ctx, PHLMONITOR mon, const holodesk
                        alpha * (title.empty() ? 0.5f : 1.0f));
   }
   g_group_title_w[{look.workspace, card.window}] = title_w;
-  const auto header = computeCardHeaderLayout(card, look.inside_group, title_w);
+  const auto header = computeCardHeaderLayout(card, /*inside_group=*/false, title_w);
   if ((look.hovered || look.edit) && header.pencil_badge.width > 0.0)
     emitText(ctx, kPencilGlyph, header.pencil_badge, clip_px, scale, theme.titlebar_fg, 12, true,
              alpha * (look.edit ? 1.0f : 0.8f));
-  if (header.minus_badge.width > 0.0)
-    emitText(ctx, kMinusGlyph, header.minus_badge, clip_px, scale, theme.titlebar_fg, 12, true, alpha);
+  // Its X closes every window inside it (input.cpp), drawn as a window's.
+  if (header.close_badge.width > 0.0)
+    emitText(ctx, "×", header.close_badge, clip_px, scale, theme.titlebar_fg, 12, true, alpha);
 
   // The members, laid out as the group's own Map has them (group_thumbs.hpp). A group among them is
   // drawn as a small group card with its own members inside it, in turn, until they would be too

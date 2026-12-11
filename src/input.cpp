@@ -382,19 +382,20 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
     }
   }
 
-  // While a group's title is typed, a press on its title bar (but its X) is taken, so it neither
-  // drags the group nor ends the typing; a press anywhere else keeps what was typed, then does what
-  // it always does (on the X: closes the group's windows).
+  // While a group's title is typed, a press on its title bar (but its X and minus) is taken, so it
+  // neither drags the group nor ends the typing; a press anywhere else keeps what was typed, then
+  // does what it always does (on the X: closes the group's windows; on the minus: unpacks it).
   if (pressed && g_session.titleEdit()) {
     const GroupId editing = g_session.titleEdit()->group;
     if (btn == 1 && g_session.titleEditOn(mon) && st->titleBarAt(local, now) == editing) {
-      bool on_close = false;
+      bool on_control = false;
       for (const auto& card : st->engine().Project(now).cards)
-        if (card.window == groupCardId(editing))
-          on_close = hitCardControl(card, local, /*inside_group=*/false,
-                                    drawnGroupTitleWidth(g_session.titleEdit()->workspace, card.window)) ==
-                     CardControlHit::kClose;
-      if (!on_close) {
+        if (card.window == groupCardId(editing)) {
+          const auto hit = hitCardControl(card, local, /*inside_group=*/false,
+                                          drawnGroupTitleWidth(g_session.titleEdit()->workspace, card.window));
+          on_control = hit == CardControlHit::kClose || hit == CardControlHit::kMinus;
+        }
+      if (!on_control) {
         g_pick_press = true;
         info.cancelled = true;
         return;
@@ -469,9 +470,17 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
           return;
         }
         if (hit == CardControlHit::kMinus) {
-          // A window's card out of the group it is in, a level up.
+          // A window's card out of the group it is in, a level up; a group's card unpacks the group
+          // a level up, its cards landing where its card was.
           const LevelId viewed = st->viewedLevel();
-          st->minusItem(it->window, now);
+          if (st->minusItem(it->window, now) && isGroupCard(it->window)) {
+            // The group's cards now sit where its card was: the second press of a fast double-press
+            // (and its release) is nobody's, so it can't land on one of them, a nested group's minus
+            // or a window's X included.
+            g_ignore_presses_until_ms = now + kDoubleClickMs;
+            g_pick_press = true;
+            g_clicks.reset();
+          }
           followGroupOp(mon, *st, viewed);
           g_session.onMapInputMutated(mon, *st, now);
           info.cancelled = true;

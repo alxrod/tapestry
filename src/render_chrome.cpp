@@ -422,8 +422,8 @@ RenderTextLru g_text_lru;
 // churn through a few slots of their own instead of pushing the cards' titles out of g_text_lru.
 RenderTextLru g_edit_lru(8);
 
-// The minus on a window's card inside a group (a true minus sign, level with the X's middle) and a
-// group's pencil.
+// The minus on a window's card inside a group and on every group's card (a true minus sign, level
+// with the X's middle) and a group's pencil.
 const std::string kMinusGlyph = "\u2212";
 const std::string kPencilGlyph = "\u270E";
 
@@ -1205,6 +1205,9 @@ void renderGroupCard(Render::CRenderContext& ctx, PHLMONITOR mon, const holodesk
   // Its X closes every window inside it (input.cpp), drawn as a window's.
   if (header.close_badge.width > 0.0)
     emitText(ctx, "×", header.close_badge, clip_px, scale, theme.titlebar_fg, 12, true, alpha);
+  // Its minus unpacks it a level up (input.cpp), drawn as a window's.
+  if (header.minus_badge.width > 0.0)
+    emitText(ctx, kMinusGlyph, header.minus_badge, clip_px, scale, theme.titlebar_fg, 12, true, alpha);
 
   // The members, laid out as the group's own Map has them (group_thumbs.hpp). A group among them is
   // drawn as a small group card with its own members inside it, in turn, until they would be too

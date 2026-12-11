@@ -136,7 +136,7 @@ class ClaimStore {
              std::optional<double> acted_ms = std::nullopt) {
     auto [it, added] = claims_.try_emplace(addr);
     if (added) it->second.claimed_ms = now_ms;
-    formerly_agents_.erase(addr);
+    formerly_claimed_.erase(addr);
     if (added || !agent.empty()) {
       it->second.agent = std::string(agent);
       it->second.colour = colourFor(it->second.agent, addr);
@@ -146,28 +146,29 @@ class ClaimStore {
     return added;
   }
 
-  // True when `addr` was claimed. The window stays one the agent used (formerlyAgents).
+  // True when `addr` was claimed. The window stays one the agent used (formerlyClaimed).
   bool release(Address addr) {
     if (claims_.erase(addr) == 0) return false;
-    formerly_agents_.insert(addr);
+    formerly_claimed_.insert(addr);
     return true;
   }
 
   // The window at `addr` closed: its claim ends, and Hyprland may give the address to a new window,
   // so nothing about it is kept. True when it was claimed.
   bool windowClosed(Address addr) {
-    formerly_agents_.erase(addr);
+    formerly_claimed_.erase(addr);
     return claims_.erase(addr) != 0;
   }
 
-  // A window the agent held, whose claim was released or ran out of idle time, until it closes or
-  // the user focuses it by their own choice (userFocused). Mapped and unclaimed, it would otherwise
-  // count as the user's window of its app, and the agent's next popup there would open as theirs.
-  bool formerlyAgents(Address addr) const { return formerly_agents_.contains(addr); }
+  // Whether `addr` is formerly claimed: its claim was released or ran out of idle time, and since
+  // then it hasn't closed nor been focused by the user's own choice (userFocused). Mapped and
+  // unclaimed, it would otherwise count as the user's window of its app, and the agent's next popup
+  // there would open as theirs.
+  bool formerlyClaimed(Address addr) const { return formerly_claimed_.contains(addr); }
 
   // The user focused `addr` by their own choice (a keybind, a focus dispatch, the pointer): it is
   // theirs now, if it was the agent's before.
-  void userFocused(Address addr) { formerly_agents_.erase(addr); }
+  void userFocused(Address addr) { formerly_claimed_.erase(addr); }
 
   // Claims `addr` (as claim, keeping any agent name) and holds it: it no longer lapses for being
   // idle. True when the window wasn't claimed before.
@@ -241,7 +242,7 @@ class ClaimStore {
     for (auto it = claims_.begin(); it != claims_.end();) {
       if (!it->second.held && now_ms - it->second.last_action_ms >= kClaimIdleMs) {
         ended.push_back(it->first);
-        formerly_agents_.insert(it->first);
+        formerly_claimed_.insert(it->first);
         it = claims_.erase(it);
       } else {
         ++it;
@@ -270,7 +271,7 @@ class ClaimStore {
     claims_.clear();
     pid_marks_.clear();
     user_marks_.clear();
-    formerly_agents_.clear();
+    formerly_claimed_.clear();
     return all;
   }
 
@@ -305,7 +306,7 @@ class ClaimStore {
   std::map<Address, Claim> claims_;
   std::map<int, PidMark> pid_marks_;
   std::map<int, double> user_marks_;  // user-pid: when each was set
-  std::set<Address> formerly_agents_;
+  std::set<Address> formerly_claimed_;
 };
 
 // A mark's cursor is drawn until kMarkFadeMs after it.
@@ -641,8 +642,8 @@ struct OpenDecision {
 // opens from a claimed window is theirs). It is then claimed like `claim`, for the agent holding
 // the window it follows (none for a mark), dated by the action it came from. A forced pid mark
 // decides it alone: the agent's, on the mark's workspace, wherever the user is.
-// In a process the user also works in (`process_has_user_window`: it owns a mapped window nobody
-// claimed and the agent never held, besides this one), only the parent or a pid mark makes a window
+// In a process the user also works in (`process_has_user_window`: it owns a mapped window that is
+// neither claimed nor formerly claimed (ClaimStore::formerlyClaimed), besides this one), only the parent or a pid mark makes a window
 // the agent's: one process runs all of a browser's windows, so "the agent acted on a window of this
 // process" says nothing about who asked for this one. A window that doesn't follow its parent takes
 // a pending user mark (user-pid) first, and is then the user's; one that does follow its parent

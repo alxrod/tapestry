@@ -73,6 +73,8 @@ struct AgentClaims {
   SP<CEventLoopTimer> frameTimer;  // frame callbacks for hidden claimed windows (sendHiddenFrames)
   SP<CEventLoopTimer> refocusTimer;  // `refocus`: gives the focus back after kRefocusGap
   PHLWINDOWREF refocusWindow;
+  uint64_t focusChanges = 0;   // window.active events so far
+  uint64_t refocusFrom = 0;    // focusChanges just after `refocus` took the focus away
   std::vector<CHyprSignalListener> listeners;
 };
 
@@ -225,12 +227,18 @@ bool refusesFocus(const PHLWINDOW& w) {
   return w->m_ruleApplicator && w->m_ruleApplicator->noFocus().valueOrDefault();
 }
 
-// `refocus`, once kRefocusGap has passed: the window gets the focus back, unless it closed or
-// something else took the focus meanwhile. A focus dispatch's reason, as the user asked for it.
+// `refocus`, once kRefocusGap has passed: the window gets the focus back, unless it closed, the
+// focus moved meanwhile (anything focused, or focus cleared again), or the user left it on purpose
+// with nothing focused: a Map opened on its monitor (opening one clears the focus) or a switch to
+// another workspace (an empty one leaves nothing focused, with no focus event to see). A focus
+// dispatch's reason, as the user asked for it.
 void finishRefocus() {
   const auto w = g_agent.refocusWindow.lock();
   g_agent.refocusWindow.reset();
   if (!w || !hc::mapped(w) || !Desktop::focusState() || Desktop::focusState()->window()) return;
+  if (g_agent.focusChanges != g_agent.refocusFrom) return;
+  if (!w->m_workspace || !w->m_workspace->isVisibleNotCovered()) return;
+  if (g_session.isMapOpenOn(w->m_monitor.lock())) return;
   Desktop::focusState()->fullWindowFocus(w, Desktop::FOCUS_REASON_DISPATCH_FOCUSWINDOW);
 }
 
@@ -243,7 +251,10 @@ std::string refocus(agent::Address addr) {
   if (!Desktop::focusState() || Desktop::focusState()->window() != w) return "not focused";
   if (refusesFocus(w) || !g_pEventLoopManager) return "can't refocus";
   Desktop::focusState()->fullWindowFocus(nullptr, Desktop::FOCUS_REASON_DESKTOP_STATE_CHANGE);
+  // Hyprland keeps the focus where it is under a lock screen or an exclusive layer surface.
+  if (Desktop::focusState()->window() == w) return "can't refocus";
   g_agent.refocusWindow = w;
+  g_agent.refocusFrom = g_agent.focusChanges;
   if (!g_agent.refocusTimer) {
     g_agent.refocusTimer = makeShared<CEventLoopTimer>(
         kRefocusGap, [](SP<CEventLoopTimer>, void*) { finishRefocus(); }, nullptr);
@@ -430,14 +441,14 @@ agent::OpenDecision agentOpenDecision(agent::Address self, int pid, agent::Addre
   for (const auto& [addr, c] : g_agent.store.claims()) {
     if (const auto w = windowAtAddress(addr)) claimed.push_back({addr, static_cast<int>(hc::pid(w))});
   }
-  // A window of this process nobody claimed and the agent never held: the user works in this app
+  // A window of this process no agent has claimed, now or before: the user works in this app
   // too. A Map-only window is still mapped, so the user's own hidden ones count.
   bool user_window = false;
   if (pid > 0 && Desktop::windowState()) {
     for (const auto& w : Desktop::windowState()->windows()) {
       if (!w || !hc::mapped(w) || hc::overrideRedirect(w) || static_cast<int>(hc::pid(w)) != pid) continue;
       const auto addr = windowAddress(w);
-      if (addr == self || g_agent.store.find(addr) || g_agent.store.formerlyAgents(addr)) continue;
+      if (addr == self || g_agent.store.find(addr) || g_agent.store.formerlyClaimed(addr)) continue;
       user_window = true;
       break;
     }
@@ -469,13 +480,16 @@ void installAgentClaims() {
   g_agent.store = {};
   if constexpr (!kAgentSupported) return;
   // A closed window's claim ends with it, so a new window at the same address starts unclaimed (and
-  // not one the agent held), and an X11 window mapped again later comes back without the ring.
+  // not a formerly claimed one), and an X11 window mapped again later comes back without the ring.
   g_agent.listeners.push_back(Event::bus()->m_events.window.close.listen([](PHLWINDOW w) {
     if (!w || !g_agent.store.windowClosed(windowAddress(w))) return;
     unsetOverrides(w);  // it is going away: nothing to draw again
     sleepIfHidden(w);
     scheduleExpiry();
   }));
+  // Every focus change, so a pending `refocus` knows the focus moved after it (finishRefocus).
+  g_agent.listeners.push_back(Event::bus()->m_events.window.active.listen(
+      [](PHLWINDOW, Desktop::eFocusReason) { ++g_agent.focusChanges; }));
 }
 
 void removeAgentClaims() {

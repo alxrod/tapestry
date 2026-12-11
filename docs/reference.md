@@ -858,10 +858,12 @@ since its last action.
   again does nothing in that state, as Hyprland already has it focused, and so does losing focus
   and getting it back at once: the app hears of both as one change that ends where it began. The
   gap is what makes the app see it. It replies `ok` at once, and Hyprland's `activewindow` event
-  says when the focus is back; the focus doesn't come back if the window closed or another window
-  took the focus in those 50 ms. A window that isn't the focused one gets `not focused`, and one
-  Hyprland wouldn't focus again (a no-focus rule, or a modal dialog open on it while
-  `general:modal_parent_blocking` is on) gets `can't refocus`; neither loses focus.
+  says when the focus is back. The focus doesn't come back if, in those 50 ms, the window closed,
+  the focus changed again, a Map opened on its monitor, or its workspace went out of view. A
+  window that isn't the focused one gets `not focused`, and one Hyprland wouldn't focus again (a
+  no-focus rule, or a modal dialog open on it while `general:modal_parent_blocking` is on) or
+  wouldn't let go of (a lock screen, or a layer surface holding the keyboard) gets `can't
+  refocus`; neither loses focus.
 - **Window rules and `set_prop` win.** A claim sets the lowest-priority override, so a window rule
   or `set_prop` value for the border colour, focus on activate or render-unfocused on the same
   window takes precedence: on such a window the ring and the Map's cursor take that border colour
@@ -974,10 +976,10 @@ The agent's windows stay in the Map and off the user's focus:
   carries the agent action the window came from rather than counting as a new one, so windows
   opening one after another don't keep each other matching past those 8 s.
 - **In an app the user also works in** (its process has a mapped window, Map-only ones included,
-  that no agent holds or held), the same-process rule above doesn't apply: only the parent or a
+  that no agent has claimed, now or before), the same-process rule above doesn't apply: only the parent or a
   `claim-pid` mark makes a new window the agent's, as a browser runs all its windows from one
   process. So the user's own new browser window opens as theirs while an agent clicks in another
-  window of that browser. A window an agent held doesn't become the user's when the claim ends
+  window of that browser. A window an agent claimed doesn't become the user's when the claim ends
   (`release`, or two minutes idle): it stays out of this count until it closes or the user focuses
   it themselves (a keybind, a focus dispatch, the pointer). A `user-pid` mark makes the next window
   the user's in any app, unless that window's parent is one the agent acted on.
@@ -1021,7 +1023,10 @@ nothing. Known limits:
   agent's, a window the user opens from it while focused elsewhere, within 8 s of an agent action
   there, goes Map-only and unfocused too (a link handler marks the user's with `user-pid`). Once
   the user has a window of their own in it, the reverse: a popup the agent's click opens without a
-  parent (an OAuth sign-in window, say) opens as the user's.
+  parent (an OAuth sign-in window, say) opens as the user's. A window the user was working in
+  while an agent had it claimed doesn't count as theirs for this after the claim ends, until they
+  focus it again. A link the user opens and an agent's `claim-pid` mark on the same browser within
+  moments of each other can swap their two windows.
 - **A claimed fullscreen window** brought in Map-only may go fullscreen again: Hyprland restores
   fullscreen after the move.
 - **A fullscreen window on the workspace an agent's window opens on is ended**, though the new

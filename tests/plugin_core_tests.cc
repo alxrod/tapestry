@@ -3498,31 +3498,31 @@ void TestAgentWindowsOpen() {
     CHECK(u.userMarks().empty());
   }
 
-  // A window the agent held stays one it used once its claim ends (released, or idle too long),
+  // A formerly claimed window stays one the agent used once its claim ends (released, or idle too long),
   // so it doesn't count as the user's window of its app: until it closes (Hyprland reuses
   // addresses) or the user focuses it themselves.
   {
     ClaimStore f;
     f.claim(0x50, "claude", 1000);
-    CHECK(!f.formerlyAgents(0x50));
-    CHECK(f.release(0x50) && f.formerlyAgents(0x50) && !f.find(0x50));
+    CHECK(!f.formerlyClaimed(0x50));
+    CHECK(f.release(0x50) && f.formerlyClaimed(0x50) && !f.find(0x50));
     f.userFocused(0x50);
-    CHECK(!f.formerlyAgents(0x50));
+    CHECK(!f.formerlyClaimed(0x50));
     f.claim(0x51, "claude", 1000);
-    CHECK(f.expire(1000 + kClaimIdleMs).size() == 1 && f.formerlyAgents(0x51));
-    CHECK(!f.windowClosed(0x51) && !f.formerlyAgents(0x51));
+    CHECK(f.expire(1000 + kClaimIdleMs).size() == 1 && f.formerlyClaimed(0x51));
+    CHECK(!f.windowClosed(0x51) && !f.formerlyClaimed(0x51));
     // Claimed again, it is the agent's as any claim; closing a claimed window keeps nothing.
     f.claim(0x52, "claude", 1000);
     f.release(0x52);
     f.claim(0x52, "claude", 2000);
-    CHECK(f.find(0x52) && !f.formerlyAgents(0x52));
-    CHECK(f.windowClosed(0x52) && !f.find(0x52) && !f.formerlyAgents(0x52));
+    CHECK(f.find(0x52) && !f.formerlyClaimed(0x52));
+    CHECK(f.windowClosed(0x52) && !f.find(0x52) && !f.formerlyClaimed(0x52));
     // A window nobody claimed never counts; releaseAll (plugin exit) forgets every one.
-    CHECK(!f.release(0x53) && !f.formerlyAgents(0x53));
+    CHECK(!f.release(0x53) && !f.formerlyClaimed(0x53));
     f.claim(0x54, "claude", 1000);
     f.release(0x54);
     f.releaseAll();
-    CHECK(!f.formerlyAgents(0x54));
+    CHECK(!f.formerlyClaimed(0x54));
   }
 }
 

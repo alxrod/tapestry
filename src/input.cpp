@@ -78,7 +78,7 @@ uint32_t g_held_buttons = 0;  // bit (canvas button index) per held button
 
 constexpr uint32_t heldBit(int btn) noexcept { return 1u << btn; }
 
-// A left press the Map took for itself, not the engine (a card picked with Ctrl or Shift, or a
+// A left press the Map took for itself, not the engine (a card picked with SUPER or Shift, or a
 // press ignored just after a click entered a window group): its release is taken too.
 bool g_pick_press = false;
 
@@ -152,17 +152,19 @@ void syncDeviceListeners() {
 // most twice a second.
 double g_last_wheel_pan_ms = -1e9;
 
-// Ctrl, and no other modifier: Ctrl-clicks pick windows to take to Working mode together.
-bool ctrlOnly() noexcept {
+// SUPER, and no other modifier: SUPER-clicks (and SUPER+A, every window) pick windows to take to
+// focus mode together, as Command-clicks pick on a Mac. The Map hears a press before Hyprland's
+// mouse binds do, so SUPER+drag's move and resize binds never see a press the Map takes.
+bool superOnly() noexcept {
   if (!g_pInputManager) return false;
   const Input::ModifierMask mods = g_pInputManager->getModsFromAllKBs();
-  const auto others = Input::ModifierMask(Input::HL_MODIFIER_META) | Input::HL_MODIFIER_SHIFT |
+  const auto others = Input::ModifierMask(Input::HL_MODIFIER_CTRL) | Input::HL_MODIFIER_SHIFT |
                       Input::HL_MODIFIER_ALT;
-  return (mods & Input::HL_MODIFIER_CTRL) && !(mods & others);
+  return (mods & Input::HL_MODIFIER_META) && !(mods & others);
 }
 
-bool ctrlHeld() noexcept {
-  return g_pInputManager && (g_pInputManager->getModsFromAllKBs() & Input::HL_MODIFIER_CTRL);
+bool superHeld() noexcept {
+  return g_pInputManager && (g_pInputManager->getModsFromAllKBs() & Input::HL_MODIFIER_META);
 }
 
 // Shift, and no other modifier: Shift-clicks pick cards to make a window group of.
@@ -250,9 +252,9 @@ namespace {
 void onMouseMove(Vector2D pos, Event::SCallbackInfo& info) {
   if (!g_session.anyMapOpen()) return;
   syncDeviceListeners();
-  // Ctrl was let go where the Map didn't see it (another surface had the keyboard): the pick
+  // SUPER was let go where the Map didn't see it (another surface had the keyboard): the pick
   // goes now.
-  if (g_session.anyMapPick() && !ctrlHeld()) {
+  if (g_session.anyMapPick() && !superHeld()) {
     g_session.commitMapPicks();
     if (!g_session.anyMapOpen()) return;
   }
@@ -352,7 +354,7 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
   // The breadcrumb at the Map's top-left (breadcrumb.hpp) takes every press on it, so none starts a
   // pan or a marquee or reaches a card beneath; a primary click on a level above the one viewed goes
   // straight there, as climbing to it would (jumpTo). An edge marker drawn over it keeps its own
-  // presses. With Ctrl or Shift held the press goes nowhere: a jump would drop the pick unseen. A
+  // presses. With SUPER or Shift held the press goes nowhere: a jump would drop the pick unseen. A
   // title being typed keeps what was typed, as with a press anywhere else. After a jump, the second
   // click of a double-click is nobody's, as after entering a group: on a collapsed path it would
   // land on the link now under it and jump again.
@@ -361,7 +363,7 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
     const auto* crumbs = map_ws ? drawnBreadcrumb(*map_ws) : nullptr;
     const auto* frame = g_session.cachedFrame(mon);
     const bool on_marker = frame && edge_markers::at(frame->markers, local);
-    const auto crumb_press = crumbs ? breadcrumb::press(*crumbs, local, on_marker, btn == 1, ctrlHeld() || shiftHeld())
+    const auto crumb_press = crumbs ? breadcrumb::press(*crumbs, local, on_marker, btn == 1, superHeld() || shiftHeld())
                                     : breadcrumb::Press{};
     if (crumb_press.taken) {
       if (g_session.titleEdit()) g_session.endTitleEdit(/*keep=*/true);
@@ -421,15 +423,15 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
     }
   }
 
-  // Ctrl-click on a card picks its window, or takes it back out of the pick; letting go of Ctrl
+  // SUPER-click on a card picks its window, or takes it back out of the pick; letting go of SUPER
   // leaves the Map with everything picked (onKeyboardKey). Shift-click picks the same way any card,
   // a window group's too, and letting go of Shift makes a group of two or more. Either modifier
   // held over a marquee (a right-drag, or a trackpad's left-drag) puts its cards in the pick on
   // release; a mouse's left-drag on the ground pans, modifier or not.
-  const bool ctrl_pick = ctrlOnly();
-  const bool shift_pick = !ctrl_pick && shiftOnly();
+  const bool super_pick = superOnly();
+  const bool shift_pick = !super_pick && shiftOnly();
   const PickPurpose purpose = shift_pick ? PickPurpose::kGroup : PickPurpose::kFocusMode;
-  if (btn == 1 && pressed && (ctrl_pick || shift_pick) &&
+  if (btn == 1 && pressed && (super_pick || shift_pick) &&
       st->engine().gesture().kind == holodesk::canvas::GestureKind::kIdle) {
     if (const WindowId win = st->windowAt(local, now)) {
       st->togglePick(win, purpose);
@@ -440,9 +442,9 @@ void onMouseButton(IPointer::SButtonEvent event, Event::SCallbackInfo& info) {
       return;
     }
   }
-  // A Ctrl or Shift marquee adds what it touches to that pick: whichever drag drew it, a right-drag
+  // A SUPER or Shift marquee adds what it touches to that pick: whichever drag drew it, a right-drag
   // or a trackpad's left-drag (a mouse's left-drag pans, and pickMarquee leaves a pan alone).
-  if ((btn == 1 || btn == 3) && !pressed && (ctrl_pick || shift_pick) && st->engine().gesture().moved &&
+  if ((btn == 1 || btn == 3) && !pressed && (super_pick || shift_pick) && st->engine().gesture().moved &&
       st->pickMarquee(now, purpose)) {
     g_session.onMapInputMutated(mon, *st, now);
     info.cancelled = true;
@@ -798,10 +800,10 @@ void onKeyboardKey(IKeyboard::SKeyEvent event, Event::SCallbackInfo& info) {
   if (event.state == WL_KEYBOARD_KEY_STATE_RELEASED && event.keycode == g_title_repeat.keycode)
     stopTitleRepeat();
   if (!g_session.anyMapOpen() || !g_pInputManager || !Desktop::focusState()) return;
-  // Letting go of Ctrl sends the Ctrl-click pick to Working mode. The release still reaches
-  // whatever has the keyboard, so nothing is left thinking Ctrl is down.
+  // Letting go of SUPER sends the SUPER pick to focus mode. The release still reaches whatever has
+  // the keyboard, so nothing is left thinking SUPER is down.
   if (event.state == WL_KEYBOARD_KEY_STATE_RELEASED &&
-      (event.keycode == KEY_LEFTCTRL || event.keycode == KEY_RIGHTCTRL)) {
+      (event.keycode == KEY_LEFTMETA || event.keycode == KEY_RIGHTMETA)) {
     if (g_session.anyMapPick()) g_session.commitMapPicks();
     return;
   }
@@ -853,9 +855,9 @@ void onKeyboardKey(IKeyboard::SKeyEvent event, Event::SCallbackInfo& info) {
   const bool other_mods =
       static_cast<bool>(mods & (Input::ModifierMask(Input::HL_MODIFIER_CTRL) | Input::HL_MODIFIER_ALT));
 
-  if (event.keycode == KEY_ESC && (no_mods || ctrlOnly() || shiftOnly())) {
+  if (event.keycode == KEY_ESC && (no_mods || superOnly() || shiftOnly())) {
     if (st->picking()) {
-      // Esc with Ctrl (or Shift) still down drops the pick and stays in the Map.
+      // Esc with SUPER (or Shift) still down drops the pick and stays in the Map.
       st->clearPick();
       g_session.onMapInputMutated(mon, *st, g_session.nowMs());
     } else if (!no_mods) {
@@ -879,6 +881,15 @@ void onKeyboardKey(IKeyboard::SKeyEvent event, Event::SCallbackInfo& info) {
   if (super_held && !other_mods && event.keycode == KEY_E) {
     const double now = g_session.nowMs();
     g_session.applyNavigation(mon, *st, shift_held ? st->down(now) : st->up(now));
+    info.cancelled = true;
+    return;
+  }
+
+  // SUPER+A picks every window in the level viewed, as SUPER-clicking each would; letting go of
+  // SUPER takes them to focus mode, and SUPER-clicks before that take some back out. Swallowed
+  // either way, so no SUPER+A bind runs under the Map.
+  if (super_held && !other_mods && !shift_held && event.keycode == KEY_A) {
+    if (st->pickAll()) g_session.onMapInputMutated(mon, *st, g_session.nowMs());
     info.cancelled = true;
     return;
   }

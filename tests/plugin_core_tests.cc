@@ -794,9 +794,9 @@ void TestMarqueeKeepsMapArrangement() {
   CHECK(arr.ratio > 0.3 && arr.ratio < 0.7);
 }
 
-// Ctrl-click picks windows one by one, even ones with other cards between them, and letting go of
-// Ctrl leaves the Map with exactly those, side by side the way their cards sit.
-void TestCtrlPickTilesApartCards() {
+// SUPER-click picks windows one by one, even ones with other cards between them, and letting go of
+// SUPER leaves the Map with exactly those, side by side the way their cards sit.
+void TestSuperPickTilesApartCards() {
   WorkspaceCanvasManager mgr;
   auto* ws = &mgr.ensureState(1, {0, 32, 1920, 1048});
   for (WindowId w : {3001, 3002, 3003}) CHECK(ws->admitWindow(w, /*tiled=*/true, 10));
@@ -858,6 +858,54 @@ void TestCtrlPickTilesApartCards() {
   CHECK(ws->mapOpen());
 }
 
+// SUPER+A picks every window in the level viewed (never a group's card, nor a window inside a
+// group), dropping a Shift pick under way; letting go of SUPER leaves the Map with all of them.
+void TestSelectAllPicksEveryWindow() {
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  for (WindowId w : {4401, 4402, 4403, 4404, 4405}) CHECK(ws.admitWindow(w, /*tiled=*/w < 4403, 10));
+  const GroupId g = ws.createGroup(kTopLevel, {4404, 4405}, 20);
+  CHECK(!ws.pickAll());  // only while the Map is open
+  CHECK(!ws.picking());
+  ws.setMapOpen(true);
+
+  CHECK(ws.togglePick(groupCardId(g), PickPurpose::kGroup));
+  CHECK(ws.togglePick(4402));  // a SUPER-click before SUPER+A stays picked, once
+  CHECK(ws.pickAll());
+  CHECK(ws.picking(PickPurpose::kFocusMode));
+  auto picked = ws.pickedWindows();
+  std::ranges::sort(picked);
+  CHECK(picked == std::vector<WindowId>({4401, 4402, 4403}));
+  CHECK(ws.pickAll());  // again: nothing twice
+  CHECK(ws.pickedWindows().size() == 3);
+
+  CHECK(ws.commitPick(30));
+  const auto diff = ws.consumeMapSelectionIfReady(40);
+  CHECK(diff.selection_committed);
+  CHECK(!ws.mapOpen());
+  CHECK(std::set<WindowId>(diff.selected.begin(), diff.selected.end()) ==
+        std::set<WindowId>({4401, 4402, 4403}));
+  CHECK(ws.activeWindows() == std::set<WindowId>({4401, 4402, 4403}));
+
+  // A SUPER-click after SUPER+A takes one back out before SUPER is let go.
+  ws.setMapOpen(true);
+  CHECK(ws.pickAll());
+  CHECK(!ws.togglePick(4403));
+  CHECK(ws.commitPick(50));
+  const auto two = ws.consumeMapSelectionIfReady(60);
+  CHECK(std::set<WindowId>(two.selected.begin(), two.selected.end()) == std::set<WindowId>({4401, 4402}));
+
+  // A level holding only groups has no window to pick.
+  WorkspaceCanvasManager only_groups;
+  auto& og = only_groups.ensureState(2, {0, 32, 1920, 1048});
+  for (WindowId w : {4411, 4412}) CHECK(og.admitWindow(w, /*tiled=*/true, 10));
+  og.createGroup(kTopLevel, {4411, 4412}, 20);
+  og.setMapOpen(true);
+  if (og.viewedLevel() != kTopLevel) og.up(30);  // the group took every tiled window: it opens there
+  CHECK(og.viewedLevel() == kTopLevel);
+  CHECK(!og.pickAll());
+}
+
 // SUPER+Q / SUPER+W in the Map close the card under the pointer, title bar included, and
 // nothing over the bare ground or with the Map closed.
 void TestCloseKeyClosesHoveredCard() {
@@ -899,8 +947,8 @@ void TestCloseKeyClosesHoveredCard() {
   CHECK(ws->takeCloseEffects().empty());
 }
 
-// A marquee drawn with Ctrl held adds what it touches to the pick and stays in the Map.
-void TestCtrlMarqueeAddsToPick() {
+// A marquee drawn with SUPER held adds what it touches to the pick and stays in the Map.
+void TestSuperMarqueeAddsToPick() {
   WorkspaceCanvasManager mgr;
   auto* ws = &mgr.ensureState(1, {0, 32, 1920, 1048});
   for (WindowId w : {4001, 4002, 4003}) CHECK(ws->admitWindow(w, /*tiled=*/true, 10));
@@ -3990,10 +4038,10 @@ void TestAgentDialogOnTile() {
 void TestTourEvents() {
   using namespace omarchy::canvas::tour;
   CHECK(eventData("map-open", 3) == "map-open,3");
-  CHECK(eventData("map-close", 2, {"ctrl-pick", "a1", "b2"}) == "map-close,2,ctrl-pick,a1,b2");
+  CHECK(eventData("map-close", 2, {"super-pick", "a1", "b2"}) == "map-close,2,super-pick,a1,b2");
   CHECK(address(0x55d0beefULL) == "55d0beef");
   CHECK(leaveName(Leave::kPick) == "pick");
-  CHECK(leaveName(Leave::kCtrlPick) == "ctrl-pick");
+  CHECK(leaveName(Leave::kSuperPick) == "super-pick");
   CHECK(leaveName(Leave::kMarquee) == "marquee");
   CHECK(leaveName(Leave::kDismiss) == "dismiss");
   CHECK(leaveName(Leave::kLaunch) == "launch");
@@ -4453,7 +4501,7 @@ void TestGroupCardsAreNotWindows() {
   CHECK(ws.engine().PerformForWindow(gc, holodesk::canvas::Action::kClose, 115));
   CHECK(ws.takeCloseEffects().empty());
 
-  // A Ctrl marquee over both picks only the window.
+  // A SUPER marquee over both picks only the window.
   const Point from{std::min(group->bounds.x, win->bounds.x) - 6, std::min(group->bounds.y, win->bounds.y) - 6};
   const Point to{std::max(group->bounds.right(), win->bounds.right()) + 6,
                  std::max(group->bounds.bottom(), win->bounds.bottom()) + 6};
@@ -4995,9 +5043,9 @@ void TestNavigatorDownIntoAnotherGroup() {
   CHECK_TREE(ws);
 }
 
-// A Ctrl pick in another level's Map leaves the Map with it, and that level is the tiled one; the
+// A SUPER pick in another level's Map leaves the Map with it, and that level is the tiled one; the
 // level tiled before remembers what it showed.
-void TestNavigatorCtrlPickAtAnotherLevel() {
+void TestNavigatorSuperPickAtAnotherLevel() {
   WorkspaceCanvasManager mgr;
   auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
   const WindowId t1 = 5301, t2 = 5302, g1 = 5303, g2 = 5304, g3 = 5305;
@@ -5806,7 +5854,7 @@ void TestCardHeaderBadges() {
 }
 
 // Shift picks cards, windows and groups alike, in the level viewed; letting go of Shift makes a
-// group of two or more. Ctrl picks only windows, and one pick's purpose drops the other's.
+// group of two or more. SUPER picks only windows, and one pick's purpose drops the other's.
 void TestShiftPickMakesGroup() {
   WorkspaceCanvasManager mgr;
   auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
@@ -5815,13 +5863,13 @@ void TestShiftPickMakesGroup() {
   CHECK(!ws.togglePick(4303, PickPurpose::kGroup));  // only while the Map is open
   ws.setMapOpen(true);
 
-  // Ctrl refuses a group's card; Shift takes it, and a window outside the level viewed is refused.
+  // SUPER refuses a group's card; Shift takes it, and a window outside the level viewed is refused.
   CHECK(!ws.togglePick(groupCardId(g)));
   CHECK(ws.togglePick(4301));
   CHECK(ws.picking(PickPurpose::kFocusMode));
   CHECK(ws.togglePick(groupCardId(g), PickPurpose::kGroup));
   CHECK(ws.picking(PickPurpose::kGroup) && !ws.picking(PickPurpose::kFocusMode));
-  CHECK(ws.pickedWindows() == std::vector<WindowId>{groupCardId(g)});  // the Ctrl pick went
+  CHECK(ws.pickedWindows() == std::vector<WindowId>{groupCardId(g)});  // the SUPER pick went
   CHECK(!ws.togglePick(4304, PickPurpose::kGroup));  // inside g, not in the Map viewed
   CHECK(!ws.commitPick(30));                         // a Shift pick never goes to focus mode
   CHECK(!ws.picking());
@@ -5831,7 +5879,7 @@ void TestShiftPickMakesGroup() {
   CHECK(ws.groupPick(40) == 0);
   CHECK(!ws.picking() && ws.groups() == std::vector<GroupId>{g});
 
-  // A second click takes a card back out; a Ctrl pick is no group pick.
+  // A second click takes a card back out; a SUPER pick is no group pick.
   CHECK(ws.togglePick(4303, PickPurpose::kGroup));
   CHECK(!ws.togglePick(4303, PickPurpose::kGroup));
   CHECK(ws.togglePick(4303));
@@ -5851,7 +5899,7 @@ void TestShiftPickMakesGroup() {
   CHECK(ws.viewedLevel() == kTopLevel);
 }
 
-// A Shift marquee picks the cards it touches, a group's included; a Ctrl one only windows.
+// A Shift marquee picks the cards it touches, a group's included; a SUPER one only windows.
 void TestShiftMarqueePicksGroups() {
   WorkspaceCanvasManager mgr;
   auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
@@ -6610,7 +6658,7 @@ void TestBreadcrumbLayout() {
   CHECK(bc::anchorTop(0, 0) == bc::kTopGap);
   CHECK(bc::layout({}, w, work, bc::anchorTop(0, 0)).pill.y == bc::kTopGap);
 
-  // A press: a primary click on a link jumps; a secondary one, or one with Ctrl or Shift held (a
+  // A press: a primary click on a link jumps; a secondary one, or one with SUPER or Shift held (a
   // pick under way), is taken and goes nowhere; a separator or the current level is taken too; an
   // edge marker over the pill keeps its press; off the pill nothing is taken.
   const Point on_a = mid(two.segments[2].box);
@@ -6884,7 +6932,7 @@ int main() {
   TestRefusedGroupMovesChangeNothing();
   TestNavigatorUpAndBackDown();
   TestNavigatorDownIntoAnotherGroup();
-  TestNavigatorCtrlPickAtAnotherLevel();
+  TestNavigatorSuperPickAtAnotherLevel();
   TestNavigatorDownTowardTheTiledLevel();
   TestNavigatorEscapeFromANestedLevel();
   TestNavigatorGroupOpsMoveTheTiledLevel();
@@ -6958,8 +7006,9 @@ int main() {
   TestMapTitleStaysOneLine();
   TestLeavingEmptyMapPicksNearestCard();
   TestMarqueeKeepsMapArrangement();
-  TestCtrlPickTilesApartCards();
-  TestCtrlMarqueeAddsToPick();
+  TestSuperPickTilesApartCards();
+  TestSelectAllPicksEveryWindow();
+  TestSuperMarqueeAddsToPick();
   TestCloseKeyClosesHoveredCard();
   TestArrangementFromTile();
   TestDotGroundWorldLockAndUvSign();

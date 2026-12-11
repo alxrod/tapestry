@@ -293,7 +293,7 @@ s = re.sub(r",(\s*[}\]])", r"\1", s)
 print(" ".join(sorted(json.loads(s))))
 PY
 }
-check "menu keeps user entries and adds tapestry" '[[ $(parse_menu "$menu") == "appearance.workspace-layout.tapestry personal personal.notes tapestry tapestry.glasses-theme-dark tapestry.glasses-theme-light tapestry.help trigger.toggle.xreal-wear-off trigger.toggle.xreal-wear-on" ]]'
+check "menu keeps user entries and adds tapestry" '[[ $(parse_menu "$menu") == "appearance.workspace-layout.tapestry personal personal.notes tapestry tapestry.glasses-theme-dark tapestry.glasses-theme-laptop tapestry.glasses-theme-light tapestry.help trigger.toggle.xreal-wear-off trigger.toggle.xreal-wear-on" ]]'
 "$cli" enable >/dev/null
 check "enabling twice adds one row" '[[ $(grep -c "appearance.workspace-layout.tapestry" "$menu") == 1 && $(grep -c "trigger.toggle.xreal-wear-on" "$menu") == 1 ]]'
 check "enabling twice adds one Tapestry submenu" '[[ $(grep -c "\"tapestry\":" "$menu") == 1 && $(grep -cF "\"tapestry.glasses-theme-dark\"" "$menu") == 1 ]]'
@@ -381,7 +381,7 @@ check "disable removes the theme-set hook" '[[ ! -e $theme_hook ]]'
 # A user with no menu file gets a valid one.
 rm -f "$menu"
 "$cli" enable >/dev/null
-check "fresh menu file parses" '[[ $(parse_menu "$menu") == "appearance.workspace-layout.tapestry tapestry tapestry.glasses-theme-dark tapestry.glasses-theme-light tapestry.help trigger.toggle.xreal-wear-off trigger.toggle.xreal-wear-on" ]]'
+check "fresh menu file parses" '[[ $(parse_menu "$menu") == "appearance.workspace-layout.tapestry tapestry tapestry.glasses-theme-dark tapestry.glasses-theme-laptop tapestry.glasses-theme-light tapestry.help trigger.toggle.xreal-wear-off trigger.toggle.xreal-wear-on" ]]'
 
 # wear: a flag tapestry.lua reads, applied with a reload; off by default.
 wear_flag="$HOME/.local/state/tapestry/wear-switch-on"
@@ -667,7 +667,7 @@ check "the glasses theme is light by default" '[[ $("$cli" glasses-theme) == lig
 check "status shows the glasses theme" '"$cli" status >"$tmp/status" && grep -qx "glasses theme: light (lupine)" "$tmp/status"'
 check "glasses-theme rejects other values" '! "$cli" glasses-theme blue >/dev/null 2>&1'
 check "the menu offers Dark while it is light" 'grep -q "\"tapestry.glasses-theme-dark\".*! -f ~/.local/state/tapestry/glasses-theme-dark.*\"action\":\"tapestry glasses-theme dark\"" "$menu"'
-check "the menu offers Light while it is dark" 'grep -q "\"tapestry.glasses-theme-light\".*&& -f ~/.local/state/tapestry/glasses-theme-dark.*\"action\":\"tapestry glasses-theme light\"" "$menu"'
+check "the menu offers Light while it is dark" 'grep -q "\"tapestry.glasses-theme-light\".*&& (-f ~/.local/state/tapestry/glasses-theme-dark.*\"action\":\"tapestry glasses-theme light\"" "$menu"'
 # Picked while the laptop shows: saved, nothing switches until the glasses take over.
 "$cli" bar laptop
 echo tokyo-night >"$theme_name"
@@ -1051,7 +1051,7 @@ HOME=$old_home "$cli" bar glasses
 old_menu="$old_home/.config/omarchy/extensions/omarchy-menu.jsonc"
 check "migration: the old menu mark and row are gone" '! grep -q "omarchy-canvas" "$old_menu"'
 check "migration: the menu has the new rows once, and the user's" \
-  '[[ $(parse_menu "$old_menu") == "appearance.workspace-layout.tapestry personal tapestry tapestry.glasses-theme-dark tapestry.glasses-theme-light tapestry.help trigger.toggle.xreal-wear-off trigger.toggle.xreal-wear-on" && $(grep -c "xreal-wear-on" "$old_menu") == 1 ]]'
+  '[[ $(parse_menu "$old_menu") == "appearance.workspace-layout.tapestry personal tapestry tapestry.glasses-theme-dark tapestry.glasses-theme-laptop tapestry.glasses-theme-light tapestry.help trigger.toggle.xreal-wear-off trigger.toggle.xreal-wear-on" && $(grep -c "xreal-wear-on" "$old_menu") == 1 ]]'
 check "migration: the old post-update hook is gone" '[[ ! -e $old_home/.config/omarchy/hooks/post-update.d/60-omarchy-canvas && -f $old_home/.config/omarchy/hooks/post-update.d/60-tapestry ]]'
 HOME=$old_home "$cli" status >"$tmp/old-status"
 check "migration: status lists the tapestry" 'grep -qx "tapestries: 1" "$tmp/old-status"'

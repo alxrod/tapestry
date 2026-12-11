@@ -18,5 +18,8 @@ pre_remove() {
   echo "tapestry: run 'tapestry disable' as each user first to remove the toggle and menu row,"
   echo "  to give notifications, the dock and the menu back to Omarchy's own, and to go back to your theme if the glasses are in."
   echo "  If you forget, tapestries tile like dwindle once the plugin is gone, and the rest of"
-  echo "  your Hyprland config keeps loading."
+  echo "  your Hyprland config keeps loading, but web links stop opening until Omarchy's browser"
+  echo "  entry runs its own command again: run 'tapestry disable' before removing, or afterwards"
+  echo "  'omarchy-refresh-applications' (or copy omarchy-browser.desktop from /usr/share/omarchy/applications/"
+  echo "  into ~/.local/share/applications/)."
 }

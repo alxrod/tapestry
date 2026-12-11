@@ -62,6 +62,10 @@
 #                            them back on, workspace and windows as they were
 #   tapestry glasses-simulate off  End it, as an unplug: the laptop's bar and theme come back
 #   tapestry glasses-simulate  Say whether it is on, where, and for how long
+#   tapestry link [URL...]   Open web links in your own browser window, never an agent's (none:
+#                            open the browser); what Omarchy's browser entry runs for web links
+#                            while tapestry is enabled, and terminal tools' $BROWSER
+#                            (tapestry-link) runs
 #   tapestry agent home      For a coding agent: the tapestry workspace it was started from.
 #                            Every agent verb exits 4 when the agent wasn't started from a
 #                            tapestry and has none attached, and 5 when it must run outside the
@@ -201,6 +205,23 @@ STUB="$STATE_HOME/omarchy/toggles/hypr/tapestry.lua"
 # Run by `omarchy update` after system packages (before AUR updates): refreshes the copied shell
 # plugins, and installs a newer release or the plugin built for a Hyprland that changed under it.
 UPDATE_HOOK="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/hooks/post-update.d/60-tapestry"
+# Links (cmd_link): Omarchy routes every web link (xdg-open, the OpenURI portal) through its
+# browser entry, omarchy-browser.desktop, a copy in the user's applications folder. While tapestry
+# is enabled that entry's Exec line runs `tapestry link`; its own (Omarchy's omarchy-launch-browser
+# %U) is kept in LINK_SAVED and is what the links go on to once a window is chosen.
+LINK_ENTRY="${XDG_DATA_HOME:-$HOME/.local/share}/applications/omarchy-browser.desktop"
+LINK_SAVED="$STATE_HOME/tapestry/link-exec"
+LINK_EXEC_TAPESTRY="tapestry link %U"
+LINK_EXEC_OMARCHY="omarchy-launch-browser %U"
+# Terminal tools (gh, Python's webbrowser) skip that entry: they run $BROWSER, which Omarchy's
+# bash setup sets to omarchy-launch-browser in each interactive shell, and only there (set for the
+# whole session, it would stop xdg-settings changing the default browser). So while tapestry is
+# enabled a line in ~/.bashrc, after Omarchy's, makes it tapestry-link (`tapestry link`), and only
+# when it is Omarchy's own and tapestry-link is installed: a BROWSER of the user's own stays, and a
+# line left behind by a package removed without `disable` does nothing.
+BASHRC="$HOME/.bashrc"
+LINK_BASHRC_MARK="# tapestry: terminal tools' web links go through tapestry link; 'tapestry disable' removes this line"
+LINK_BASHRC_LINE="if [[ \${BROWSER:-} == omarchy-launch-browser ]] && command -v tapestry-link >/dev/null; then BROWSER=tapestry-link; fi $LINK_BASHRC_MARK"
 HYPRLAND_BIN=${OMARCHY_CANVAS_HYPRLAND:-/usr/bin/Hyprland}
 YAY=${OMARCHY_CANVAS_YAY:-yay}
 # install.sh, as the package ships it: downloads and installs prebuilt packages (or builds the
@@ -271,7 +292,7 @@ THEME_HOOK="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/hooks/theme-set.d/60-tapes
 # watcher at the checkout. All user-level; nothing under /usr changes.
 DEV_STATE="$STATE_HOME/tapestry/dev"
 DEV_BIN="$STATE_HOME/tapestry/dev-bin"
-DEV_COMMANDS=(tapestry tapestry-layout-toggle)
+DEV_COMMANDS=(tapestry tapestry-layout-toggle tapestry-link)
 DEV_MARK='-- tapestry dev:'
 PASSKEY_UNIT="passkey-push.service"
 PASSKEY_DROPIN="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$PASSKEY_UNIT.d/tapestry-dev.conf"
@@ -701,14 +722,16 @@ welcome_upgrade() {
   fi
 }
 
-# `refresh`: the copies, the skill's links while tapestry is enabled, and the welcome window for
-# a user who enabled tapestry before it existed. With --restart-shell, the welcome window's
-# Refresh: the shell runs the copies it loaded, so it restarts, which closes the window; it opens
-# again once the shell answers.
+# `refresh`: the copies, the skill's links and the link handler while tapestry is enabled, and the
+# welcome window for a user who enabled tapestry before it existed. With --restart-shell, the
+# welcome window's Refresh: the shell runs the copies it loaded, so it restarts, which closes the
+# window; it opens again once the shell answers.
 cmd_refresh() {
   refresh_copies
   if [[ -f $STUB ]]; then
     skill_sync
+    link_register
+    link_shell_register
     agent_tools_prepare
   fi
   welcome_upgrade
@@ -1071,6 +1094,269 @@ migrate_from_canvas() {
   fi
 }
 
+# The desktop entry file for ID: the first in the XDG data dirs' applications folders, in XDG order.
+desktop_file() {
+  local dir dirs
+  IFS=: read -r -a dirs <<<"${XDG_DATA_HOME:-$HOME/.local/share}:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+  for dir in "${dirs[@]}"; do
+    [[ -n $dir && -f $dir/applications/$1 ]] || continue
+    echo "$dir/applications/$1"
+    return 0
+  done
+  return 1
+}
+
+# The Exec line of LINK_ENTRY's [Desktop Entry] group, without "Exec=" (an action's doesn't count).
+link_entry_exec() {
+  awk '/^\[/ { main = ($0 == "[Desktop Entry]"); next }
+    main && /^Exec=/ { print substr($0, 6); exit }' "$LINK_ENTRY"
+}
+
+# LINK_ENTRY's [Desktop Entry] Exec line says EXEC; the rest of the file is left as it is. Written
+# in place, so an entry that is a link stays one.
+link_entry_set_exec() {
+  local tmp
+  tmp=$(mktemp "${TMPDIR:-/tmp}/tapestry-link.XXXXXX") || return 1
+  awk -v exec="$1" '/^\[/ { main = ($0 == "[Desktop Entry]") }
+    main && !done && /^Exec=/ { print "Exec=" exec; done = 1; next }
+    { print }' "$LINK_ENTRY" >"$tmp" && cat "$tmp" >"$LINK_ENTRY"
+  local rc=$?
+  rm -f "$tmp"
+  return "$rc"
+}
+
+# Whether EXEC (an Exec line's value) is tapestry's: `tapestry link`, by whatever path and field code.
+link_exec_ours() {
+  local words=()
+  read -r -a words <<<"${1:-}"
+  ((${#words[@]} >= 2)) && [[ ${words[0]##*/} == tapestry && ${words[1]} == link ]]
+}
+
+# enable, refresh, and bar after every plugin load: Omarchy's browser entry runs `tapestry link`,
+# its own command saved in LINK_SAVED. One Omarchy copied over since (a migration, or
+# omarchy-refresh-applications, which a region change runs) is taken back, and its command saved
+# again. Writes nothing when the entry is tapestry's already (`tapestry link` by any path or field
+# code), so a refresh changes no file. No entry (an Omarchy that doesn't route links through it):
+# nothing to do. Never fatal.
+link_register() {
+  local exec
+  [[ -f $LINK_ENTRY ]] || return 0
+  exec=$(link_entry_exec 2>/dev/null) || exec=""
+  [[ -n $exec ]] && ! link_exec_ours "$exec" || return 0
+  if ! { mkdir -p "$(dirname "$LINK_SAVED")" && printf '%s\n' "$exec" >"$LINK_SAVED" &&
+    link_entry_set_exec "$LINK_EXEC_TAPESTRY"; } 2>/dev/null; then
+    echo "tapestry: couldn't make $LINK_ENTRY run tapestry link, so an agent's browser window may still get your links" >&2
+  fi
+}
+
+# disable: Omarchy's browser entry runs its own command again (the saved one, else Omarchy's
+# default). An entry Omarchy wrote over since is already its own and stays as it is.
+link_unregister() {
+  local saved=""
+  if [[ -f $LINK_ENTRY ]] && link_exec_ours "$(link_entry_exec)"; then
+    [[ ! -f $LINK_SAVED ]] || saved=$(head -n 1 "$LINK_SAVED")
+    [[ -n $saved ]] && ! link_exec_ours "$saved" || saved=$LINK_EXEC_OMARCHY
+    link_entry_set_exec "$saved" 2>/dev/null ||
+      echo "tapestry: couldn't give $LINK_ENTRY its own command back ($saved): web links won't open until it has it" >&2
+  fi
+  rm -f "$LINK_SAVED"
+}
+
+# Writes ~/.bashrc in place (so one that is a link stays one) without tapestry's line, found by its
+# mark, and with LINE at its end when one is given.
+bashrc_write() { # bashrc_write [LINE]
+  local tmp rc=0
+  tmp=$(mktemp "${TMPDIR:-/tmp}/tapestry-bashrc.XXXXXX") || return 1
+  # grep exits 1 when it keeps no line: a file of nothing but tapestry's.
+  grep -vF -- "$LINK_BASHRC_MARK" "$BASHRC" >"$tmp" || (($? == 1)) || rc=1
+  if ((rc == 0)) && [[ -n ${1:-} ]]; then
+    printf '%s\n' "$1" >>"$tmp" || rc=1
+  fi
+  if ((rc == 0)); then cat "$tmp" >"$BASHRC" || rc=1; fi
+  rm -f "$tmp"
+  return "$rc"
+}
+
+# enable and refresh: ~/.bashrc ends with LINK_BASHRC_LINE (an older line of tapestry's, by its
+# mark, replaced); nothing is written when the line is there already. No ~/.bashrc: nothing to
+# do, as no Omarchy shell setup runs to set BROWSER. Not bar's, unlike the entry: Omarchy doesn't
+# write over ~/.bashrc, so a line gone is one the user removed, and only an enable or refresh of
+# theirs puts it back. Never fatal.
+link_shell_register() {
+  [[ -f $BASHRC ]] || return 0
+  ! grep -qxF -- "$LINK_BASHRC_LINE" "$BASHRC" 2>/dev/null || return 0
+  bashrc_write "$LINK_BASHRC_LINE" 2>/dev/null ||
+    echo "tapestry: couldn't add tapestry's line to $BASHRC, so links from terminal tools (gh, Python) may still land in an agent's browser window" >&2
+}
+
+# disable: tapestry's line (by its mark) leaves ~/.bashrc; the rest stays as it was.
+link_shell_unregister() {
+  [[ -f $BASHRC ]] && grep -qF -- "$LINK_BASHRC_MARK" "$BASHRC" 2>/dev/null || return 0
+  bashrc_write 2>/dev/null ||
+    echo "tapestry: couldn't remove tapestry's line from $BASHRC (it ends with \"$LINK_BASHRC_MARK\"); remove it yourself" >&2
+}
+
+# Status: whether web links go through `tapestry link`.
+link_status() {
+  local exec
+  if [[ ! -f $LINK_ENTRY ]]; then
+    echo "web links: not through tapestry (no Omarchy browser entry at $LINK_ENTRY)"
+    return
+  fi
+  exec=$(link_entry_exec 2>/dev/null) || exec=""
+  if link_exec_ours "$exec"; then
+    echo "web links: through tapestry (Omarchy's browser entry runs $exec)"
+  elif [[ -f $STUB ]]; then
+    echo "web links: not through tapestry: Omarchy's browser entry was copied over (it runs ${exec:-nothing}); 'tapestry refresh' takes it back"
+  else
+    echo "web links: Omarchy's own (its browser entry runs ${exec:-nothing})"
+  fi
+  if [[ -f $BASHRC ]] && grep -qxF -- "$LINK_BASHRC_LINE" "$BASHRC" 2>/dev/null; then
+    echo "terminal tools' links: through tapestry (a line in $(home_short "$BASHRC") sets BROWSER=tapestry-link in new terminals)"
+  elif [[ -f $STUB && -f $BASHRC ]]; then
+    echo "terminal tools' links: not through tapestry ($(home_short "$BASHRC") has no line of tapestry's); 'tapestry refresh' adds it"
+  else
+    echo "terminal tools' links: Omarchy's own (BROWSER=omarchy-launch-browser)"
+  fi
+}
+
+# The default browser itself, as Omarchy's launcher finds it: the entry omarchy-cmd-default-browser
+# names, else xdg-settings' (never omarchy-browser.desktop, which only hands links on). Sets
+# LINK_EXEC (its command) and LINK_CLASS (a regex for its windows' class: StartupWMClass, else
+# the command's name without -stable). Fails when there is no such entry.
+link_app() {
+  local real="" file
+  if command -v omarchy-cmd-default-browser >/dev/null 2>&1; then
+    real=$(omarchy-cmd-default-browser 2>/dev/null) || real=""
+  fi
+  if [[ -z $real || $real == omarchy-browser.desktop ]] && command -v xdg-settings >/dev/null 2>&1; then
+    real=$(xdg-settings get default-web-browser 2>/dev/null) || real=""
+  fi
+  [[ -n $real && $real != omarchy-browser.desktop ]] || return 1
+  file=$(desktop_file "$real") || return 1
+  LINK_EXEC=$(sed -n 's/^Exec=\([^ ]*\).*/\1/p' "$file" | head -n 1)
+  [[ -n $LINK_EXEC && ${LINK_EXEC##*/} != tapestry ]] || return 1
+  LINK_CLASS=$(sed -n 's/^StartupWMClass=//p' "$file" | head -n 1)
+  if [[ -n $LINK_CLASS ]]; then
+    LINK_CLASS="^$LINK_CLASS\$"
+  else
+    LINK_CLASS="^$(basename "$LINK_EXEC" -stable).*\$"
+  fi
+}
+
+# Hyprland's focused window's address, or nothing.
+link_active() {
+  hyprctl activewindow -j 2>/dev/null | jq -r '.address // empty' 2>/dev/null || true
+}
+
+# Makes window ADDR the one Hyprland and its app last took as active, and waits until it is. A
+# window that already has Hyprland's focus can still not be its browser's active one (an agent
+# typed into another window of the same browser through focus borrowing), and focusing it again
+# does nothing, so the plugin's `refocus` takes focus away and gives it back (~50 ms later). Waits
+# up to half a second for Hyprland to report ADDR active, so the link is delivered only after
+# that; never fails the link.
+link_activate() {
+  local now deadline
+  if [[ $(link_active) == "$1" ]]; then
+    hyprctl -- tapestry-agent refocus "$1" >/dev/null 2>&1 || true
+  else
+    hyprctl dispatch "hl.dsp.focus({ window = \"address:$1\" })" >/dev/null 2>&1 || true
+  fi
+  # EPOCHREALTIME in microseconds (its decimal point is the locale's).
+  now=${EPOCHREALTIME//[^0-9]/}
+  deadline=$((10#$now + 500000))
+  while [[ $(link_active) != "$1" ]]; do
+    now=${EPOCHREALTIME//[^0-9]/}
+    ((10#$now < deadline)) || return 0
+    sleep 0.01
+  done
+}
+
+# Runs the command Omarchy's browser entry had before tapestry's (Omarchy's
+# omarchy-launch-browser %U when none was saved) with the URLs: in place of %U or %F, the first
+# in place of %u or %f (the rest each run of their own), the other field codes dropped, after the
+# rest when it has none of those; with no URL, the command alone. TAPESTRY_LINK=1 in its
+# environment: should it hand the links back to `tapestry link`, they go straight to the browser.
+link_deliver() {
+  local saved="" word words=() args=() single="" placed="" url
+  [[ ! -f $LINK_SAVED ]] || saved=$(head -n 1 "$LINK_SAVED")
+  [[ -n $saved ]] && ! link_exec_ours "$saved" || saved=$LINK_EXEC_OMARCHY
+  read -r -a words <<<"$saved"
+  for word in "${words[@]}"; do
+    case $word in
+      %U | %F) args+=("$@") placed=1 ;;
+      %u | %f) single=${#args[@]} placed=1 ;;
+      %%) args+=(%) ;;
+      %?) ;;
+      *) args+=("$word") ;;
+    esac
+  done
+  ((${#args[@]})) || { echo "tapestry: no command to open web links with (Exec=$saved)" >&2; exit 1; }
+  export TAPESTRY_LINK=1
+  if [[ -n $single ]]; then
+    (($#)) || exec "${args[@]}"
+    for url in "${@:1:$#-1}"; do
+      ("${args[@]:0:single}" "$url" "${args[@]:single}" &)
+    done
+    exec "${args[@]:0:single}" "${@: -1}" "${args[@]:single}"
+  fi
+  [[ -n $placed ]] || args+=("$@")
+  exec "${args[@]}"
+}
+
+# `link [URL...]`: what Omarchy's browser entry (omarchy-browser.desktop, which xdg-open and the
+# OpenURI portal run for web links) runs while tapestry is enabled: opens the links in the user's
+# own browser window, never in one an agent holds. A browser puts a link it is handed in the
+# window it last took as active: an agent's window when the user last looked at it from the Map,
+# or when the agent typed into it through focus borrowing, and Omarchy's launcher then focuses
+# that window, pulling it into the working set. So the user's most recent window of the browser
+# (the visible ones before those hidden in the Map) is made active first, then the links go on to
+# the entry's own command, as they always did. With only the agent's windows open, the browser
+# opens a new window, which the plugin is told is the user's (not through Omarchy's launcher: it
+# would focus the agent's window). No URL: the browser opens, as from Omarchy's entry. The plugin
+# doesn't say which windows an agent held once and let go: a hidden, unclaimed window may be one,
+# and is picked only when no visible window of the user's is open. TAPESTRY_LINK set (a delivery
+# that came back here): straight to the browser. `link --register` and `--unregister`: enable and
+# refresh's part, and disable's.
+cmd_link() {
+  case ${1:-} in
+    --register) link_register; link_shell_register; return ;;
+    --unregister) link_unregister; link_shell_unregister; return ;;
+  esac
+  local clients claimed mine theirs
+  if [[ -n ${TAPESTRY_LINK:-} ]]; then
+    link_app || { echo "tapestry: no web browser to open links in" >&2; exit 1; }
+    unset TAPESTRY_LINK
+    exec "$LINK_EXEC" "$@"
+  fi
+  if (($#)) && [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] && link_app; then
+    clients=$(hyprctl clients -j 2>/dev/null) || clients='[]'
+    claimed=$(hyprctl tapestry-status 2>/dev/null | jq -c '[.agent_claims[]?.address]' 2>/dev/null) || claimed=""
+    [[ -n $claimed ]] || claimed='[]'
+    # focusHistoryID: 0 is the most recently focused; -1, never.
+    mine=$(jq -r --arg re "$LINK_CLASS" --argjson claimed "$claimed" '
+      [.[] | select(.mapped and ((.class // "") | test($re; "i")) and (.address as $a | $claimed | any(. == $a) | not))]
+      | sort_by([.hidden, (if .focusHistoryID < 0 then 1e9 else .focusHistoryID end)]) | first | .address // empty' \
+      <<<"$clients" 2>/dev/null) || mine=""
+    if [[ -n $mine ]]; then
+      link_activate "$mine"
+    else
+      theirs=$(jq -r --arg re "$LINK_CLASS" '[.[] | select(.mapped and ((.class // "") | test($re; "i")))] | first | .pid // empty' \
+        <<<"$clients" 2>/dev/null) || theirs=""
+      if [[ -n $theirs ]] && command -v "$LINK_EXEC" >/dev/null 2>&1; then
+        hyprctl -- tapestry-agent user-pid "$theirs" >/dev/null 2>&1 || true
+        # Detached, so a browser that has to start isn't tied to whatever ran the link.
+        if command -v setsid >/dev/null 2>&1; then
+          setsid -f "$LINK_EXEC" --new-window "$@" </dev/null >/dev/null 2>&1
+          return
+        fi
+        exec "$LINK_EXEC" --new-window "$@"
+      fi
+    fi
+  fi
+  link_deliver "$@"
+}
+
 cmd_enable() {
   local reopen=""
   case ${1:-} in
@@ -1101,6 +1387,8 @@ cmd_enable() {
   menu_add
   hook_add
   theme_hook_add
+  link_register
+  link_shell_register
   reload
   load_plugin
   refresh_shell
@@ -1155,6 +1443,8 @@ cmd_disable() {
   chrome_a11y_undo
   clone_remove "$WELCOME_ID"
   menu_remove
+  link_unregister
+  link_shell_unregister
   theme_remove
   rm -f "$THEME_BEFORE" "$SCREEN"
   # A tapestry default would otherwise stay saved for a layout that no longer loads.
@@ -1225,6 +1515,7 @@ cmd_status() {
   echo "tapestries: ${saved[*]:-none}"
   echo "wear detection: $(wear_state)"
   echo "glasses theme: $(cmd_glasses_theme) ($(glasses_theme || true))"
+  link_status
   if [[ $loaded != no ]]; then
     echo "plugin: $(hyprctl tapestry-status 2>/dev/null)"
     disabled_features
@@ -1546,8 +1837,12 @@ cmd_bar() {
   local mode=${1:-} parked=${2:-}
   local program
   [[ -z $parked || ($mode == laptop && $parked == parked) ]] || usage 1
-  # The plugin runs this after every load, so a package upgrade's shell plugins arrive here.
+  # The plugin runs this after every load, so a package upgrade's shell plugins arrive here. So
+  # does Omarchy's browser entry, which omarchy-refresh-applications (region changes,
+  # provisioning) copies over without an `omarchy update`; writes nothing when it is tapestry's.
+  # Not once disable has removed the stub: its own `bar laptop` comes before it unregisters.
   refresh_copies
+  if [[ -f $STUB ]]; then link_register; fi
   # The screen first, so the theme-set hook knows which theme belongs; then the theme, whose
   # Hyprland reload keeps the glasses' scale (tapestry.lua says it on every pass).
   if [[ -z ${BAR_LAYOUT_ONLY:-} ]]; then
@@ -3671,7 +3966,9 @@ agent_browser() {
   case $base in
     google-chrome* | chrome*) BROWSER_KIND=chromium BROWSER_COMMS+="chrome " ;;
     chromium* | brave* | vivaldi* | microsoft-edge* | opera* | helium*) BROWSER_KIND=chromium ;;
-    firefox* | zen* | librewolf* | mullvad* | waterfox*) BROWSER_KIND=firefox BROWSER_COMMS+="${base%%-*} " ;;
+    # Firefox's main process runs as firefox-bin, not firefox: without that name a running Firefox
+    # looked like a cold start, and its new window went unclaimed into the working set.
+    firefox* | zen* | librewolf* | mullvad* | waterfox*) BROWSER_KIND=firefox BROWSER_COMMS+="${base%%-*} ${base%%-*}-bin " ;;
     *) BROWSER_KIND=other ;;
   esac
 }
@@ -4706,6 +5003,7 @@ case ${1:-} in
   glasses-theme) shift; cmd_glasses_theme "$@" ;;
   dev) shift; cmd_dev "$@" ;;
   agent) shift; cmd_agent "$@" ;;
+  link) shift; cmd_link "$@" ;;
   welcome) shift; cmd_welcome "$@" ;;
   onboarding) shift; cmd_onboarding "$@" ;;
   -h | --help | help) usage 0 ;;

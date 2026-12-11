@@ -202,6 +202,7 @@ void MapSession::uninstall() {
   fullscreen_restore_.clear();
   close_holds_.clear();
   descents_.clear();
+  level_switches_.clear();
   close_fades_.clear();
   if (pending_focus_fix_seq_ != 0 && g_pEventLoopManager) {
     g_pEventLoopManager->removeDoLater(pending_focus_fix_seq_);
@@ -669,6 +670,17 @@ double evenFade(const PHLANIMVAR<float>& progress) {
   return t * t * (3.0 - 2.0 * t);  // smoothstep: no hard edge at either end
 }
 
+// A group's own Map's cards, each card's top item and its bounds, in its cards' order: what
+// renderGroupCard lays its thumbnails out from.
+std::vector<std::pair<holodesk::canvas::Id, holodesk::canvas::Bounds>> levelMembers(
+    const WorkspaceCanvasState& st, GroupId group) {
+  std::vector<std::pair<holodesk::canvas::Id, holodesk::canvas::Bounds>> out;
+  if (const auto* eng = st.engineFor(group))
+    for (const auto& c : eng->layout().cards)
+      if (const auto top = holodesk::canvas::Top(c)) out.emplace_back(top, c.bounds);
+  return out;
+}
+
 }  // namespace
 
 void MapSession::beginCloseFade(PHLMONITOR mon, WorkspaceId ws_id, const MonitorMapFrame& frame) {
@@ -746,6 +758,186 @@ void MapSession::drawCloseFade(Render::CRenderContext& ctx, PHLMONITOR mon) {
   renderEdgeMarkers(ctx, mon, closingMarkers(frame, *st), theme, static_cast<float>(*opacity));
 }
 
+void MapSession::beginLevelSwitch(PHLMONITOR mon, WorkspaceId ws_id, const WorkspaceCanvasState& st) {
+  if (!mon) return;
+  const auto fit = frames_.find(mon.get());
+  if (fit == frames_.end() || !fit->second.valid || fit->second.workspace_id != ws_id ||
+      !Animation::mgr() || !Config::animationTree()) {
+    level_switches_.erase(mon.get());  // nothing drawn to move from: the level cuts, as before
+    return;
+  }
+  const auto& frame = fit->second;
+  LevelSwitch next;
+  next.workspace = ws_id;
+  next.from_frame = frame;
+  next.from_camera_x = frame.camera_x;
+  next.from_camera_y = frame.camera_y;
+  const auto running = level_switches_.find(mon.get());
+  const bool continues = running != level_switches_.end() && running->second.workspace == ws_id;
+  if (continues && !running->second.drawn.empty()) {
+    // Partway through another: from where it drew everything last, its ground included.
+    next.from = level_transition::placesDrawn(running->second.drawn);
+    next.cards = std::move(running->second.cards);
+    next.from_camera_x = running->second.camera_x;
+    next.from_camera_y = running->second.camera_y;
+  } else if (continues) {
+    // Another began since the last frame and has drawn nothing yet: from where that one started.
+    next.from = std::move(running->second.from);
+    next.cards = std::move(running->second.cards);
+    next.from_frame = std::move(running->second.from_frame);
+    next.from_camera_x = running->second.from_camera_x;
+    next.from_camera_y = running->second.from_camera_y;
+  } else {
+    next.from = level_transition::placesOf(frame.presentation.cards, frame.draw_box,
+                                           [&](GroupId g) { return levelMembers(st, g); });
+  }
+  for (const auto& card : frame.presentation.cards) next.cards[card.window] = card;
+  Animation::mgr()->createAnimation(0.F, next.progress,
+                                    Config::animationTree()->getAnimationPropertyConfig("windowsMove"),
+                                    AVARDAMAGE_NONE);
+  *next.progress = 1.F;
+  level_switches_[mon.get()] = std::move(next);
+}
+
+std::optional<std::pair<double, double>> MapSession::levelSwitchProgress(PHLMONITOR mon, WorkspaceId ws_id) {
+  if (!mon) return std::nullopt;
+  const auto it = level_switches_.find(mon.get());
+  if (it == level_switches_.end()) return std::nullopt;
+  const auto& sw = it->second;
+  if (sw.workspace != ws_id || !sw.progress || !sw.progress->isBeingAnimated()) {
+    level_switches_.erase(it);
+    damageMapViewport(mon);  // the frame after draws the level as the Map always does
+    return std::nullopt;
+  }
+  return std::pair{static_cast<double>(sw.progress->value()), evenFade(sw.progress)};
+}
+
+BreadcrumbPointer MapSession::breadcrumbPointerOn(PHLMONITOR mon, const MonitorMapFrame& frame,
+                                                  const WorkspaceCanvasState& st) {
+  BreadcrumbPointer pointer;
+  if (g_pInputManager) {
+    const auto at = g_pInputManager->getMouseCoordsInternal();
+    if (mon->logicalBox().containsPoint(at)) {
+      pointer.at = holodesk::canvas::Point{at.x - mon->m_position.x, at.y - mon->m_position.y};
+      pointer.map_has_pointer = mapHasPointerAt(at, mon);
+      pointer.on_marker = edge_markers::at(frame.markers, *pointer.at) != 0;
+    }
+  }
+  pointer.gesture_active = st.engine().gesture().kind != holodesk::canvas::GestureKind::kIdle;
+  return pointer;
+}
+
+// The Map between two levels (level_transition.hpp). The ground glides from the level left's
+// camera to this one's, the short way round the dot grid. The level left fades where it was, the
+// level shown fades in, and every item in both moves between its places on top, a window between
+// thumbnail and card with its card's title bar and frame scaled with it and faded in or out as
+// far as it is a card. The breadcrumb and edge markers cross-fade, and only the level shown's
+// take a press.
+void MapSession::drawLevelSwitch(Render::CRenderContext& ctx, PHLMONITOR mon, MonitorMapFrame& frame,
+                                 const WorkspaceCanvasState& st, const CanvasTheme& theme, double move,
+                                 double fade) {
+  auto& sw = level_switches_.at(mon.get());
+
+  // 1) The ground. Its pitch in world units as the ground draws it, each tile rounded to whole
+  // pixels: unrounded, the difference over two cameras thousands of units apart would move the dots
+  // off where the level left drew them on the first frame.
+  const double zoom = holodesk::canvas::MapScale(frame.map_viewport);
+  const auto dots =
+      computeDotGround(frame.map_viewport, frame.draw_box, frame.camera_x, frame.camera_y, mon->m_scale, theme.dots);
+  const double pitch = zoom > 0.0 && mon->m_scale > 0.0 ? dots.tile_px / (mon->m_scale * zoom) : 0.0;
+  sw.camera_x = level_transition::glide(sw.from_camera_x, frame.camera_x, pitch, move);
+  sw.camera_y = level_transition::glide(sw.from_camera_y, frame.camera_y, pitch, move);
+  const double cam_x = frame.camera_x, cam_y = frame.camera_y;
+  frame.camera_x = sw.camera_x;
+  frame.camera_y = sw.camera_y;
+  renderDotGroundPass(ctx, mon, frame, theme);
+  frame.camera_x = cam_x;
+  frame.camera_y = cam_y;
+
+  // 2) Every item where the switch has it.
+  const auto to = level_transition::placesOf(frame.presentation.cards, frame.draw_box,
+                                             [&](GroupId g) { return levelMembers(st, g); });
+  sw.drawn = level_transition::blend(sw.from, to, move, fade, frame.draw_box);
+  std::map<holodesk::canvas::Id, const holodesk::canvas::PresentedCard*> live;
+  for (const auto& card : frame.presentation.cards) live[card.window] = &card;
+  // Its card in the level shown, else as the level left had it (`old`: that level's header, the
+  // minus inside a group): a member only ever a thumbnail has none, and needs none.
+  struct Template {
+    const holodesk::canvas::PresentedCard* card = nullptr;
+    bool old = false;
+  };
+  const auto card_of = [&](holodesk::canvas::Id item) -> Template {
+    if (const auto l = live.find(item); l != live.end()) return {l->second, false};
+    if (const auto c = sw.cards.find(item); c != sw.cards.end()) return {&c->second, true};
+    return {};
+  };
+  const bool inside_group = st.viewedLevel() != kTopLevel;
+  const bool left_inside_group = !sw.from_frame.breadcrumb_path.empty();  // levelPath(top) is empty
+  const double now = nowMs();
+  for (const auto& d : sw.drawn) {
+    const auto& p = d.place;
+    const float alpha = static_cast<float>(std::clamp(p.alpha, 0.0, 1.0));
+    if (!(alpha > 0.0f)) continue;
+    if (isGroupCard(p.item)) {
+      const GroupId group = groupOfCard(p.item);
+      if (!st.hasLevel(group)) continue;
+      // Its card's chrome as far as it is a card, its thumbnail's frame for the rest; never its
+      // members, each a place of its own.
+      if (p.card > 0.0)
+        if (const auto* tpl = card_of(p.item).card) {
+          auto card = level_transition::cardMapped(*tpl, tpl->bounds, p.rect);
+          card.opacity = tpl->opacity * alpha * p.card;
+          GroupCardLook look;
+          look.workspace = frame.workspace_id;
+          look.highlight =
+              tpl->selected || (!st.activeWindows().empty() && st.isAncestorOrSelf(group, st.tiledLevel()));
+          look.members = false;
+          look.now = now;
+          renderGroupCard(ctx, mon, card, st, look, frame.draw_box, theme);
+        }
+      if (p.card < 1.0)
+        renderThumbnail(ctx, mon, st, p.item, p.rect, p.clip, p.depth, p.corner_scale,
+                        alpha * static_cast<float>(1.0 - p.card), theme);
+      continue;
+    }
+    auto w = findWindowById(p.item);
+    if (!w || !hc::mapped(w)) continue;
+    // A window: its card's chrome scaled with it, under and over it, as far as it is a card. Its
+    // surface is drawn as a card draws it (square under the title bar, the app's frame callbacks
+    // sent while it is in view) once it is more card than thumbnail, else as a thumbnail draws it,
+    // so each end matches the Map's own frame.
+    const auto tpl = card_of(p.item);
+    std::optional<holodesk::canvas::PresentedCard> chrome;
+    if (p.card > 0.0 && tpl.card) {
+      chrome = level_transition::cardMapped(*tpl.card, tpl.card->hits.content, p.rect);
+      chrome->opacity = tpl.card->opacity * alpha * p.card;
+    }
+    const bool active = st.activeWindows().contains(p.item);
+    if (chrome)
+      renderCardChromeUnder(ctx, mon, *chrome, w, active, p.clip, theme, tpl.old ? left_inside_group : inside_group);
+    if (chrome && p.card >= 0.5) {
+      auto body = *chrome;
+      body.opacity = tpl.card->opacity * alpha;
+      renderNativeCardSurface(ctx, mon, w, body, p.clip, !st.isHiddenWindow(p.item));
+    } else {
+      renderThumbnail(ctx, mon, st, p.item, p.rect, p.clip, p.depth, p.corner_scale, alpha, theme);
+    }
+    if (chrome) {
+      renderCardChromeOver(ctx, mon, *chrome, w, active || chrome->selected, p.clip, theme);
+      if (p.card >= 0.5) drawAgentDialogs(ctx, mon, *chrome, w, p.clip, theme);
+    }
+  }
+
+  // 3) The marquee and drop highlight; the breadcrumbs and edge markers cross-fading.
+  renderMapOverlays(ctx, mon, frame, theme);
+  const auto out = static_cast<float>(1.0 - fade), in = static_cast<float>(fade);
+  renderBreadcrumb(ctx, mon, sw.from_frame, theme, out, nullptr);
+  renderEdgeMarkers(ctx, mon, sw.from_frame, theme, out);
+  const auto pointer = breadcrumbPointerOn(mon, frame, st);
+  renderBreadcrumb(ctx, mon, frame, theme, in, &pointer);
+  renderEdgeMarkers(ctx, mon, frame, theme, in);
+}
+
 bool MapSession::mapDrawsWindow(PHLWINDOW w, PHLMONITOR mon) const noexcept {
   if (!w || !mon) return false;
   if (isMapOpenOn(mon)) return isWindowManagedInMap(w, mon);
@@ -795,6 +987,11 @@ MonitorMapFrame MapSession::groundPhase(PHLMONITOR mon) {
       ground.map_viewport = it->second.map_viewport;
       ground.camera_x = it->second.camera_x;
       ground.camera_y = it->second.camera_y;
+      // While the Map moves between levels, where the switch's gliding ground has its dots.
+      if (const auto sw = level_switches_.find(mon.get()); sw != level_switches_.end() && !sw->second.drawn.empty()) {
+        ground.camera_x = sw->second.camera_x;
+        ground.camera_y = sw->second.camera_y;
+      }
       return ground;
     }
   }
@@ -815,8 +1012,8 @@ MonitorMapFrame MapSession::groundPhase(PHLMONITOR mon) {
 CanvasTheme MapSession::themeFor(PHLMONITOR mon) const noexcept {
   auto theme = theme_;
   // On the glasses black is see-through, so a wallpaper there would hang in the room: they keep
-  // the plain ground.
-  theme.wallpaper = mon && !xrealGlassesOn(mon->m_name);
+  // the plain ground, unless they are in the laptop's theme (glasses_look.hpp).
+  theme.wallpaper = mon && glassesLook(mon).wallpaper;
   if (theme.wallpaper)
     theme.dots = {DotGroundTokens::kWallpaperGridPitchDip, DotGroundTokens::kWallpaperDotSolidRadiusDip,
                   DotGroundTokens::kWallpaperDotFadeRadiusDip};
@@ -958,6 +1155,7 @@ bool MapSession::openMap(PHLMONITOR mon) {
         if (const auto w = findWindowById(id)) classes.push_back(hc::appID(w));
     warmAppIcons(classes);
   }
+  level_switches_.erase(mon.get());
   beginDescent(mon, ws_id, std::move(tiles));
 
   // Clear keyboard focus off dwindle windows while Map is open (never stealing qconsole/dialogs).
@@ -1046,7 +1244,8 @@ void MapSession::finishMapClose(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanv
   postMapLeft(ws_id, st, tour::Leave::kDismiss);
 }
 
-void MapSession::showViewedLevel(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanvasState& st) {
+void MapSession::showViewedLevel(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanvasState& st, bool cut) {
+  if (cut && mon) level_switches_.erase(mon.get());
   const double now = nowMs();
   // The descent lands the tiled level's windows in their cards, which this Map doesn't show.
   descents_.erase(mon.get());
@@ -1089,10 +1288,13 @@ bool MapSession::applyNavigation(PHLMONITOR mon, WorkspaceCanvasState& st, const
       // Refused, or the Map stays: still open on another level if the move left one viewed (Esc
       // with no window anywhere goes back to the tiled level's Map and stays there).
       if (!result.level_changed || !st.mapOpen()) return false;
-      showViewedLevel(mon, *ws_id, st);
+      // A level a group op changed shows at once; any other change of level moves.
+      if (!result.forced) beginLevelSwitch(mon, *ws_id, st);
+      showViewedLevel(mon, *ws_id, st, /*cut=*/result.forced);
       return true;
     case NavAction::kSwitchedLevel:
-      showViewedLevel(mon, *ws_id, st);
+      beginLevelSwitch(mon, *ws_id, st);
+      showViewedLevel(mon, *ws_id, st, /*cut=*/false);
       return true;
     case NavAction::kCloseMap:
       finishMapClose(mon, *ws_id, st, result.diff);
@@ -1634,7 +1836,7 @@ void MapSession::onWindowOpenEarly(PHLWINDOW w) {
   // Claimed now, before anything can focus or activate it: its app can't take focus by activating
   // it, and for a moment only the user's own choice may focus it (onWindowActive). No initial
   // focus either; onWindowOpen sets that again, as Hyprland may clear it in between.
-  claimOpeningWindow(w, decision.agent, decision.acted_ms);
+  claimOpeningWindow(w, decision.agent, decision.acted_ms, decision.origin);
   hc::setNoInitialFocus(w, true);
   std::erase_if(agent_no_initial_focus_, [&](const PHLWINDOWREF& ref) { return !ref.lock() || ref.lock() == w; });
   agent_no_initial_focus_.emplace_back(w);
@@ -1840,7 +2042,7 @@ void MapSession::onToplevelParentSet(PHLWINDOW w) {
                        .created = nullptr,
                        .parent = parent,
                        .followed = decision.follow ? windowAtAddress(*decision.follow) : PHLWINDOW{}};
-  claimOpeningWindow(w, decision.agent, decision.acted_ms);
+  claimOpeningWindow(w, decision.agent, decision.acted_ms, decision.origin);
 
   // Where the agent is working: its window's workspace, or a pid mark's that exists (none is made
   // for a window already open). Mapped, it moves as `movetoworkspacesilent` moves it, without the
@@ -1910,7 +2112,7 @@ bool MapSession::bringAppWindow(std::span<const std::string> app_ids, PHLMONITOR
   return true;
 }
 
-bool MapSession::bringWindow(PHLWINDOW w) {
+bool MapSession::bringWindow(PHLWINDOW w, tour::Leave how) {
   if (!w || !hc::mapped(w)) return false;
   w = mapCardWindowFor(w);  // a dialog's card is its window's
   if (!w || !hc::mapped(w) || agentClaims().find(windowAddress(w))) return false;
@@ -1920,8 +2122,8 @@ bool MapSession::bringWindow(PHLWINDOW w) {
   auto* st = activeMapStateForMonitor(mon);
   const auto wid = stableWindowId(w);
   if (!ws_id || !st || !st->mapOpen() || !st->ownsWindow(wid) || !st->levelOf(wid)) return false;
-  LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: a notification's window is in the open Map; bringing it");
-  bringToCard(mon, *ws_id, *st, wid, tour::Leave::kNotification);
+  LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: a window to bring is in the open Map; bringing it");
+  bringToCard(mon, *ws_id, *st, wid, how);
   return true;
 }
 
@@ -2265,6 +2467,7 @@ void MapSession::onMonitorRemoved(PHLMONITOR mon) {
   if (mon) frames_.erase(mon.get());
   if (mon) descents_.erase(mon.get());
   if (mon) close_fades_.erase(mon.get());
+  if (mon) level_switches_.erase(mon.get());
   if (!g_pEventLoopManager) return;
   if (pending_monitor_reconcile_seq_ != 0) {
     g_pEventLoopManager->removeDoLater(pending_monitor_reconcile_seq_);
@@ -2323,6 +2526,7 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
     frame.drawn_this_frame = false;
     frame.needs_next_frame = false;
     if (!isMapOpenOn(mon)) {
+      level_switches_.erase(mon.get());  // a level switch lives only while its Map is open
       if (holding) {
         frame = close_holds_[mon.get()].frame;  // the Map as it was when it closed
         frame.drawn_this_frame = false;
@@ -2428,8 +2632,8 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
             return d.hidden_by_tapestry && d.anchor.lock() == w && cursor_on(d.dialog.lock());
           });
         });
-    frame.needs_next_frame =
-        st->engine().animating(now) || descentProgress(mon, *ws_id).has_value() || agent_cursor || blending;
+    frame.needs_next_frame = st->engine().animating(now) || descentProgress(mon, *ws_id).has_value() ||
+                             agent_cursor || blending || levelSwitchProgress(mon, *ws_id).has_value();
     frame.valid = true;
 
     // Add damage BEFORE beginRender() snapshots m_damage so animating frames never stall!
@@ -2455,13 +2659,20 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
     it->second.drawn_this_frame = true;
     auto* st = manager_.findState(it->second.workspace_id);
     if (!st) return;
+    beginDrawnTabGo(mon);
 
     // 4-phase single-pass Map draw:
     // 1) The scrolling dotted ground: over the dimmed wallpaper off the glasses (blurred while the
-    //    camera moves, a level switch's cut included), opaque and culling the wallpaper on them.
+    //    camera moves, a level switch's glide included), opaque and culling the wallpaper on them.
     //    Every card, window group cards and their thumbnails among them, and the breadcrumb go on
     //    top of it, sharp.
     const auto theme = themeFor(mon);
+    // Moving between window-group levels: the switch draws the ground and every card itself.
+    if (st->mapOpen())
+      if (const auto sw = levelSwitchProgress(mon, it->second.workspace_id)) {
+        drawLevelSwitch(ctx, mon, it->second, *st, theme, sw->first, sw->second);
+        return;
+      }
     renderDotGroundPass(ctx, mon, it->second, theme);
     // 2) Per-card interleaved back-to-front: stack edges -> Omarchy header -> native surface -> border
     // While the Map opens (descentProgress), the other cards fade in, and each working-set card is
@@ -2564,16 +2775,7 @@ void MapSession::onRenderStage(hc::RenderStageEvent event) {
       // Where in the groups the Map is: the breadcrumb, under the markers (input takes a marker's
       // press first). The link under the pointer lights up where a press there would be the
       // breadcrumb's (input's rules); every move redraws the Map.
-      BreadcrumbPointer pointer;
-      if (g_pInputManager) {
-        const auto at = g_pInputManager->getMouseCoordsInternal();
-        if (mon->logicalBox().containsPoint(at)) {
-          pointer.at = holodesk::canvas::Point{at.x - mon->m_position.x, at.y - mon->m_position.y};
-          pointer.map_has_pointer = mapHasPointerAt(at, mon);
-          pointer.on_marker = edge_markers::at(it->second.markers, *pointer.at) != 0;
-        }
-      }
-      pointer.gesture_active = st->engine().gesture().kind != holodesk::canvas::GestureKind::kIdle;
+      const auto pointer = breadcrumbPointerOn(mon, it->second, *st);
       renderBreadcrumb(ctx, mon, it->second, theme, static_cast<float>(fade_in), &pointer);
       renderEdgeMarkers(ctx, mon, it->second, theme, static_cast<float>(fade_in));
     } else {

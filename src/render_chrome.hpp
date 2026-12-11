@@ -56,15 +56,33 @@ struct GroupCardLook {
   // Cards on their way into it (GroupBlend), and the time now.
   const GroupBlend* blend = nullptr;
   double now = 0;
+  // Its members' thumbnails too. Off while the Map moves between levels: each member is drawn on
+  // its own way then (MapSession::drawLevelSwitch).
+  bool members = true;
 };
 
-// A window group's card: a backdrop, its title bar (title, or "Untitled group" dimmed; the pencil
+// A window group's card: a see-through body (what is behind it blurred, under a tint), its title bar (title, or "Untitled group" dimmed; the pencil
 // while hovered or typed; the X), its members' thumbnails laid out as its own Map has them
 // (each window's current committed frame, an agent's ring on a claimed one, a nested group as a
 // small group card with its own members inside, down to where they get too small), and its outline. `st` is the workspace's state, the group's level in it.
 void renderGroupCard(Render::CRenderContext& ctx, PHLMONITOR mon, const holodesk::canvas::PresentedCard& card,
                      const WorkspaceCanvasState& st, const GroupCardLook& look,
                      const holodesk::canvas::Bounds& draw_box_local, const CanvasTheme& theme);
+
+// One thumbnail on a group's card, without what is inside it: a window's (its surface on a
+// backdrop, its agent's ring), or a group's frame (a small group card's tinted body, title strip
+// and title; a closed one's outline and title) whose members are drawn on their own. `depth` is
+// how many groups down it sits (1: a member of the card's own group), `clip` what of it may show.
+void renderThumbnail(Render::CRenderContext& ctx, PHLMONITOR mon, const WorkspaceCanvasState& st,
+                     holodesk::canvas::Id item, const holodesk::canvas::Bounds& rect,
+                     const holodesk::canvas::Bounds& clip, int depth, double corner_scale, float alpha,
+                     const CanvasTheme& theme);
+
+// The go-to buttons on agents' name tabs (outline.hpp's Tab::go) the Map draws on `mon`: forgotten
+// as each Map frame starts drawing, kept as each card's is drawn. drawnTabGoAt: the claimed window
+// whose button is at monitor-local logical (x, y) in the latest frame, if any.
+void beginDrawnTabGo(const PHLMONITOR& mon);
+PHLWINDOW drawnTabGoAt(const PHLMONITOR& mon, double x, double y);
 
 // How wide (logical px) a group card's title was drawn last on workspace `ws`'s Map, for the
 // pencil after it to be hit where it is (hitCardControl); none before it is drawn.

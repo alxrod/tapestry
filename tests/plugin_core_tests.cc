@@ -11,6 +11,7 @@
 #include "dot_ground.hpp"
 #include "edge_markers.hpp"
 #include "floating_policy.hpp"
+#include "glasses_look.hpp"
 #include "group_chrome.hpp"
 #include "focus_reason.hpp"
 #include "glasses_time_log.hpp"
@@ -18,6 +19,7 @@
 #include "group_thumbs.hpp"
 #include "hook_status.hpp"
 #include "island.hpp"
+#include "level_transition.hpp"
 #include "json_escape.hpp"
 #include "map_gestures.hpp"
 #include "map_only_park.hpp"
@@ -3035,35 +3037,47 @@ void TestAgentCommandParsing() {
   CHECK(!parseAddress("0x55zz"));
   CHECK(!parseAddress("pid:123"));
 
-  auto c = parseCommand(" claim 0xabc claude code \n");
-  CHECK(c && c->verb == Verb::kClaim && c->address == 0xabc && c->agent == "claude code");
-  c = parseCommand("claim address:0xabc");
-  CHECK(c && c->verb == Verb::kClaim && c->address == 0xabc && c->agent.empty());
-  c = parseCommand("claim 0xabc " + std::string(100, 'a'));
+  // Every verb that claims names its agent: one word, a validAgentName.
+  auto c = parseCommand(" claim 0xabc nyc-flights \n");
+  CHECK(c && c->verb == Verb::kClaim && c->address == 0xabc && c->agent == "nyc-flights");
+  c = parseCommand("claim address:0xabc helper.1_b");
+  CHECK(c && c->verb == Verb::kClaim && c->address == 0xabc && c->agent == "helper.1_b");
+  c = parseCommand("claim 0xabc " + std::string(kMaxAgentName, 'a'));
   CHECK(c && c->agent.size() == kMaxAgentName);
+  CHECK(!parseCommand("claim 0xabc"));  // no name: the usage, never an unnamed claim
+  CHECK(!parseCommand("claim 0xabc " + std::string(kMaxAgentName + 1, 'a')));
+  CHECK(!parseCommand("claim 0xabc claude code"));
+  CHECK(!parseCommand("claim 0xabc -codex"));
+  CHECK(!parseCommand("claim 0xabc .hidden"));
+  CHECK(!parseCommand("claim 0xabc caf\xc3\xa9"));
+  CHECK(!parseCommand("claim 0xabc a/b"));
+  CHECK(validAgentName("a") && validAgentName("9-x.y_z") && !validAgentName("") && !validAgentName("_x"));
   c = parseCommand("release 0xabc");
   CHECK(c && c->verb == Verb::kRelease && c->address == 0xabc);
   CHECK(!parseCommand("release 0xabc extra"));
-  c = parseCommand("mark 0xabc");
-  CHECK(c && c->verb == Verb::kMark && !c->point);
-  c = parseCommand("mark 0xabc 12.5 -3");
-  CHECK(c && c->verb == Verb::kMark && (c->point == APoint{12.5, -3}));
-  CHECK(!parseCommand("mark 0xabc 12"));
-  CHECK(!parseCommand("mark 0xabc 12 y"));
-  CHECK(!parseCommand("mark 0xabc 1 2 3"));
-  c = parseCommand("claim-pid 4242");
-  CHECK(c && c->verb == Verb::kClaimPid && c->pid == 4242 && !c->workspace);
+  c = parseCommand("mark 0xabc claude");
+  CHECK(c && c->verb == Verb::kMark && c->agent == "claude" && !c->point);
+  c = parseCommand("mark 0xabc claude 12.5 -3");
+  CHECK(c && c->verb == Verb::kMark && c->agent == "claude" && (c->point == APoint{12.5, -3}));
+  CHECK(!parseCommand("mark 0xabc"));
+  CHECK(!parseCommand("mark 0xabc 12.5 -3"));  // a point where the name goes: "-3" isn't one
+  CHECK(!parseCommand("mark 0xabc claude 12"));
+  CHECK(!parseCommand("mark 0xabc claude 12 y"));
+  CHECK(!parseCommand("mark 0xabc claude 1 2 3"));
+  c = parseCommand("claim-pid 4242 claude");
+  CHECK(c && c->verb == Verb::kClaimPid && c->pid == 4242 && c->agent == "claude" && !c->workspace);
   // With the agent's home workspace, where the process's next window goes.
-  c = parseCommand("claim-pid 4242 3");
-  CHECK(c && c->verb == Verb::kClaimPid && c->pid == 4242 && c->workspace == 3);
-  CHECK(!parseCommand("claim-pid 4242 0"));
-  CHECK(!parseCommand("claim-pid 4242 -1"));
-  CHECK(!parseCommand("claim-pid 4242 three"));
-  CHECK(!parseCommand("claim-pid 4242 3 4"));
-  // hold, cards and place.
-  c = parseCommand("hold 0xabc");
-  CHECK(c && c->verb == Verb::kHold && c->address == 0xabc);
-  CHECK(!parseCommand("hold 0xabc x"));
+  c = parseCommand("claim-pid 4242 claude 3");
+  CHECK(c && c->verb == Verb::kClaimPid && c->pid == 4242 && c->agent == "claude" && c->workspace == 3);
+  CHECK(!parseCommand("claim-pid 4242"));
+  CHECK(!parseCommand("claim-pid 4242 claude 0"));
+  CHECK(!parseCommand("claim-pid 4242 claude -1"));
+  CHECK(!parseCommand("claim-pid 4242 claude three"));
+  CHECK(!parseCommand("claim-pid 4242 claude 3 4"));
+  // `hold` is gone: every claim lapses for being idle (the window an agent opened too).
+  CHECK(!parseCommand("hold 0xabc"));
+  CHECK(!parseCommand("hold 0xabc claude"));
+  // cards and place.
   c = parseCommand("cards 3");
   CHECK(c && c->verb == Verb::kCards && c->workspace == 3);
   CHECK(!parseCommand("cards"));
@@ -3091,18 +3105,34 @@ void TestAgentCommandParsing() {
   CHECK(c && c->verb == Verb::kStow && c->address == 0xabc);
   CHECK(!parseCommand("stow 0xabc 0xdef"));
   // force: the window is the agent's even while the user is in that process (agent open).
-  c = parseCommand("claim-pid 4242 3 force");
+  c = parseCommand("claim-pid 4242 claude 3 force");
   CHECK(c && c->verb == Verb::kClaimPid && c->pid == 4242 && c->workspace == 3 && c->force);
-  c = parseCommand("claim-pid 4242 force");
-  CHECK(c && c->pid == 4242 && !c->workspace && c->force);
-  CHECK(!parseCommand("claim-pid 4242 3")->force);
+  c = parseCommand("claim-pid 4242 claude force");
+  CHECK(c && c->pid == 4242 && c->agent == "claude" && !c->workspace && c->force);
+  CHECK(!parseCommand("claim-pid 4242 claude 3")->force);
   CHECK(!parseCommand("claim-pid force"));
-  CHECK(!parseCommand("claim-pid 4242 3 force force"));
-  CHECK(!parseCommand("claim-pid 4242 3 4 force"));
+  CHECK(!parseCommand("claim-pid 4242 claude 3 force force"));
+  CHECK(!parseCommand("claim-pid 4242 claude 3 4 force"));
   CHECK(!parseCommand("claim-pid 0"));
   CHECK(!parseCommand("claim-pid -5"));
   CHECK(!parseCommand("claim-pid 12x"));
   CHECK(!parseCommand("claim-pid"));
+  // The claiming verbs end with an optional `from ADDR`: the window the agent works from.
+  c = parseCommand("claim 0xabc claude from 0xdef");
+  CHECK(c && c->verb == Verb::kClaim && c->agent == "claude" && c->origin == 0xdef);
+  CHECK(!parseCommand("claim 0xabc claude")->origin);
+  c = parseCommand("mark 0xabc claude 1 2 from 0xdef");
+  CHECK(c && c->verb == Verb::kMark && (c->point == APoint{1, 2}) && c->origin == 0xdef);
+  c = parseCommand("mark 0xabc claude from 0xdef");
+  CHECK(c && c->verb == Verb::kMark && !c->point && c->origin == 0xdef);
+  c = parseCommand("claim-pid 4242 claude 3 force from 0xdef");
+  CHECK(c && c->verb == Verb::kClaimPid && c->workspace == 3 && c->force && c->origin == 0xdef);
+  c = parseCommand("claim-pid 4242 claude from 0xdef");
+  CHECK(c && !c->workspace && !c->force && c->origin == 0xdef);
+  CHECK(!parseCommand("claim 0xabc claude from nowhere"));
+  CHECK(!parseCommand("claim 0xabc claude from"));
+  CHECK(!parseCommand("claim 0xabc from 0xdef"));  // `from` isn't a name, and no name is left
+  CHECK(!parseCommand("release 0xabc from 0xdef"));
   CHECK(!parseCommand(""));
   CHECK(!parseCommand("claim"));
   CHECK(!parseCommand("claim nowindow"));
@@ -3112,15 +3142,9 @@ void TestAgentCommandParsing() {
   CHECK(!parseAddress("0x10000000000000000"));  // 17 hex digits: past 64 bits
   CHECK(!parseCommand("claim 0x10000000000000000"));
 
-  // A long name is cut on a character boundary: 63 ASCII bytes, then a 2-byte "é" that would
-  // straddle the 64-byte limit, goes whole; one that fits stays.
-  c = parseCommand("claim 0xabc " + std::string(63, 'a') + "\xC3\xA9tail");
-  CHECK(c && c->agent == std::string(63, 'a'));
-  c = parseCommand("claim 0xabc " + std::string(62, 'a') + "\xC3\xA9tail");
-  CHECK(c && c->agent == std::string(62, 'a') + "\xC3\xA9");
-  // A 4-byte emoji starting at byte 62 goes whole too.
-  c = parseCommand("claim 0xabc " + std::string(62, 'a') + "\xF0\x9F\xA4\x96");
-  CHECK(c && c->agent == std::string(62, 'a'));
+  // A name is never cut to fit: one too long, or with a character outside the set, is the usage.
+  CHECK(!parseCommand("claim 0xabc " + std::string(63, 'a') + "\xC3\xA9"));
+  CHECK(!parseCommand("claim 0xabc " + std::string(62, 'a') + "\xF0\x9F\xA4\x96"));
   CHECK(jsonEscape("a\"b\\c\nd") == "a\\\"b\\\\c d");
 
   c = parseCommand("user-pid 4242");
@@ -3210,8 +3234,8 @@ void TestAgentClaims() {
 
   // A claim records the agent and the time; claiming again is an action, not a new claim.
   CHECK(s.claim(0xa, "claude", 1000));
-  CHECK(!s.claim(0xa, "", 5000));
-  CHECK(s.find(0xa) && s.find(0xa)->agent == "claude");  // an unnamed repeat keeps the name
+  CHECK(!s.claim(0xa, "claude", 5000));
+  CHECK(s.find(0xa) && s.find(0xa)->agent == "claude");
   CHECK(s.find(0xa)->claimed_ms == 1000 && s.find(0xa)->last_action_ms == 5000);
   CHECK(s.expire(1000 + kClaimIdleMs).empty());  // the repeat claim restarted the idle time
   CHECK(!s.claim(0xa, "codex", 6000));
@@ -3227,18 +3251,19 @@ void TestAgentClaims() {
   CHECK(s.nextExpiry() == 60000 + kClaimIdleMs);
 
   // A mark refreshes the idle time and keeps where and when.
-  CHECK(!s.mark(0xb, APoint{10, 20}, 100000));
+  CHECK(!s.mark(0xb, "claude", APoint{10, 20}, 100000));
   CHECK(s.find(0xb)->last_action_ms == 100000);
   CHECK(s.find(0xb)->mark && (s.find(0xb)->mark->point == APoint{10, 20}) && s.find(0xb)->mark->at_ms == 100000);
   CHECK(s.expire(60000 + kClaimIdleMs).empty());
   CHECK(markShowing(*s.find(0xb), 100000 + kMarkFadeMs - 1));
   CHECK(!markShowing(*s.find(0xb), 100000 + kMarkFadeMs));
-  CHECK(!s.mark(0xb, std::nullopt, 101000));
+  CHECK(!s.mark(0xb, "claude", std::nullopt, 101000));
   CHECK(s.find(0xb)->mark && !s.find(0xb)->mark->point && s.find(0xb)->mark->at_ms == 101000);
 
-  // A mark on an unclaimed (or expired) window claims it first: the claim heals.
-  CHECK(s.mark(0xa, APoint{1, 2}, 200000));
-  CHECK(s.find(0xa) && s.find(0xa)->agent.empty() && s.find(0xa)->claimed_ms == 200000);
+  // A mark on an unclaimed (or expired) window claims it first, under the marking agent's name: the
+  // claim heals, labelled.
+  CHECK(s.mark(0xa, "codex", APoint{1, 2}, 200000));
+  CHECK(s.find(0xa) && s.find(0xa)->agent == "codex" && s.find(0xa)->claimed_ms == 200000);
 
   // The last action on each claimed window, for "acted on in the last 8 s".
   CHECK(s.lastActionAt(0xa) == 200000.0 && s.lastActionAt(0xb) == 101000.0);
@@ -3252,41 +3277,66 @@ void TestAgentClaims() {
   CHECK(!s.release(0xa));
   CHECK(!s.find(0xa));
 
-  // A pid mark is taken by the first window its process opens, once, with its workspace.
-  s.claimPid(4242, 300000);
+  // A pid mark is taken by the first window its process opens, once, with its agent and workspace.
+  s.claimPid(4242, "claude", 300000);
   CHECK(!s.takePidMark(1, 300000));
   const auto taken = s.takePidMark(4242, 300000 + kPidMarkMs - 1);
-  CHECK(taken && !taken->workspace);
+  CHECK(taken && !taken->workspace && taken->agent == "claude");
   CHECK(!s.takePidMark(4242, 300000 + kPidMarkMs - 1));
-  s.claimPid(4242, 300000, 3);
+  s.claimPid(4242, "claude", 300000, 3);
   const auto taken_ws = s.takePidMark(4242, 300000);
   CHECK(taken_ws && taken_ws->workspace == 3);
   // It lapses kPidMarkMs after it was set (marking again starts it over), taken or not.
-  s.claimPid(4242, 300000);
-  s.claimPid(4242, 305000);
+  s.claimPid(4242, "claude", 300000);
+  s.claimPid(4242, "claude", 305000);
   CHECK(!s.takePidMark(4242, 305000 + kPidMarkMs));
   CHECK(s.pidMarks().empty());
-  s.claimPid(4242, 305000);
+  s.claimPid(4242, "claude", 305000);
   const auto later = s.expire(305000 + kPidMarkMs - 1);
   CHECK(later.size() == 1 && later[0] == 0xb);  // idle since 101000
   CHECK(s.pidMarks().size() == 1);
   CHECK(s.expire(305000 + kPidMarkMs).empty() && s.pidMarks().empty());
 
-  // A held claim (a page the agent opened for the user) doesn't lapse for being idle, and doesn't
-  // set the expiry timer; release ends it.
+  // The idle limit is configurable (plugin:tapestry:agent_claim_idle_s), never under a second, and
+  // ends every claim alike: a window the agent opened (a claim made as it opened) as much as one it
+  // claimed by hand.
   ClaimStore h;
-  CHECK(h.hold(0xe, 500000));
-  CHECK(h.find(0xe)->held && !h.nextExpiry());
-  CHECK(h.expire(500000 + 10 * kClaimIdleMs).empty() && h.find(0xe));
+  CHECK(h.idleMs() == kClaimIdleMs);
+  h.setIdleMs(30000);
+  CHECK(h.idleMs() == 30000);
+  h.claim(0xe, "x", 500000, 499000);
+  h.markOpened(0xe, 500000);
   h.claim(0xf, "x", 500000);
-  CHECK(h.nextExpiry() == 500000 + kClaimIdleMs);
-  CHECK(!h.hold(0xf, 500100) && h.find(0xf)->held && h.find(0xf)->agent == "x");
-  CHECK(h.release(0xe) && !h.find(0xe));
+  CHECK(h.nextExpiry() == 499000 + 30000.0);
+  CHECK(h.expire(499000 + 30000 - 1).empty());
+  const auto opened_ended = h.expire(499000 + 30000);
+  CHECK(opened_ended.size() == 1 && opened_ended[0] == 0xe && !h.find(0xe) && h.find(0xf));
+  CHECK(h.expire(500000 + 30000).size() == 1 && h.claims().empty() && !h.nextExpiry());
+  h.setIdleMs(0);
+  CHECK(h.idleMs() == 1000);
+
+  // The window the agent works from: kept with the claim, replaced by a later one, kept by an
+  // action that gives none, dropped when another agent takes the window (the last agent's window
+  // isn't the new one's), and forgotten when it closes.
+  ClaimStore o;
+  o.claim(0x1, "trip", 0, std::nullopt, Address{0x77});
+  CHECK(o.find(0x1)->origin == Address{0x77});
+  o.mark(0x1, "trip", APoint{1, 1}, 10);
+  CHECK(o.find(0x1)->origin == Address{0x77});
+  o.mark(0x1, "trip", std::nullopt, 20, Address{0x78});
+  CHECK(o.find(0x1)->origin == Address{0x78});
+  o.claim(0x1, "other", 30);
+  CHECK(o.find(0x1)->agent == "other" && !o.find(0x1)->origin);
+  o.claim(0x2, "trip", 40, std::nullopt, Address{0x78});
+  o.claim(0x3, "trip", 40, std::nullopt, Address{0x79});
+  const auto forgot = o.forgetOrigin(0x78);
+  CHECK(forgot.size() == 1 && forgot[0] == 0x2 && !o.find(0x2)->origin && o.find(0x3)->origin == Address{0x79});
+  CHECK(o.forgetOrigin(0x78).empty());
 
   // Plugin exit: every claim ends.
   s.claim(0xc, "x", 400000);
   s.claim(0xd, "y", 400000);
-  s.claimPid(7, 400000);
+  s.claimPid(7, "x", 400000);
   const auto all = s.releaseAll();
   CHECK(all.size() == 2 && s.claims().empty() && s.pidMarks().empty() && !s.nextExpiry());
 }
@@ -3298,16 +3348,16 @@ void TestAgentWindowsOpen() {
   constexpr Address kPortalParent = 0xc;
   const std::vector<ClaimedWindow> claimed = {{kClaimed, 100}, {kOther, 100}};
   ClaimStore s;
-  s.claim(kClaimed, "claude", 1000);
+  s.claim(kClaimed, "claude", 1000, std::nullopt, Address{0x55});
   s.claim(kOther, "claude", 1500);
-  s.mark(kClaimed, std::nullopt, 2000);  // kClaimed acted on last
+  s.mark(kClaimed, "claude", std::nullopt, 2000);  // kClaimed acted on last
 
   // The same process opens a window within 8 s of an action: it goes where the window acted on
   // last is, without focus.
   auto d = decideOpen(s, 100, 0, claimed, 0, std::nullopt, 2000 + kOpenFollowsActionMs - 1);
   CHECK(d.belongs_to_agent && d.follow == kClaimed && !d.workspace);
-  // It is claimed for the agent holding the window it follows.
-  CHECK(d.agent == "claude");
+  // It is claimed for the agent holding the window it follows, with the window that agent works from.
+  CHECK(d.agent == "claude" && d.origin == Address{0x55});
   // Not 8 s after it.
   d = decideOpen(s, 100, 0, claimed, 0, std::nullopt, 2000 + kOpenFollowsActionMs);
   CHECK(!d.belongs_to_agent && !d.follow);
@@ -3341,46 +3391,48 @@ void TestAgentWindowsOpen() {
 
   // A process the agent just started: its first window takes the pid mark and goes to the mark's
   // workspace; the next one is the user's.
-  s.claimPid(700, 3000, 4);
+  s.claimPid(700, "research", 3000, 4, false, Address{0x77});
   d = decideOpen(s, 700, 0, claimed, 0, std::nullopt, 3500);
-  CHECK(d.belongs_to_agent && !d.follow && d.workspace == 4 && d.agent.empty());  // a mark names no agent
+  CHECK(d.belongs_to_agent && !d.follow && d.workspace == 4 && d.agent == "research");  // the mark's agent
+  CHECK(d.origin == Address{0x77});  // and the window it works from
   d = decideOpen(s, 700, 0, claimed, 0, std::nullopt, 3600);
   CHECK(!d.belongs_to_agent);
   // Without a workspace it only opens without focus, where it opens.
-  s.claimPid(701, 3000);
+  s.claimPid(701, "claude", 3000);
   d = decideOpen(s, 701, 0, claimed, 0, std::nullopt, 3500);
   CHECK(d.belongs_to_agent && !d.follow && !d.workspace);
   // The mark is taken even when the user's focus refuses the window.
-  s.claimPid(702, 3000, 4);
+  s.claimPid(702, "claude", 3000, 4);
   d = decideOpen(s, 702, 0, claimed, 0, 702, 3500);
   CHECK(!d.belongs_to_agent && s.pidMarks().empty());
   // Forced, it wins over the user's focus in that process (a browser that runs every window from
   // one process, the user reading a page in it): on the mark's workspace, once.
-  s.claimPid(704, 3000, 4, true);
+  s.claimPid(704, "claude", 3000, 4, true);
   d = decideOpen(s, 704, 0, claimed, 0xf, 704, 3500);
   CHECK(d.belongs_to_agent && !d.follow && d.workspace == 4 && d.acted_ms == 3000 && s.pidMarks().empty());
+  CHECK(d.agent == "claude");
   d = decideOpen(s, 704, 0, claimed, 0xf, 704, 3600);
   CHECK(!d.belongs_to_agent);
   // Unforced, the same open stays the user's (as above), and a forced one lapses like any.
-  s.claimPid(704, 3000, 4);
+  s.claimPid(704, "claude", 3000, 4);
   d = decideOpen(s, 704, 0, claimed, 0xf, 704, 3500);
   CHECK(!d.belongs_to_agent);
-  s.claimPid(704, 3000, 4, true);
+  s.claimPid(704, "claude", 3000, 4, true);
   d = decideOpen(s, 704, 0, claimed, 0xf, 704, 3000 + kPidMarkMs);
   CHECK(!d.belongs_to_agent);
   // A forced mark goes to its workspace even when the process has a window the agent just acted
   // on: agent open asked for a new window at home.
-  s.mark(kClaimed, std::nullopt, 3400);
-  s.claimPid(100, 3400, 4, true);
+  s.mark(kClaimed, "claude", std::nullopt, 3400);
+  s.claimPid(100, "claude", 3400, 4, true);
   d = decideOpen(s, 100, 0, claimed, 0, 100, 3500);
   CHECK(d.belongs_to_agent && !d.follow && d.workspace == 4);
   // A lapsed mark doesn't count.
-  s.claimPid(703, 3000, 4);
+  s.claimPid(703, "claude", 3000, 4);
   d = decideOpen(s, 703, 0, claimed, 0, std::nullopt, 3000 + kPidMarkMs);
   CHECK(!d.belongs_to_agent);
   // The user in the followed window, or in its process, makes a window from it theirs: a portal
   // file chooser (process 500) the user opens from a claimed window opens normally.
-  s.mark(kClaimed, std::nullopt, 3700);
+  s.mark(kClaimed, "claude", std::nullopt, 3700);
   d = decideOpen(s, 500, kClaimed, claimed, kClaimed, 100, 3800);
   CHECK(!d.belongs_to_agent);
   d = decideOpen(s, 500, kClaimed, claimed, 0xf, 100, 3800);  // another window of process 100
@@ -3389,8 +3441,8 @@ void TestAgentWindowsOpen() {
   CHECK(d.belongs_to_agent && d.follow == kClaimed);
 
   // An acted-on window of the process comes before its pid mark (the mark is used up anyway).
-  s.claimPid(100, 4000, 9);
-  s.mark(kClaimed, std::nullopt, 4000);
+  s.claimPid(100, "claude", 4000, 9);
+  s.mark(kClaimed, "claude", std::nullopt, 4000);
   d = decideOpen(s, 100, 0, claimed, 0, std::nullopt, 4100);
   CHECK(d.belongs_to_agent && d.follow == kClaimed && !d.workspace && s.pidMarks().empty());
   CHECK(d.acted_ms == 4000);  // dated by the action it came from
@@ -3411,18 +3463,18 @@ void TestAgentWindowsOpen() {
   }
   CHECK(!decideOpen(b, 900, 0, shared, 0, std::nullopt, 10000 + kOpenFollowsActionMs).belongs_to_agent);
   // A real action on one of them restarts it; a dated claim never moves an action back.
-  b.claim(0x20, "", 19000);
+  b.claim(0x20, "claude", 19000);
   CHECK(b.lastActionAt(0x20) == 19000.0);
-  b.claim(0x20, "", 19500, 12000);
+  b.claim(0x20, "claude", 19500, 12000);
   CHECK(b.lastActionAt(0x20) == 19000.0);
   CHECK(decideOpen(b, 900, 0, shared, 0, std::nullopt, 19500).follow == Address{0x20});
   // A pid mark's window is dated by the mark.
-  b.claimPid(950, 20000, 2);
+  b.claimPid(950, "claude", 20000, 2);
   CHECK(decideOpen(b, 950, 0, shared, 0, std::nullopt, 21000).acted_ms == 20000);
   // A date after now is clamped to now, for a new claim and a repeat one alike.
-  b.claim(0x30, "", 30000, 31000);
+  b.claim(0x30, "claude", 30000, 31000);
   CHECK(b.lastActionAt(0x30) == 30000.0);
-  b.claim(0x30, "", 30500, 99000);
+  b.claim(0x30, "claude", 30500, 99000);
   CHECK(b.lastActionAt(0x30) == 30500.0);
 
   // A process the user also works in (it owns a window nobody claimed): a new window from it is
@@ -3434,7 +3486,7 @@ void TestAgentWindowsOpen() {
     constexpr Address kAgentWin = 0x30;
     const std::vector<ClaimedWindow> one = {{kAgentWin, 800}};
     u.claim(kAgentWin, "claude", 1000);
-    u.mark(kAgentWin, std::nullopt, 2000);
+    u.mark(kAgentWin, "claude", std::nullopt, 2000);
     auto o = decideOpen(u, 800, 0, one, 0, 300, 2500, /*process_has_user_window=*/true);
     CHECK(!o.belongs_to_agent && !o.follow);
     // Without a window of the user's, it still follows the agent.
@@ -3444,10 +3496,10 @@ void TestAgentWindowsOpen() {
     o = decideOpen(u, 800, kAgentWin, one, 0, 300, 2500, true);
     CHECK(o.belongs_to_agent && o.follow == kAgentWin);
     // An agent's pid mark still decides: agent open asked for this window.
-    u.claimPid(800, 2600, 4, true);
+    u.claimPid(800, "claude", 2600, 4, true);
     o = decideOpen(u, 800, 0, one, 0, 800, 2700, true);
     CHECK(o.belongs_to_agent && o.workspace == 4);
-    u.claimPid(800, 2600, 4);
+    u.claimPid(800, "claude", 2600, 4);
     o = decideOpen(u, 800, 0, one, 0, 300, 2700, true);
     CHECK(o.belongs_to_agent && o.workspace == 4);
   }
@@ -3460,7 +3512,7 @@ void TestAgentWindowsOpen() {
     constexpr Address kAgentWin = 0x40;
     const std::vector<ClaimedWindow> one = {{kAgentWin, 900}};
     u.claim(kAgentWin, "claude", 1000);
-    u.mark(kAgentWin, std::nullopt, 2000);
+    u.mark(kAgentWin, "claude", std::nullopt, 2000);
     u.userPid(900, 2100);
     auto o = decideOpen(u, 900, 0, one, 0, 300, 2500, false);
     CHECK(!o.belongs_to_agent && u.userMarks().empty());
@@ -3475,20 +3527,20 @@ void TestAgentWindowsOpen() {
     CHECK(!o.belongs_to_agent && u.userMarks().empty());
     // A user mark and the agent's forced mark kept apart, whichever came last: the first window
     // takes the user mark, the next the agent's.
-    u.claimPid(900, 3000, 4, true);
+    u.claimPid(900, "claude", 3000, 4, true);
     u.userPid(900, 3100);
     o = decideOpen(u, 900, 0, one, 0, 300, 3200, false);
     CHECK(!o.belongs_to_agent && u.userMarks().empty() && u.pidMarks().size() == 1);
     o = decideOpen(u, 900, 0, one, 0, 300, 3300, false);
     CHECK(o.belongs_to_agent && o.workspace == 4 && u.pidMarks().empty());
     u.userPid(900, 3400);
-    u.claimPid(900, 3500, 4, true);
+    u.claimPid(900, "claude", 3500, 4, true);
     o = decideOpen(u, 900, 0, one, 0, 300, 3600, false);
     CHECK(!o.belongs_to_agent);
     o = decideOpen(u, 900, 0, one, 0, 300, 3700, false);
     CHECK(o.belongs_to_agent && o.workspace == 4);
     // A lapsed user mark is dropped: with the agent acting again, the window follows it.
-    u.mark(kAgentWin, std::nullopt, 4000 + kPidMarkMs - 100);
+    u.mark(kAgentWin, "claude", std::nullopt, 4000 + kPidMarkMs - 100);
     u.userPid(900, 4000);
     o = decideOpen(u, 900, 0, one, 0, 300, 4000 + kPidMarkMs, false);
     CHECK(o.belongs_to_agent && o.follow == kAgentWin && u.userMarks().empty());
@@ -3536,15 +3588,15 @@ void TestAgentWindowsKeepFocus() {
   CHECK(!s.find(0xa)->opened_ms && s.find(0xb)->opened_ms == 1000.0);
   s.markOpened(0xc, 1000);  // not claimed: nothing to mark
   CHECK(!s.find(0xc));
-  const Claim& held = *s.find(0xa);
+  const Claim& by_hand = *s.find(0xa);
   const Claim& opened = *s.find(0xb);
 
   // The user's own choice always focuses it.
   CHECK(!refuseAgentFocus(FocusCause::kUserChoice, opened, 1001));
-  CHECK(!refuseAgentFocus(FocusCause::kUserChoice, held, 1001));
+  CHECK(!refuseAgentFocus(FocusCause::kUserChoice, by_hand, 1001));
   // Hyprland choosing for the user (initial focus, the next window after a close) never does.
   CHECK(refuseAgentFocus(FocusCause::kFallback, opened, 1001));
-  CHECK(refuseAgentFocus(FocusCause::kFallback, held, 99000));
+  CHECK(refuseAgentFocus(FocusCause::kFallback, by_hand, 99000));
   // The pointer or a state change right after it opened (the cursor resting where it maps)
   // doesn't either...
   CHECK(refuseAgentFocus(FocusCause::kPointer, opened, 1000 + kOpenFocusGraceMs - 1));
@@ -3553,7 +3605,7 @@ void TestAgentWindowsKeepFocus() {
   // follows the pointer as any window.
   CHECK(!refuseAgentFocus(FocusCause::kPointer, opened, 1000 + kOpenFocusGraceMs));
   CHECK(!refuseAgentFocus(FocusCause::kStateChange, opened, 1000 + kOpenFocusGraceMs));
-  CHECK(!refuseAgentFocus(FocusCause::kPointer, held, 1001));
+  CHECK(!refuseAgentFocus(FocusCause::kPointer, by_hand, 1001));
 }
 
 // A window that opened not as the agent's is remembered for a moment, so a parent set just after
@@ -3877,7 +3929,7 @@ void TestAgentCursor() {
 
   // The cursor is opaque at the mark and fades out over kMarkFadeMs, without a hard edge.
   agent::ClaimStore s;
-  s.mark(0xa, agent::Point{10, 20}, 1000);
+  s.mark(0xa, "claude", agent::Point{10, 20}, 1000);
   const auto& c = *s.find(0xa);
   CHECK(near(agent::markCursorAlpha(c, 1000), 1.0));
   const double half = agent::markCursorAlpha(c, 1000 + agent::kMarkFadeMs / 2);
@@ -3888,9 +3940,9 @@ void TestAgentCursor() {
   CHECK(agent::markCursorAlpha(c, 1000 + agent::kMarkFadeMs) == 0.0);
   CHECK(agent::markCursorAlpha(c, 1000 + 60000) == 0.0);
   // A later mark starts it over; a mark with no point, or a claim with no mark, has no cursor.
-  s.mark(0xa, agent::Point{30, 40}, 9000);
+  s.mark(0xa, "claude", agent::Point{30, 40}, 9000);
   CHECK(near(agent::markCursorAlpha(*s.find(0xa), 9000), 1.0));
-  s.mark(0xa, std::nullopt, 9500);
+  s.mark(0xa, "claude", std::nullopt, 9500);
   CHECK(agent::markCursorAlpha(*s.find(0xa), 9500) == 0.0);
   s.claim(0xb, "claude", 9500);
   CHECK(agent::markCursorAlpha(*s.find(0xb), 9500) == 0.0);
@@ -3905,27 +3957,26 @@ void TestOutline() {
   // an agent's card as its window shows in focus mode, full, whether selected or not.
   CHECK(ol::forCard(true, nullptr).paint == Paint::kActive && ol::forCard(true, nullptr).full);
   CHECK(ol::forCard(false, nullptr).paint == Paint::kInactive && !ol::forCard(false, nullptr).full);
+  // A group's card: a solid frame in its title bar's colour, full width, whatever the bar's alpha;
+  // picked, selected or a drop target, a window card's highlight.
+  const auto frame = ol::forGroupCard(false, 0x24283B80u);
+  CHECK(frame.paint == Paint::kFixed && frame.rgba == 0x24283BFFu && frame.full && !frame.label);
+  CHECK(ol::forGroupCard(true, 0x24283BFFu) == ol::forCard(true, nullptr));
   namespace ag = omarchy::canvas::agent;
   ag::ClaimStore claims;
-  claims.claim(0x1, "", 0);
-  const ag::Claim& unnamed = *claims.find(0x1);
-  const auto agent_card = ol::forCard(false, &unnamed);
-  CHECK(agent_card.paint == Paint::kWindow && agent_card.full && agent_card.fallback == Paint::kInactive);
-  CHECK(ol::forCard(true, &unnamed).fallback == Paint::kActive);
-  CHECK(!ol::forCard(true, nullptr).label && ol::forCard(true, nullptr).gap == 0.0);
-  CHECK(!agent_card.label);  // an unnamed agent: the ring, no name
-
-  // A window in focus mode: only an agent's is tapestry's to colour, in its agent's ring.
-  CHECK(!ol::forWindow(nullptr).has_value());
-  const auto ring = ol::forWindow(&unnamed);
-  CHECK(ring && ring->paint == Paint::kFixed && ring->rgba == ag::kUnnamedAgent.ring && ring->full);
-  CHECK(!ring->label);
-
-  // A named agent's window and card carry its name on a tab in its colours, white on the deep shade.
   claims.claim(0x2, "claude", 0);
   const ag::Claim& named = *claims.find(0x2);
+  const auto agent_card = ol::forCard(false, &named);
+  CHECK(agent_card.paint == Paint::kWindow && agent_card.full && agent_card.fallback == Paint::kInactive);
+  CHECK(ol::forCard(true, &named).fallback == Paint::kActive);
+  CHECK(!ol::forCard(true, nullptr).label && ol::forCard(true, nullptr).gap == 0.0);
+
+  // A window in focus mode: only an agent's is tapestry's to colour, in its agent's ring. Its window
+  // and card carry its name on a tab in its colours, white on the deep shade: every claim has one.
+  CHECK(!ol::forWindow(nullptr).has_value());
   const auto named_ring = ol::forWindow(&named);
-  CHECK(named_ring->rgba == ag::colourOf(named).ring && named_ring->rgba != ag::kUnnamedAgent.ring);
+  CHECK(named_ring && named_ring->paint == Paint::kFixed && named_ring->full);
+  CHECK(named_ring->rgba == ag::colourOf(named).ring);
   CHECK(named_ring->label && named_ring->label->style == ol::LabelStyle::kTab);
   CHECK(named_ring->label->text == "claude" && named_ring->label->fill == ag::colourOf(named).tab);
   CHECK(named_ring->label->edge == ag::colourOf(named).ring && named_ring->label->ink == 0xFFFFFFFFu);
@@ -3982,6 +4033,24 @@ void TestOutline() {
   CHECK(near(wide->box.x + wide->box.w, 100 + 400 - 12) && near(wide->text_max_w, *room));
   // A window too narrow for any of the name gets no tab.
   CHECK(!ol::labelTab({0, 0, 40, 40}, 12, 30).has_value());
+  CHECK(!tab->go);
+  // With a go-to button: a square as tall as the tab closes it on the right, after the name's
+  // padding, and the name has that much less room.
+  const auto go_tab = ol::labelTab(outer, 12, 50, true);
+  CHECK(go_tab && go_tab->go && near(go_tab->box.w, tab->box.w + ol::kTabGoWidth));
+  CHECK(near(go_tab->go->x + go_tab->go->w, go_tab->box.x + go_tab->box.w) && near(go_tab->go->w, ol::kTabGoWidth) &&
+        near(go_tab->go->y, go_tab->box.y) && near(go_tab->go->h, ol::kTabHeight));
+  CHECK(near(*ol::tabTextRoom(outer, 12, true), *room - ol::kTabGoWidth));
+  const auto go_wide = ol::labelTab(outer, 12, 5000, true);
+  CHECK(near(go_wide->box.x + go_wide->box.w, 100 + 400 - 12));  // still held to the straight edge
+  CHECK(ol::contains(*go_tab->go, go_tab->go->x + 1, go_tab->go->y + 1) &&
+        !ol::contains(*go_tab->go, go_tab->go->x - 1, go_tab->go->y + 1));
+  // The label carries whether it has the button; forCard and forWindow pass it on.
+  namespace ag2 = omarchy::canvas::agent;
+  ag2::ClaimStore claims2;
+  claims2.claim(0x9, "trip", 0);
+  CHECK(!ol::forWindow(claims2.find(0x9))->label->go && ol::forWindow(claims2.find(0x9), true)->label->go);
+  CHECK(ol::forCard(false, claims2.find(0x9), true).label->go && !ol::forCard(true, nullptr, true).label);
 }
 
 // Each agent its own colour (agent::ClaimStore): its windows share it, agents working at once
@@ -3996,7 +4065,6 @@ void TestAgentColours() {
   const auto luminance = [&](uint32_t rgba) {
     return 0.2126 * lin((rgba >> 24) & 0xFF) + 0.7152 * lin((rgba >> 16) & 0xFF) + 0.0722 * lin((rgba >> 8) & 0xFF);
   };
-  CHECK(1.05 / (luminance(ag::kUnnamedAgent.tab) + 0.05) >= 4.5);
   for (const auto& c : ag::kAgentPalette) CHECK(1.05 / (luminance(c.tab) + 0.05) >= 4.5);
 
   ag::ClaimStore s;
@@ -4005,15 +4073,12 @@ void TestAgentColours() {
   s.claim(0x3, "claude", 0);
   s.claim(0x4, "codex", 0);
   s.claim(0x5, "research", 0);
-  s.claim(0x6, "", 0);
-  CHECK(s.find(0x1)->colour && s.find(0x1)->colour == s.find(0x2)->colour && s.find(0x2)->colour == s.find(0x3)->colour);
-  CHECK(s.find(0x4)->colour && s.find(0x4)->colour != s.find(0x1)->colour);
-  CHECK(s.find(0x5)->colour && s.find(0x5)->colour != s.find(0x1)->colour && s.find(0x5)->colour != s.find(0x4)->colour);
-  CHECK(!s.find(0x6)->colour && ag::colourOf(*s.find(0x6)).ring == ag::kUnnamedAgent.ring);
-  // A mark or a hold keeps the agent and its colour.
+  CHECK(s.find(0x1)->colour == s.find(0x2)->colour && s.find(0x2)->colour == s.find(0x3)->colour);
+  CHECK(s.find(0x4)->colour != s.find(0x1)->colour);
+  CHECK(s.find(0x5)->colour != s.find(0x1)->colour && s.find(0x5)->colour != s.find(0x4)->colour);
+  // A mark by the same agent keeps the agent and its colour.
   const auto before = s.find(0x4)->colour;
-  s.mark(0x4, ag::Point{1, 2}, 10);
-  s.hold(0x4, 10);
+  s.mark(0x4, "codex", ag::Point{1, 2}, 10);
   CHECK(s.find(0x4)->agent == "codex" && s.find(0x4)->colour == before);
   // Renamed, a window takes its new agent's colour.
   s.claim(0x3, "codex", 20);
@@ -4032,13 +4097,13 @@ void TestAgentColours() {
   std::set<std::size_t> seen;
   for (std::size_t i = 0; i < ag::kAgentPalette.size(); ++i) {
     many.claim(0x100 + i, "agent-" + std::to_string(i), 0);
-    seen.insert(*many.find(0x100 + i)->colour);
+    seen.insert(many.find(0x100 + i)->colour);
   }
   CHECK(seen.size() == ag::kAgentPalette.size());
   many.claim(0x200, "one-more", 0);
-  CHECK(many.find(0x200)->colour.has_value());
+  CHECK(many.find(0x200)->colour < ag::kAgentPalette.size());
   // When an agent's last window goes, its colour is free for the next.
-  const auto freed = *many.find(0x100)->colour;
+  const auto freed = many.find(0x100)->colour;
   many.release(0x200);
   many.release(0x100);
   many.claim(0x300, "late", 0);
@@ -5487,6 +5552,10 @@ void CheckThumbs(const std::vector<holodesk::canvas::Bounds>& in, holodesk::canv
 
 void TestGroupThumbnails() {
   using holodesk::canvas::Bounds;
+  // A group card's body: the background tinted 45% with the title bar's colour, at 60% opacity,
+  // whatever either colour's own alpha.
+  CHECK(omarchy::canvas::groupBodyTint(0x000000FFu, 0xC8643200u) == 0x5A2D1799u);
+  CHECK(omarchy::canvas::groupBodyTint(0x121110FFu, 0x121110FFu) == 0x12111099u);
   const Bounds body{10, 40, 400, 300};
   CHECK(omarchy::canvas::layoutGroupThumbnails({}, body, 6).empty());
   CheckThumbs({Bounds{500, 100, 640, 480}}, body, 6);
@@ -5918,7 +5987,7 @@ void TestAgentPlacesGroupCards() {
 }
 
 // The close X sits at the right end of every card's title bar, a group's too. The minus sits left
-// of it on a window's card inside a group; a window's card at the top and every group's card have
+// of it on a window's card inside a group and on every group's card; a window's card at the top has
 // none.
 void TestCardHeaderBadges() {
   PresentedCard card;
@@ -5939,21 +6008,19 @@ void TestCardHeaderBadges() {
   CHECK(hitCardControl(card, {inside.close_badge.x + 5, inside.close_badge.y + 5}, true) ==
         CardControlHit::kClose);
 
-  // A group's card: the X where a window's is, and no minus, at the top as inside a group. Its
-  // title (with the pencil's room) runs up to the X, as a window's at the top does.
+  // A group's card: the X where a window's is and a minus where a window's inside a group is, at
+  // the top as inside a group. Its title (with the pencil's room) stops short of the minus.
   card.window = groupCardId(3);
   for (const bool nested : {false, true}) {
     const auto group = computeCardHeaderLayout(card, nested);
     CHECK(group.close_badge == top.close_badge);
-    CHECK(group.minus_badge.width == 0);
+    CHECK(group.minus_badge == inside.minus_badge);
     CHECK(std::abs(group.title_text.x - top.title_text.x) < 1e-9);
-    CHECK(std::abs(group.title_text.right() + kBadgeSizeDip + kPencilGapDip - top.title_text.right()) < 1e-9);
-    CHECK(group.pencil_badge.right() <= group.close_badge.x);
+    CHECK(std::abs(group.title_text.right() + kBadgeSizeDip + kPencilGapDip - inside.title_text.right()) < 1e-9);
+    CHECK(group.pencil_badge.right() <= group.minus_badge.x);
     CHECK(hitCardControl(card, {group.close_badge.x + 5, group.close_badge.y + 5}, nested) ==
           CardControlHit::kClose);
-    // Where a window's minus would be inside a group: no minus (the pencil, before the title is
-    // measured, sits at the end of the title's room, there).
-    CHECK(hitCardControl(card, minus, nested) != CardControlHit::kMinus);
+    CHECK(hitCardControl(card, minus, nested) == CardControlHit::kMinus);
   }
   // A stacked card keeps its stack badge left of them.
   card.window = 4301;
@@ -6058,26 +6125,104 @@ void TestShiftMarqueePicksGroups() {
   CHECK(!ws.picking());
 }
 
-// The minus: a window's card out of the group a level. A window at the top and a group's card, at
-// the top or inside a group, have none.
+// The minus: a window's card out of the group a level. A window at the top has none; a group's card
+// has one wherever it is (TestMinusUnpacksGroup).
 void TestMinusItem() {
   WorkspaceCanvasManager mgr;
   auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
   for (WindowId w : {4321, 4322, 4323, 4324}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
   const GroupId inner = ws.createGroup(kTopLevel, {4321, 4322}, 20);
   const GroupId outer = ws.createGroup(kTopLevel, {groupCardId(inner), 4323}, 30);
-  CHECK(!ws.minusItem(4324, 40));  // the Map is closed
+  CHECK(!ws.minusItem(4324, 40));                   // the Map is closed
+  CHECK(!ws.minusItem(groupCardId(outer), 40));     // nor a group's, with the Map closed
+  CHECK(ws.hasLevel(outer));
   ws.setMapOpen(true);
   CHECK(!ws.minusItem(4324, 40));                   // a window at the top
   CHECK(!ws.minusItem(4323, 40));                   // not in the Map viewed
-  CHECK(!ws.minusItem(groupCardId(outer), 40));     // a group at the top doesn't come apart
-  CHECK(ws.hasLevel(outer) && ws.groupParent(outer) == std::optional<LevelId>(kTopLevel));
+  CHECK(!ws.minusItem(groupCardId(inner), 40));     // a group's card not in the Map viewed
+  CHECK(ws.hasLevel(inner) && ws.groupParent(inner) == std::optional<LevelId>(outer));
   CHECK(ws.enter(outer, 50).action == NavAction::kSwitchedLevel);
-  CHECK(!ws.minusItem(groupCardId(inner), 60));     // nor does a group inside a group go up
-  CHECK(ws.groupParent(inner) == std::optional<LevelId>(outer));
   CHECK(ws.minusItem(4323, 70));                    // a window inside: up a level
   CHECK(ws.levelOf(4323) == std::optional<LevelId>(kTopLevel));
   CHECK(ws.hasLevel(outer) && ws.viewedLevel() == outer);  // the group inside keeps outer
+  CHECK_TREE(ws);
+}
+
+// The minus on a group's card unpacks the group one level, at the top as inside a group: its cards,
+// windows and nested groups alike, go to the Map it was in, and the group goes. A nested group moves
+// up whole, still holding its windows. No window is asked to close.
+void TestMinusUnpacksGroup() {
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  for (WindowId w : {4341, 4342, 4343, 4344, 4345}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
+  const GroupId deepest = ws.createGroup(kTopLevel, {4341}, 20);
+  const GroupId inner = ws.createGroup(kTopLevel, {groupCardId(deepest), 4342}, 25);
+  const GroupId outer = ws.createGroup(kTopLevel, {groupCardId(inner), 4343}, 30);
+  ws.setMapOpen(true);
+  (void)ws.takeCloseEffects();
+
+  // Inside outer: inner's minus puts deepest's card and 4342 in outer, the view staying on outer.
+  CHECK(ws.enter(outer, 40).action == NavAction::kSwitchedLevel);
+  CHECK(ws.minusItem(groupCardId(inner), 50));
+  CHECK(!ws.hasLevel(inner));
+  CHECK(ws.levelOf(4342) == std::optional<LevelId>(outer));
+  CHECK(ws.hasLevel(deepest) && ws.groupParent(deepest) == std::optional<LevelId>(outer));
+  CHECK(ws.levelOf(4341) == std::optional<LevelId>(deepest));  // a nested group keeps its windows
+  CHECK(ws.viewedLevel() == outer);
+  CHECK_TREE(ws);
+
+  // At the top: outer's minus puts everything it held at the top level.
+  CHECK(ws.up(60).action != NavAction::kNone);
+  CHECK(ws.viewedLevel() == kTopLevel);
+  CHECK(ws.minusItem(groupCardId(outer), 70));
+  CHECK(!ws.hasLevel(outer));
+  for (WindowId w : {4342, 4343}) CHECK(ws.levelOf(w) == std::optional<LevelId>(kTopLevel));
+  CHECK(ws.groupParent(deepest) == std::optional<LevelId>(kTopLevel));
+  CHECK(ws.levelOf(4341) == std::optional<LevelId>(deepest));
+  CHECK(ws.viewedLevel() == kTopLevel);
+  CHECK_TREE(ws);
+
+  // Nothing closed along the way.
+  CHECK(ws.takeCloseEffects().empty());
+}
+
+// A group's card in a pick goes with the group when the minus unpacks it, as when it empties.
+void TestMinusUnpacksPickedGroup() {
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  for (WindowId w : {4351, 4352, 4353}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
+  const GroupId g = ws.createGroup(kTopLevel, {4351, 4352}, 20);
+  ws.setMapOpen(true);
+  CHECK(ws.togglePick(groupCardId(g), PickPurpose::kGroup));
+  CHECK(ws.togglePick(4353, PickPurpose::kGroup));
+  CHECK(ws.minusItem(groupCardId(g), 30));
+  CHECK(!ws.hasLevel(g));
+  CHECK(!ws.isPicked(groupCardId(g)));
+  CHECK(ws.isPicked(4353));
+  CHECK_TREE(ws);
+}
+
+// The minus ends a card drag under way before it unpacks the group.
+void TestMinusEndsGesture() {
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  for (WindowId w : {4361, 4362, 4363}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
+  const GroupId g = ws.createGroup(kTopLevel, {4361, 4362}, 20);
+  ws.setMapOpen(true);
+  double now = 1000;
+  const auto view = ws.engine().Project(now);
+  PresentedCard c{};
+  for (const auto& pc : view.cards)
+    if (pc.window == groupCardId(g)) c = pc;
+  CHECK(c.bounds.width > 0);
+  const Point from{c.hits.title.x + 20, c.hits.title.y + c.hits.title.height / 2};
+  CHECK(ws.engine().PointerDown(from, 1, 1, now += 16));
+  for (int i = 1; i <= 10; ++i) ws.engine().PointerMove({from.x + 10 * i, from.y + 5 * i}, now += 16);
+  CHECK(ws.engine().gesture().kind != GestureKind::kIdle);
+  CHECK(ws.minusItem(groupCardId(g), now += 16));
+  CHECK(ws.engine().gesture().kind == GestureKind::kIdle);
+  CHECK(!ws.hasLevel(g));
+  CHECK(ws.levelOf(4361) == std::optional<LevelId>(kTopLevel));
   CHECK_TREE(ws);
 }
 
@@ -6412,7 +6557,7 @@ void TestGroupCardPencil() {
   const auto unmeasured = computeCardHeaderLayout(card);
   CHECK(unmeasured.pencil_badge.width > 0);
   CHECK(unmeasured.title_text.right() <= unmeasured.pencil_badge.x);
-  CHECK(unmeasured.pencil_badge.right() <= unmeasured.close_badge.x);
+  CHECK(unmeasured.minus_badge.width > 0 && unmeasured.pencil_badge.right() <= unmeasured.minus_badge.x);
 
   const auto short_title = computeCardHeaderLayout(card, false, 60.0);
   CHECK(short_title.title_text == unmeasured.title_text);  // the title's room doesn't depend on it
@@ -6425,6 +6570,9 @@ void TestGroupCardPencil() {
   const Point on_pencil{short_title.pencil_badge.x + 4, short_title.pencil_badge.y + 4};
   CHECK(hitCardControl(card, on_pencil, false, 60.0) == CardControlHit::kPencil);
   CHECK(hitCardControl(card, on_pencil, false, 200.0) == CardControlHit::kNone);  // the pencil moved on
+  // However long the title, the minus stays the minus: the title is cut short before the pencil's room.
+  const Point on_minus{short_title.minus_badge.x + 4, short_title.minus_badge.y + 4};
+  CHECK(hitCardControl(card, on_minus, false, 5000.0) == CardControlHit::kMinus);
   CHECK(hitCardControl(card, {short_title.close_badge.x + 4, short_title.close_badge.y + 4}, false, 60.0) ==
         CardControlHit::kClose);
 
@@ -6573,6 +6721,123 @@ void TestNestedGroupThumbs() {
     CHECK(std::ranges::count_if(cut, [&](const ThumbDraw& d) { return d.item == window(1); }) == 1);
     for (const auto& d : cut) CHECK(Inside(d.clip, left_part) || d.clip.width <= 0 || d.clip.height <= 0);
   }
+}
+
+// Moving between window-group levels: where a Map frame draws each item (level_transition.hpp),
+// and the frames between two levels, there and back, and changing course partway.
+void TestLevelTransition() {
+  namespace lt = level_transition;
+  const Bounds view{0, 0, 1600, 900};
+  const auto card_at = [](Id id, Bounds content) {
+    PresentedCard c;
+    c.window = id;
+    c.hits.title = {content.x, content.y - 30, content.width, 30};
+    c.hits.content = content;
+    c.bounds = {content.x, content.y - 30, content.width, content.height + 30};
+    return c;
+  };
+  // Group 2 holds windows 3 and 4 and group 5; group 5 holds window 6.
+  const auto members_of = [](GroupId g) {
+    std::vector<std::pair<Id, Bounds>> out;
+    if (g == 2)
+      out = {{3, Bounds{0, 0, 800, 600}}, {4, Bounds{900, 0, 400, 600}}, {groupCardId(5), Bounds{1400, 0, 600, 400}}};
+    if (g == 5) out = {{6, Bounds{0, 0, 800, 600}}};
+    return out;
+  };
+
+  // The top level: window 1's card and group 2's card.
+  const auto win = card_at(1, {100, 130, 400, 300});
+  const auto grp = card_at(groupCardId(2), {600, 130, 300, 200});
+  const auto top = lt::placesOf(std::vector<PresentedCard>{win, grp}, view, members_of);
+  // Each card, then after a group's card its members in its own Map's order, a group among them
+  // followed by its own members.
+  CHECK(top.size() == 6);
+  CHECK(top[0].item == 1 && top[0].rect == win.hits.content && top[0].card == 1.0 && top[0].depth == 0);
+  CHECK(top[0].clip == view);
+  CHECK(top[1].item == groupCardId(2) && top[1].rect == grp.bounds && top[1].card == 1.0);
+  // The thumbnails are where renderGroupCard draws them, held to the card's body.
+  const auto thumbs =
+      groupThumbRects({{0, 0, 800, 600}, {900, 0, 400, 600}, {1400, 0, 600, 400}}, groupBodyRect(grp));
+  CHECK(top[2].item == 3 && top[2].rect == thumbs[0] && top[2].card == 0.0 && top[2].depth == 1);
+  CHECK(top[3].item == 4 && top[3].rect == thumbs[1]);
+  CHECK(top[4].item == groupCardId(5) && top[4].rect == thumbs[2] && top[4].depth == 1);
+  CHECK(top[5].item == 6 && top[5].depth == 2 && Inside(top[5].rect, thumbs[2]));
+  CHECK(Inside(top[2].rect, top[2].clip) && Inside(top[2].clip, groupBodyRect(grp)));
+
+  // Group 2's own Map: windows 3 and 4 and group 5's card, as cards.
+  const auto inside = lt::placesOf(
+      std::vector<PresentedCard>{card_at(3, {100, 200, 400, 300}), card_at(4, {550, 200, 200, 300}),
+                                 card_at(groupCardId(5), {1000, 230, 300, 200})},
+      view, members_of);
+  CHECK(inside.size() == 4);  // 3, 4, group 5, and window 6 on group 5's card
+
+  const auto find = [](const std::vector<lt::Drawn>& drawn, Id id) -> const lt::Drawn* {
+    for (const auto& d : drawn)
+      if (d.place.item == id) return &d;
+    return nullptr;
+  };
+  // Going in, at the start: the level left as it was, group 2's members still its thumbnails.
+  const auto start = lt::blend(top, inside, 0.0, 0.0, view);
+  CHECK(find(start, 1)->role == lt::Role::kLeaving && find(start, 1)->place.alpha == 1.0);
+  CHECK(find(start, groupCardId(2))->role == lt::Role::kLeaving);
+  CHECK(find(start, 3)->role == lt::Role::kMoving && find(start, 3)->place.rect == top[2].rect);
+  CHECK(find(start, 3)->place.card == 0.0);
+  CHECK(find(start, 3)->place.clip == view);  // not held to the group's body on its way
+  // What fades out is drawn first; what moves last, on top, outer before inner.
+  CHECK(start.front().role == lt::Role::kLeaving && start.back().role == lt::Role::kMoving);
+  CHECK(start.back().place.item == 6);
+
+  // Halfway: half faded, the members between thumbnail and card.
+  const auto mid = lt::blend(top, inside, 0.5, 0.5, view);
+  CHECK(find(mid, 1)->place.alpha == 0.5);
+  const auto r3 = find(mid, 3)->place;
+  CHECK(r3.rect.width > top[2].rect.width && r3.rect.width < inside[0].rect.width && r3.card == 0.5);
+
+  // The end: group 2's Map as it is, the level left gone.
+  const auto end = lt::blend(top, inside, 1.0, 1.0, view);
+  CHECK(!find(end, 1) && !find(end, groupCardId(2)));
+  CHECK(find(end, 3)->place.rect == inside[0].rect && find(end, 3)->place.card == 1.0);
+  CHECK(find(end, groupCardId(5))->place.card == 1.0 && find(end, 6)->place.card == 0.0);
+
+  // A group's members that only the level shown has (its thumbnail was too small to hold them) are
+  // drawn after its card, not under its body.
+  const lt::Places closed{inside[2]};  // group 5's card alone, its window not drawn
+  const auto opening = lt::blend(closed, inside, 0.5, 0.5, view);
+  const auto index_of = [&](Id id) {
+    for (std::size_t i = 0; i < opening.size(); ++i)
+      if (opening[i].place.item == id) return i;
+    return opening.size();
+  };
+  CHECK(find(opening, 6)->role == lt::Role::kArriving && find(opening, groupCardId(5))->role == lt::Role::kMoving);
+  CHECK(index_of(groupCardId(5)) < index_of(6));
+
+  // Climbing out is the same in reverse: the level above fades in.
+  const auto back = lt::blend(inside, top, 0.3, 0.3, view);
+  CHECK(find(back, 1)->role == lt::Role::kArriving && std::abs(find(back, 1)->place.alpha - 0.3) < 1e-9);
+  CHECK(find(back, 3)->role == lt::Role::kMoving);
+
+  // Changing course partway: the next switch starts from the places as drawn, so nothing jumps.
+  const auto drawn = lt::blend(top, inside, 0.4, 0.4, view);
+  const auto turn = lt::blend(lt::placesDrawn(drawn), top, 0.0, 0.0, view);
+  CHECK(find(turn, 3)->place.rect == find(drawn, 3)->place.rect);
+  CHECK(std::abs(find(turn, 1)->place.alpha - find(drawn, 1)->place.alpha) < 1e-9);
+  CHECK(find(turn, 1)->role == lt::Role::kMoving);  // back on its way in, as faded as it was
+  const auto home = lt::blend(lt::placesDrawn(drawn), top, 1.0, 1.0, view);
+  CHECK(find(home, 1)->place.alpha == 1.0 && find(home, 3)->place.rect == top[2].rect);
+
+  // The ground glides the short way round the dot grid and lands on the new level's camera.
+  CHECK(lt::glide(0, 1000, 24, 1.0) == 1000);
+  CHECK(std::abs(lt::glide(0, 1000, 24, 0.0) - 1008) < 1e-9);  // 1008 sits on 0's dots
+  CHECK(std::abs(lt::glide(0, 1000, 24, 0.5) - 1004) < 1e-9);
+  CHECK(std::abs(std::fmod(lt::glide(5, -700, 24, 0.0) - 5, 24)) < 1e-9);
+  CHECK(lt::glide(0, 1000, 0, 0.0) == 1000);  // no grid: straight there
+
+  // A card drawn around a smaller window: its title bar and frame scale with it.
+  const auto small = lt::cardMapped(win, win.hits.content, Bounds{10, 20, 100, 75});
+  CHECK(small.hits.content == (Bounds{10, 20, 100, 75}));
+  CHECK(small.hits.title == (Bounds{10, 12.5, 100, 7.5}));
+  CHECK(small.bounds == (Bounds{10, 12.5, 100, 82.5}));
+  CHECK(lt::cardMapped(win, Bounds{}, Bounds{1, 2, 3, 4}).bounds == win.bounds);  // nothing to scale from
 }
 
 // The typed title scrolls only once the caret would leave its room, and the caret never does.
@@ -6940,6 +7205,28 @@ void TestScreenCover() {
   }
 }
 
+// What each screen's ground and bar look like: the glasses' own look (black dotted ground, island)
+// unless their theme is the laptop's, which gives them the laptop's wallpaper ground and whole bar.
+void TestGlassesLook() {
+  namespace gl = omarchy::canvas::glasses_look;
+  // The laptop: the wallpaper under the dots, the bar whole, whatever the glasses' settings.
+  for (const bool laptop_theme : {false, true}) {
+    const auto l = gl::lookFor({.on_glasses = false, .laptop_theme = laptop_theme});
+    CHECK(l.wallpaper && !l.dark_ground && !l.island);
+  }
+  // The glasses in their own theme: the black dotted ground and the island, each with its setting.
+  const auto own = gl::lookFor({.on_glasses = true});
+  CHECK(!own.wallpaper && own.dark_ground && own.island);
+  const auto plain = gl::lookFor({.on_glasses = true, .dark_ground = false, .island = false});
+  CHECK(!plain.wallpaper && !plain.dark_ground && !plain.island);
+  // The glasses in the laptop's theme: the laptop's look, whatever dark_ground and island say.
+  for (const bool dark : {false, true})
+    for (const bool island : {false, true}) {
+      const auto l = gl::lookFor({.on_glasses = true, .laptop_theme = true, .dark_ground = dark, .island = island});
+      CHECK(l.wallpaper && !l.dark_ground && !l.island);
+    }
+}
+
 void TestWallpaperContrast() {
   namespace wp = omarchy::canvas::wallpaper;
   CHECK(near(wp::luminance(0, 0, 0), 0.0) && near(wp::luminance(255, 255, 255), 1.0));
@@ -7000,11 +7287,13 @@ void TestWallpaperContrast() {
 }
 
 int main() {
+  TestGlassesLook();
   TestWallpaperContrast();
   TestScreenCover();
   TestGroupCardPencil();
   TestGroupBodyAndBlend();
   TestNestedGroupThumbs();
+  TestLevelTransition();
   TestTitleCaret();
   TestTitleKeys();
   TestGroupMarkerLetter();
@@ -7017,6 +7306,9 @@ int main() {
   TestShiftPickMakesGroup();
   TestShiftMarqueePicksGroups();
   TestMinusItem();
+  TestMinusUnpacksGroup();
+  TestMinusUnpacksPickedGroup();
+  TestMinusEndsGesture();
   TestGroupWindowsDeep();
   TestCloseItem();
   TestCloseItemQueuedCloses();

@@ -5,13 +5,14 @@ description: >
   omarchy-tapestry). Load it before any computer use on Hyprland — opening an
   app, clicking, typing, reading or screenshotting an app window with
   hypruse — whether a Tapestry window started you or not (a T3 Code thread,
-  ssh, cron). Your first command, `tapestry agent home`, says whether you
-  have a home; without one, `tapestry agent attach` gives your session one.
-  Then the windows you work in stay out of the user's working set (they show
-  as cards in the Map), and your clicks and typing go through
-  `tapestry agent click|type` into the target window without taking the
-  user's pointer or keyboard. Finish with `tapestry agent detach` if you
-  attached. Research with web search and fetch tools; open a browser window
+  ssh, cron). Your first command, `tapestry agent attach --name NAME`, names
+  your session (the label on every window you claim; nothing claims without
+  it) and gives it a home. Then the windows you work in stay out of the
+  user's working set (they show as cards in the Map), and your clicks and
+  typing go through `tapestry agent click|type` into the target window
+  without taking the user's pointer or keyboard. Release each window when
+  you are done with it, and always finish with `tapestry agent detach`,
+  which releases the rest. Research with web search and fetch tools; open a browser window
   only when you need a real browser. Your windows are Map-only scratch,
   gathered in titled window groups (`tapestry agent group`) when they belong
   together; the one thing you put in the user's working set is the finished
@@ -62,16 +63,26 @@ opened pages: finish each part (the options, the itinerary, each booking up
 to its final confirm, step 6), or say concretely what blocked it after you
 tried another way.
 
-## 1. Find your home
+## 1. Name your session and find your home
 
 ```bash
-tapestry agent home      # prints the home workspace id, e.g. 3
+tapestry agent attach --name nyc-flights   # prints: export TAPESTRY_AGENT_WORKSPACE=3
+                                           #         export TAPESTRY_AGENT_NAME=nyc-flights
 ```
+
+Run it first, every time, whether a Tapestry window started you or not.
+The name is the label the user sees on every window you claim, so pick a
+short one for **the task** (`nyc-flights`, `fix-login-bug`, `dinner-friday`),
+not for yourself: 1 to 64 letters, digits, dots, dashes and underscores,
+starting with a letter or digit. Without a name, every verb that claims or
+acts on a window (`claim`, `open`, `click`, `type`, `hypruse click_ui`)
+refuses with exit 1 and says to attach. `tapestry agent home` prints the home
+workspace id afterwards, if you need it.
 
 | exit | meaning | do |
 |---|---|---|
-| 0 | you have a home; the output is its workspace | follow this skill |
-| 4 | no home: no Tapestry window started you, and your session has none attached | `tapestry agent attach` (below), then follow this skill |
+| 0 | your session has its name and its home; stderr says which workspace and why | follow this skill |
+| 4 | there is no tapestry on this machine (none on screen, none with a window) | ignore this skill and use hypruse as usual |
 | 5 | you ran it inside your sandbox | rerun it outside (below); never fall back to stock hypruse |
 | 6 | `tapestry agent hypruse` found no result, e.g. `launch` or `wait_for` timed out | look again with `desktop`; after a launch, step 5 |
 | 1 | refused or failed; stderr (or the usage text) says why | fix the call, or tell the user what it asks for |
@@ -100,34 +111,24 @@ you know you are sandboxed:
 - **Claude Code** with its sandbox on: run it with
   `dangerouslyDisableSandbox: true`.
 
-### Started outside a tapestry: attach
+### More on attach
 
-A T3 Code thread whose window isn't on this machine, an ssh session, a cron
-job: nothing tells Tapestry which workspace is yours, so `home` exits 4.
-Attach once per session, before any other computer use:
-
-```bash
-tapestry agent attach        # prints: export TAPESTRY_AGENT_WORKSPACE=3
-```
-
-- It gives your session a tapestry the user has (the one on screen, unless
-  your own window gives you one) and prints which on stderr. Every later
-  `tapestry agent` command of your session finds it, each in a fresh shell;
-  you don't need to export the variable. In a shell that keeps running (an
-  ssh login), `eval "$(tapestry agent attach)"` also exports it for programs
-  you start from there.
-- `--workspace N` attaches workspace N, when the user names one;
-  `--name NAME` names your claims (default: your process, e.g. `claude-4242`).
-- It is idempotent: run it again whenever a verb exits 4 saying your
-  attached workspace is gone, and it attaches one afresh.
-- If `attach` itself exits 4, there is no tapestry on this machine (none on
-  screen, none with a window): ignore this skill and use hypruse as usual.
-  If it exits 1 saying it can't tell which session runs the command, ask the
+- Your home is a tapestry the user has: the workspace your own window is
+  on when a Tapestry window started you, else the one on screen. Every later
+  `tapestry agent` command of your session finds the home and the name,
+  each in a fresh shell; you don't need to export the variables. In a shell
+  that keeps running (an ssh login), `eval "$(tapestry agent attach --name
+  NAME)"` also exports them for programs you start from there.
+- `--workspace N` attaches workspace N, when the user names one.
+- It is idempotent: run it again (with your name) whenever a verb exits 4
+  saying your attached workspace is gone, and it attaches one afresh.
+- If it exits 1 saying it can't tell which session runs the command, ask the
   user for the workspace and run every command as
-  `TAPESTRY_AGENT_WORKSPACE=N tapestry agent ...`.
-- When your task is finished: `tapestry agent detach` (step 8).
+  `TAPESTRY_AGENT_WORKSPACE=N TAPESTRY_AGENT_NAME=NAME tapestry agent ...`.
+- When your task is finished, or you stop for any reason: `tapestry agent
+  detach` (step 8).
 
-Every `tapestry agent` verb answers 4 and 5 the same way. When `home` exits
+Every `tapestry agent` verb answers 4 and 5 the same way. Once attach exits
 0, this skill overrides the hypruse skill's advice on acting: don't run the
 plain `hypruse` CLI; use `tapestry agent hypruse VERB ...`, which runs only
 what this list allows. hypruse's MCP tools, if you have them, are fine for
@@ -193,11 +194,13 @@ Keep about **8 open at once at most**.
   staged booking or the itinerary page.
 
 `tapestry agent window` prints your own terminal window's address (`--json`:
-`{"address","class","workspace","pid"}`); exit 4 when you have none (your
-home came from `TAPESTRY_AGENT_WORKSPACE` or `attach`).
+`{"address","class","workspace","pid"}`); exit 4 when you have none on this
+machine (a T3 Code thread on another machine, ssh, cron). The windows you
+claim carry it, so their name tabs give the user a button back to you.
 
-A window you `open` stays yours (ringed, and drawing in the Map) until it
-closes or you release it; it doesn't lapse like a claim.
+A window you `open` is claimed under your name (ringed, labelled, and
+drawing in the Map) until you release it, it closes, or two minutes pass
+without an action of yours on it.
 
 ### Arranging your cards in the Map
 
@@ -426,17 +429,24 @@ seconds to appear) rather than reloading.
 - Never `deskpilot launch` or any other `deskpilot` command: tapestry drives
   deskpilot for you, and apps deskpilot launches close when you stop.
 
-## 8. Done with a window
+## 8. Release what you are done with, and always detach
+
+As soon as you are done working in a window, release it (it stays open;
+your ring and label go):
 
 ```bash
 tapestry agent release ADDR
 ```
 
-A claim also lapses after 2 minutes without an action; any click or type
-claims the window again. A window you opened with `open` doesn't lapse.
-
-If you attached (step 1), finish your session with:
+When the task is finished, and before you end your turn for any other
+reason (blocked, a question for the user, an error), detach. It releases
+every window still claimed under your name, the finished product included
+(it stays where you put it), and forgets your home:
 
 ```bash
-tapestry agent detach    # releases the windows you claimed (they stay open) and forgets your home
+tapestry agent detach
 ```
+
+Attach again with your name before any later computer use. Anything you
+forget is released anyway two minutes after your last action on it; any
+click or type claims the window again, under your name.

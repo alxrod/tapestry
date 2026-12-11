@@ -278,6 +278,31 @@ do
   os.execute("rm -rf '" .. state .. "'")
 end
 
+-- The laptop's look on the glasses: on only while `tapestry glasses-theme laptop`'s flag is there.
+do
+  local state = os.tmpname()
+  os.remove(state)
+  assert(os.execute("mkdir -p '" .. state .. "/tapestry'"))
+  local getenv = os.getenv
+  os.getenv = function(name) if name == "XDG_STATE_HOME" then return state end return getenv(name) end
+  local function laptop_theme(calls)
+    for _, c in ipairs(calls.configs) do
+      local o = c.plugin and c.plugin.tapestry
+      if o and o.glasses_laptop_theme ~= nil then return o.glasses_laptop_theme end
+    end
+  end
+  check("the glasses keep their own look without the flag", laptop_theme(run_pass({ loaded = true })) == false)
+  assert(io.open(state .. "/tapestry/glasses-theme-dark", "w")):close()
+  check("the dark glasses theme isn't the laptop's look", laptop_theme(run_pass({ loaded = true })) == false)
+  assert(io.open(state .. "/tapestry/glasses-theme-laptop", "w")):close()
+  check("the flag gives the glasses the laptop's look", laptop_theme(run_pass({ loaded = true })) == true)
+  check("tapestry-glasses.lua can't set it: the flag decides",
+    laptop_theme(run_pass({ loaded = true, glasses = { laptop_theme = false } })) == true)
+  check("pass 1 leaves the glasses' look alone", laptop_theme(run_pass({ loaded = false })) == nil)
+  os.getenv = getenv
+  os.execute("rm -rf '" .. state .. "'")
+end
+
 -- Chrome's accessibility tree for agents: the session switch comes on as Hyprland starts, only
 -- while `tapestry enable` has set it up (its chrome-a11y file), and from the first pass on.
 do

@@ -20,7 +20,8 @@ enum class CardControlHit : uint8_t {
   // (WorkspaceCanvasState::closeItem).
   kClose = 1,
   kNextStack = 2,
-  // Take a window's card out of the window group it is in (WorkspaceCanvasState::minusItem).
+  // A window's card inside a group: take it out of the group, a level up. A group's card: unpack the
+  // group a level up (WorkspaceCanvasState::minusItem).
   kMinus = 3,
   // Rename a window group: the pencil right of its title (MapSession::beginTitleEdit).
   kPencil = 4,
@@ -46,8 +47,8 @@ inline constexpr double kPencilGapDip = 4.0;
 
 // The badges on a card's title bar, right to left: the close X, on every card (a group's closes
 // every window inside it); a minus, on a window's card inside a window group (`inside_group`: the
-// Map views a group's level); the stack badge. A group's card has no minus: it can't be lifted out
-// or taken apart from the Map. A badge that doesn't fit is left out.
+// Map views a group's level) and on every group's card (it unpacks the group a level up); the stack
+// badge. A badge that doesn't fit is left out.
 //
 // A group's card also has a pencil, which follows its title: `title_w` is how wide the title was
 // drawn (logical px; render_chrome.cpp measures its text texture, drawnGroupTitleWidth), and the
@@ -72,7 +73,7 @@ inline CardHeaderLayout computeCardHeaderLayout(const holodesk::canvas::Presente
     right_edge = out.close_badge.x - kBadgePadDip;
   }
 
-  if (!group && inside_group && right_edge - bar.x >= badge_h + kBadgePadDip) {
+  if ((group || inside_group) && right_edge - bar.x >= badge_h + kBadgePadDip) {
     out.minus_badge = {right_edge - badge_h, badge_y, badge_h, badge_h};
     right_edge = out.minus_badge.x - kBadgePadDip;
   }

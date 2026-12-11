@@ -21,7 +21,7 @@ namespace omarchy::canvas::tour {
 // sender's window alone). A dismiss is every way out that picks nothing: Esc, and a swipe straight
 // down or SUPER+SHIFT+E at the level the Map opened on. The same two in a window group clicked into
 // leave with that group's windows, still a dismiss: the user went down a level rather than pick them.
-enum class Leave { kPick, kSuperPick, kMarquee, kDismiss, kLaunch, kNotification };
+enum class Leave { kPick, kSuperPick, kMarquee, kDismiss, kLaunch, kNotification, kAgentGoto };
 
 inline std::string_view leaveName(Leave how) {
   switch (how) {
@@ -31,6 +31,7 @@ inline std::string_view leaveName(Leave how) {
     case Leave::kDismiss: return "dismiss";
     case Leave::kLaunch: return "launch";
     case Leave::kNotification: return "notification";
+    case Leave::kAgentGoto: return "agent-goto";
   }
   return "dismiss";
 }

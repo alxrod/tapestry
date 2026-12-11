@@ -23,8 +23,9 @@ category, and write the result as a page they can keep. Nothing enters the
 user's working set while you work: only the finished result page, at the
 very end. Their focus, pointer and keyboard never move.
 
-**Load `tapestry-agent` first.** It covers `tapestry agent home` (and
-`tapestry agent attach` when `home` exits 4), claiming,
+**Load `tapestry-agent` first.** It covers naming your session and finding
+your home (`tapestry agent attach --name NAME`), releasing windows and
+`detach` at the end, claiming,
 `tapestry agent click|type`, running outside your sandbox, bookings and the
 exit codes; none of that is repeated here. Find your home before anything
 else; if you end up with none (attach finds no tapestry either), this skill
@@ -147,8 +148,8 @@ tapestry agent place PAGE_ADDR --working
 That moves it into the user's working set without moving their focus:
 as a column right of your terminal when your terminal is shown in your
 home, and where the user's next window would go when you have none
-(`tapestry agent window` exits 4, as when your home comes from
-`TAPESTRY_AGENT_WORKSPACE` or `attach`). It works either way: no terminal is
+(`tapestry agent window` exits 4, as when nothing on this machine started
+you). It works either way: no terminal is
 never a reason to leave the page in the Map. If the page is already in the
 working set, leave it there (placing it there again changes nothing).
 

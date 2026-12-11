@@ -104,7 +104,7 @@ return {
 
   -- With the widgets gathered, the bar shows only around them, as an island with
   -- round ends, and the dotted ground carries on up either side of it. Off: the bar
-  -- stays a full-width strip.
+  -- stays a full-width strip. With `tapestry glasses-theme laptop` it stays one whatever this says.
   island = true,
 
   -- The ground (behind tapestries, the Map, and either side of the island) is pure black
@@ -112,6 +112,7 @@ return {
   -- edges (at the top over a short distance, through the bar's height, beside its island),
   -- whatever the theme: black pixels stay unlit and
   -- see-through on XREAL glasses, so a light theme's ground would light up everything behind your
-  -- windows. Off: the theme's ground, as on the laptop.
+  -- windows. Off: the theme's plain ground. With `tapestry glasses-theme laptop` the glasses show
+  -- the laptop's wallpaper ground whatever this says.
   dark_ground = true,
 }

@@ -243,7 +243,7 @@ MENU_ROWS='  "appearance.workspace-layout.tapestry": {"icon":"󰹑","label":"Tap
   "tapestry.help": {"icon":"󰋖","label":"Help","description":"Setup checklist and tour","action":"tapestry welcome"},
   "tapestry.glasses-theme-dark": {"icon":"󰔎","label":"Dark Glasses Theme","description":"XREAL glasses: Vantablack, white text on black","when":"[[ -x /usr/bin/tapestry && ! -f ~/.local/state/tapestry/glasses-theme-dark ]]","action":"tapestry glasses-theme dark"},
   "tapestry.glasses-theme-light": {"icon":"󰔎","label":"Light Glasses Theme","description":"XREAL glasses: Omarchy light Lupine","when":"[[ -x /usr/bin/tapestry && (-f ~/.local/state/tapestry/glasses-theme-dark || -f ~/.local/state/tapestry/glasses-theme-laptop) ]]","action":"tapestry glasses-theme light"},
-  "tapestry.glasses-theme-laptop": {"icon":"󰔎","label":"Laptop Theme on Glasses","description":"XREAL glasses: keep the laptop theme; only the bar becomes the island","when":"[[ -x /usr/bin/tapestry && ! -f ~/.local/state/tapestry/glasses-theme-laptop ]]","action":"tapestry glasses-theme laptop"},'
+  "tapestry.glasses-theme-laptop": {"icon":"󰔎","label":"Laptop Theme on Glasses","description":"XREAL glasses: keep the laptop theme and wallpaper","when":"[[ -x /usr/bin/tapestry && ! -f ~/.local/state/tapestry/glasses-theme-laptop ]]","action":"tapestry glasses-theme laptop"},'
 MODES_DIR="$STATE_HOME/omarchy/workspace-layouts"
 # The theme follows the screen: while the XREAL glasses show, one theme picked for them, the same
 # whatever the user's own; while the laptop shows (the glasses unplugged, or off the head), the
@@ -256,7 +256,8 @@ MODES_DIR="$STATE_HOME/omarchy/workspace-layouts"
 # additive optics: windows let the room through and only their text and edges light up, at full
 # white for the most contrast against whatever is behind. The ground stays black either way.
 # With the GLASSES_LAPTOP flag (`tapestry glasses-theme laptop`) the glasses enforce no theme: the
-# laptop's stays on, and only the bar changes.
+# laptop's stays on, and the plugin gives the glasses the laptop's wallpaper ground and whole bar
+# (its widgets still gather by the clock).
 GLASSES_THEME_LIGHT=lupine
 GLASSES_THEME_DARK=vantablack
 GLASSES_DARK="$STATE_HOME/tapestry/glasses-theme-dark"
@@ -1673,6 +1674,11 @@ cmd_glasses_theme() {
     light) rm -f "$GLASSES_DARK" "$GLASSES_LAPTOP" ;;
     *) usage 1 ;;
   esac
+  # The plugin draws the laptop's look on the glasses (the wallpaper ground, the whole bar) from
+  # the laptop flag, which tapestry.lua hands it on a reload. The look changes with the theme, so
+  # the outgoing theme's wallpaper never lights up on the glasses: laptop reloads once the laptop's
+  # theme is back (below), a glasses theme here, before its own goes on.
+  [[ $1 == laptop ]] || reload
   local glasses current
   glasses=$(glasses_theme)
   if [[ $(cat "$SCREEN" 2>/dev/null) == glasses && -z $glasses ]]; then
@@ -1686,10 +1692,11 @@ cmd_glasses_theme() {
       theme_add
     fi
   fi
+  [[ $1 != laptop ]] || reload
   if [[ $1 == dark ]]; then
     echo "Glasses theme dark: the XREAL glasses show Omarchy's Vantablack."
   elif [[ $1 == laptop ]]; then
-    echo "Glasses theme laptop: the XREAL glasses keep the laptop's theme."
+    echo "Glasses theme laptop: the XREAL glasses keep the laptop's theme and wallpaper."
   else
     echo "Glasses theme light: the XREAL glasses show Omarchy's Lupine."
   fi

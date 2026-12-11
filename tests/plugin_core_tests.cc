@@ -11,6 +11,7 @@
 #include "dot_ground.hpp"
 #include "edge_markers.hpp"
 #include "floating_policy.hpp"
+#include "glasses_look.hpp"
 #include "group_chrome.hpp"
 #include "focus_reason.hpp"
 #include "glasses_time_log.hpp"
@@ -7095,6 +7096,28 @@ void TestScreenCover() {
   }
 }
 
+// What each screen's ground and bar look like: the glasses' own look (black dotted ground, island)
+// unless their theme is the laptop's, which gives them the laptop's wallpaper ground and whole bar.
+void TestGlassesLook() {
+  namespace gl = omarchy::canvas::glasses_look;
+  // The laptop: the wallpaper under the dots, the bar whole, whatever the glasses' settings.
+  for (const bool laptop_theme : {false, true}) {
+    const auto l = gl::lookFor({.on_glasses = false, .laptop_theme = laptop_theme});
+    CHECK(l.wallpaper && !l.dark_ground && !l.island);
+  }
+  // The glasses in their own theme: the black dotted ground and the island, each with its setting.
+  const auto own = gl::lookFor({.on_glasses = true});
+  CHECK(!own.wallpaper && own.dark_ground && own.island);
+  const auto plain = gl::lookFor({.on_glasses = true, .dark_ground = false, .island = false});
+  CHECK(!plain.wallpaper && !plain.dark_ground && !plain.island);
+  // The glasses in the laptop's theme: the laptop's look, whatever dark_ground and island say.
+  for (const bool dark : {false, true})
+    for (const bool island : {false, true}) {
+      const auto l = gl::lookFor({.on_glasses = true, .laptop_theme = true, .dark_ground = dark, .island = island});
+      CHECK(l.wallpaper && !l.dark_ground && !l.island);
+    }
+}
+
 void TestWallpaperContrast() {
   namespace wp = omarchy::canvas::wallpaper;
   CHECK(near(wp::luminance(0, 0, 0), 0.0) && near(wp::luminance(255, 255, 255), 1.0));
@@ -7155,6 +7178,7 @@ void TestWallpaperContrast() {
 }
 
 int main() {
+  TestGlassesLook();
   TestWallpaperContrast();
   TestScreenCover();
   TestGroupCardPencil();

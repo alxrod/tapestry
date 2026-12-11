@@ -40,6 +40,7 @@ struct Edges {
 struct {
   SP<CBoolValue> island;
   SP<CBoolValue> darkGround;
+  SP<CBoolValue> laptopTheme;
 } g_cfg;
 
 bool g_installed = false;
@@ -69,7 +70,7 @@ PHLMONITOR monitorNamed(const std::string& name) {
 // (glassesIslandSettled) that will never be drawn.
 bool islandWanted(const PHLMONITOR& mon) {
   return g_installed && g_runtime.featureAvailable(hooks::Feature::kGlassesIsland) && mon &&
-         (!g_cfg.island || g_cfg.island->value()) && xrealGlassesOn(mon->m_name);
+         glassesLook(mon).island;
 }
 
 void damageMonitorStrip(const PHLMONITOR& mon) {
@@ -143,9 +144,16 @@ void forgetGlassesIsland(const std::string& monitor) {
   g_moved.erase(monitor);
 }
 
+glasses_look::Look glassesLook(const PHLMONITOR& mon) noexcept {
+  const auto on = [](const SP<CBoolValue>& v, bool fallback) { return v ? v->value() : fallback; };
+  return glasses_look::lookFor({.on_glasses = mon && xrealGlassesOn(mon->m_name),
+                                .laptop_theme = on(g_cfg.laptopTheme, false),
+                                .dark_ground = on(g_cfg.darkGround, true),
+                                .island = on(g_cfg.island, true)});
+}
+
 bool glassesDarkGround(const PHLMONITOR& mon) noexcept {
-  return g_installed && mon && (!g_cfg.darkGround || g_cfg.darkGround->value()) &&
-         xrealGlassesOn(mon->m_name);
+  return g_installed && mon && glassesLook(mon).dark_ground;
 }
 
 void drawGlassesIsland(Render::CRenderContext& ctx, const PHLLS& layer, const PHLMONITOR& mon,
@@ -190,8 +198,14 @@ void installGlassesIsland(HANDLE handle) {
   g_cfg.darkGround = makeShared<CBoolValue>(
       "plugin:tapestry:glasses_dark_ground",
       "On XREAL glasses, keep the dark dotted ground whatever the theme (black is see-through on them)", true);
+  // Set from `tapestry glasses-theme laptop`'s flag by tapestry.lua, not by hand.
+  g_cfg.laptopTheme = makeShared<CBoolValue>(
+      "plugin:tapestry:glasses_laptop_theme",
+      "On XREAL glasses, the laptop's look: the wallpaper ground and the whole bar (tapestry glasses-theme laptop)",
+      false);
   HyprlandAPI::addConfigValueV2(handle, g_cfg.island);
   HyprlandAPI::addConfigValueV2(handle, g_cfg.darkGround);
+  HyprlandAPI::addConfigValueV2(handle, g_cfg.laptopTheme);
 
   g_command = HyprlandAPI::registerHyprCtlCommand(
       handle, IPC::Socket1::SCommand{

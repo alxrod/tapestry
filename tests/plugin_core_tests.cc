@@ -6009,6 +6009,46 @@ void TestMinusUnpacksGroup() {
   CHECK(ws.takeCloseEffects().empty());
 }
 
+// A group's card in a pick goes with the group when the minus unpacks it, as when it empties.
+void TestMinusUnpacksPickedGroup() {
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  for (WindowId w : {4351, 4352, 4353}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
+  const GroupId g = ws.createGroup(kTopLevel, {4351, 4352}, 20);
+  ws.setMapOpen(true);
+  CHECK(ws.togglePick(groupCardId(g), PickPurpose::kGroup));
+  CHECK(ws.togglePick(4353, PickPurpose::kGroup));
+  CHECK(ws.minusItem(groupCardId(g), 30));
+  CHECK(!ws.hasLevel(g));
+  CHECK(!ws.isPicked(groupCardId(g)));
+  CHECK(ws.isPicked(4353));
+  CHECK_TREE(ws);
+}
+
+// The minus ends a card drag under way before it unpacks the group.
+void TestMinusEndsGesture() {
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  for (WindowId w : {4361, 4362, 4363}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
+  const GroupId g = ws.createGroup(kTopLevel, {4361, 4362}, 20);
+  ws.setMapOpen(true);
+  double now = 1000;
+  const auto view = ws.engine().Project(now);
+  PresentedCard c{};
+  for (const auto& pc : view.cards)
+    if (pc.window == groupCardId(g)) c = pc;
+  CHECK(c.bounds.width > 0);
+  const Point from{c.hits.title.x + 20, c.hits.title.y + c.hits.title.height / 2};
+  CHECK(ws.engine().PointerDown(from, 1, 1, now += 16));
+  for (int i = 1; i <= 10; ++i) ws.engine().PointerMove({from.x + 10 * i, from.y + 5 * i}, now += 16);
+  CHECK(ws.engine().gesture().kind != GestureKind::kIdle);
+  CHECK(ws.minusItem(groupCardId(g), now += 16));
+  CHECK(ws.engine().gesture().kind == GestureKind::kIdle);
+  CHECK(!ws.hasLevel(g));
+  CHECK(ws.levelOf(4361) == std::optional<LevelId>(kTopLevel));
+  CHECK_TREE(ws);
+}
+
 // Every window inside a group, its nested groups' too, in its Map's card order with a group's card
 // standing for that group's windows; never a group's card. None for the top level or no group.
 void TestGroupWindowsDeep() {
@@ -6946,6 +6986,8 @@ int main() {
   TestShiftMarqueePicksGroups();
   TestMinusItem();
   TestMinusUnpacksGroup();
+  TestMinusUnpacksPickedGroup();
+  TestMinusEndsGesture();
   TestGroupWindowsDeep();
   TestCloseItem();
   TestCloseItemQueuedCloses();

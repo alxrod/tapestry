@@ -1310,7 +1310,7 @@ class WorkspaceCanvasState {
   // `group` comes apart: its cards go to its parent's Map where its card was (their left edge at
   // the card's, each keeping its place relative to the others) and the cards there move aside for
   // them. Any group can be dissolved: the minus on a group's card does it (minusItem), and the
-  // agents organize groups with it.
+  // group-tree fuzz exercises it alongside the other ops.
   bool dissolveGroup(GroupId group, double now) {
     const auto before = tiledWindowsInTiledLevel();
     const bool done = dissolveGroupHere(group, now);
@@ -1412,7 +1412,7 @@ class WorkspaceCanvasState {
   bool minusItem(WindowId item, double now) {
     if (!map_open_ || levelOf(item) != viewed_) return false;
     if (isGroupCard(item)) {
-      // As the X does: a gesture under way ends first.
+      // As the X does: a gesture under way ends first, even if the Map then refuses the unpack.
       if (engine_.gesture().kind != holodesk::canvas::GestureKind::kIdle) engine_.Cancel(now);
       return dissolveGroup(groupOfCard(item), now);
     }
@@ -2114,8 +2114,10 @@ class WorkspaceCanvasState {
     }
   }
 
-  // A group's level is gone (emptied or dissolved); survivingLevel finds the way up from it.
+  // A group's level is gone (emptied or dissolved); survivingLevel finds the way up from it. Its card
+  // leaves any pick it was in.
   void dropLevel(GroupId group) {
+    std::erase(picked_, groupCardId(group));
     auto& lv = levels_.at(group);
     if (lv.engine)
       for (auto& eff : lv.engine->TakeEffects()) pending_effects_.push_back(std::move(eff));
@@ -2202,7 +2204,6 @@ class WorkspaceCanvasState {
         eng->ClosedWindow(groupCardId(level), /*approved=*/true, now);
         settle(parent, now);
       }
-      std::erase(picked_, groupCardId(level));
       dropLevel(level);
       ++levels_generation_;
       level = parent;

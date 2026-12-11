@@ -1309,9 +1309,8 @@ class WorkspaceCanvasState {
 
   // `group` comes apart: its cards go to its parent's Map where its card was (their left edge at
   // the card's, each keeping its place relative to the others) and the cards there move aside for
-  // them. Any group can be dissolved. Nothing in the Map does this any more (a group's card has an
-  // X, not a minus); it stays a model op for the agents to organize groups with, and the group-tree
-  // fuzz exercises it alongside the other ops.
+  // them. Any group can be dissolved: the minus on a group's card does it (minusItem), and the
+  // agents organize groups with it.
   bool dissolveGroup(GroupId group, double now) {
     const auto before = tiledWindowsInTiledLevel();
     const bool done = dissolveGroupHere(group, now);
@@ -1405,11 +1404,19 @@ class WorkspaceCanvasState {
 
   // ---- Group ops from the Map's pointer ---------------------------------------------------------
 
-  // The minus on `item`'s card in the Map viewed (chrome_layout.hpp's CardControlHit::kMinus): a
-  // window inside a group goes up one level (liftItem). A window at the top and a group's card
-  // have no minus.
+  // The minus on `item`'s card in the Map viewed (chrome_layout.hpp's CardControlHit::kMinus). A
+  // window's card inside a group goes up one level (liftItem); a window at the top has no minus. A
+  // group's card, at the top or inside a group, unpacks the group (dissolveGroup): its cards,
+  // windows and the groups inside it alike, go to the Map it is in where its card was, and the group
+  // goes. A nested group moves up whole. Nothing closes.
   bool minusItem(WindowId item, double now) {
-    if (!map_open_ || viewed_ == kTopLevel || isGroupCard(item) || levelOf(item) != viewed_) return false;
+    if (!map_open_ || levelOf(item) != viewed_) return false;
+    if (isGroupCard(item)) {
+      // As the X does: a gesture under way ends first.
+      if (engine_.gesture().kind != holodesk::canvas::GestureKind::kIdle) engine_.Cancel(now);
+      return dissolveGroup(groupOfCard(item), now);
+    }
+    if (viewed_ == kTopLevel) return false;
     return liftItem(item, now);
   }
 

@@ -5948,27 +5948,65 @@ void TestShiftMarqueePicksGroups() {
   CHECK(!ws.picking());
 }
 
-// The minus: a window's card out of the group a level. A window at the top and a group's card, at
-// the top or inside a group, have none.
+// The minus: a window's card out of the group a level. A window at the top has none; a group's card
+// has one wherever it is (TestMinusUnpacksGroup).
 void TestMinusItem() {
   WorkspaceCanvasManager mgr;
   auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
   for (WindowId w : {4321, 4322, 4323, 4324}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
   const GroupId inner = ws.createGroup(kTopLevel, {4321, 4322}, 20);
   const GroupId outer = ws.createGroup(kTopLevel, {groupCardId(inner), 4323}, 30);
-  CHECK(!ws.minusItem(4324, 40));  // the Map is closed
+  CHECK(!ws.minusItem(4324, 40));                   // the Map is closed
+  CHECK(!ws.minusItem(groupCardId(outer), 40));     // nor a group's, with the Map closed
+  CHECK(ws.hasLevel(outer));
   ws.setMapOpen(true);
   CHECK(!ws.minusItem(4324, 40));                   // a window at the top
   CHECK(!ws.minusItem(4323, 40));                   // not in the Map viewed
-  CHECK(!ws.minusItem(groupCardId(outer), 40));     // a group at the top doesn't come apart
-  CHECK(ws.hasLevel(outer) && ws.groupParent(outer) == std::optional<LevelId>(kTopLevel));
+  CHECK(!ws.minusItem(groupCardId(inner), 40));     // a group's card not in the Map viewed
+  CHECK(ws.hasLevel(inner) && ws.groupParent(inner) == std::optional<LevelId>(outer));
   CHECK(ws.enter(outer, 50).action == NavAction::kSwitchedLevel);
-  CHECK(!ws.minusItem(groupCardId(inner), 60));     // nor does a group inside a group go up
-  CHECK(ws.groupParent(inner) == std::optional<LevelId>(outer));
   CHECK(ws.minusItem(4323, 70));                    // a window inside: up a level
   CHECK(ws.levelOf(4323) == std::optional<LevelId>(kTopLevel));
   CHECK(ws.hasLevel(outer) && ws.viewedLevel() == outer);  // the group inside keeps outer
   CHECK_TREE(ws);
+}
+
+// The minus on a group's card unpacks the group one level, at the top as inside a group: its cards,
+// windows and nested groups alike, go to the Map it was in, and the group goes. A nested group moves
+// up whole, still holding its windows. No window is asked to close.
+void TestMinusUnpacksGroup() {
+  WorkspaceCanvasManager mgr;
+  auto& ws = mgr.ensureState(1, {0, 32, 1920, 1048});
+  for (WindowId w : {4341, 4342, 4343, 4344, 4345}) CHECK(ws.admitWindow(w, /*tiled=*/true, 10));
+  const GroupId deepest = ws.createGroup(kTopLevel, {4341}, 20);
+  const GroupId inner = ws.createGroup(kTopLevel, {groupCardId(deepest), 4342}, 25);
+  const GroupId outer = ws.createGroup(kTopLevel, {groupCardId(inner), 4343}, 30);
+  ws.setMapOpen(true);
+  (void)ws.takeCloseEffects();
+
+  // Inside outer: inner's minus puts deepest's card and 4342 in outer, the view staying on outer.
+  CHECK(ws.enter(outer, 40).action == NavAction::kSwitchedLevel);
+  CHECK(ws.minusItem(groupCardId(inner), 50));
+  CHECK(!ws.hasLevel(inner));
+  CHECK(ws.levelOf(4342) == std::optional<LevelId>(outer));
+  CHECK(ws.hasLevel(deepest) && ws.groupParent(deepest) == std::optional<LevelId>(outer));
+  CHECK(ws.levelOf(4341) == std::optional<LevelId>(deepest));  // a nested group keeps its windows
+  CHECK(ws.viewedLevel() == outer);
+  CHECK_TREE(ws);
+
+  // At the top: outer's minus puts everything it held at the top level.
+  CHECK(ws.up(60).action != NavAction::kNone);
+  CHECK(ws.viewedLevel() == kTopLevel);
+  CHECK(ws.minusItem(groupCardId(outer), 70));
+  CHECK(!ws.hasLevel(outer));
+  for (WindowId w : {4342, 4343}) CHECK(ws.levelOf(w) == std::optional<LevelId>(kTopLevel));
+  CHECK(ws.groupParent(deepest) == std::optional<LevelId>(kTopLevel));
+  CHECK(ws.levelOf(4341) == std::optional<LevelId>(deepest));
+  CHECK(ws.viewedLevel() == kTopLevel);
+  CHECK_TREE(ws);
+
+  // Nothing closed along the way.
+  CHECK(ws.takeCloseEffects().empty());
 }
 
 // Every window inside a group, its nested groups' too, in its Map's card order with a group's card
@@ -6907,6 +6945,7 @@ int main() {
   TestShiftPickMakesGroup();
   TestShiftMarqueePicksGroups();
   TestMinusItem();
+  TestMinusUnpacksGroup();
   TestGroupWindowsDeep();
   TestCloseItem();
   TestCloseItemQueuedCloses();

@@ -2108,20 +2108,41 @@ bool MapSession::bringAppWindow(std::span<const std::string> app_ids, PHLMONITOR
   if (!wid) return false;
 
   LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: an app launched from the Map is open there; bringing its window");
+  bringToCard(mon, *ws_id, *st, *wid, tour::Leave::kLaunch);
+  return true;
+}
+
+bool MapSession::bringWindow(PHLWINDOW w) {
+  if (!w || !hc::mapped(w)) return false;
+  w = mapCardWindowFor(w);  // a dialog's card is its window's
+  if (!w || !hc::mapped(w) || agentClaims().find(windowAddress(w))) return false;
+  const auto mon = mapMonitorForWindow(w);  // a Map open on the tapestry that owns it
+  if (!mon) return false;
+  const auto ws_id = activeNumberedWorkspaceId(mon);
+  auto* st = activeMapStateForMonitor(mon);
+  const auto wid = stableWindowId(w);
+  if (!ws_id || !st || !st->mapOpen() || !st->ownsWindow(wid) || !st->levelOf(wid)) return false;
+  LOG(Hyprutils::CLI::LOG_DEBUG, "tapestry: a notification's window is in the open Map; bringing it");
+  bringToCard(mon, *ws_id, *st, wid, tour::Leave::kNotification);
+  return true;
+}
+
+void MapSession::bringToCard(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanvasState& st, WindowId wid,
+                             tour::Leave how) {
   // A window in another level: the Map shows that level first (the navigator's enter, a new path
   // down), so the camera glides to its card there.
-  if (const auto level = st->levelOf(*wid); level && *level != st->viewedLevel())
-    applyNavigation(mon, *st, st->enter(*level, nowMs()));
+  if (const auto level = st.levelOf(wid); level && *level != st.viewedLevel())
+    applyNavigation(mon, st, st.enter(*level, nowMs()));
   const double now = nowMs();
-  st->engine().FrameWindow(*wid, now);
+  st.engine().FrameWindow(wid, now);
   damageMapViewport(mon);
   mon->scheduleFrame(Aquamarine::IOutput::AQ_SCHEDULE_ANIMATION);
-  pending_bring_ = PendingBring{.monitor = mon, .workspace = *ws_id, .window = *wid};
+  pending_bring_ = PendingBring{.monitor = mon, .workspace = ws_id, .window = wid, .how = how};
   // Already in the middle (or reduced motion): straight to Working mode. Else once the camera
   // has glided there.
-  if (!st->engine().animating(now) || !g_pEventLoopManager) {
+  if (!st.engine().animating(now) || !g_pEventLoopManager) {
     finishBring();
-    return true;
+    return;
   }
   const auto glide = std::chrono::milliseconds(static_cast<int>(holodesk::canvas::kMapFrameWindowMs));
   if (bring_timer_) {
@@ -2131,11 +2152,11 @@ bool MapSession::bringAppWindow(std::span<const std::string> app_ids, PHLMONITOR
         glide, [this](SP<CEventLoopTimer>, void*) { finishBring(); }, nullptr);
     g_pEventLoopManager->addTimer(bring_timer_);
   }
-  return true;
 }
 
-// The camera is at the window bringAppWindow centred: Working mode with only it, unless the Map
-// closed, the screen moved to another workspace, or the window went in the meantime.
+// The camera is at the window bringAppWindow (an app the omnibar launched) or bringWindow (a
+// notification's sender) centred: Working mode with only it, unless the Map closed, the screen
+// moved to another workspace, or the window went in the meantime.
 void MapSession::finishBring() {
   if (bring_timer_) bring_timer_->updateTimeout(std::nullopt);
   const auto bring = std::exchange(pending_bring_, std::nullopt);
@@ -2146,7 +2167,7 @@ void MapSession::finishBring() {
   const auto w = findWindowById(bring->window);
   if (!st || !st->mapOpen() || !st->ownsWindow(bring->window) || !w || !hc::mapped(w)) return;
   if (auto* algo = canvasAlgorithmFor(mon->m_activeWorkspace)) algo->setFrozen(false);
-  leaveMapWithOnly(mon, bring->workspace, *st, bring->window, tour::Leave::kLaunch);
+  leaveMapWithOnly(mon, bring->workspace, *st, bring->window, bring->how);
   refreshMonitor(mon);
 }
 

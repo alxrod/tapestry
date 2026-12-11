@@ -50,9 +50,8 @@ struct Label {
   bool operator==(const Label&) const = default;
 };
 
-// The agent's name on a tab in its colours (agent::colourOf); none for an unnamed agent.
+// The agent's name on a tab in its colours (agent::colourOf). Every claim names its agent.
 inline std::optional<Label> agentLabel(const agent::Claim& c) {
-  if (c.agent.empty()) return std::nullopt;
   const auto& colour = agent::colourOf(c);
   Label l;
   l.text = c.agent;
@@ -85,6 +84,19 @@ inline Outline forCard(bool highlighted, const agent::Claim* claim) {
   o.fallback = highlighted ? Paint::kActive : Paint::kInactive;
   o.paint = claim ? Paint::kWindow : o.fallback;
   if (claim) o.label = agentLabel(*claim);
+  return o;
+}
+
+// A window group's card: a solid frame in its title bar's colour (`titlebar_rgba`, made opaque),
+// general:border_size wide, so the title bar runs on down its sides and along its bottom around
+// its see-through body. A picked or selected group, or one a dragged card would join, wears a
+// window card's highlight (forCard) instead.
+inline Outline forGroupCard(bool highlighted, uint32_t titlebar_rgba) {
+  if (highlighted) return forCard(true, nullptr);
+  Outline o;
+  o.paint = Paint::kFixed;
+  o.rgba = titlebar_rgba | 0xFFu;
+  o.full = true;
   return o;
 }
 

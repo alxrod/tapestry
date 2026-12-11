@@ -38,6 +38,9 @@ checks. Contributors and agents working on the code: see [AGENTS.md](../AGENTS.m
   glides to the card of the app's window you used last, then leaves the Map with just that
   window. This applies to apps that open a new window for each launch, such as a terminal or a
   browser, as well (`hyprctl tapestry-map app ID...`, with the window classes the app can have).
+  Clicking a notification while the Map is open does the same with the window that sent it: the
+  Map glides to its card, then leaves with just that window (`hyprctl tapestry-map window ADDR`).
+  A sender on another workspace, or a click with the Map closed, is focused as Omarchy does.
 - **Window groups**: Shift+click or Shift+marquee cards in the Map and let go of Shift to gather
   them into a named group, one card with its own Map inside. Groups nest. See
   [Window groups](#window-groups).
@@ -592,8 +595,9 @@ workspaces (dwindle, scrolling, floating) and the Map are unchanged.
   keeps any other change made to the bar meanwhile. `tapestry bar glasses` and `bar laptop`
   do the same by hand, to try it without the glasses. The notifications are Omarchy's own: `enable`
   installs `tapestry.notifications`, a shell plugin that subclasses the built-in one and only
-  moves the deck while the bar is gathered, and lets passkey-push's sign-in notification through
-  Do Not Disturb; `disable` gives Omarchy's back. `tests/notifications_quiet_test.sh` (run by
+  moves the deck while the bar is gathered, lets passkey-push's sign-in notification through
+  Do Not Disturb, and takes a click to the Map while it is open (see the Map, above); `disable`
+  gives Omarchy's back. `tests/notifications_quiet_test.sh` (run by
   hand: quickshell, a headless sway) checks the plugin against the installed Omarchy one, loaded
   as the desktop loads it (Omarchy's shell directory as the config root, with its
   `OmarchyLoadPatch` pragma, which loads Omarchy's files as `qs://`) and with plain `file://` URLs.
@@ -802,8 +806,9 @@ A coding agent that works in an app window claims it, and the window gets the ag
 border in the agent's colour, focused or not, with the agent's name on a tab above its top-left
 corner. Each agent has its own colour while it works, shared by all its windows: yellow, purple,
 red, blue, orange, pink or cyan, from its name, and never one another agent working at the same
-time has (past seven at once, colours repeat; the tabs still tell them apart). An agent claiming
-with no name gets deskpilot's mint (`#7CF0B0`) and no tab. The tab is deep enough in each colour
+time has (past seven at once, colours repeat; the tabs still tell them apart). Every claim names
+its agent, so every claimed window has its tab: the plugin refuses a claim without a name. The
+tab is deep enough in each colour
 for its white text to read; it isn't drawn on a window too narrow for it, or in fullscreen.
 While it is claimed the window doesn't take focus when its app
 activates it, and keeps drawing while it is hidden, so the agent's work never pulls the user away.
@@ -811,12 +816,11 @@ These are the plugin's requests; an agent uses them through `tapestry agent` (se
 Built for Hyprland 0.56 (Omarchy 4.5), the plugin refuses them all, as agent computer use is off there.
 
 ```sh
-hyprctl tapestry-agent claim 0x55d0c3a1b2c0 claude   # address as `hyprctl clients` prints it
-hyprctl tapestry-agent mark 0x55d0c3a1b2c0 640 360   # an action, at a window-local point (optional)
+hyprctl tapestry-agent claim 0x55d0c3a1b2c0 nyc-flights  # address as `hyprctl clients` prints it, and the agent's name
+hyprctl tapestry-agent mark 0x55d0c3a1b2c0 nyc-flights 640 360  # an action, at a window-local point (optional)
 hyprctl tapestry-agent release 0x55d0c3a1b2c0
-hyprctl tapestry-agent claim-pid 12345 3             # a process the agent just started, and its workspace
-hyprctl tapestry-agent claim-pid 12345 3 force       # ...its window the agent's even while the user is in that process
-hyprctl tapestry-agent hold 0x55d0c3a1b2c0           # a claim with no idle limit (a page opened for the user)
+hyprctl tapestry-agent claim-pid 12345 nyc-flights 3        # a process the agent just started, and its workspace
+hyprctl tapestry-agent claim-pid 12345 nyc-flights 3 force  # ...its window the agent's even while the user is in that process
 hyprctl tapestry-agent cards 3                       # workspace 3's Map cards, as JSON
 hyprctl tapestry-agent place 0x55d0c3a1b2c0 -4000 0  # a Map-only card's top-left, in Map world units
 hyprctl tapestry-agent present 0x55d0c3a1b2c0 beside 0x55d0c3a1c000  # into the working set, right of it
@@ -828,13 +832,20 @@ hyprctl tapestry-agent group-close 3 g4              # close every window in it
 hyprctl tapestry-agent place 3 g4 -4000 0            # group g4's card, in its parent's Map
 ```
 
-Each replies `ok`, `no such window`, or its usage (`cards` and `place` reply JSON, below). A claim
-ends on `release`, when the window closes, or after two minutes without a `claim` or `mark`
-(a held one, `hold`, only on `release` or when the window closes); a `mark` on an unclaimed window claims it
-again. Ending a claim puts back only what tapestry set: window rules and `set_prop` values are
-never touched. Unloading the plugin ends every claim. `hyprctl tapestry-status` lists the claims
-under `agent_claims`, with each one's ring colour (`"colour": "#FFD43B"`), its age and the time
-since its last action.
+Each replies `ok`, `no such window`, or its usage (`cards` and `place` reply JSON, below). `claim`,
+`mark` and `claim-pid` name the agent: one word of 1 to 64 letters, digits, dots, dashes and
+underscores, starting with a letter or digit. Without one, or with any other, the reply is the
+usage, so no window is ever an unnamed agent's. A claim ends on `release`, when the window closes,
+or after two minutes without a `claim` or `mark` on it: a window the agent opened as much as one
+it claimed, so the ring never outlasts the agent's work. `plugin:tapestry:agent_claim_idle_s` sets
+that limit, in seconds (120 by default; at least 1). A `mark` on an unclaimed window claims it again
+under the marking agent's name, and a claim or mark under another name renames the claim. Ending a
+claim puts back only what tapestry set: window rules and `set_prop` values are never touched; a
+hidden window goes back to sleep, as Hyprland leaves any hidden window, so its card in the Map
+shows the last frame it drew until it is shown or acted on again. Unloading the plugin ends every
+claim. `hyprctl tapestry-status` lists the claims under `agent_claims`, with each one's agent, ring
+colour (`"colour": "#FFD43B"`), its age, the time since its last action and the time left before
+the idle limit releases it (`expires_in_s`).
 
 - **In the Map** a claimed window's card wears the ring and the name tab at full width, selected or
   not. A `mark`
@@ -842,8 +853,8 @@ since its last action.
   out over the 8 s after it. The point is in logical px from the top-left of the window's geometry
   (its content, without client-side shadows). A `mark` with no point, or a plain `claim`, shows the
   ring alone.
-- **`claim-pid PID [WORKSPACE]`** marks a process the agent just started, for 30 s: the next
-  window it opens is the agent's, and claimed (below). With a workspace (the agent's home
+- **`claim-pid PID AGENT [WORKSPACE]`** marks a process the agent just started, for 30 s: the
+  next window it opens is that agent's, and claimed under its name (below). With a workspace (the agent's home
   tapestry), that window opens there; without one it opens where it would anyway, and on a
   tapestry goes Map-only there. With `force` the window is the agent's even while the user's
   focused window belongs to that same process: a browser runs every window from one main process,
@@ -855,16 +866,10 @@ since its last action.
   or `set_prop` value for the border colour, focus on activate or render-unfocused on the same
   window takes precedence: on such a window the ring and the Map's cursor take that border colour
   instead of the agent's, and an activating app may still take focus.
-- **`hold ADDR`** claims the window, keeping any agent name, with no idle limit. Without it a
-  claimed Map-only window goes back to sleep two minutes after the agent's last action, as Hyprland
-  leaves any hidden window: its card in the Map stops updating and its ring goes. `tapestry agent
-  open` holds the window it opens, so a page the agent opened for the user (a clock, live prices)
-  stays drawing in the Map however long the user takes to look. `hyprctl tapestry-status` shows
-  `"held"` on each claim.
 - **`cards WORKSPACE`** replies a JSON array: every window with a card on that tapestry's Map,
   open or closed, in the Map's card order, each `{"address","class","title","pid","workspace",
   "state","claimed","agent","placed","window_group","x","y","w","h"}`. `state` is `working` (in the working
-  set) or `map` (Map-only); `agent` is the claiming agent's name, or null (unclaimed or unnamed);
+  set) or `map` (Map-only); `agent` is the claiming agent's name, or null (unclaimed);
   `placed` says an agent placed the card and the user hasn't dragged it since. `window_group` is
   the [window group](#window-groups) holding the window (`"g3"`), or null at the top (the group
   `tapestry agent --group` files a window into). A window in a group is listed after the
@@ -958,7 +963,7 @@ The agent's windows stay in the Map and off the user's focus:
   without a workspace, or the window it follows gone); on a tapestry it arrives Map-only, like a
   claimed window above. X11 menus and tooltips (override-redirect windows) are never the agent's.
   Hyprland's `movewindow` events report where such a window went. It never takes focus, dialogs included. It is claimed as it opens, like `claim`, for the
-  agent holding the window it follows (unnamed for a `claim-pid` window): it gets the agent ring,
+  agent holding the window it follows, or the `claim-pid` mark's agent: it gets the agent ring and tab,
   its app can't take focus by activating it, and the claim ends like any other. That claim
   carries the agent action the window came from rather than counting as a new one, so windows
   opening one after another don't keep each other matching past those 8 s.
@@ -1197,7 +1202,8 @@ Each start and end is noted in `~/.local/state/tapestry/xreal-plug.log`.
 A coding agent started from a tapestry workspace (Omarchy's default agent in a terminal, a T3 Code
 thread) can act on the app windows there through the `tapestry agent` verbs; one started anywhere
 else (a T3 Code thread whose window is on another machine, an ssh session, a cron job) attaches a
-tapestry first (`tapestry agent attach`, below). Input goes through
+tapestry first. Every agent names itself before it claims anything (`tapestry agent attach --name
+NAME`, below): the name is the label on each window it works in. Input goes through
 [deskpilot](https://github.com/agent-labs-dev/deskpilot)'s Hyprland plugin straight to the target
 window's own pointer and keyboard, so your cursor and focus never move; the tapestry plugin rings
 the windows the agent is working in (see [Windows an agent is using](#windows-an-agent-is-using)
@@ -1227,8 +1233,8 @@ Without it an agent would get half the feature, claims and the ring but no click
 
 ```sh
 tapestry agent home                          # the tapestry workspace the agent was started from
-tapestry agent attach [--workspace N] [--name NAME]  # give a session started elsewhere a home
-tapestry agent detach                        # release its claimed windows and forget its home
+tapestry agent attach --name NAME [--workspace N]  # every agent's first step: its name, and a home
+tapestry agent detach                        # every agent's last: release its windows, forget its home
 tapestry agent window [--json]               # the agent's own terminal window, the home's
 tapestry agent open [--map | --working] [--group G] [--app] [--json] [--] URL | CMD [ARGS...]
                                              # a new browser window (or app) as the agent's: map mode
@@ -1248,8 +1254,8 @@ tapestry agent present ADDR... [--beside ADDR] [--focus]
                                              # place --working, for each
 tapestry agent stow ADDR...                  # place --map, for each: back to the Map
 tapestry agent close ADDR...                 # close windows of the home
-tapestry agent claim ADDR [NAME]             # ring a window as the agent's
-tapestry agent claim --home ADDR [NAME]      # ...and move it to the agent's home, silently
+tapestry agent claim ADDR                    # ring a window as the agent's, under its name
+tapestry agent claim --home ADDR             # ...and move it to the agent's home, silently
 tapestry agent claim --pid PID               # ...or the next window that process opens, there
 tapestry agent release ADDR                  # stop
 tapestry agent click ADDR X Y [--button left|right|middle]
@@ -1296,8 +1302,9 @@ browser its running main processes first, before anything starts, then the start
 its name whose parent isn't one too), since a running browser hands the new window to its main
 process. The plugin then opens the window Map-only on the home, claimed and ringed, whatever the
 user is focused on. The first new window of a marked process, or of one the started process
-started, is the one: moved home silently (as `claim --home`) if it landed elsewhere, and held
-(`hold`), so it stays ringed and drawing in the Map until it closes or is released. A window that
+started, is the one: moved home silently (as `claim --home`) if it landed elsewhere, and claimed
+under the agent's name, so it is labelled from the moment it opens. Like any claim it is released
+two minutes after the agent's last action on it. A window that
 arrived in the working set all the same is moved back to the Map (as `stow`). With `--json`
 it prints the window's card, as `cards --json` does. No window within 15 seconds: exit 4. A cold
 start waits longer, up to
@@ -1417,9 +1424,9 @@ agent favoured:
 
 Every skill Tapestry ships is linked the same way, each on its own; a new one is one more name in
 `SKILLS` (`bin/tapestry`), `TAPESTRY_SKILLS` (`CMakeLists.txt`) and the package contents in
-`ci/linux-check-container.sh`. `tapestry-agent` teaches the steps: check `tapestry agent home` first (on exit 4,
-`tapestry agent attach`, and `detach` when done; hypruse as usual only when attach finds no
-tapestry either), look with `tapestry agent hypruse`, claim a window the app already has or
+`ci/linux-check-container.sh`. `tapestry-agent` teaches the steps: `tapestry agent attach --name
+NAME` first, every time (hypruse as usual only when attach finds no tapestry), `release` each
+window when done with it and `detach` when the task is done, look with `tapestry agent hypruse`, claim a window the app already has or
 launch one in the background and `claim --home` it, then click and type only through
 `tapestry agent`. It has Codex ask once for the `["tapestry", "agent"]` prefix outside the
 sandbox, and, when Codex's approval policy rejects that request outright, ask the user to choose
@@ -1492,9 +1499,17 @@ another Codex session reached too, isn't kept: which session ran the command isn
 `HYPRLAND_INSTANCE_SIGNATURE` (a service's environment) the live Hyprland instance with the newest
 `hyprland.lock` is used.
 
-**Agents started elsewhere.** An agent no tapestry window started has no home to find (exit 4,
-whose message says to attach): a T3 Code thread whose window is on another machine, an ssh
-session, a cron job, any service's agent. `tapestry agent attach` gives its session one:
+**Attaching: a name, and a home for agents started elsewhere.** Every claim carries the agent's
+name, and the verbs that claim or act on a window (`claim`, `open`, `click`, `type`,
+`hypruse click_ui`) refuse with exit 1 until the agent has one: they say to run `tapestry agent
+attach --name NAME`. So attaching is every agent's first step. The name is a short label for the
+task (`nyc-flights`), one word of 1 to 64 letters, digits, dots, dashes and underscores, starting
+with a letter or digit, and it is never made up: a label from the process (`claude-4242`) would
+name the process, not the work. `TAPESTRY_AGENT_NAME=NAME` names an agent inline instead, over its
+session's; that is the way for an agent whose session attach can't tell (below). An agent no
+tapestry window started also has no home to find (exit 4, whose message says to attach): a T3 Code
+thread whose window is on another machine, an ssh session, a cron job, any service's agent.
+`tapestry agent attach` gives its session one too:
 
 - **Which tapestry.** `--workspace N`, else `TAPESTRY_AGENT_WORKSPACE`, else the session's
   attached workspace while it is still a tapestry (attach is idempotent), else the first that is a
@@ -1505,8 +1520,9 @@ session, a cron job, any service's agent. `tapestry agent attach` gives its sess
   so one made for the agent would come and go and would need the tapestry layout forced on it, and
   in a tapestry its windows are Map-only cards, out of the working set, which the user can watch
   and take over.
-- **What it prints.** On stdout only `export TAPESTRY_AGENT_WORKSPACE=N`, for
-  `eval "$(tapestry agent attach)"` in a shell that runs on; on stderr which workspace and why.
+- **What it prints.** On stdout only `export TAPESTRY_AGENT_WORKSPACE=N` and
+  `export TAPESTRY_AGENT_NAME=NAME`, for `eval "$(tapestry agent attach --name NAME)"` in a shell
+  that runs on; on stderr which workspace and why.
 - **How later commands find it.** Most agents run each command in a fresh shell, where an exported
   variable is gone by the next one. So attach records the home in
   `$XDG_RUNTIME_DIR/tapestry/agent-attach/<pid>-<start time>`, keyed on the session's anchor: from
@@ -1519,16 +1535,19 @@ session, a cron job, any service's agent. `tapestry agent attach` gives its sess
   inheriting the record. Under Codex, whose app server may run several threads' commands, the
   record is per thread too (`@<CODEX_THREAD_ID>`). A command whose own parent hosts many sessions
   (one a service manager runs directly) has no anchor: attach refuses with exit 1 and says to set
-  `TAPESTRY_AGENT_WORKSPACE` in the agent's environment instead.
-- **Claims.** While attached, `claim` and `claim --home` without a name claim under the session's
-  name (`--name`, else the anchor's command and pid, such as `claude-4242`).
+  `TAPESTRY_AGENT_WORKSPACE` (and `TAPESTRY_AGENT_NAME`) in the agent's environment instead.
+- **Claims.** Every claim, mark and `claim-pid` carries the session's name, so every window the
+  agent opens, claims or acts on wears it. Attached again under another name, the session's claimed
+  windows take the new one.
 - **When the home goes.** If the attached workspace stops being a tapestry, or Hyprland deletes it
   (empty, and no monitor shows it), every verb exits 4 saying to attach again, which picks afresh.
-- **Detach.** `tapestry agent detach` releases the windows claimed under the session's name (they
-  stay open), forgets the record and prints `unset TAPESTRY_AGENT_WORKSPACE`. A claim made without
-  the name (a click on a window whose claim had lapsed) lapses on its own, two minutes after its
-  last action. Attach and detach drop the records of sessions that ended, and take a lock
-  (`flock`), so two commands of one session attach once.
+- **Releasing.** `tapestry agent release ADDR` lets go of one window the agent is done with;
+  `tapestry agent detach`, every agent's last step, releases every window claimed under its name
+  (`TAPESTRY_AGENT_NAME`, else the session's; they stay open), forgets the record and prints
+  `unset TAPESTRY_AGENT_WORKSPACE TAPESTRY_AGENT_NAME`. An agent that stops without either leaves
+  nothing behind for long: each claim is released two minutes after the agent's last action on it
+  (`plugin:tapestry:agent_claim_idle_s`). Attach and detach drop the records of sessions that ended,
+  and take a lock (`flock`), so two commands of one session attach once.
 - **Input.** Nothing else changes: `click` and `type` go to the window through deskpilot's hidden
   input, and `tapestry agent hypruse` runs `launch` and `click_ui` only with `--background`,
   whatever `HYPRUSE_BACKGROUND` the agent's environment has (a call's own `--background` wins over
@@ -1537,10 +1556,10 @@ session, a cron job, any service's agent. `tapestry agent attach` gives its sess
 
 | Exit | Meaning |
 | --- | --- |
-| 4 | No home: not started from a tapestry, and no workspace attached (`tapestry agent attach`) |
+| 4 | No home: not started from a tapestry, and no workspace attached (`tapestry agent attach --name NAME`) |
 | 5 | Run `tapestry agent` outside the agent's sandbox: Hyprland can't be reached, or the sandbox has a process list of its own |
 | 6 | `hypruse` only: hypruse found no result (its own exit 4), e.g. a `launch` or `wait_for` timed out |
-| 1 | Anything else refused: the reason is on stderr. On Hyprland 0.56 (Omarchy 4.5) every verb refuses so, before it looks for the home: computer use needs Omarchy 4.6 or newer |
+| 1 | Anything else refused: the reason is on stderr. A verb that claims or acts on a window with no name for the agent says to run `tapestry agent attach --name NAME`. On Hyprland 0.56 (Omarchy 4.5) every verb refuses so, before it looks for the home: computer use needs Omarchy 4.6 or newer |
 
 **deskpilot** is installed per user with `uv tool install`, pinned to one commit (`DESKPILOT_PIN`
 in `bin/tapestry`) of tapestry's fork, `alxrod/deskpilot` (its `focus-borrow` branch): upstream plus
@@ -1650,8 +1669,9 @@ afterwards.
 
 **The tour's events.** The plugin posts the Map's state changes to Hyprland's event socket, so the
 tour never polls: `tapestry>>map-open,WS`; `tapestry>>map-close,WS,HOW,ADDR...`, where HOW is
-`pick`, `super-pick` (SUPER-clicks or `SUPER+A`), `marquee`, `dismiss` or `launch` and the addresses are the resulting working
-set; `tapestry>>map-pan,WS` at the end of a pan gesture, and at most twice a second while a mouse
+`pick`, `super-pick` (SUPER-clicks or `SUPER+A`), `marquee`, `dismiss`, `launch` or `notification`
+and the addresses are the resulting working set; `tapestry>>map-pan,WS` at the end of a pan
+gesture, and at most twice a second while a mouse
 wheel turns (a wheel has no end); `tapestry>>card-moved,WS,ADDR` at the release of a card drag
 that changed its bounds; and `tapestry>>row-scroll,WS` when a row swipe settles, and when keyboard
 focus (`SUPER+arrows`) scrolls the row to the focused window; `tapestry>>row-full-width,WS` and
@@ -1775,7 +1795,7 @@ rather than send it again; if the put-back doesn't hold, the error says to check
 | `canvas-core/` | The canvas engine (pure C++20, from HoloDesk's layout core) and its tests |
 | `src/` | The Hyprland plugin: `tapestry` layout, Map session, input, rendering |
 | `lua/tapestry.lua` | Loaded through Omarchy's toggles folder; loads the plugin and binds keys |
-| `shell/notifications/` | The notifications shell plugin: Omarchy's own, top-center in glasses mode |
+| `shell/notifications/` | The notifications shell plugin: Omarchy's own, top-center in glasses mode; a click with the Map open brings the sender's window |
 | `shell/dock/` | The dock shell plugin: Omarchy's own, never shown on a tapestry |
 | `shell/omnibar/` | The menu shell plugin: the omnibar on tapestries, Omarchy's own menu elsewhere; also its Jev server (`server/`, not packaged) and plan |
 | `shell/welcome/` | The welcome window shell plugin: setup checklist, practice windows and the guided tour (`tour.js`) |

@@ -3036,35 +3036,47 @@ void TestAgentCommandParsing() {
   CHECK(!parseAddress("0x55zz"));
   CHECK(!parseAddress("pid:123"));
 
-  auto c = parseCommand(" claim 0xabc claude code \n");
-  CHECK(c && c->verb == Verb::kClaim && c->address == 0xabc && c->agent == "claude code");
-  c = parseCommand("claim address:0xabc");
-  CHECK(c && c->verb == Verb::kClaim && c->address == 0xabc && c->agent.empty());
-  c = parseCommand("claim 0xabc " + std::string(100, 'a'));
+  // Every verb that claims names its agent: one word, a validAgentName.
+  auto c = parseCommand(" claim 0xabc nyc-flights \n");
+  CHECK(c && c->verb == Verb::kClaim && c->address == 0xabc && c->agent == "nyc-flights");
+  c = parseCommand("claim address:0xabc helper.1_b");
+  CHECK(c && c->verb == Verb::kClaim && c->address == 0xabc && c->agent == "helper.1_b");
+  c = parseCommand("claim 0xabc " + std::string(kMaxAgentName, 'a'));
   CHECK(c && c->agent.size() == kMaxAgentName);
+  CHECK(!parseCommand("claim 0xabc"));  // no name: the usage, never an unnamed claim
+  CHECK(!parseCommand("claim 0xabc " + std::string(kMaxAgentName + 1, 'a')));
+  CHECK(!parseCommand("claim 0xabc claude code"));
+  CHECK(!parseCommand("claim 0xabc -codex"));
+  CHECK(!parseCommand("claim 0xabc .hidden"));
+  CHECK(!parseCommand("claim 0xabc caf\xc3\xa9"));
+  CHECK(!parseCommand("claim 0xabc a/b"));
+  CHECK(validAgentName("a") && validAgentName("9-x.y_z") && !validAgentName("") && !validAgentName("_x"));
   c = parseCommand("release 0xabc");
   CHECK(c && c->verb == Verb::kRelease && c->address == 0xabc);
   CHECK(!parseCommand("release 0xabc extra"));
-  c = parseCommand("mark 0xabc");
-  CHECK(c && c->verb == Verb::kMark && !c->point);
-  c = parseCommand("mark 0xabc 12.5 -3");
-  CHECK(c && c->verb == Verb::kMark && (c->point == APoint{12.5, -3}));
-  CHECK(!parseCommand("mark 0xabc 12"));
-  CHECK(!parseCommand("mark 0xabc 12 y"));
-  CHECK(!parseCommand("mark 0xabc 1 2 3"));
-  c = parseCommand("claim-pid 4242");
-  CHECK(c && c->verb == Verb::kClaimPid && c->pid == 4242 && !c->workspace);
+  c = parseCommand("mark 0xabc claude");
+  CHECK(c && c->verb == Verb::kMark && c->agent == "claude" && !c->point);
+  c = parseCommand("mark 0xabc claude 12.5 -3");
+  CHECK(c && c->verb == Verb::kMark && c->agent == "claude" && (c->point == APoint{12.5, -3}));
+  CHECK(!parseCommand("mark 0xabc"));
+  CHECK(!parseCommand("mark 0xabc 12.5 -3"));  // a point where the name goes: "-3" isn't one
+  CHECK(!parseCommand("mark 0xabc claude 12"));
+  CHECK(!parseCommand("mark 0xabc claude 12 y"));
+  CHECK(!parseCommand("mark 0xabc claude 1 2 3"));
+  c = parseCommand("claim-pid 4242 claude");
+  CHECK(c && c->verb == Verb::kClaimPid && c->pid == 4242 && c->agent == "claude" && !c->workspace);
   // With the agent's home workspace, where the process's next window goes.
-  c = parseCommand("claim-pid 4242 3");
-  CHECK(c && c->verb == Verb::kClaimPid && c->pid == 4242 && c->workspace == 3);
-  CHECK(!parseCommand("claim-pid 4242 0"));
-  CHECK(!parseCommand("claim-pid 4242 -1"));
-  CHECK(!parseCommand("claim-pid 4242 three"));
-  CHECK(!parseCommand("claim-pid 4242 3 4"));
-  // hold, cards and place.
-  c = parseCommand("hold 0xabc");
-  CHECK(c && c->verb == Verb::kHold && c->address == 0xabc);
-  CHECK(!parseCommand("hold 0xabc x"));
+  c = parseCommand("claim-pid 4242 claude 3");
+  CHECK(c && c->verb == Verb::kClaimPid && c->pid == 4242 && c->agent == "claude" && c->workspace == 3);
+  CHECK(!parseCommand("claim-pid 4242"));
+  CHECK(!parseCommand("claim-pid 4242 claude 0"));
+  CHECK(!parseCommand("claim-pid 4242 claude -1"));
+  CHECK(!parseCommand("claim-pid 4242 claude three"));
+  CHECK(!parseCommand("claim-pid 4242 claude 3 4"));
+  // `hold` is gone: every claim lapses for being idle (the window an agent opened too).
+  CHECK(!parseCommand("hold 0xabc"));
+  CHECK(!parseCommand("hold 0xabc claude"));
+  // cards and place.
   c = parseCommand("cards 3");
   CHECK(c && c->verb == Verb::kCards && c->workspace == 3);
   CHECK(!parseCommand("cards"));
@@ -3092,14 +3104,14 @@ void TestAgentCommandParsing() {
   CHECK(c && c->verb == Verb::kStow && c->address == 0xabc);
   CHECK(!parseCommand("stow 0xabc 0xdef"));
   // force: the window is the agent's even while the user is in that process (agent open).
-  c = parseCommand("claim-pid 4242 3 force");
+  c = parseCommand("claim-pid 4242 claude 3 force");
   CHECK(c && c->verb == Verb::kClaimPid && c->pid == 4242 && c->workspace == 3 && c->force);
-  c = parseCommand("claim-pid 4242 force");
-  CHECK(c && c->pid == 4242 && !c->workspace && c->force);
-  CHECK(!parseCommand("claim-pid 4242 3")->force);
+  c = parseCommand("claim-pid 4242 claude force");
+  CHECK(c && c->pid == 4242 && c->agent == "claude" && !c->workspace && c->force);
+  CHECK(!parseCommand("claim-pid 4242 claude 3")->force);
   CHECK(!parseCommand("claim-pid force"));
-  CHECK(!parseCommand("claim-pid 4242 3 force force"));
-  CHECK(!parseCommand("claim-pid 4242 3 4 force"));
+  CHECK(!parseCommand("claim-pid 4242 claude 3 force force"));
+  CHECK(!parseCommand("claim-pid 4242 claude 3 4 force"));
   CHECK(!parseCommand("claim-pid 0"));
   CHECK(!parseCommand("claim-pid -5"));
   CHECK(!parseCommand("claim-pid 12x"));
@@ -3113,15 +3125,9 @@ void TestAgentCommandParsing() {
   CHECK(!parseAddress("0x10000000000000000"));  // 17 hex digits: past 64 bits
   CHECK(!parseCommand("claim 0x10000000000000000"));
 
-  // A long name is cut on a character boundary: 63 ASCII bytes, then a 2-byte "é" that would
-  // straddle the 64-byte limit, goes whole; one that fits stays.
-  c = parseCommand("claim 0xabc " + std::string(63, 'a') + "\xC3\xA9tail");
-  CHECK(c && c->agent == std::string(63, 'a'));
-  c = parseCommand("claim 0xabc " + std::string(62, 'a') + "\xC3\xA9tail");
-  CHECK(c && c->agent == std::string(62, 'a') + "\xC3\xA9");
-  // A 4-byte emoji starting at byte 62 goes whole too.
-  c = parseCommand("claim 0xabc " + std::string(62, 'a') + "\xF0\x9F\xA4\x96");
-  CHECK(c && c->agent == std::string(62, 'a'));
+  // A name is never cut to fit: one too long, or with a character outside the set, is the usage.
+  CHECK(!parseCommand("claim 0xabc " + std::string(63, 'a') + "\xC3\xA9"));
+  CHECK(!parseCommand("claim 0xabc " + std::string(62, 'a') + "\xF0\x9F\xA4\x96"));
   CHECK(jsonEscape("a\"b\\c\nd") == "a\\\"b\\\\c d");
 }
 
@@ -3202,8 +3208,8 @@ void TestAgentClaims() {
 
   // A claim records the agent and the time; claiming again is an action, not a new claim.
   CHECK(s.claim(0xa, "claude", 1000));
-  CHECK(!s.claim(0xa, "", 5000));
-  CHECK(s.find(0xa) && s.find(0xa)->agent == "claude");  // an unnamed repeat keeps the name
+  CHECK(!s.claim(0xa, "claude", 5000));
+  CHECK(s.find(0xa) && s.find(0xa)->agent == "claude");
   CHECK(s.find(0xa)->claimed_ms == 1000 && s.find(0xa)->last_action_ms == 5000);
   CHECK(s.expire(1000 + kClaimIdleMs).empty());  // the repeat claim restarted the idle time
   CHECK(!s.claim(0xa, "codex", 6000));
@@ -3219,18 +3225,19 @@ void TestAgentClaims() {
   CHECK(s.nextExpiry() == 60000 + kClaimIdleMs);
 
   // A mark refreshes the idle time and keeps where and when.
-  CHECK(!s.mark(0xb, APoint{10, 20}, 100000));
+  CHECK(!s.mark(0xb, "claude", APoint{10, 20}, 100000));
   CHECK(s.find(0xb)->last_action_ms == 100000);
   CHECK(s.find(0xb)->mark && (s.find(0xb)->mark->point == APoint{10, 20}) && s.find(0xb)->mark->at_ms == 100000);
   CHECK(s.expire(60000 + kClaimIdleMs).empty());
   CHECK(markShowing(*s.find(0xb), 100000 + kMarkFadeMs - 1));
   CHECK(!markShowing(*s.find(0xb), 100000 + kMarkFadeMs));
-  CHECK(!s.mark(0xb, std::nullopt, 101000));
+  CHECK(!s.mark(0xb, "claude", std::nullopt, 101000));
   CHECK(s.find(0xb)->mark && !s.find(0xb)->mark->point && s.find(0xb)->mark->at_ms == 101000);
 
-  // A mark on an unclaimed (or expired) window claims it first: the claim heals.
-  CHECK(s.mark(0xa, APoint{1, 2}, 200000));
-  CHECK(s.find(0xa) && s.find(0xa)->agent.empty() && s.find(0xa)->claimed_ms == 200000);
+  // A mark on an unclaimed (or expired) window claims it first, under the marking agent's name: the
+  // claim heals, labelled.
+  CHECK(s.mark(0xa, "codex", APoint{1, 2}, 200000));
+  CHECK(s.find(0xa) && s.find(0xa)->agent == "codex" && s.find(0xa)->claimed_ms == 200000);
 
   // The last action on each claimed window, for "acted on in the last 8 s".
   CHECK(s.lastActionAt(0xa) == 200000.0 && s.lastActionAt(0xb) == 101000.0);
@@ -3244,41 +3251,48 @@ void TestAgentClaims() {
   CHECK(!s.release(0xa));
   CHECK(!s.find(0xa));
 
-  // A pid mark is taken by the first window its process opens, once, with its workspace.
-  s.claimPid(4242, 300000);
+  // A pid mark is taken by the first window its process opens, once, with its agent and workspace.
+  s.claimPid(4242, "claude", 300000);
   CHECK(!s.takePidMark(1, 300000));
   const auto taken = s.takePidMark(4242, 300000 + kPidMarkMs - 1);
-  CHECK(taken && !taken->workspace);
+  CHECK(taken && !taken->workspace && taken->agent == "claude");
   CHECK(!s.takePidMark(4242, 300000 + kPidMarkMs - 1));
-  s.claimPid(4242, 300000, 3);
+  s.claimPid(4242, "claude", 300000, 3);
   const auto taken_ws = s.takePidMark(4242, 300000);
   CHECK(taken_ws && taken_ws->workspace == 3);
   // It lapses kPidMarkMs after it was set (marking again starts it over), taken or not.
-  s.claimPid(4242, 300000);
-  s.claimPid(4242, 305000);
+  s.claimPid(4242, "claude", 300000);
+  s.claimPid(4242, "claude", 305000);
   CHECK(!s.takePidMark(4242, 305000 + kPidMarkMs));
   CHECK(s.pidMarks().empty());
-  s.claimPid(4242, 305000);
+  s.claimPid(4242, "claude", 305000);
   const auto later = s.expire(305000 + kPidMarkMs - 1);
   CHECK(later.size() == 1 && later[0] == 0xb);  // idle since 101000
   CHECK(s.pidMarks().size() == 1);
   CHECK(s.expire(305000 + kPidMarkMs).empty() && s.pidMarks().empty());
 
-  // A held claim (a page the agent opened for the user) doesn't lapse for being idle, and doesn't
-  // set the expiry timer; release ends it.
+  // The idle limit is configurable (plugin:tapestry:agent_claim_idle_s), never under a second, and
+  // ends every claim alike: a window the agent opened (a claim made as it opened) as much as one it
+  // claimed by hand.
   ClaimStore h;
-  CHECK(h.hold(0xe, 500000));
-  CHECK(h.find(0xe)->held && !h.nextExpiry());
-  CHECK(h.expire(500000 + 10 * kClaimIdleMs).empty() && h.find(0xe));
+  CHECK(h.idleMs() == kClaimIdleMs);
+  h.setIdleMs(30000);
+  CHECK(h.idleMs() == 30000);
+  h.claim(0xe, "x", 500000, 499000);
+  h.markOpened(0xe, 500000);
   h.claim(0xf, "x", 500000);
-  CHECK(h.nextExpiry() == 500000 + kClaimIdleMs);
-  CHECK(!h.hold(0xf, 500100) && h.find(0xf)->held && h.find(0xf)->agent == "x");
-  CHECK(h.release(0xe) && !h.find(0xe));
+  CHECK(h.nextExpiry() == 499000 + 30000.0);
+  CHECK(h.expire(499000 + 30000 - 1).empty());
+  const auto opened_ended = h.expire(499000 + 30000);
+  CHECK(opened_ended.size() == 1 && opened_ended[0] == 0xe && !h.find(0xe) && h.find(0xf));
+  CHECK(h.expire(500000 + 30000).size() == 1 && h.claims().empty() && !h.nextExpiry());
+  h.setIdleMs(0);
+  CHECK(h.idleMs() == 1000);
 
   // Plugin exit: every claim ends.
   s.claim(0xc, "x", 400000);
   s.claim(0xd, "y", 400000);
-  s.claimPid(7, 400000);
+  s.claimPid(7, "x", 400000);
   const auto all = s.releaseAll();
   CHECK(all.size() == 2 && s.claims().empty() && s.pidMarks().empty() && !s.nextExpiry());
 }
@@ -3292,7 +3306,7 @@ void TestAgentWindowsOpen() {
   ClaimStore s;
   s.claim(kClaimed, "claude", 1000);
   s.claim(kOther, "claude", 1500);
-  s.mark(kClaimed, std::nullopt, 2000);  // kClaimed acted on last
+  s.mark(kClaimed, "claude", std::nullopt, 2000);  // kClaimed acted on last
 
   // The same process opens a window within 8 s of an action: it goes where the window acted on
   // last is, without focus.
@@ -3333,46 +3347,47 @@ void TestAgentWindowsOpen() {
 
   // A process the agent just started: its first window takes the pid mark and goes to the mark's
   // workspace; the next one is the user's.
-  s.claimPid(700, 3000, 4);
+  s.claimPid(700, "research", 3000, 4);
   d = decideOpen(s, 700, 0, claimed, 0, std::nullopt, 3500);
-  CHECK(d.belongs_to_agent && !d.follow && d.workspace == 4 && d.agent.empty());  // a mark names no agent
+  CHECK(d.belongs_to_agent && !d.follow && d.workspace == 4 && d.agent == "research");  // the mark's agent
   d = decideOpen(s, 700, 0, claimed, 0, std::nullopt, 3600);
   CHECK(!d.belongs_to_agent);
   // Without a workspace it only opens without focus, where it opens.
-  s.claimPid(701, 3000);
+  s.claimPid(701, "claude", 3000);
   d = decideOpen(s, 701, 0, claimed, 0, std::nullopt, 3500);
   CHECK(d.belongs_to_agent && !d.follow && !d.workspace);
   // The mark is taken even when the user's focus refuses the window.
-  s.claimPid(702, 3000, 4);
+  s.claimPid(702, "claude", 3000, 4);
   d = decideOpen(s, 702, 0, claimed, 0, 702, 3500);
   CHECK(!d.belongs_to_agent && s.pidMarks().empty());
   // Forced, it wins over the user's focus in that process (a browser that runs every window from
   // one process, the user reading a page in it): on the mark's workspace, once.
-  s.claimPid(704, 3000, 4, true);
+  s.claimPid(704, "claude", 3000, 4, true);
   d = decideOpen(s, 704, 0, claimed, 0xf, 704, 3500);
   CHECK(d.belongs_to_agent && !d.follow && d.workspace == 4 && d.acted_ms == 3000 && s.pidMarks().empty());
+  CHECK(d.agent == "claude");
   d = decideOpen(s, 704, 0, claimed, 0xf, 704, 3600);
   CHECK(!d.belongs_to_agent);
   // Unforced, the same open stays the user's (as above), and a forced one lapses like any.
-  s.claimPid(704, 3000, 4);
+  s.claimPid(704, "claude", 3000, 4);
   d = decideOpen(s, 704, 0, claimed, 0xf, 704, 3500);
   CHECK(!d.belongs_to_agent);
-  s.claimPid(704, 3000, 4, true);
+  s.claimPid(704, "claude", 3000, 4, true);
   d = decideOpen(s, 704, 0, claimed, 0xf, 704, 3000 + kPidMarkMs);
   CHECK(!d.belongs_to_agent);
   // A forced mark goes to its workspace even when the process has a window the agent just acted
   // on: agent open asked for a new window at home.
-  s.mark(kClaimed, std::nullopt, 3400);
-  s.claimPid(100, 3400, 4, true);
+  s.mark(kClaimed, "claude", std::nullopt, 3400);
+  s.claimPid(100, "claude", 3400, 4, true);
   d = decideOpen(s, 100, 0, claimed, 0, 100, 3500);
   CHECK(d.belongs_to_agent && !d.follow && d.workspace == 4);
   // A lapsed mark doesn't count.
-  s.claimPid(703, 3000, 4);
+  s.claimPid(703, "claude", 3000, 4);
   d = decideOpen(s, 703, 0, claimed, 0, std::nullopt, 3000 + kPidMarkMs);
   CHECK(!d.belongs_to_agent);
   // The user in the followed window, or in its process, makes a window from it theirs: a portal
   // file chooser (process 500) the user opens from a claimed window opens normally.
-  s.mark(kClaimed, std::nullopt, 3700);
+  s.mark(kClaimed, "claude", std::nullopt, 3700);
   d = decideOpen(s, 500, kClaimed, claimed, kClaimed, 100, 3800);
   CHECK(!d.belongs_to_agent);
   d = decideOpen(s, 500, kClaimed, claimed, 0xf, 100, 3800);  // another window of process 100
@@ -3381,8 +3396,8 @@ void TestAgentWindowsOpen() {
   CHECK(d.belongs_to_agent && d.follow == kClaimed);
 
   // An acted-on window of the process comes before its pid mark (the mark is used up anyway).
-  s.claimPid(100, 4000, 9);
-  s.mark(kClaimed, std::nullopt, 4000);
+  s.claimPid(100, "claude", 4000, 9);
+  s.mark(kClaimed, "claude", std::nullopt, 4000);
   d = decideOpen(s, 100, 0, claimed, 0, std::nullopt, 4100);
   CHECK(d.belongs_to_agent && d.follow == kClaimed && !d.workspace && s.pidMarks().empty());
   CHECK(d.acted_ms == 4000);  // dated by the action it came from
@@ -3403,18 +3418,18 @@ void TestAgentWindowsOpen() {
   }
   CHECK(!decideOpen(b, 900, 0, shared, 0, std::nullopt, 10000 + kOpenFollowsActionMs).belongs_to_agent);
   // A real action on one of them restarts it; a dated claim never moves an action back.
-  b.claim(0x20, "", 19000);
+  b.claim(0x20, "claude", 19000);
   CHECK(b.lastActionAt(0x20) == 19000.0);
-  b.claim(0x20, "", 19500, 12000);
+  b.claim(0x20, "claude", 19500, 12000);
   CHECK(b.lastActionAt(0x20) == 19000.0);
   CHECK(decideOpen(b, 900, 0, shared, 0, std::nullopt, 19500).follow == Address{0x20});
   // A pid mark's window is dated by the mark.
-  b.claimPid(950, 20000, 2);
+  b.claimPid(950, "claude", 20000, 2);
   CHECK(decideOpen(b, 950, 0, shared, 0, std::nullopt, 21000).acted_ms == 20000);
   // A date after now is clamped to now, for a new claim and a repeat one alike.
-  b.claim(0x30, "", 30000, 31000);
+  b.claim(0x30, "claude", 30000, 31000);
   CHECK(b.lastActionAt(0x30) == 30000.0);
-  b.claim(0x30, "", 30500, 99000);
+  b.claim(0x30, "claude", 30500, 99000);
   CHECK(b.lastActionAt(0x30) == 30500.0);
 }
 
@@ -3428,15 +3443,15 @@ void TestAgentWindowsKeepFocus() {
   CHECK(!s.find(0xa)->opened_ms && s.find(0xb)->opened_ms == 1000.0);
   s.markOpened(0xc, 1000);  // not claimed: nothing to mark
   CHECK(!s.find(0xc));
-  const Claim& held = *s.find(0xa);
+  const Claim& by_hand = *s.find(0xa);
   const Claim& opened = *s.find(0xb);
 
   // The user's own choice always focuses it.
   CHECK(!refuseAgentFocus(FocusCause::kUserChoice, opened, 1001));
-  CHECK(!refuseAgentFocus(FocusCause::kUserChoice, held, 1001));
+  CHECK(!refuseAgentFocus(FocusCause::kUserChoice, by_hand, 1001));
   // Hyprland choosing for the user (initial focus, the next window after a close) never does.
   CHECK(refuseAgentFocus(FocusCause::kFallback, opened, 1001));
-  CHECK(refuseAgentFocus(FocusCause::kFallback, held, 99000));
+  CHECK(refuseAgentFocus(FocusCause::kFallback, by_hand, 99000));
   // The pointer or a state change right after it opened (the cursor resting where it maps)
   // doesn't either...
   CHECK(refuseAgentFocus(FocusCause::kPointer, opened, 1000 + kOpenFocusGraceMs - 1));
@@ -3445,7 +3460,7 @@ void TestAgentWindowsKeepFocus() {
   // follows the pointer as any window.
   CHECK(!refuseAgentFocus(FocusCause::kPointer, opened, 1000 + kOpenFocusGraceMs));
   CHECK(!refuseAgentFocus(FocusCause::kStateChange, opened, 1000 + kOpenFocusGraceMs));
-  CHECK(!refuseAgentFocus(FocusCause::kPointer, held, 1001));
+  CHECK(!refuseAgentFocus(FocusCause::kPointer, by_hand, 1001));
 }
 
 // A window that opened not as the agent's is remembered for a moment, so a parent set just after
@@ -3769,7 +3784,7 @@ void TestAgentCursor() {
 
   // The cursor is opaque at the mark and fades out over kMarkFadeMs, without a hard edge.
   agent::ClaimStore s;
-  s.mark(0xa, agent::Point{10, 20}, 1000);
+  s.mark(0xa, "claude", agent::Point{10, 20}, 1000);
   const auto& c = *s.find(0xa);
   CHECK(near(agent::markCursorAlpha(c, 1000), 1.0));
   const double half = agent::markCursorAlpha(c, 1000 + agent::kMarkFadeMs / 2);
@@ -3780,9 +3795,9 @@ void TestAgentCursor() {
   CHECK(agent::markCursorAlpha(c, 1000 + agent::kMarkFadeMs) == 0.0);
   CHECK(agent::markCursorAlpha(c, 1000 + 60000) == 0.0);
   // A later mark starts it over; a mark with no point, or a claim with no mark, has no cursor.
-  s.mark(0xa, agent::Point{30, 40}, 9000);
+  s.mark(0xa, "claude", agent::Point{30, 40}, 9000);
   CHECK(near(agent::markCursorAlpha(*s.find(0xa), 9000), 1.0));
-  s.mark(0xa, std::nullopt, 9500);
+  s.mark(0xa, "claude", std::nullopt, 9500);
   CHECK(agent::markCursorAlpha(*s.find(0xa), 9500) == 0.0);
   s.claim(0xb, "claude", 9500);
   CHECK(agent::markCursorAlpha(*s.find(0xb), 9500) == 0.0);
@@ -3797,27 +3812,26 @@ void TestOutline() {
   // an agent's card as its window shows in focus mode, full, whether selected or not.
   CHECK(ol::forCard(true, nullptr).paint == Paint::kActive && ol::forCard(true, nullptr).full);
   CHECK(ol::forCard(false, nullptr).paint == Paint::kInactive && !ol::forCard(false, nullptr).full);
+  // A group's card: a solid frame in its title bar's colour, full width, whatever the bar's alpha;
+  // picked, selected or a drop target, a window card's highlight.
+  const auto frame = ol::forGroupCard(false, 0x24283B80u);
+  CHECK(frame.paint == Paint::kFixed && frame.rgba == 0x24283BFFu && frame.full && !frame.label);
+  CHECK(ol::forGroupCard(true, 0x24283BFFu) == ol::forCard(true, nullptr));
   namespace ag = omarchy::canvas::agent;
   ag::ClaimStore claims;
-  claims.claim(0x1, "", 0);
-  const ag::Claim& unnamed = *claims.find(0x1);
-  const auto agent_card = ol::forCard(false, &unnamed);
-  CHECK(agent_card.paint == Paint::kWindow && agent_card.full && agent_card.fallback == Paint::kInactive);
-  CHECK(ol::forCard(true, &unnamed).fallback == Paint::kActive);
-  CHECK(!ol::forCard(true, nullptr).label && ol::forCard(true, nullptr).gap == 0.0);
-  CHECK(!agent_card.label);  // an unnamed agent: the ring, no name
-
-  // A window in focus mode: only an agent's is tapestry's to colour, in its agent's ring.
-  CHECK(!ol::forWindow(nullptr).has_value());
-  const auto ring = ol::forWindow(&unnamed);
-  CHECK(ring && ring->paint == Paint::kFixed && ring->rgba == ag::kUnnamedAgent.ring && ring->full);
-  CHECK(!ring->label);
-
-  // A named agent's window and card carry its name on a tab in its colours, white on the deep shade.
   claims.claim(0x2, "claude", 0);
   const ag::Claim& named = *claims.find(0x2);
+  const auto agent_card = ol::forCard(false, &named);
+  CHECK(agent_card.paint == Paint::kWindow && agent_card.full && agent_card.fallback == Paint::kInactive);
+  CHECK(ol::forCard(true, &named).fallback == Paint::kActive);
+  CHECK(!ol::forCard(true, nullptr).label && ol::forCard(true, nullptr).gap == 0.0);
+
+  // A window in focus mode: only an agent's is tapestry's to colour, in its agent's ring. Its window
+  // and card carry its name on a tab in its colours, white on the deep shade: every claim has one.
+  CHECK(!ol::forWindow(nullptr).has_value());
   const auto named_ring = ol::forWindow(&named);
-  CHECK(named_ring->rgba == ag::colourOf(named).ring && named_ring->rgba != ag::kUnnamedAgent.ring);
+  CHECK(named_ring && named_ring->paint == Paint::kFixed && named_ring->full);
+  CHECK(named_ring->rgba == ag::colourOf(named).ring);
   CHECK(named_ring->label && named_ring->label->style == ol::LabelStyle::kTab);
   CHECK(named_ring->label->text == "claude" && named_ring->label->fill == ag::colourOf(named).tab);
   CHECK(named_ring->label->edge == ag::colourOf(named).ring && named_ring->label->ink == 0xFFFFFFFFu);
@@ -3888,7 +3902,6 @@ void TestAgentColours() {
   const auto luminance = [&](uint32_t rgba) {
     return 0.2126 * lin((rgba >> 24) & 0xFF) + 0.7152 * lin((rgba >> 16) & 0xFF) + 0.0722 * lin((rgba >> 8) & 0xFF);
   };
-  CHECK(1.05 / (luminance(ag::kUnnamedAgent.tab) + 0.05) >= 4.5);
   for (const auto& c : ag::kAgentPalette) CHECK(1.05 / (luminance(c.tab) + 0.05) >= 4.5);
 
   ag::ClaimStore s;
@@ -3897,15 +3910,12 @@ void TestAgentColours() {
   s.claim(0x3, "claude", 0);
   s.claim(0x4, "codex", 0);
   s.claim(0x5, "research", 0);
-  s.claim(0x6, "", 0);
-  CHECK(s.find(0x1)->colour && s.find(0x1)->colour == s.find(0x2)->colour && s.find(0x2)->colour == s.find(0x3)->colour);
-  CHECK(s.find(0x4)->colour && s.find(0x4)->colour != s.find(0x1)->colour);
-  CHECK(s.find(0x5)->colour && s.find(0x5)->colour != s.find(0x1)->colour && s.find(0x5)->colour != s.find(0x4)->colour);
-  CHECK(!s.find(0x6)->colour && ag::colourOf(*s.find(0x6)).ring == ag::kUnnamedAgent.ring);
-  // A mark or a hold keeps the agent and its colour.
+  CHECK(s.find(0x1)->colour == s.find(0x2)->colour && s.find(0x2)->colour == s.find(0x3)->colour);
+  CHECK(s.find(0x4)->colour != s.find(0x1)->colour);
+  CHECK(s.find(0x5)->colour != s.find(0x1)->colour && s.find(0x5)->colour != s.find(0x4)->colour);
+  // A mark by the same agent keeps the agent and its colour.
   const auto before = s.find(0x4)->colour;
-  s.mark(0x4, ag::Point{1, 2}, 10);
-  s.hold(0x4, 10);
+  s.mark(0x4, "codex", ag::Point{1, 2}, 10);
   CHECK(s.find(0x4)->agent == "codex" && s.find(0x4)->colour == before);
   // Renamed, a window takes its new agent's colour.
   s.claim(0x3, "codex", 20);
@@ -3924,13 +3934,13 @@ void TestAgentColours() {
   std::set<std::size_t> seen;
   for (std::size_t i = 0; i < ag::kAgentPalette.size(); ++i) {
     many.claim(0x100 + i, "agent-" + std::to_string(i), 0);
-    seen.insert(*many.find(0x100 + i)->colour);
+    seen.insert(many.find(0x100 + i)->colour);
   }
   CHECK(seen.size() == ag::kAgentPalette.size());
   many.claim(0x200, "one-more", 0);
-  CHECK(many.find(0x200)->colour.has_value());
+  CHECK(many.find(0x200)->colour < ag::kAgentPalette.size());
   // When an agent's last window goes, its colour is free for the next.
-  const auto freed = *many.find(0x100)->colour;
+  const auto freed = many.find(0x100)->colour;
   many.release(0x200);
   many.release(0x100);
   many.claim(0x300, "late", 0);
@@ -4046,6 +4056,7 @@ void TestTourEvents() {
   CHECK(leaveName(Leave::kMarquee) == "marquee");
   CHECK(leaveName(Leave::kDismiss) == "dismiss");
   CHECK(leaveName(Leave::kLaunch) == "launch");
+  CHECK(leaveName(Leave::kNotification) == "notification");
   CHECK(cardsJson("eDP-1", false, {}) == R"({"monitor":"eDP-1","map_open":false,"cards":[]})");
   CHECK(cardsJson("eDP-1", true, {{"a1", 10.4, 20, 300, 200, true}, {"b2", 0, 0, 1, 1, false}}) ==
         R"({"monitor":"eDP-1","map_open":true,"cards":[)"
@@ -5378,6 +5389,10 @@ void CheckThumbs(const std::vector<holodesk::canvas::Bounds>& in, holodesk::canv
 
 void TestGroupThumbnails() {
   using holodesk::canvas::Bounds;
+  // A group card's body: the background tinted 45% with the title bar's colour, at 60% opacity,
+  // whatever either colour's own alpha.
+  CHECK(omarchy::canvas::groupBodyTint(0x000000FFu, 0xC8643200u) == 0x5A2D1799u);
+  CHECK(omarchy::canvas::groupBodyTint(0x121110FFu, 0x121110FFu) == 0x12111099u);
   const Bounds body{10, 40, 400, 300};
   CHECK(omarchy::canvas::layoutGroupThumbnails({}, body, 6).empty());
   CheckThumbs({Bounds{500, 100, 640, 480}}, body, 6);

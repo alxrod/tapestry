@@ -186,6 +186,10 @@ void installDispatch(HANDLE handle) {
                       ok = g_session.closeMap();
                     else if (cmd.starts_with("app "))  // app ID... (the omnibar; bringAppWindow)
                       ok = g_session.bringAppWindow(appIdWords(std::string_view(cmd).substr(4)));
+                    else if (cmd.starts_with("window ")) {  // ADDR (the notifications plugin; bringWindow)
+                      if (const auto addr = agent::parseAddress(trim(std::string_view(cmd).substr(7))))
+                        ok = g_session.bringWindow(windowAtAddress(*addr));
+                    }
                     else if (cmd.starts_with("arrive "))  // TITLE: opens Map-only (the tour)
                       ok = g_session.expectMapOnly(trim(std::string_view(cmd).substr(7)));
                     return ok ? "ok" : "ignored";

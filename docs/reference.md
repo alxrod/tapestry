@@ -34,6 +34,9 @@ checks. Contributors and agents working on the code: see [AGENTS.md](../AGENTS.m
   glides to the card of the app's window you used last, then leaves the Map with just that
   window. This applies to apps that open a new window for each launch, such as a terminal or a
   browser, as well (`hyprctl tapestry-map app ID...`, with the window classes the app can have).
+  Clicking a notification while the Map is open does the same with the window that sent it: the
+  Map glides to its card, then leaves with just that window (`hyprctl tapestry-map window ADDR`).
+  A sender on another workspace, or a click with the Map closed, is focused as Omarchy does.
 - **Window groups**: Shift+click or Shift+marquee cards in the Map and let go of Shift to gather
   them into a named group, one card with its own Map inside. Groups nest. See
   [Window groups](#window-groups).

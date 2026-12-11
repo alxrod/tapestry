@@ -17,6 +17,7 @@
 #include "json_escape.hpp"
 #include "map_only_park.hpp"
 #include "outline.hpp"
+#include "screen_cover_policy.hpp"
 #include "tour_events.hpp"
 #include "wallpaper_contrast.hpp"
 #include "working_row.hpp"
@@ -1823,8 +1824,14 @@ void TestXrealSimulation() {
   const auto timed = parseSimulate("on  HDMI-A-1  1800 ");
   CHECK(timed && timed->connector == "HDMI-A-1" && timed->seconds == std::optional<int64_t>(1800));
   CHECK(parseSimulate("on Virtual-1 604800"));
+  CHECK(!plain->ultrawide && !timed->ultrawide);
+  const auto wide_on = parseSimulate("on HEADLESS-2 ultrawide");
+  CHECK(wide_on && wide_on->connector == "HEADLESS-2" && wide_on->ultrawide && !wide_on->seconds);
+  const auto wide_timed = parseSimulate("on HEADLESS-2 60 ultrawide");
+  CHECK(wide_timed && wide_timed->ultrawide && wide_timed->seconds == std::optional<int64_t>(60));
   for (const char* bad : {"on", "on a;b", "on x 0", "on x 604801", "on x -5", "on x 12abc", "on x 1 2",
-                          "off now", "bogus", "on $(id)"}) {
+                          "off now", "bogus", "on $(id)", "on ultrawide", "on x ultrawide 60",
+                          "on x 1 2 ultrawide"}) {
     CHECK(!parseSimulate(bad));
   }
 
@@ -4012,6 +4019,45 @@ void TestRowMaxSize() {
 
 // Off the glasses the dots take the ink with the most contrast against the wallpaper under them,
 // and the ground blurs only while the camera moves.
+void TestScreenCover() {
+  using namespace omarchy::canvas::cover;
+  const Timing t{};
+  // Held whole until the switch is done and has settled, then eased out over the fade.
+  Hold h{1000, std::nullopt};
+  CHECK(heldAlpha(h, 1000, t) == 1.0);
+  CHECK(heldAlpha(h, 1000 + t.max_ms - 1, t) == 1.0);
+  h.done_ms = 3000;
+  CHECK(fadeFrom(h, t) == 3000 + t.settle_ms);
+  CHECK(heldAlpha(h, 3000 + t.settle_ms, t) == 1.0);
+  const double mid = heldAlpha(h, 3000 + t.settle_ms + t.fade_ms / 2, t);
+  CHECK(mid > 0.4 && mid < 0.6);
+  CHECK(heldAlpha(h, 3000 + t.settle_ms + t.fade_ms, t) == 0.0);
+  CHECK(!over(h, 3000 + t.settle_ms + t.fade_ms - 1, t));
+  CHECK(over(h, 3000 + t.settle_ms + t.fade_ms, t));
+  // Never done: the hold still ends at its limit.
+  const Hold stuck{1000, std::nullopt};
+  CHECK(fadeFrom(stuck, t) == 1000 + t.max_ms);
+  CHECK(over(stuck, 1000 + t.max_ms + t.fade_ms, t));
+  // Done late, near the limit: the limit wins.
+  const Hold late{1000, 1000 + t.max_ms - 10};
+  CHECK(fadeFrom(late, t) == 1000 + t.max_ms);
+  // A screen that changed shape: the held frame whole, never enlarged, centered.
+  const Rect same = heldBox(1920, 1080, 1920, 1080);
+  CHECK(same.x == 0 && same.y == 0 && same.w == 1920 && same.h == 1080);
+  const Rect wider = heldBox(1920, 1080, 3840, 1080);
+  CHECK(wider.x == 960 && wider.y == 0 && wider.w == 1920 && wider.h == 1080);
+  const Rect narrower = heldBox(3840, 1080, 1920, 1080);
+  CHECK(narrower.x == 0 && narrower.y == 270 && narrower.w == 1920 && narrower.h == 540);
+  CHECK(heldBox(0, 1080, 1920, 1080).w == 0);
+  // The fade only goes down.
+  double prev = 1.0;
+  for (int64_t ms = fadeFrom(h, t); ms <= fadeFrom(h, t) + t.fade_ms; ms += 10) {
+    const double a = heldAlpha(h, ms, t);
+    CHECK(a <= prev);
+    prev = a;
+  }
+}
+
 void TestWallpaperContrast() {
   namespace wp = omarchy::canvas::wallpaper;
   CHECK(near(wp::luminance(0, 0, 0), 0.0) && near(wp::luminance(255, 255, 255), 1.0));
@@ -4073,6 +4119,7 @@ void TestWallpaperContrast() {
 
 int main() {
   TestWallpaperContrast();
+  TestScreenCover();
   TestRowMaxSize();
   TestRowMaxSizeWatch();
   TestRowMinWidths();

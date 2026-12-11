@@ -923,6 +923,7 @@ already showing for plugged-in glasses:
 ```sh
 tapestry glasses-simulate on                       # the focused monitor, until off or logout
 tapestry glasses-simulate on --monitor eDP-1 --for 30m   # a named one, ending on its own
+tapestry glasses-simulate on --monitor HEADLESS-2 --ultrawide  # switched to 32:9, as the glasses
 tapestry glasses-simulate                          # on or off, where, and the time left
 tapestry glasses-simulate unworn                   # off the head: black, the laptop's bar
 tapestry glasses-simulate worn                     # back on the head, as before
@@ -946,6 +947,22 @@ yes for it:
 - Focus mode as a row, at the glasses' window widths.
 
 `off` ends it as an unplug does: the bar and your theme come back through `tapestry bar laptop`.
+
+**One switch, no steps in between.** Going into glasses mode and back changes the theme, the bar,
+the ground and the rows, each on its own clock (a theme set returns before every app has
+redrawn). The plugin holds a still picture of every screen as it was over the whole change, until
+`tapestry bar` has finished and the apps have had a moment to restyle, then fades it into the
+result in a third of a second. The screen is still for those few seconds instead of stepping
+through the change. It needs Hyprland 0.57; on 0.56 the change shows as it happens.
+
+**The 32:9 switch.** `--ultrawide` also switches the monitor to 3840x1080 at the glasses'
+ultrawide scale (`xreal_ultrawide_scale`), as One-family glasses switch after a plug, and back to
+its own mode, place and scale at `off`. The screen changes shape both ways; under the still
+picture it shows centered on black, then fades into the new shape. It needs a monitor that offers
+3840x1080, or a headless output (`hyprctl output create headless NAME`), which can show any mode;
+anything else refuses, rather than falling back to some other mode. On a second monitor the
+simulation takes the workspace over as glasses do, and it stays there after `off`, since the
+monitor stays (real glasses leave); `hyprctl output remove NAME` brings it back to the panel.
 
 **Off the head and back on.** `unworn` and `worn` take the simulated glasses off and put them back
 on through the plugin's own wear path, the one `xreal-wear` drives on real glasses (`hyprctl

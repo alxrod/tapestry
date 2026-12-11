@@ -49,12 +49,13 @@
 #                            CHECKOUT/bin/tapestry dev CHECKOUT
 #   tapestry dev off         Back to the packaged files (disable turns dev mode off too)
 #   tapestry dev             Say whether dev mode is on, and from which checkout
-#   tapestry glasses-simulate on [--monitor NAME] [--for DURATION]
+#   tapestry glasses-simulate on [--monitor NAME] [--for DURATION] [--ultrawide]
 #                            Debug glasses mode without XREAL glasses: a monitor (the focused one
 #                            by default) shows as the glasses would, with the island bar, the
 #                            glasses theme, the black dotted ground and the edge fade. Ends with
 #                            off, after DURATION (90s, 30m, 2h), at logout, or when real glasses
-#                            are plugged in
+#                            are plugged in. --ultrawide switches it to 3840x1080 as the glasses
+#                            do, and back at the end (a monitor with that mode, or headless)
 #   tapestry glasses-simulate unworn | worn
 #                            Take the simulated glasses off the head, as wear detection sees it:
 #                            their screen goes black and the laptop's bar comes back; worn puts
@@ -1344,7 +1345,7 @@ cmd_xreal() {
 # (hyprctl tapestry-xreal-simulate, xreal::Simulation in the plugin). It goes through the plug's
 # own path, so the plugin runs `bar glasses` (the island and the glasses' theme), and draws the
 # black dotted ground, the edge fade and focus mode's row there. What needs real glasses stays
-# off: the panel stays on, no 32:9 switch, no veil, no wear watcher, no lid-switch block, and no
+# off: the panel stays on, no 32:9 switch unless --ultrawide asks for one, no veil, no wear watcher, no lid-switch block, and no
 # time counted in glasses-time.tsv. The plugin alone holds it, in memory: off, a deadline, the
 # monitor going, real glasses plugged in, a plugin reload or the end of the session ends it, and
 # each puts the laptop's bar and theme back as an unplug does (the session's end at the next
@@ -1478,9 +1479,10 @@ cmd_glasses_simulate() {
       ;;
     on)
       shift
-      local monitor="" seconds="" spec="" timed=""
+      local monitor="" seconds="" spec="" timed="" ultrawide=""
       while (($# > 0)); do
         case $1 in
+          --ultrawide) ultrawide=ultrawide; shift ;;
           --monitor) (($# >= 2)) || usage 1; monitor=$2; shift 2 ;;
           --monitor=*) monitor=${1#--monitor=}; shift ;;
           --for) (($# >= 2)) || usage 1; spec=$2 timed=1; shift 2 ;;
@@ -1499,8 +1501,8 @@ cmd_glasses_simulate() {
         [[ -n $monitor ]] || { echo "tapestry: couldn't find the focused monitor; name one with --monitor" >&2; exit 1; }
       fi
       [[ $monitor =~ ^[A-Za-z0-9._-]+$ ]] || { echo "tapestry: $monitor isn't a monitor name" >&2; exit 1; }
-      simulate_ask on "$monitor" ${seconds:+"$seconds"} || exit 1
-      echo "Simulating XREAL glasses on $monitor${spec:+ for $(seconds_described "$seconds")}: the bar becomes an island at the clock, the glasses' theme, the black dotted ground and the edge fade."
+      simulate_ask on "$monitor" ${seconds:+"$seconds"} ${ultrawide:+"$ultrawide"} || exit 1
+      echo "Simulating XREAL glasses on $monitor${spec:+ for $(seconds_described "$seconds")}${ultrawide:+ in ultrawide}: the bar becomes an island at the clock, the glasses' theme, the black dotted ground and the edge fade."
       echo "It ends with 'tapestry glasses-simulate off', at logout, or when real glasses are plugged in."
       ;;
     *) usage 1 ;;

@@ -33,6 +33,7 @@
 #include "xreal_policy.hpp"
 #include "glasses_island.hpp"
 #include "glasses_row.hpp"
+#include "screen_cover.hpp"
 
 #include "hypr_compat.hpp"
 #include <hyprland/src/config/values/types/BoolValue.hpp>
@@ -54,6 +55,7 @@
 #include <hyprland/src/workspace/HLWorkspace.hpp>
 #include <hyprutils/os/Process.hpp>
 
+#include <aquamarine/backend/Backend.hpp>
 #include <aquamarine/input/Input.hpp>
 #include <aquamarine/output/Output.hpp>
 #include <cairo/cairo.h>
@@ -216,6 +218,8 @@ struct XrealState {
   std::optional<xreal::Simulation> simulation;
   SP<CEventLoopTimer> simulationTimer;
   hc::CommandHandle simulateCommand;
+  // A simulation in ultrawide: the monitor rule that puts its own mode, place and scale back.
+  std::string simulationRestore;
 };
 
 XrealState g_xreal;
@@ -492,6 +496,22 @@ int luaXrealTransition(lua_State* L) {
   return 1;
 }
 
+std::string simulatedUltrawideMode() {
+  return std::format("{}x{}@60", xreal::kUltrawideWidth, xreal::kUltrawideHeight);
+}
+
+double simulatedUltrawideScale() {
+  return settings().ultrawide_scale > 0 ? settings().ultrawide_scale : 1.0;
+}
+
+// Simulated ultrawide needs a monitor that can show 32:9: one offering the mode, or a headless
+// output (any mode), never one that would fall back to something else.
+bool canShowUltrawide(const PHLMONITOR& mon) {
+  if (observe(mon, Kind::kGlasses).offers_ultrawide) return true;
+  const auto backend = mon->m_output ? mon->m_output->getBackend() : nullptr;
+  return backend && backend->type() == Aquamarine::AQ_BACKEND_HEADLESS;
+}
+
 // hl.plugin.tapestry.xreal_monitor_rules() -> a list of { output, mode, position, scale }: the
 // ultrawide scale of the glasses that should have it (xreal::scaleRuleWanted), as monitor rules.
 // tapestry.lua applies them on every config pass. The plugin sets the scale at runtime when the
@@ -506,6 +526,21 @@ int luaXrealMonitorRules(lua_State* L) {
     if (!mon || !mon->m_enabled || !plainName(mon->m_name)) continue;
     const auto it = g_xreal.glasses.find(mon->m_name);
     if (it == g_xreal.glasses.end()) continue;
+    // Simulated in ultrawide: the 32:9 mode it was switched to, which a config pass (a theme set
+    // reloads) would otherwise take back to the monitor's own.
+    if (g_xreal.simulation && g_xreal.simulation->ultrawide && g_xreal.simulation->connector == mon->m_name) {
+      lua_newtable(L);
+      lua_pushstring(L, mon->m_name.c_str());
+      lua_setfield(L, -2, "output");
+      lua_pushstring(L, simulatedUltrawideMode().c_str());
+      lua_setfield(L, -2, "mode");
+      lua_pushstring(L, std::format("{}x{}", static_cast<int>(mon->m_position.x), static_cast<int>(mon->m_position.y)).c_str());
+      lua_setfield(L, -2, "position");
+      lua_pushnumber(L, simulatedUltrawideScale());
+      lua_setfield(L, -2, "scale");
+      lua_rawseti(L, -2, ++i);
+      continue;
+    }
     if (!xreal::scaleRuleWanted(observe(mon, it->second), s, g_xreal.connection.parked())) continue;
     lua_newtable(L);
     lua_pushstring(L, mon->m_name.c_str());
@@ -570,7 +605,8 @@ void updateBar() {
   const BarState state = barStateFor(g_xreal.connection.connected(), g_xreal.connection.parked());
   if (g_xreal.barApplied == state) return;
   g_xreal.barApplied = state;
-  spawn(barCommandFor(state));
+  // Under a screen cover (a simulated switch) the cover lifts once the bar and theme are done.
+  spawn(releasingCover(barCommandFor(state)));
 }
 
 void connectionMayHaveEnded(bool was_connected) {
@@ -1316,8 +1352,12 @@ void endSimulation(bool bar, const char* why) {
     apply(g_xreal.connection.gone(), nullptr);
     damageAll();
   }
+  const bool was_ultrawide = g_xreal.simulation->ultrawide;
   g_xreal.simulation.reset();
   if (g_xreal.simulationTimer) g_xreal.simulationTimer->updateTimeout(std::nullopt);
+  // Back to the monitor's own mode, place and scale, from before it went ultrawide.
+  if (was_ultrawide && !g_xreal.simulationRestore.empty()) spawn({"hyprctl", "eval", g_xreal.simulationRestore});
+  g_xreal.simulationRestore.clear();
   g_xreal.glasses.erase(name);
   forgetGlassesIsland(name);
   xrealTrace(std::format("simulate: {} no longer glasses ({})", name, why), false, true);
@@ -1340,7 +1380,11 @@ void scheduleSimulationEnd() {
         *wait,
         [](SP<CEventLoopTimer>, void*) {
           if (g_xreal.simulation && g_xreal.simulation->until_ms && nowMs() >= *g_xreal.simulation->until_ms) {
-            endSimulation(true, "its time ran out");
+            coverThen([] {
+              if (g_xreal.simulation && g_xreal.simulation->until_ms && nowMs() >= *g_xreal.simulation->until_ms) {
+                endSimulation(true, "its time ran out");
+              }
+            });
           }
         },
         nullptr);
@@ -1352,7 +1396,7 @@ void scheduleSimulationEnd() {
 
 // The monitor arrives as glasses would, through the same connection; only what needs real glasses
 // is left out (xreal::simulatedSettings, and Kind::kGlasses: no ultrawide switch, no wear watcher).
-void startSimulation(const PHLMONITOR& mon, std::optional<int64_t> seconds) {
+void startSimulation(const PHLMONITOR& mon, std::optional<int64_t> seconds, bool ultrawide = false) {
   const std::optional<int64_t> until =
       seconds ? std::optional<int64_t>(nowMs() + *seconds * 1000) : std::nullopt;
   if (simulatedOn(mon->m_name)) {
@@ -1361,7 +1405,7 @@ void startSimulation(const PHLMONITOR& mon, std::optional<int64_t> seconds) {
     return;
   }
   endSimulation(false, "moved to another monitor");
-  g_xreal.simulation = xreal::Simulation{mon->m_name, until};
+  g_xreal.simulation = xreal::Simulation{mon->m_name, until, ultrawide};
   g_xreal.glasses[mon->m_name] = Kind::kGlasses;
   g_xreal.connectionEndedMs.reset();
   xrealTrace(std::format("simulate: {} shown as glasses{}", mon->m_name,
@@ -1369,6 +1413,18 @@ void startSimulation(const PHLMONITOR& mon, std::optional<int64_t> seconds) {
              false, true);
   const auto s = xreal::simulatedSettings(settings());
   apply(g_xreal.connection.arrived(observe(mon, Kind::kGlasses), s, nowMs()), mon);
+  if (ultrawide) {
+    // As One-family glasses after a plug: 32:9 at the ultrawide scale, where the monitor is.
+    const std::string pos =
+        std::format("{}x{}", static_cast<int>(mon->m_position.x), static_cast<int>(mon->m_position.y));
+    g_xreal.simulationRestore = std::format(
+        "hl.monitor({{ output = \"{}\", mode = \"{}x{}@{:.3f}\", position = \"{}\", scale = {:.3f} }})", mon->m_name,
+        static_cast<int>(mon->m_pixelSize.x), static_cast<int>(mon->m_pixelSize.y), mon->m_refreshRate, pos,
+        mon->m_scale);
+    spawn({"hyprctl", "eval",
+           std::format("hl.monitor({{ output = \"{}\", mode = \"{}\", position = \"{}\", scale = {:.3f} }})",
+                       mon->m_name, simulatedUltrawideMode(), pos, simulatedUltrawideScale())});
+  }
   updateBar();
   scheduleSimulationEnd();
   syncGlassesRowsSoon();
@@ -1377,9 +1433,15 @@ void startSimulation(const PHLMONITOR& mon, std::optional<int64_t> seconds) {
 
 std::string onSimulateCommand(std::string_view args) {
   const auto req = xreal::parseSimulate(args);
-  if (!req) return "usage: tapestry-xreal-simulate on <monitor> [seconds] | off | status";
+  if (!req) return "usage: tapestry-xreal-simulate on <monitor> [seconds] [ultrawide] | off | worn | unworn | status";
   using Verb = xreal::SimulateRequest::Verb;
-  if (req->verb == Verb::kOff) endSimulation(true, "turned off");
+  const bool real = g_xreal.connection.connected() || g_xreal.connection.parked();
+  // A switch either way happens under a screen cover (screen_cover.hpp), so it runs a frame or two
+  // later; the reply says what it will be.
+  if (req->verb == Verb::kOff && g_xreal.simulation) {
+    coverThen([] { endSimulation(true, "turned off"); });
+    return xreal::simulateStatus(std::nullopt, real, nowMs());
+  }
   if (req->verb == Verb::kWorn || req->verb == Verb::kUnworn) {
     if (!g_xreal.simulation) {
       if (g_xreal.connection.connected() || g_xreal.connection.parked()) {
@@ -1403,6 +1465,24 @@ std::string onSimulateCommand(std::string_view args) {
       }
     }
     if (!target || target->m_name == "FALLBACK") return "refused: no monitor " + req->connector + " is showing";
+    if (req->ultrawide && !simulatedOn(target->m_name) && !canShowUltrawide(target)) {
+      return std::format("refused: {} can't show {}x{}; ultrawide needs a monitor with that mode, or a headless "
+                         "output",
+                         target->m_name, xreal::kUltrawideWidth, xreal::kUltrawideHeight);
+    }
+    if (!simulatedOn(target->m_name)) {
+      const std::string name = target->m_name;
+      const auto seconds = req->seconds;
+      const bool ultrawide = req->ultrawide;
+      coverThen([name, seconds, ultrawide] {
+        if (g_xreal.connection.connected() || g_xreal.connection.parked()) return;  // real glasses came first
+        for (const auto& mon : State::monitorState()->monitors()) {
+          if (mon && mon->m_enabled && mon->m_name == name) startSimulation(mon, seconds, ultrawide);
+        }
+      });
+      const auto until = seconds ? std::optional<int64_t>(nowMs() + *seconds * 1000) : std::nullopt;
+      return xreal::simulateStatus(xreal::Simulation{name, until, ultrawide}, real, nowMs());
+    }
     startSimulation(target, req->seconds);
   }
   return xreal::simulateStatus(g_xreal.simulation, g_xreal.connection.connected() || g_xreal.connection.parked(),

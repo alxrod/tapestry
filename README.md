@@ -173,7 +173,7 @@ The compiled plugin, cable-uhid-bridge, and the helpers under `/usr` stay packag
 those need a package build. Details:
 [docs/reference.md](docs/reference.md#testing-a-branch-dev-mode).
 
-No XREAL glasses at hand? `tapestry glasses-simulate on [--for 30m]` shows the focused monitor as
+No XREAL glasses at hand? `tapestry glasses-simulate on [--for 30m] [--ultrawide]` shows the focused monitor as
 the glasses would (island bar, glasses theme, black dotted ground, edge fade) until
 `tapestry glasses-simulate off` or logout. What it can't simulate:
 [docs/reference.md](docs/reference.md#glasses-mode-without-glasses).

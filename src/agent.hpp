@@ -6,7 +6,8 @@
 // `hyprctl tapestry-agent claim ADDR [agent] | hold ADDR | claim-pid PID [WORKSPACE] [force] |
 // release ADDR | mark ADDR [x y]` drives it (agent_claims.cpp); `cards WORKSPACE`, `place ADDR X Y`,
 // `present ADDR [beside ADDR] [focus]` and `stow ADDR` read and arrange the agent's windows in the
-// Map and the working set (agent_cards.cpp). A claim lasts until it is
+// Map and the working set, and `group-create`, `group-move`, `group-rename`, `group-close` and
+// `place WORKSPACE gN X Y` organize them into window groups (agent_cards.cpp). A claim lasts until it is
 // released or goes two minutes without an action, and a held one (`hold`: a window the agent
 // opened to show the user, `tapestry agent open`) until it is released or closes; a claim and a mark are both actions, and a mark claims the window
 // first when it isn't claimed, so an expired claim heals on the agent's next action. Each claim
@@ -76,7 +77,14 @@ inline constexpr std::size_t kMaxAgentName = 64;
 
 inline constexpr std::string_view kUsage =
     "usage: tapestry-agent claim ADDR [agent] | hold ADDR | claim-pid PID [WORKSPACE] [force] | release ADDR | "
-    "mark ADDR [x y] | cards WORKSPACE | place ADDR X Y | present ADDR [beside ADDR] [focus] | stow ADDR";
+    "mark ADDR [x y] | cards WORKSPACE | place ADDR X Y | place WORKSPACE gN X Y | "
+    "present ADDR [beside ADDR] [focus] | stow ADDR | group-create WORKSPACE ITEM[,ITEM...] TITLE | "
+    "group-move WORKSPACE gN|top ITEM[,ITEM...] | group-rename WORKSPACE gN TITLE | group-close WORKSPACE gN";
+
+// The largest group number a command may name ("g<n>"): groups are numbered from 1 per workspace, so
+// far fewer are ever made, and the bound keeps a group's card id (canvas_groups.hpp's groupCardId)
+// in its reserved range.
+inline constexpr std::uint64_t kMaxGroupNumber = 0xFFFF'FFFFULL;
 
 struct Point {
   double x = 0;  // window-local logical px
@@ -299,7 +307,17 @@ inline std::optional<Address> parseAddress(std::string_view s) {
   return v;
 }
 
-enum class Verb { kClaim, kHold, kClaimPid, kRelease, kMark, kCards, kPlace, kPresent, kStow };
+enum class Verb {
+  kClaim, kHold, kClaimPid, kRelease, kMark, kCards, kPlace, kPresent, kStow,
+  kGroupCreate, kGroupMove, kGroupRename, kGroupClose, kPlaceGroup,
+};
+
+// An item a group verb names: a window's address, or a group ("g<n>": `group` is n).
+struct Item {
+  Address address = 0;
+  std::uint64_t group = 0;
+  bool operator==(const Item&) const = default;
+};
 
 struct Command {
   Verb verb = Verb::kClaim;
@@ -311,6 +329,11 @@ struct Command {
   std::optional<Address> beside;  // present: the window it goes right of
   bool focus = false;             // present: and focus it
   bool force = false;            // claim-pid
+  // The group verbs, all on `workspace`: the group named (group-rename, group-close, place WS gN),
+  // or where items go (group-move: 0 for the top level).
+  std::uint64_t group = 0;
+  std::vector<Item> items;  // group-create, group-move
+  std::string title;        // group-create, group-rename: the rest of the line, as typed
 };
 
 namespace detail {
@@ -335,6 +358,51 @@ inline std::optional<int> positiveInt(std::string_view s) {
   return v;
 }
 
+// "g<n>", n from 1 to kMaxGroupNumber, as tapestry-status names a group.
+inline std::optional<std::uint64_t> groupNumber(std::string_view s) {
+  if (!s.starts_with('g')) return std::nullopt;
+  s.remove_prefix(1);
+  std::uint64_t v = 0;
+  const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
+  if (s.empty() || ec != std::errc{} || ptr != s.data() + s.size() || v == 0 || v > kMaxGroupNumber)
+    return std::nullopt;
+  return v;
+}
+
+// One comma-joined token of items, each a window address or "g<n>": hyprctl drops every bare `--`
+// from a command line, so a list can't be words after a separator. None for an empty one.
+inline std::optional<std::vector<Item>> items(std::string_view s) {
+  std::vector<Item> out;
+  while (true) {
+    const std::size_t comma = s.find(',');
+    const std::string_view one = s.substr(0, comma);
+    if (const auto g = groupNumber(one)) {
+      out.push_back({0, *g});
+    } else if (const auto a = parseAddress(one)) {
+      out.push_back({*a, 0});
+    } else {
+      return std::nullopt;
+    }
+    if (comma == std::string_view::npos) return out;
+    s.remove_prefix(comma + 1);
+  }
+}
+
+// What follows the first `n` words of `s`, its inner spacing kept, with the whitespace at either
+// end trimmed: a title typed as the rest of the line.
+inline std::string_view restAfter(std::string_view s, std::size_t n) {
+  const auto space = [](char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; };
+  std::size_t i = 0;
+  for (std::size_t word = 0; word <= n; ++word) {
+    while (i < s.size() && space(s[i])) ++i;
+    if (word == n) break;
+    while (i < s.size() && !space(s[i])) ++i;
+  }
+  s.remove_prefix(i);
+  while (!s.empty() && space(s.back())) s.remove_suffix(1);
+  return s;
+}
+
 inline std::optional<double> number(std::string_view s) {
   double v = 0;
   const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
@@ -354,7 +422,9 @@ inline void truncateUtf8(std::string& s, std::size_t max) {
 }
 
 // The arguments after `tapestry-agent`. An agent name is the rest of the line after the address
-// (words joined by one space), at most kMaxAgentName bytes of whole UTF-8 characters.
+// (words joined by one space), at most kMaxAgentName bytes of whole UTF-8 characters. A group's
+// title is the rest of the line after its fixed arguments as it came, inner spacing and all; the
+// session checks it (validGroupTitle), so a bad one is "bad title", not the usage.
 inline std::optional<Command> parseCommand(std::string_view args) {
   const auto w = detail::words(args);
   if (w.size() < 2) return std::nullopt;
@@ -374,6 +444,55 @@ inline std::optional<Command> parseCommand(std::string_view args) {
       c.workspace = detail::positiveInt(w[2]);
       if (!c.workspace) return std::nullopt;
     }
+    return c;
+  }
+  // The group verbs: the workspace first, as every group is named only within its workspace.
+  if (w[0] == "group-create" || w[0] == "group-move" || w[0] == "group-rename" || w[0] == "group-close" ||
+      (w[0] == "place" && w.size() == 5)) {
+    if (w.size() < 3) return std::nullopt;
+    c.workspace = detail::positiveInt(w[1]);
+    if (!c.workspace) return std::nullopt;
+    if (w[0] == "group-create") {
+      if (w.size() < 4) return std::nullopt;
+      auto items = detail::items(w[2]);
+      if (!items) return std::nullopt;
+      c.verb = Verb::kGroupCreate;
+      c.items = std::move(*items);
+      c.title = std::string(detail::restAfter(args, 3));
+      return c;
+    }
+    if (w[0] == "group-move") {
+      if (w.size() != 4) return std::nullopt;
+      if (w[2] != "top") {
+        const auto g = detail::groupNumber(w[2]);
+        if (!g) return std::nullopt;
+        c.group = *g;
+      }
+      auto items = detail::items(w[3]);
+      if (!items) return std::nullopt;
+      c.verb = Verb::kGroupMove;
+      c.items = std::move(*items);
+      return c;
+    }
+    const auto g = detail::groupNumber(w[2]);
+    if (!g) return std::nullopt;
+    c.group = *g;
+    if (w[0] == "group-rename") {
+      if (w.size() < 4) return std::nullopt;
+      c.verb = Verb::kGroupRename;
+      c.title = std::string(detail::restAfter(args, 3));
+      return c;
+    }
+    if (w[0] == "group-close") {
+      if (w.size() != 3) return std::nullopt;
+      c.verb = Verb::kGroupClose;
+      return c;
+    }
+    const auto x = detail::number(w[3]);
+    const auto y = detail::number(w[4]);
+    if (!x || !y) return std::nullopt;
+    c.verb = Verb::kPlaceGroup;
+    c.point = Point{*x, *y};
     return c;
   }
   if (w[0] == "cards") {

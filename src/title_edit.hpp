@@ -141,4 +141,14 @@ class TitleEdit {
   bool all_ = false;
 };
 
+// Whether an agent may name a group `title` (`tapestry-agent group-create`, `group-rename`): what
+// typing it into the title bar would keep exactly, so an agent's title is one the user could have
+// typed. 1 to kMaxCodePoints valid, printable code points, with no whitespace at either end.
+inline bool validGroupTitle(std::string_view title) {
+  if (title.empty()) return false;
+  TitleEdit edit("");
+  edit.insert(title);
+  return edit.text() == title && edit.commit() == title;
+}
+
 }  // namespace omarchy::canvas

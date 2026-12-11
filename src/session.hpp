@@ -115,6 +115,16 @@ class MapSession {
   // `stow`: a working-set window back to the Map. Each replies the window's card, or why not.
   std::string agentPresent(const PHLWINDOW& w, const PHLWINDOW& beside, bool focus);
   std::string agentStow(const PHLWINDOW& w);
+  // The agent verbs for window groups on workspace `ws_id` (agent_cards.cpp; the model's side is
+  // WorkspaceCanvasState::agentCreateGroup and the rest): `group-create` (the new group as
+  // group_report.hpp's agentGroupJson), `group-move` and `group-rename` ("ok"), `group-close`
+  // ({"closing":[addresses]}, each asked to close politely), and `place WS gN X Y` (the group). Each
+  // replies one line: that, or why not.
+  std::string agentGroupCreate(WorkspaceId ws_id, std::span<const agent::Item> items, std::string_view title);
+  std::string agentGroupMove(WorkspaceId ws_id, GroupId level, std::span<const agent::Item> items);
+  std::string agentGroupRename(WorkspaceId ws_id, GroupId group, std::string_view title);
+  std::string agentGroupClose(WorkspaceId ws_id, GroupId group);
+  std::string agentPlaceGroup(WorkspaceId ws_id, GroupId group, double x, double y);
   // Per-window detail for every canvas workspace (live window, Hyprland vs. drawn sizes).
   std::string debugJson() const;
   // "map", "working", or "" when the focused monitor's workspace isn't a canvas.
@@ -319,6 +329,11 @@ class MapSession {
   void showWindow(PHLWINDOW w);
   void refreshMonitor(PHLMONITOR mon);
   void politeCloseWindow(PHLWINDOW w);
+  // After an agent's group op on `ws_id` (agent_cards.cpp), as onMapInputMutated after the Map's
+  // own: a title being typed for a group that went ends, the group chrome kept for gone groups goes,
+  // and a Map open there shows the level now viewed (`viewed_before` was the one before the op) and
+  // is redrawn.
+  void afterAgentGroupOp(WorkspaceId ws_id, WorkspaceCanvasState& st, LevelId viewed_before);
   void resolveX11CloseHelpers();
 
   HANDLE handle_ = nullptr;

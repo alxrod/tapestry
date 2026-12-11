@@ -4,6 +4,7 @@
 #pragma once
 
 #include "canvas_groups.hpp"
+#include "title_edit.hpp"
 
 #include "canvas_core/canvas_engine.h"
 #include "canvas_core/map_push.h"
@@ -300,6 +301,32 @@ struct WindowRemoveOutcome {
   // Map (WorkspaceCanvasState::viewedLevel).
   bool view_changed = false;
 };
+
+// Why an agent's group op (WorkspaceCanvasState::agentCreateGroup and the rest) was refused; the
+// plugin replies each as one line (agent_cards.cpp).
+enum class AgentGroupError : std::uint8_t {
+  kNone,
+  kNoSuchWindow,  // an item names no window this workspace has
+  kNoSuchGroup,   // an item or the group named is no group here
+  kInWorkingSet,  // an item is, or the group holds, a working-set window (`windows` names them)
+  kBadTitle,      // not a title the user could type (validGroupTitle)
+  kWouldNest,     // a group into itself or into a group inside it
+  kRefused,       // canvas-core refused the change (a Map holding too many cards, say)
+};
+
+struct AgentGroupResult {
+  AgentGroupError error = AgentGroupError::kNone;
+  GroupId group = 0;              // agentCreateGroup: the new group
+  std::vector<WindowId> windows;  // kInWorkingSet: the working-set windows; agentCloseGroup: those to close
+  std::optional<holodesk::canvas::Bounds> bounds;  // agentPlaceGroup: where the group's card went
+  bool ok() const noexcept { return error == AgentGroupError::kNone; }
+};
+
+inline AgentGroupResult refusal(AgentGroupError why) {
+  AgentGroupResult r;
+  r.error = why;
+  return r;
+}
 
 // What a pick in the Map is gathering cards for (WorkspaceCanvasState::togglePick): Ctrl-clicks pick
 // windows to take to focus mode together; Shift-clicks pick cards, windows and groups, to make a
@@ -680,13 +707,12 @@ class WorkspaceCanvasState {
 
   // Opening the Map from Working mode: bare ground between cards wider than a new window closes
   // up to that width (CompactMapGaps), the cards around the working set staying put (without a
-  // working set, the cards in the middle of the screen). Cards an agent placed (placeCard) stay
-  // where it put them, with the ground either side of them, so its clusters stay apart. The Map
-  // scrolls so the middle of the
-  // screen is at the average of the working set's centres, wherever it was before. A new window's
-  // width is about 0.44 band heights; a 16:10 laptop shows about 1.8 of Map and a 9:16 portrait
-  // screen 0.62, so wherever the Map is scrolled between its first and last card, a card is on
-  // screen.
+  // working set, the cards in the middle of the screen). Cards an agent placed (placeCard: a
+  // Map-only window's, or a group's) stay where it put them, with the ground either side of them,
+  // so its clusters stay apart. The Map scrolls so the middle of the screen is at the average of
+  // the working set's centres, wherever it was before. A new window's width is about 0.44 band
+  // heights; a 16:10 laptop shows about 1.8 of Map and a 9:16 portrait screen 0.62, so wherever the
+  // Map is scrolled between its first and last card, a card is on screen.
   // Only on opening; while the Map is up, the user's scrolling and placing stand.
   bool openOnWorkingSet(double now) {
     auto draft = engine_.layout();
@@ -707,8 +733,7 @@ class WorkspaceCanvasState {
     const double screen_centre = zoom > 0 ? draft.camera_x + view.width / 2 / zoom : draft.camera_x;
     std::vector<holodesk::canvas::Id> pinned;
     for (const auto& c : draft.cards) {
-      if (placed_.contains(holodesk::canvas::Top(c)) && hidden_.contains(holodesk::canvas::Top(c)))
-        pinned.push_back(c.id);
+      if (placementHolds(holodesk::canvas::Top(c))) pinned.push_back(c.id);
     }
     draft.cards = holodesk::canvas::CompactMapGaps(draft.cards, holodesk::canvas::kNewWindowWidth,
                                                    centre().value_or(screen_centre), pinned);
@@ -721,15 +746,17 @@ class WorkspaceCanvasState {
     return engine_.ObserveLayout(std::move(draft), now, holodesk::canvas::MotionReason::kTile);
   }
 
-  // An agent puts Map-only window `id`'s card with its top-left at world `x`, `y` (`tapestry-agent
-  // place`): there, or at the free spot nearest it, never over another card or closer than the
-  // Map gap to one, and within the band. The card is placed from then on: the Map's tidying on
-  // opening leaves it and the ground beside it (openOnWorkingSet), until the user drags it
-  // (userMovedCard). Its bounds where it went; none for a window that isn't Map-only here. `x`, `y`
-  // are in the Map of the level the window's card is in.
+  // An agent puts Map-only window `id`'s card, or a group's card (groupCardId), with its top-left at
+  // world `x`, `y` (`tapestry-agent place`): there, or at the free spot nearest it, never over
+  // another card or closer than the Map gap to one, and within the band. The card is placed from
+  // then on: the Map's tidying on opening leaves it and the ground beside it (openOnWorkingSet),
+  // and a size sync that shifts it puts it back (reapplyPlacements), until the user drags it
+  // (userMovedCard), it moves to another level, or its window or group goes. Its bounds where it
+  // went; none for a window that isn't Map-only here or a group that isn't. `x`, `y` are in the
+  // Map of the level the card is in.
   std::optional<holodesk::canvas::Bounds> placeCard(WindowId id, double x, double y, double now) {
     using holodesk::canvas::Bounds;
-    if (!hidden_.contains(id) || !std::isfinite(x) || !std::isfinite(y)) return std::nullopt;
+    if (!placeable(id) || !std::isfinite(x) || !std::isfinite(y)) return std::nullopt;
     const LevelId level = levelOf(id).value_or(viewed_);
     auto* eng = engineFor(level);
     if (!eng) return std::nullopt;
@@ -769,12 +796,12 @@ class WorkspaceCanvasState {
 
   // Card sizes changed under placed cards (the plugin published windows' sizes, or a new card
   // scale with the glasses): canvas-core re-fits them with its own collision repair, which moves
-  // cards. Each placed Map-only card goes back to where the agent asked for it, or the free spot
-  // nearest that (placeCard), left to right. True when any moved.
+  // cards. Each placed Map-only window's card and group's card goes back to where the agent asked
+  // for it, or the free spot nearest that (placeCard), left to right. True when any moved.
   bool reapplyPlacements(double now) {
     std::vector<std::pair<WindowId, holodesk::canvas::Point>> wanted;
     for (const auto& [id, p] : placed_) {
-      if (hidden_.contains(id)) wanted.emplace_back(id, p.want);
+      if (placementHolds(id)) wanted.emplace_back(id, p.want);
     }
     std::ranges::sort(wanted, {}, [](const auto& e) { return e.second.x; });
     bool moved = false;
@@ -1279,6 +1306,88 @@ class WorkspaceCanvasState {
     return done;
   }
 
+  // ---- Group ops from an agent (`tapestry-agent group-*`, `place WS gN`) ------------------------
+  //
+  // An agent organizes the Map-only windows it opened for the user into groups. Items are windows
+  // (their plugin ids) and groups' cards (groupCardId), in any level of this workspace. Nothing here
+  // touches the user's working set: a working-set window is refused as an item, and a group holding
+  // one is never closed, so an agent can't take the user's on-screen work into a group or close
+  // it. Each op is checked whole before anything moves. The Map may be open or closed; the
+  // navigator follows each op as it follows the Map's own (followTreeChange), so the view and the
+  // tiled level change only as those rules say.
+
+  // `items` become a new group titled `title` at the top level: each item goes to the top level's Map
+  // first (moveToLevel), wherever it was. A window arriving Map-only lands in the tiled level, which
+  // may be a group, and a group made where the items are would land inside whatever group they share;
+  // the top level is the one place an agent can always find its group again.
+  AgentGroupResult agentCreateGroup(std::vector<WindowId> items, std::string_view title, double now) {
+    AgentGroupResult r = checkAgentItems(items);
+    if (!r.ok()) return r;
+    if (!validGroupTitle(title)) return refusal(AgentGroupError::kBadTitle);
+    for (const WindowId item : items) {
+      if (isGroupCard(item) && !levels_.contains(groupOfCard(item))) continue;
+      if (levelOf(item) != kTopLevel && !moveToLevel(item, kTopLevel, now))
+        return refusal(AgentGroupError::kRefused);
+    }
+    // A group named among the items goes if an item inside it moved out and left it empty.
+    std::erase_if(items,
+                  [&](WindowId item) { return isGroupCard(item) && !levels_.contains(groupOfCard(item)); });
+    r.group = createGroup(kTopLevel, items, now);
+    if (!r.group) return refusal(AgentGroupError::kRefused);
+    renameGroup(r.group, std::string(title));
+    return r;
+  }
+
+  // `items` go into `level`'s Map (a group's, or the top level's), each beside its cards as
+  // moveToLevel puts it; one already there stays. A group the move empties goes.
+  AgentGroupResult agentMoveItems(LevelId level, std::vector<WindowId> items, double now) {
+    if (level != kTopLevel && !levels_.contains(level)) return refusal(AgentGroupError::kNoSuchGroup);
+    AgentGroupResult r = checkAgentItems(items);
+    if (!r.ok()) return r;
+    for (const WindowId item : items)
+      if (isGroupCard(item) && isAncestorOrSelf(groupOfCard(item), level))
+        return refusal(AgentGroupError::kWouldNest);
+    for (const WindowId item : items) {
+      if (isGroupCard(item) && !levels_.contains(groupOfCard(item))) continue;  // emptied by a move before
+      if (levelOf(item) != level && !moveToLevel(item, level, now)) return refusal(AgentGroupError::kRefused);
+    }
+    return r;
+  }
+
+  AgentGroupResult agentRenameGroup(GroupId group, std::string_view title) {
+    if (group == kTopLevel || !levels_.contains(group)) return refusal(AgentGroupError::kNoSuchGroup);
+    if (!validGroupTitle(title)) return refusal(AgentGroupError::kBadTitle);
+    renameGroup(group, std::string(title));
+    return {};
+  }
+
+  // The windows to close to close `group`: every window inside it (groupWindowsDeep), which the
+  // plugin asks to close politely, each app free to ask about unsaved work or refuse, as the X on a
+  // group's card does. Nothing changes here: the group goes as its last window closes
+  // (removeEmptyGroups). Refused, naming them, while it holds a working-set window.
+  AgentGroupResult agentCloseGroup(GroupId group) const {
+    if (group == kTopLevel || !levels_.contains(group)) return refusal(AgentGroupError::kNoSuchGroup);
+    AgentGroupResult r;
+    for (const WindowId w : groupWindowsDeep(group))
+      if (active_.contains(w)) r.windows.push_back(w);
+    if (!r.windows.empty()) {
+      r.error = AgentGroupError::kInWorkingSet;
+      return r;
+    }
+    r.windows = groupWindowsDeep(group);
+    return r;
+  }
+
+  // `group`'s card with its top-left at `x`, `y` in its parent's Map, placed as placeCard places a
+  // Map-only window's.
+  AgentGroupResult agentPlaceGroup(GroupId group, double x, double y, double now) {
+    if (group == kTopLevel || !levels_.contains(group)) return refusal(AgentGroupError::kNoSuchGroup);
+    AgentGroupResult r;
+    r.bounds = placeCard(groupCardId(group), x, y, now);
+    if (!r.bounds) r.error = AgentGroupError::kRefused;
+    return r;
+  }
+
   // ---- Group ops from the Map's pointer ---------------------------------------------------------
 
   // The minus on `item`'s card in the Map viewed (chrome_layout.hpp's CardControlHit::kMinus): a
@@ -1581,9 +1690,13 @@ class WorkspaceCanvasState {
     }
     for (const auto& [w, level] : window_level_)
       if (!owned.contains(w)) return name(w) + " is indexed but not owned";
-    // A placement outlives a stay in the working set (stowWindow puts the card back), not the window.
-    for (const auto& [w, placement] : placed_)
-      if (!owned.contains(w)) return name(w) + " is placed but not owned";
+    // A placement outlives a stay in the working set (stowWindow puts the card back), not the window;
+    // a group's goes with its group.
+    for (const auto& [w, placement] : placed_) {
+      if (isGroupCard(w) && (groupOfCard(w) == kTopLevel || !levels_.contains(groupOfCard(w))))
+        return name(w) + " is placed but gone";
+      if (!isGroupCard(w) && !owned.contains(w)) return name(w) + " is placed but not owned";
+    }
     for (const WindowId w : picked_)
       if (levelOf(w) != viewed_) return name(w) + " is picked outside the level viewed";
     for (const auto& [g, lv] : levels_) {
@@ -1604,6 +1717,33 @@ class WorkspaceCanvasState {
   }
 
  private:
+  // An agent's items (agentCreateGroup, agentMoveItems): named once each (a repeat is dropped),
+  // every one a window or group here, and no working-set window among them.
+  AgentGroupResult checkAgentItems(std::vector<WindowId>& items) const {
+    std::set<WindowId> seen;
+    std::erase_if(items, [&](WindowId item) { return !seen.insert(item).second; });
+    if (items.empty()) return refusal(AgentGroupError::kNoSuchWindow);
+    for (const WindowId item : items) {
+      if (isGroupCard(item) && (groupOfCard(item) == kTopLevel || !levels_.contains(groupOfCard(item))))
+        return refusal(AgentGroupError::kNoSuchGroup);
+      if (!isGroupCard(item) && !ownsWindow(item)) return refusal(AgentGroupError::kNoSuchWindow);
+    }
+    AgentGroupResult r;
+    for (const WindowId item : items)
+      if (active_.contains(item)) r.windows.push_back(item);
+    if (!r.windows.empty()) r.error = AgentGroupError::kInWorkingSet;
+    return r;
+  }
+
+  // Whose card an agent may place (placeCard): a Map-only window's, or a group's here.
+  bool placeable(WindowId id) const {
+    if (isGroupCard(id)) return groupOfCard(id) != kTopLevel && levels_.contains(groupOfCard(id));
+    return hidden_.contains(id);
+  }
+  // Whether `id`'s placement holds now: placed, and still placeable (a window presented into the
+  // working set keeps its placement for when it is stowed, but the working set lays its card out).
+  bool placementHolds(WindowId id) const { return placed_.contains(id) && placeable(id); }
+
   // The pick gathers for `purpose` from now on: one gathered for the other is dropped.
   void pickFor(PickPurpose purpose) {
     if (pick_purpose_ == purpose) return;
@@ -1950,6 +2090,7 @@ class WorkspaceCanvasState {
     if (lv.engine)
       for (auto& eff : lv.engine->TakeEffects()) pending_effects_.push_back(std::move(eff));
     removed_parent_[group] = lv.parent;
+    placed_.erase(groupCardId(group));
     levels_.erase(group);
   }
 

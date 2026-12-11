@@ -309,6 +309,23 @@ std::string agentCommand(std::string_view args) {
         reply = "no such window";
       }
       break;
+    // The group verbs name their workspace and items themselves (agent_cards.cpp).
+    case agent::Verb::kGroupCreate:
+      reply = g_session.agentGroupCreate(static_cast<WorkspaceId>(*cmd->workspace), cmd->items, cmd->title);
+      break;
+    case agent::Verb::kGroupMove:
+      reply = g_session.agentGroupMove(static_cast<WorkspaceId>(*cmd->workspace), cmd->group, cmd->items);
+      break;
+    case agent::Verb::kGroupRename:
+      reply = g_session.agentGroupRename(static_cast<WorkspaceId>(*cmd->workspace), cmd->group, cmd->title);
+      break;
+    case agent::Verb::kGroupClose:
+      reply = g_session.agentGroupClose(static_cast<WorkspaceId>(*cmd->workspace), cmd->group);
+      break;
+    case agent::Verb::kPlaceGroup:
+      reply = g_session.agentPlaceGroup(static_cast<WorkspaceId>(*cmd->workspace), cmd->group, cmd->point->x,
+                                        cmd->point->y);
+      break;
     case agent::Verb::kRelease: {
       const auto w = windowAtAddress(cmd->address);
       if (g_agent.store.release(cmd->address)) unring(w);

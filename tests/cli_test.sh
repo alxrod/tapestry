@@ -3049,6 +3049,25 @@ check "  a helper that gives no answer may have sent the text: stops" '[[ $rc ==
 : >"$log"
 A11Y_HELPER=/nonexistent FB_VERDICT=go TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
 check "  no helper installed: keys" '[[ $rc == 0 ]] && grep -q "^hyprctl -- deskpilot keys 0xe1 hidden 30 10 none t68 t69$" "$log"'
+# hypruse installed by uv runs on uv's Python, the only one that can import it: the helper runs on it.
+cp "$abin/hypruse" "$abin/hypruse.real"
+cat >"$abin/python3.99" <<'EOF2'
+#!/usr/bin/env bash
+echo "python3.99 ${1##*/}" >>"$CALLS"
+exec bash "$@"
+EOF2
+chmod +x "$abin/python3.99"
+printf '#!%s\n' "$abin/python3.99" >"$abin/hypruse"
+cat "$abin/hypruse.real" >>"$abin/hypruse"
+: >"$log"
+A11Y_REPLY='{"result":"exact","why":"","toolkit":"GTK"}' FB_VERDICT=go TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
+check "  the helper runs on the Python hypruse runs on (uv's for uv's hypruse)" \
+  '[[ $rc == 0 && $out == "typed by accessibility (GTK), read back exact" ]] && grep -qx "python3.99 a11y-text" "$log"'
+mv "$abin/hypruse.real" "$abin/hypruse"
+rm -f "$abin/python3.99"
+: >"$log"
+A11Y_REPLY='{"result":"exact","why":"","toolkit":"GTK"}' FB_VERDICT=go TAPESTRY_AGENT_WORKSPACE=3 agent_rc type 0xe1 "hi"
+check "  a hypruse that isn't a Python script: the helper runs as it is" '[[ $rc == 0 ]] && grep -q "^a11y-text" "$log" && ! grep -q "^python3.99" "$log"'
 jq '(.[] | select(.address == "0xe1") | .focusHistoryID) = 0' "$fix/clients.json" >"$fix/clients.focused" &&
   mv "$fix/clients.focused" "$fix/clients.json"
 : >"$log"

@@ -37,8 +37,10 @@ an empty one. Offsets are characters in GTK and UTF-16 units in Qt. Password fie
 read-back there is bullets, so it can't prove anything.
 
 It finds the window and its fields with hypruse's accessibility module (hypruse is an optional
-dependency of omarchy-tapestry); with hypruse missing the answer is skip. It runs on the system
-Python (the shebang), where hypruse is installed, whatever venv is first on PATH.
+dependency of omarchy-tapestry); with hypruse missing the answer is skip. `tapestry agent type` runs
+it with the Python of the hypruse it runs, since `tapestry enable` installs hypruse with uv, into a
+Python of its own; run directly, it takes the system Python (the shebang), where a packaged hypruse
+is installed.
 """
 
 import json

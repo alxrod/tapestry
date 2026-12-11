@@ -2852,6 +2852,22 @@ hypruse_cmd() {
   [[ -z $bin || ! -x $bin/hypruse ]] || echo "$bin/hypruse"
 }
 
+# The Python the hypruse command runs on (its shebang's), which can import hypruse: uv's own for the
+# one `tapestry enable` installs, the system's for a packaged one. Nothing when there is no hypruse or
+# its interpreter isn't a Python.
+hypruse_python() {
+  local cmd line python
+  cmd=$(hypruse_cmd)
+  [[ -n $cmd ]] || return 0
+  IFS= read -r line <"$cmd" 2>/dev/null || return 0
+  [[ $line == '#!'* ]] || return 0
+  read -r -a line <<<"${line#\#!}"
+  python=${line[0]:-}
+  if [[ ${python##*/} == env ]]; then python=$(command -v "${line[1]:-}" 2>/dev/null) || return 0; fi
+  [[ ${python##*/} == python* && -x $python ]] && echo "$python"
+  return 0
+}
+
 # Installs hypruse with uv unless one is there (hypruse_cmd), or uv's is another version. Returns 1
 # with the reason in AGENT_ERROR.
 hypruse_install() {
@@ -3267,8 +3283,10 @@ agent_a11y_text() {
   local addr=$1 text=$2 answer result why
   [[ -x $AGENT_A11Y_TEXT ]] || return 1
   ! jq -e --arg a "$addr" 'any(.[]; .address == $a and .focusHistoryID == 0)' >/dev/null 2>&1 <<<"$AGENT_CLIENTS" || return 1
+  local python
+  python=$(hypruse_python)
   answer=$(jq -n --arg a "$addr" --arg t "$text" --argjson c "$AGENT_CLIENTS" '{address: $a, text: $t, clients: $c}' |
-    timeout 20 "$AGENT_A11Y_TEXT" 2>/dev/null) || true
+    timeout 20 ${python:+"$python"} "$AGENT_A11Y_TEXT" 2>/dev/null) || true
   result=$(jq -r '.result | strings' 2>/dev/null <<<"$answer") || true
   why=$(jq -r '.why // ""' 2>/dev/null <<<"$answer") || true
   case $result in

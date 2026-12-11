@@ -56,6 +56,9 @@ struct GroupCardLook {
   // Cards on their way into it (GroupBlend), and the time now.
   const GroupBlend* blend = nullptr;
   double now = 0;
+  // Its members' thumbnails too. Off while the Map moves between levels: each member is drawn on
+  // its own way then (MapSession::drawLevelSwitch).
+  bool members = true;
 };
 
 // A window group's card: a backdrop, its title bar (title, or "Untitled group" dimmed; the pencil
@@ -65,6 +68,15 @@ struct GroupCardLook {
 void renderGroupCard(Render::CRenderContext& ctx, PHLMONITOR mon, const holodesk::canvas::PresentedCard& card,
                      const WorkspaceCanvasState& st, const GroupCardLook& look,
                      const holodesk::canvas::Bounds& draw_box_local, const CanvasTheme& theme);
+
+// One thumbnail on a group's card, without what is inside it: a window's (its surface on a
+// backdrop, its agent's ring), or a group's frame (a small group card's tinted body, title strip
+// and title; a closed one's outline and title) whose members are drawn on their own. `depth` is
+// how many groups down it sits (1: a member of the card's own group), `clip` what of it may show.
+void renderThumbnail(Render::CRenderContext& ctx, PHLMONITOR mon, const WorkspaceCanvasState& st,
+                     holodesk::canvas::Id item, const holodesk::canvas::Bounds& rect,
+                     const holodesk::canvas::Bounds& clip, int depth, double corner_scale, float alpha,
+                     const CanvasTheme& theme);
 
 // How wide (logical px) a group card's title was drawn last on workspace `ws`'s Map, for the
 // pencil after it to be hit where it is (hitCardControl); none before it is drawn.

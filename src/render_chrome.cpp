@@ -1210,7 +1210,7 @@ void renderGroupCard(Render::CRenderContext& ctx, PHLMONITOR mon, const holodesk
   // drawn as a small group card with its own members inside it, in turn, until they would be too
   // small to read (drawGroupMember). Only the group cards in view are drawn, so a window is drawn
   // at most once a frame however deep it sits.
-  if (const auto* eng = st.engineFor(group)) {
+  if (const auto* eng = look.members ? st.engineFor(group) : nullptr) {
     const auto body = groupBodyRect(card);
     std::vector<holodesk::canvas::Bounds> inner;
     std::vector<holodesk::canvas::Id> items;
@@ -1234,6 +1234,22 @@ void renderGroupCard(Render::CRenderContext& ctx, PHLMONITOR mon, const holodesk
   const auto ring = outline::forCard(look.highlight || look.drop_target, nullptr);
   if (const auto colours = outlineColours(ring, nullptr))
     drawOutline(ctx, mon, card.bounds, ring, *colours, alpha, clip_px);
+}
+
+void renderThumbnail(Render::CRenderContext& ctx, PHLMONITOR mon, const WorkspaceCanvasState& st,
+                     holodesk::canvas::Id item, const holodesk::canvas::Bounds& rect,
+                     const holodesk::canvas::Bounds& clip, int depth, double corner_scale, float alpha,
+                     const CanvasTheme& theme) {
+  if (!mon || !g_pHyprRenderer || !(alpha > 0.0f)) return;
+  if (!isGroupCard(item)) {
+    drawWindowThumb(ctx, mon, item, rect, clip, alpha, theme, corner_scale);
+    return;
+  }
+  if (!st.hasLevel(groupOfCard(item))) return;
+  const int level = std::max(1, depth);
+  ThumbDraw d{item, rect, clip, level, nestedGroupShape(rect, level)};
+  d.corner_scale = corner_scale;
+  drawGroupThumbFrame(ctx, mon, st, d, alpha, theme);
 }
 
 std::optional<double> drawnGroupTitleWidth(WorkspaceId ws, holodesk::canvas::Id card_window) {

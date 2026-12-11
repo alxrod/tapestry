@@ -58,7 +58,7 @@ struct GroupCardLook {
   double now = 0;
 };
 
-// A window group's card: a backdrop, its title bar (title, or "Untitled group" dimmed; the pencil
+// A window group's card: a see-through body (what is behind it blurred, under a tint), its title bar (title, or "Untitled group" dimmed; the pencil
 // while hovered or typed; the X), its members' thumbnails laid out as its own Map has them
 // (each window's current committed frame, an agent's ring on a claimed one, a nested group as a
 // small group card with its own members inside, down to where they get too small), and its outline. `st` is the workspace's state, the group's level in it.

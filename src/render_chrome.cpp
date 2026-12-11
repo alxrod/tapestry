@@ -32,6 +32,7 @@
 #include <atomic>
 #include <thread>
 #include <list>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -383,7 +384,7 @@ struct TextCacheKeyHash {
 
 class RenderTextLru {
  public:
-  static constexpr size_t kMaxEntries = 128;
+  explicit RenderTextLru(size_t max_entries = 128) : max_entries_(max_entries) {}
 
   SP<Render::ITexture> get(const std::string& text, uint32_t rgba, int pt_px, int max_w_px) {
     if (text.empty() || pt_px <= 0 || max_w_px <= 0 || !g_pHyprRenderer) return nullptr;
@@ -397,7 +398,7 @@ class RenderTextLru {
     if (!tex) return nullptr;
     order_.emplace_front(key, tex);
     map_[key] = order_.begin();
-    while (order_.size() > kMaxEntries) {
+    while (order_.size() > max_entries_) {
       map_.erase(order_.back().first);
       order_.pop_back();
     }
@@ -411,11 +412,28 @@ class RenderTextLru {
 
  private:
   using Entry = std::pair<TextCacheKey, SP<Render::ITexture>>;
+  size_t max_entries_;
   std::list<Entry> order_;
   std::unordered_map<TextCacheKey, std::list<Entry>::iterator, TextCacheKeyHash> map_;
 };
 
 RenderTextLru g_text_lru;
+// A group's title as it is typed, and the part before the caret: every key makes new ones, so they
+// churn through a few slots of their own instead of pushing the cards' titles out of g_text_lru.
+RenderTextLru g_edit_lru(8);
+
+// The minus on a card's title bar (a true minus sign, level with the X's middle) and a group's pencil.
+const std::string kMinusGlyph = "\u2212";
+const std::string kPencilGlyph = "\u270E";
+
+// How wide each group card's title was drawn last, by workspace and card (drawnGroupTitleWidth).
+std::map<std::pair<WorkspaceId, holodesk::canvas::Id>, double> g_group_title_w;
+// The breadcrumb drawn last on each workspace's Map (drawnBreadcrumb), and whether a link was lit.
+struct DrawnBreadcrumb {
+  breadcrumb::Layout layout;
+  bool lit = false;
+};
+std::map<WorkspaceId, DrawnBreadcrumb> g_breadcrumbs;
 
 void emitRect(Render::CRenderContext& ctx, const holodesk::canvas::Bounds& local_dip,
               const CBox& clip_px, double scale, const CHyprColor& color, int round_px = 0) {
@@ -428,15 +446,16 @@ void emitRect(Render::CRenderContext& ctx, const holodesk::canvas::Bounds& local
   hc::addPass(ctx, makeUnique<CRectPassElement>(rd));
 }
 
-void emitText(Render::CRenderContext& ctx, const std::string& text,
-              const holodesk::canvas::Bounds& target_local, const CBox& clip_px, double scale,
-              uint32_t rgba, int logical_pt, bool center_x, float alpha = 1.0f) {
-  if (alpha <= 0.0f || text.empty() || target_local.width <= 4.0 || target_local.height <= 4.0) return;
+// Returns how wide the text was drawn (logical px): 0 when it wasn't.
+double emitText(Render::CRenderContext& ctx, const std::string& text,
+                const holodesk::canvas::Bounds& target_local, const CBox& clip_px, double scale,
+                uint32_t rgba, int logical_pt, bool center_x, float alpha = 1.0f) {
+  if (alpha <= 0.0f || text.empty() || target_local.width <= 4.0 || target_local.height <= 4.0) return 0.0;
   const int pt_px = std::max(6, static_cast<int>(std::llround(logical_pt * scale)));
   const int max_w_px = quantizeTextMaxWidthPx(target_local.width, scale);
-  if (max_w_px <= 0) return;
+  if (max_w_px <= 0) return 0.0;
   auto tex = g_text_lru.get(text, rgba, pt_px, max_w_px);
-  if (!tex || tex->m_size.x <= 0 || tex->m_size.y <= 0) return;
+  if (!tex || tex->m_size.x <= 0 || tex->m_size.y <= 0) return 0.0;
 
   const CBox area_px = toMonitorPxBox(target_local, scale);
   const double tx = center_x ? (area_px.x + std::max(0.0, (area_px.w - tex->m_size.x) * 0.5))
@@ -449,6 +468,7 @@ void emitText(Render::CRenderContext& ctx, const std::string& text,
   td.a = std::clamp(alpha, 0.0f, 1.0f);
   td.clipRegion = CRegion{clip_px};
   hc::addPass(ctx, makeUnique<CTexPassElement>(td));
+  return tex->m_size.x / scale;
 }
 
 // Window class -> icon file, from warmAppIcons; decoded icons by file and pixel size.
@@ -621,12 +641,13 @@ void drawOutlineTab(Render::CRenderContext& ctx, const PHLMONITOR& mon, const CB
 
 void drawOutline(Render::CRenderContext& ctx, const PHLMONITOR& mon,
                  const holodesk::canvas::Bounds& box_local, const outline::Outline& o,
-                 const Config::CGradientValueData& colours, float alpha, const CBox& clip_px) {
+                 const Config::CGradientValueData& colours, float alpha, const CBox& clip_px,
+                 double corner_scale) {
   if (!mon || !g_pHyprRenderer || box_local.width <= 0.0 || box_local.height <= 0.0) return;
   static auto PBORDERSIZE = CConfigValue<Config::INTEGER>("general:border_size");
   const double scale = mon->m_scale;
   const auto ring = outline::ringAround(o, box_local.x, box_local.y, box_local.width, box_local.height,
-                                        canvasCornerRadius());
+                                        canvasCornerRadius() * corner_scale);
   const holodesk::canvas::Bounds ring_box{ring.x, ring.y, ring.w, ring.h};
 
   // Hyprland draws a border outside its box, the box's rounding inside it. The stroke is in device
@@ -874,7 +895,7 @@ void renderCardChromeUnder(Render::CRenderContext& ctx, PHLMONITOR mon,
                            const holodesk::canvas::PresentedCard& card, PHLWINDOW w,
                            bool /*active_in_dwindle*/,
                            const holodesk::canvas::Bounds& draw_box_local,
-                           const CanvasTheme& theme) {
+                           const CanvasTheme& theme, bool inside_group) {
   if (!mon || !g_pHyprRenderer) return;
   const double scale = mon->m_scale;
   const CBox clip_px = toMonitorPxBox(draw_box_local, scale);
@@ -892,7 +913,9 @@ void renderCardChromeUnder(Render::CRenderContext& ctx, PHLMONITOR mon,
   // its own part, so only the card's outer corners are round.
   const double radius = std::min({canvasCornerRadius(), card.bounds.width / 2.0, card.bounds.height / 2.0});
   const int round_px = std::max(0, static_cast<int>(std::llround(radius * scale)));
-  const auto header = computeCardHeaderLayout(card);
+  // Inside a window group a window's card has a minus left of its X (hit by input.cpp): the title
+  // stops short of it.
+  const auto header = computeCardHeaderLayout(card, inside_group);
   const auto clipTo = [&](const holodesk::canvas::Bounds& part) {
     return toMonitorPxBox(part, scale).intersection(clip_px);
   };
@@ -927,6 +950,9 @@ void renderCardChromeUnder(Render::CRenderContext& ctx, PHLMONITOR mon,
   }
   if (header.close_badge.width > 0.0) {
     emitText(ctx, "×", header.close_badge, clip_px, scale, theme.titlebar_fg, 12, true, alpha);
+  }
+  if (header.minus_badge.width > 0.0) {
+    emitText(ctx, kMinusGlyph, header.minus_badge, clip_px, scale, theme.titlebar_fg, 12, true, alpha);
   }
 }
 
@@ -979,6 +1005,245 @@ void renderCardChromeOver(Render::CRenderContext& ctx, PHLMONITOR mon,
   hc::addPass(ctx, makeUnique<CClippedBorderPassElement>(std::move(cd)));
 }
 
+namespace {
+
+holodesk::canvas::Bounds intersect(const holodesk::canvas::Bounds& a, const holodesk::canvas::Bounds& b) {
+  const double x = std::max(a.x, b.x), y = std::max(a.y, b.y);
+  return {x, y, std::max(0.0, std::min(a.right(), b.right()) - x),
+          std::max(0.0, std::min(a.bottom(), b.bottom()) - y)};
+}
+
+// `b`'s corners in device px: the card's radius times `corner_scale` (a nested group's thumbnails
+// are scaled-down cards), at most half its width or height.
+int roundPx(const holodesk::canvas::Bounds& b, double scale, double corner_scale = 1.0) {
+  const double radius = std::min({canvasCornerRadius() * corner_scale, b.width / 2.0, b.height / 2.0});
+  return std::max(0, static_cast<int>(std::llround(radius * scale)));
+}
+
+// The title as it is typed, in the title's room `area`: scrolled so the caret stays in view
+// (titleScroll), highlighted when all of it is selected, with a steady caret. An empty title shows
+// "Untitled group" dimmed behind the caret. Returns how wide it shows (for the pencil after it).
+double drawTitleEditor(Render::CRenderContext& ctx, const PHLMONITOR& mon, const holodesk::canvas::Bounds& area,
+                       const CBox& clip_px, const TitleEdit& edit, const CanvasTheme& theme, float alpha) {
+  const double scale = mon->m_scale;
+  const CBox area_clip = toMonitorPxBox(area, scale).intersection(clip_px);
+  if (area_clip.empty()) return 0.0;
+  const CHyprColor ink = rgbaToHyprColor(theme.titlebar_fg, alpha);
+  if (edit.text().empty()) {
+    const double shown = emitText(ctx, std::string(kUntitledGroupTitle), area, area_clip, scale, theme.titlebar_fg,
+                                  12, false, alpha * 0.5f);
+    emitRect(ctx, caretRect(area, 0.0, 0.0), area_clip, scale, ink);
+    return shown;
+  }
+  // Unellipsized while typed: a long title scrolls instead of being cut short.
+  constexpr int kTypedMaxWidthPx = 8192;
+  const int pt_px = std::max(6, static_cast<int>(std::llround(12 * scale)));
+  const auto tex = g_edit_lru.get(edit.text(), theme.titlebar_fg, pt_px, kTypedMaxWidthPx);
+  if (!tex || tex->m_size.x <= 0 || tex->m_size.y <= 0) return 0.0;
+  const double text_w = tex->m_size.x / scale;
+  // The caret after the text before it, measured by drawing that the same way (monospace, but a
+  // glyph from a fallback font needn't be one cell wide).
+  const std::string before(edit.textBeforeCaret());
+  double caret_w = 0.0;
+  if (before == edit.text()) {
+    caret_w = text_w;
+  } else if (!before.empty()) {
+    if (const auto pre = g_edit_lru.get(before, theme.titlebar_fg, pt_px, kTypedMaxWidthPx)) caret_w = pre->m_size.x / scale;
+  }
+  const double scroll = titleScroll(caret_w, area.width);
+  const double left = area.x - scroll;
+  if (edit.allSelected()) {
+    emitRect(ctx, {left, area.y + area.height * 0.2, text_w, area.height * 0.6}, area_clip, scale,
+             rgbaToHyprColor(theme.titlebar_fg, alpha * 0.3f), static_cast<int>(std::llround(2.0 * scale)));
+  }
+  const CBox area_px = toMonitorPxBox(area, scale);
+  CTexPassElement::SRenderData td;
+  td.tex = tex;
+  td.box = CBox{std::round(left * scale), area_px.y + std::max(0.0, (area_px.h - tex->m_size.y) * 0.5),
+                tex->m_size.x, tex->m_size.y};
+  td.a = std::clamp(alpha, 0.0f, 1.0f);
+  td.clipRegion = CRegion{area_clip};
+  hc::addPass(ctx, makeUnique<CTexPassElement>(td));
+  if (!edit.allSelected()) emitRect(ctx, caretRect(area, caret_w, scroll), area_clip, scale, ink);
+  return std::clamp(text_w - scroll, 0.0, area.width);
+}
+
+// A window's thumbnail at `rect`, clipped to `clip` (logical): its current committed frame on a
+// backdrop, its agent's ring if one has claimed it. Hyprland's surface pass element sends the
+// surface its frame callbacks whenever it is drawn, as it does for the Map's hidden cards, so a
+// hidden app that keeps drawing keeps its thumbnail up to date. Its corners are the card's radius
+// times `corner_scale`.
+void drawWindowThumb(Render::CRenderContext& ctx, const PHLMONITOR& mon, holodesk::canvas::Id item,
+                     const holodesk::canvas::Bounds& rect, const holodesk::canvas::Bounds& clip, float alpha,
+                     const CanvasTheme& theme, double corner_scale = 1.0) {
+  if (rect.width < 1.0 || rect.height < 1.0 || clip.width <= 0.0 || clip.height <= 0.0) return;
+  const double scale = mon->m_scale;
+  const CBox clip_px = toMonitorPxBox(clip, scale);
+  // Under the window, so a translucent one shows the card, not the ground or the other thumbnails.
+  emitRect(ctx, rect, clip_px, scale, rgbaToHyprColor(theme.map_bg, alpha), roundPx(rect, scale, corner_scale));
+  const auto w = g_session.findWindowById(item);
+  if (!w || !hc::mapped(w)) return;
+  holodesk::canvas::PresentedCard thumb;
+  thumb.window = item;
+  thumb.bounds = rect;
+  thumb.hits.content = rect;
+  thumb.opacity = alpha;
+  renderNativeCardSurface(ctx, mon, w, thumb, clip, /*send_frame_callbacks=*/false, /*title_bar=*/false,
+                          canvasCornerRadius() * corner_scale);
+  if (agentClaims().claims().empty()) return;
+  const auto ring = outline::forThumbnail(agentClaimOn(w));
+  if (!ring) return;
+  if (const auto colours = outlineColours(*ring, w))
+    drawOutline(ctx, mon, rect, *ring, *colours, alpha, clip_px, corner_scale);
+}
+
+// A group's thumbnail (nestedGroupShape): open, a small group card (its body tinted as the card's,
+// a title strip, its title), its members following in the plan; closed, an outline and its title.
+void drawGroupThumbFrame(Render::CRenderContext& ctx, const PHLMONITOR& mon, const WorkspaceCanvasState& st,
+                         const ThumbDraw& d, float alpha, const CanvasTheme& theme) {
+  const auto& rect = d.rect;
+  if (rect.width < 1.0 || rect.height < 1.0 || d.clip.width <= 0.0 || d.clip.height <= 0.0) return;
+  const double scale = mon->m_scale;
+  const CBox clip_px = toMonitorPxBox(d.clip, scale);
+  const int round_px = roundPx(rect, scale, d.corner_scale);
+  if (d.group.open) {
+    emitRect(ctx, rect, clip_px, scale, rgbaToHyprColor(theme.map_bg, alpha), round_px);
+    emitRect(ctx, rect, clip_px, scale, rgbaToHyprColor(theme.titlebar_bg, alpha * 0.45f), round_px);
+    // The strip, rounded at the top only: the rounded rect runs on below it and is clipped back.
+    const CBox strip_clip = toMonitorPxBox(d.group.strip, scale).intersection(clip_px);
+    if (!strip_clip.empty())
+      emitRect(ctx, {rect.x, rect.y, rect.width, d.group.strip.height + 2.0 * round_px / scale}, strip_clip, scale,
+               rgbaToHyprColor(theme.titlebar_bg, alpha), round_px);
+  } else {
+    emitRect(ctx, rect, clip_px, scale, rgbaToHyprColor(theme.titlebar_bg, alpha * 0.6f), round_px);
+  }
+  const auto ring = outline::forCard(false, nullptr);
+  if (const auto colours = outlineColours(ring, nullptr))
+    drawOutline(ctx, mon, rect, ring, *colours, alpha, clip_px, d.corner_scale);
+  // The title stays on its own thumbnail (its strip, when open), inside what the parents show.
+  const CBox title_clip = toMonitorPxBox(intersect(d.group.open ? d.group.strip : rect, d.clip), scale);
+  if (d.group.title.width > 0.0 && d.group.title_pt > 0 && !title_clip.empty()) {
+    const std::string title = st.groupTitle(groupOfCard(d.item));
+    emitText(ctx, groupDisplayTitle(title), d.group.title, title_clip, scale, theme.titlebar_fg, d.group.title_pt,
+             /*center_x=*/!d.group.open, alpha * (title.empty() ? 0.5f : 1.0f));
+  }
+}
+
+// One member on a group's card at `rect`, clipped to `clip` (logical): a window's thumbnail; a
+// nested group's drawn as a small group card with its own members inside, and theirs, down to
+// where they would be too small to read (planNestedGroupThumb). Drawn from the windows' surfaces
+// every frame, as the card's own members are: nothing is kept per group.
+void drawGroupMember(Render::CRenderContext& ctx, const PHLMONITOR& mon, const WorkspaceCanvasState& st,
+                     holodesk::canvas::Id item, const holodesk::canvas::Bounds& rect,
+                     const holodesk::canvas::Bounds& clip, float alpha, const CanvasTheme& theme) {
+  if (rect.width < 1.0 || rect.height < 1.0 || clip.width <= 0.0 || clip.height <= 0.0) return;
+  if (!isGroupCard(item)) {
+    drawWindowThumb(ctx, mon, item, rect, clip, alpha, theme);
+    return;
+  }
+  const auto members_of = [&](GroupId g) {
+    std::vector<std::pair<holodesk::canvas::Id, holodesk::canvas::Bounds>> out;
+    if (const auto* eng = st.engineFor(g))
+      for (const auto& c : eng->layout().cards)
+        if (const auto top = holodesk::canvas::Top(c)) out.emplace_back(top, c.bounds);
+    return out;
+  };
+  for (const auto& d : planNestedGroupThumb(groupOfCard(item), rect, clip, members_of)) {
+    if (isGroupCard(d.item)) drawGroupThumbFrame(ctx, mon, st, d, alpha, theme);
+    else drawWindowThumb(ctx, mon, d.item, d.rect, d.clip, alpha, theme, d.corner_scale);
+  }
+}
+
+}  // namespace
+
+void renderGroupCard(Render::CRenderContext& ctx, PHLMONITOR mon, const holodesk::canvas::PresentedCard& card,
+                     const WorkspaceCanvasState& st, const GroupCardLook& look,
+                     const holodesk::canvas::Bounds& draw_box_local, const CanvasTheme& theme) {
+  if (!mon || !g_pHyprRenderer || !isGroupCard(card.window)) return;
+  const GroupId group = groupOfCard(card.window);
+  if (!st.hasLevel(group)) return;
+  const float alpha = static_cast<float>(std::clamp(card.opacity, 0.0, 1.0));
+  if (!(alpha > 0.0f)) return;
+  const double scale = mon->m_scale;
+  const CBox clip_px = toMonitorPxBox(draw_box_local, scale);
+  const double radius = std::min({canvasCornerRadius(), card.bounds.width / 2.0, card.bounds.height / 2.0});
+  const int round_px = std::max(0, static_cast<int>(std::llround(radius * scale)));
+  const auto clipTo = [&](const holodesk::canvas::Bounds& part) {
+    return toMonitorPxBox(part, scale).intersection(clip_px);
+  };
+
+  // The body, as a window's card has its window: the theme's background (the ground's colour on
+  // the glasses; off them the ground is the wallpaper), opaque like the backdrop under a window,
+  // tinted with the title bar's so the card reads as a card and not a hole in the ground; a drop
+  // target's lit up as the stack merge's target is. Its bottom corners are the card's, as
+  // renderCardChromeUnder's content (square with the system's square corners).
+  const auto& content = card.hits.content;
+  const holodesk::canvas::Bounds body_ext{content.x, content.y - radius, content.width, content.height + radius};
+  emitRect(ctx, body_ext, clipTo(content), scale, rgbaToHyprColor(theme.map_bg, alpha), round_px);
+  emitRect(ctx, body_ext, clipTo(content), scale, rgbaToHyprColor(theme.titlebar_bg, alpha * 0.45f), round_px);
+  if (look.drop_target)
+    emitRect(ctx, body_ext, clipTo(content), scale, rgbaToHyprColor(theme.titlebar_fg, alpha * 0.18f), round_px);
+
+  // The title bar, as a window's.
+  const auto plain = computeCardHeaderLayout(card, look.inside_group);
+  emitRect(ctx, {plain.bar.x, plain.bar.y, plain.bar.width, plain.bar.height + 2.0 * radius}, clipTo(plain.bar),
+           scale, rgbaToHyprColor(theme.titlebar_bg, alpha), round_px);
+  double title_w = 0.0;
+  if (look.edit) {
+    title_w = drawTitleEditor(ctx, mon, plain.title_text, clip_px, *look.edit, theme, alpha);
+  } else {
+    const std::string title = st.groupTitle(group);
+    title_w = emitText(ctx, groupDisplayTitle(title), plain.title_text, clip_px, scale, theme.titlebar_fg, 12, false,
+                       alpha * (title.empty() ? 0.5f : 1.0f));
+  }
+  g_group_title_w[{look.workspace, card.window}] = title_w;
+  const auto header = computeCardHeaderLayout(card, look.inside_group, title_w);
+  if ((look.hovered || look.edit) && header.pencil_badge.width > 0.0)
+    emitText(ctx, kPencilGlyph, header.pencil_badge, clip_px, scale, theme.titlebar_fg, 12, true,
+             alpha * (look.edit ? 1.0f : 0.8f));
+  if (header.minus_badge.width > 0.0)
+    emitText(ctx, kMinusGlyph, header.minus_badge, clip_px, scale, theme.titlebar_fg, 12, true, alpha);
+
+  // The members, laid out as the group's own Map has them (group_thumbs.hpp). A group among them is
+  // drawn as a small group card with its own members inside it, in turn, until they would be too
+  // small to read (drawGroupMember). Only the group cards in view are drawn, so a window is drawn
+  // at most once a frame however deep it sits.
+  if (const auto* eng = st.engineFor(group)) {
+    const auto body = groupBodyRect(card);
+    std::vector<holodesk::canvas::Bounds> inner;
+    std::vector<holodesk::canvas::Id> items;
+    for (const auto& c : eng->layout().cards) {
+      const auto top = holodesk::canvas::Top(c);
+      if (!top) continue;
+      inner.push_back(c.bounds);
+      items.push_back(top);
+    }
+    const auto rects = groupThumbRects(inner, body);
+    const auto in_body = intersect(body, draw_box_local);
+    for (std::size_t i = 0; i < items.size(); ++i) {
+      // A card still on its way in from where it was in the Map isn't held to the body yet.
+      const bool moving = look.blend && look.blend->moving(items[i], look.now);
+      const auto rect = moving ? look.blend->at(items[i], rects[i], look.now) : rects[i];
+      drawGroupMember(ctx, mon, st, items[i], rect, moving ? draw_box_local : in_body, alpha, theme);
+    }
+  }
+
+  // Its outline, over the rest, as a window card's (renderCardChromeOver).
+  const auto ring = outline::forCard(look.highlight || look.drop_target, nullptr);
+  if (const auto colours = outlineColours(ring, nullptr))
+    drawOutline(ctx, mon, card.bounds, ring, *colours, alpha, clip_px);
+}
+
+std::optional<double> drawnGroupTitleWidth(WorkspaceId ws, holodesk::canvas::Id card_window) {
+  const auto it = g_group_title_w.find({ws, card_window});
+  if (it == g_group_title_w.end()) return std::nullopt;
+  return it->second;
+}
+
+void pruneGroupTitleWidths(const std::function<bool(WorkspaceId, holodesk::canvas::Id)>& keep) {
+  std::erase_if(g_group_title_w, [&](const auto& e) { return !keep(e.first.first, e.first.second); });
+}
+
 void renderMapOverlays(Render::CRenderContext& ctx, PHLMONITOR mon, const MonitorMapFrame& frame,
                        const CanvasTheme& theme) {
   if (!mon || !g_pHyprRenderer) return;
@@ -1013,6 +1278,99 @@ void renderMapOverlays(Render::CRenderContext& ctx, PHLMONITOR mon, const Monito
   }
 }
 
+void renderBreadcrumb(Render::CRenderContext& ctx, PHLMONITOR mon, const MonitorMapFrame& frame,
+                      const CanvasTheme& theme, float alpha, const BreadcrumbPointer* pointer) {
+  const WorkspaceId ws = frame.workspace_id;
+  // Only where there are groups to be in: a workspace without any looks as it always did.
+  if (!mon || !g_pHyprRenderer || !frame.breadcrumb) {
+    if (pointer) g_breadcrumbs.erase(ws);
+    return;
+  }
+  const double scale = mon->m_scale;
+  const uint32_t ink = theme.titlebar_fg;
+  const int pt_px = std::max(6, static_cast<int>(std::llround(12 * scale)));
+  const int title_max_px = quantizeTextMaxWidthPx(breadcrumb::kMaxTitleWidth, scale);
+  const int mark_max_px = quantizeTextMaxWidthPx(64, scale);
+  const auto width_of = [scale](const SP<Render::ITexture>& t) {
+    return t && t->m_size.x > 0 ? t->m_size.x / scale : 0.0;
+  };
+
+  // Each part's text, measured as it will be drawn: the level viewed in bold, as the agents' tabs.
+  std::vector<LevelId> path;
+  for (const auto& [level, title] : frame.breadcrumb_path) path.push_back(level);
+  const auto home = g_text_lru.get(std::string(breadcrumb::kHomeGlyph), ink, pt_px, mark_max_px);
+  const auto separator = g_text_lru.get(std::string(breadcrumb::kSeparator), ink, pt_px, mark_max_px);
+  const auto ellipsis = g_text_lru.get(std::string(breadcrumb::kEllipsis), ink, pt_px, mark_max_px);
+  breadcrumb::Widths widths{width_of(home), {}, width_of(separator), width_of(ellipsis)};
+  std::vector<SP<Render::ITexture>> titles;
+  for (std::size_t i = 0; i < path.size(); ++i) {
+    const std::string& title = frame.breadcrumb_path[i].second;
+    titles.push_back(i + 1 == path.size() ? tabText(title, ink, pt_px, title_max_px)
+                                          : g_text_lru.get(title, ink, pt_px, title_max_px));
+    widths.groups.push_back(width_of(titles.back()));
+  }
+  const auto area = frame.ui_area.width > 0.0 && frame.ui_area.height > 0.0 ? frame.ui_area : frame.map_viewport;
+  auto layout = breadcrumb::layout(path, widths, area, frame.breadcrumb_top);
+
+  const CBox clip_px = toMonitorPxBox(frame.draw_box, scale);
+  const CBox pill_px = toMonitorPxBox(layout.pill, scale);
+  const CBox pill_clip = pill_px.intersection(clip_px);
+  const auto lit = pointer ? breadcrumb::litLink(layout, pointer->at, pointer->map_has_pointer, pointer->on_marker,
+                                                 pointer->gesture_active)
+                           : std::nullopt;
+  if (alpha > 0.0f && !pill_clip.empty()) {
+    emitRect(ctx, layout.pill, clip_px, scale, rgbaToHyprColor(theme.titlebar_bg, 0.92f * alpha),
+             static_cast<int>(std::llround(breadcrumb::kHeight / 2 * scale)));
+    for (std::size_t i = 0; i < layout.segments.size(); ++i) {
+      const auto& seg = layout.segments[i];
+      SP<Render::ITexture> tex;
+      float strength = 1.0f;
+      switch (seg.kind) {
+        case breadcrumb::Kind::kHome: tex = home; break;
+        case breadcrumb::Kind::kGroup: tex = seg.index < titles.size() ? titles[seg.index] : nullptr; break;
+        case breadcrumb::Kind::kSeparator: tex = separator; break;
+        case breadcrumb::Kind::kEllipsis: tex = ellipsis; break;
+      }
+      if (seg.kind == breadcrumb::Kind::kSeparator || seg.kind == breadcrumb::Kind::kEllipsis) strength = 0.45f;
+      else if (!seg.current) strength = 0.7f;
+      // The link under the pointer: a soft backdrop, as the stack badge has, and full-strength text.
+      if (lit == i) {
+        emitRect(ctx, {seg.box.x, seg.box.y + 4, seg.box.width, seg.box.height - 8}, pill_clip, scale,
+                 rgbaToHyprColor(ink, alpha * 0.14f), static_cast<int>(std::llround(4.0 * scale)));
+        strength = 1.0f;
+      }
+      if (!tex || tex->m_size.x <= 0 || tex->m_size.y <= 0) continue;
+      CTexPassElement::SRenderData td;
+      td.tex = tex;
+      td.box = CBox{std::round(seg.text.x * scale), pill_px.y + std::round((pill_px.h - tex->m_size.y) * 0.5),
+                    tex->m_size.x, tex->m_size.y};
+      td.a = std::clamp(alpha * strength, 0.0f, 1.0f);
+      td.clipRegion = CRegion{pill_clip};
+      hc::addPass(ctx, makeUnique<CTexPassElement>(td));
+    }
+  }
+  if (pointer) g_breadcrumbs[ws] = {std::move(layout), lit.has_value()};
+}
+
+const breadcrumb::Layout* drawnBreadcrumb(WorkspaceId ws) {
+  const auto it = g_breadcrumbs.find(ws);
+  return it == g_breadcrumbs.end() ? nullptr : &it->second.layout;
+}
+
+bool drawnBreadcrumbLit(WorkspaceId ws) {
+  const auto it = g_breadcrumbs.find(ws);
+  return it != g_breadcrumbs.end() && it->second.lit;
+}
+
+void pruneBreadcrumbs(const std::function<bool(WorkspaceId)>& keep) {
+  std::erase_if(g_breadcrumbs, [&](const auto& e) { return !keep(e.first); });
+}
+
+void renumberDrawnGroupChrome(WorkspaceId old_id, WorkspaceId new_id) {
+  renumberWorkspaceKeys(g_group_title_w, old_id, new_id);
+  renumberWorkspaceKeys(g_breadcrumbs, old_id, new_id);
+}
+
 void warmAppIcons(const std::vector<std::string>& classes) {
   const auto dirs = app_icons::dataDirs();
   const auto entries = app_icons::readEntries(dirs);
@@ -1042,6 +1400,10 @@ void renderEdgeMarkers(Render::CRenderContext& ctx, PHLMONITOR mon, const Monito
     if (m.more) {
       emitText(ctx, "+" + std::to_string(m.more), face, clip_px, scale, theme.titlebar_fg, 11, true,
                alpha);
+      continue;
+    }
+    if (!m.label.empty()) {  // a window group's: its title's first letter
+      emitText(ctx, m.label, face, clip_px, scale, theme.titlebar_fg, 12, true, alpha);
       continue;
     }
     const auto w = g_session.findWindowById(m.window);
@@ -1131,6 +1493,9 @@ void resetChromeCaches() noexcept {
   for (auto& c : g_cap_cache) c.tex.reset();
   g_edge_fade = {};
   g_text_lru.clear();
+  g_edit_lru.clear();
+  g_group_title_w.clear();
+  g_breadcrumbs.clear();
   g_icon_files.clear();
   g_icon_textures.clear();
 }

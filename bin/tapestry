@@ -3860,6 +3860,11 @@ agent_window_address() {
 # group, one window address per line in the order they were added, and .layout.json, the layout
 # tapestry-arrange made, kept so that later windows join their cluster where it is rather than
 # where the anchor has moved to. Addresses `agent cards` no longer lists are dropped first.
+#
+# Each window group the user made is a Map of its own, with its own coordinates (`cards` names it
+# as `window_group`, null for the top Map). Clusters are laid out one level at a time, in the Map
+# of the level the window lands in: only that level's cards are anchors, obstacles and members,
+# and each level keeps its own layout (.layout.json for the top, .layout-gN.json for a group).
 AGENT_CLUSTERS="$AGENT_RUNTIME/tapestry/agent-clusters"
 AGENT_ARRANGE=${OMARCHY_CANVAS_ARRANGE:-/usr/lib/omarchy-tapestry/tapestry-arrange}
 AGENT_SELF=${OMARCHY_CANVAS_AGENT_CLI:-$0}
@@ -3910,25 +3915,55 @@ agent_clusters_prune() {
   done
 }
 
-# agent_clusters_layout MODE NEW MAXES CARDS: runs tapestry-arrange on the session's clusters,
-# saves its layout, and sets AGENT_PLACES to its places, one `ADDR X Y GROUP` per line.
-agent_clusters_layout() {
-  local groups='{}' others layout=null f answer
+# agent_card_level ADDR: the level ADDR's card is in, as JSON: its window group ("g3"), or null in
+# the top Map (also for a window AGENT_CARDS doesn't list).
+agent_card_level() {
+  jq -c --arg a "$1" 'first(.[] | select(.address == $a) | .window_group) // null' <<<"$AGENT_CARDS"
+}
+
+# agent_level_cards LEVEL: AGENT_CARDS' cards in LEVEL's Map (agent_card_level's JSON).
+agent_level_cards() {
+  jq -c --argjson l "$1" 'map(select(.window_group == $l))' <<<"$AGENT_CARDS"
+}
+
+# agent_layout_file LEVEL: where the session keeps LEVEL's cluster layout.
+agent_layout_file() {
+  local l
+  l=$(jq -r '.' <<<"$1")
+  if [[ $l == null ]]; then echo "$AGENT_SESSION_DIR/.layout.json"; else echo "$AGENT_SESSION_DIR/.layout-$l.json"; fi
+}
+
+# agent_session_groups CARDS: the session's clusters as {GROUP: [ADDR...]}, in membership order,
+# each keeping only the windows CARDS lists (a member the user moved into another level's Map is
+# left where it is).
+agent_session_groups() {
+  local f groups='{}'
   for f in "$AGENT_SESSION_DIR"/*; do
     [[ -f $f ]] || continue
     groups=$(jq --arg g "${f##*/}" --rawfile l "$f" '. + {($g): ($l | split("\n") | map(select(. != "")))}' <<<"$groups")
   done
+  jq -c --argjson cards "$1" 'map_values(map(select(. as $a | $cards | any(.address == $a))))' <<<"$groups"
+}
+
+# agent_clusters_layout MODE NEW MAXES LEVEL: runs tapestry-arrange on the session's clusters in
+# LEVEL's Map (agent_card_level's JSON) with that level's cards only, saves its layout, and sets
+# AGENT_PLACES to its places, one `ADDR X Y GROUP` per line.
+agent_clusters_layout() {
+  local groups others layout=null answer cards file
+  cards=$(agent_level_cards "$4")
+  file=$(agent_layout_file "$4")
+  groups=$(agent_session_groups "$cards")
   others=$(find "$AGENT_CLUSTERS" -mindepth 2 -maxdepth 2 -type f ! -name '.*' ! -path "$AGENT_SESSION_DIR/*" -exec cat {} + 2>/dev/null |
     jq -Rn '[inputs | select(. != "")]')
-  if [[ -s $AGENT_SESSION_DIR/.layout.json ]] && jq -e 'type == "object"' "$AGENT_SESSION_DIR/.layout.json" >/dev/null 2>&1; then
-    layout=$(<"$AGENT_SESSION_DIR/.layout.json")
+  if [[ -s $file ]] && jq -e 'type == "object"' "$file" >/dev/null 2>&1; then
+    layout=$(<"$file")
   fi
-  answer=$(jq -n --arg mode "$1" --arg new "$2" --argjson maxes "$3" --argjson cards "$4" \
+  answer=$(jq -n --arg mode "$1" --arg new "$2" --argjson maxes "$3" --argjson cards "$cards" \
     --argjson groups "$groups" --argjson others "$others" --argjson layout "$layout" \
     '{mode: $mode, new: (if $new == "" then null else $new end), maxes: $maxes, cards: $cards,
       groups: $groups, others: $others, layout: $layout}' | "$AGENT_ARRANGE") ||
     agent_fail 1 "couldn't lay out the clusters ($AGENT_ARRANGE failed)"
-  jq '.layout' <<<"$answer" >"$AGENT_SESSION_DIR/.layout.json.new" && mv "$AGENT_SESSION_DIR/.layout.json.new" "$AGENT_SESSION_DIR/.layout.json"
+  jq '.layout' <<<"$answer" >"$file.new" && mv "$file.new" "$file"
   AGENT_PLACES=$(jq -r '.places[] | "\(.[0]) \(.[1]) \(.[2]) \(.[3])"' <<<"$answer")
 }
 
@@ -3955,12 +3990,15 @@ agent_group_add() {
     [[ -s $f ]] || rm -f "$f"
   done
   echo "$addr" >>"$AGENT_SESSION_DIR/$group"
-  local count cap maxes='{}'
-  count=$(grep -c . "$AGENT_SESSION_DIR/$group")
-  cap=$(jq -r --arg g "$group" '.clusters[$g].max // empty' "$AGENT_SESSION_DIR/.layout.json" 2>/dev/null || true)
+  # The window's cluster is laid out in the Map of the level it is in (a window that arrived while
+  # the Map showed a window group is in that group's Map), with that level's cards only.
+  local level count cap maxes='{}'
+  level=$(agent_card_level "$addr")
+  count=$(jq -r --arg g "$group" '.[$g] | length' <<<"$(agent_session_groups "$(agent_level_cards "$level")")")
+  cap=$(jq -r --arg g "$group" '.clusters[$g].max // empty' "$(agent_layout_file "$level")" 2>/dev/null || true)
   cap=${cap:-$(agent_default_max "$group")}
   ((count <= cap)) || maxes=$(jq -n --arg g "$group" --argjson m "$count" '{($g): $m}')
-  agent_clusters_layout add "$addr" "$maxes" "$AGENT_CARDS"
+  agent_clusters_layout add "$addr" "$maxes" "$level"
   local a x y g failed=""
   while read -r a x y g; do
     [[ -n $a ]] || continue
@@ -3969,7 +4007,7 @@ agent_group_add() {
     failed=1
   done <<<"$AGENT_PLACES"
   [[ -z $failed ]] || exit 1
-  agent_clusters_refit
+  agent_clusters_refit "$level"
 }
 
 # agent_card_place ADDR X Y: `agent place`, its answer (where the card went) unused: `cards`
@@ -3982,13 +4020,14 @@ agent_card_place() {
 # before (a page that arrived Map-only and then took the agent's window size). When a card of the
 # session's clusters came out bigger than its cluster's cells, every cluster is laid out again
 # around the sizes the cards have now, so none overlaps the next; twice at most, as that layout's
-# own first placements can grow cards too. Exit 1 when a move fails.
+# own first placements can grow cards too. Exit 1 when a move fails. agent_clusters_refit LEVEL:
+# the clusters in LEVEL's Map (agent_card_level's JSON).
 agent_clusters_refit() {
   local a x y g failed=""
   for _ in 1 2; do
     agent_cards_read
-    agent_clusters_grown || return 0
-    agent_clusters_layout all "" '{}' "$AGENT_CARDS"
+    agent_clusters_grown "$1" || return 0
+    agent_clusters_layout all "" '{}' "$1"
     while read -r a x y g; do
       [[ -n $a ]] || continue
       agent_card_place "$a" "$x" "$y" || { echo "tapestry: couldn't move $a ($g) to $x $y" >&2; failed=1; }
@@ -3997,17 +4036,15 @@ agent_clusters_refit() {
   done
 }
 
-# Whether a card of the session's clusters (AGENT_CARDS) is bigger than its cluster's cells.
+# agent_clusters_grown LEVEL: whether a card of the session's clusters in LEVEL's Map
+# (AGENT_CARDS) is bigger than its cluster's cells.
 agent_clusters_grown() {
-  local f groups='{}'
-  for f in "$AGENT_SESSION_DIR"/*; do
-    [[ -f $f ]] || continue
-    groups=$(jq --arg g "${f##*/}" --rawfile l "$f" '. + {($g): ($l | split("\n") | map(select(. != "")))}' <<<"$groups")
-  done
-  jq -e --argjson groups "$groups" --slurpfile l "$AGENT_SESSION_DIR/.layout.json" '
+  local cards
+  cards=$(agent_level_cards "$1")
+  jq -e --argjson groups "$(agent_session_groups "$cards")" --slurpfile l "$(agent_layout_file "$1")" '
     . as $cards | any($groups | to_entries[]; .key as $g | ($l[0].clusters[$g]) as $c | $c != null and
       any(.value[]; . as $a | any($cards[]; .address == $a and (.w > $c.w + 0.5 or .h > $c.h + 0.5))))
-  ' <<<"$AGENT_CARDS" >/dev/null 2>&1
+  ' <<<"$cards" >/dev/null 2>&1
 }
 
 # `agent arrange [--json]`: every cluster of this session laid out again around the anchor as it is
@@ -4024,13 +4061,20 @@ agent_arrange() {
   agent_clusters_open
   agent_cards_read
   agent_clusters_prune
-  agent_clusters_layout all "" '{}' "$AGENT_CARDS"
-  local a x y g failed="" rows="" f
-  while read -r a x y g; do
-    [[ -n $a ]] || continue
-    agent_card_place "$a" "$x" "$y" || { echo "tapestry: couldn't move $a ($g) to $x $y" >&2; failed=1; }
-  done <<<"$AGENT_PLACES"
-  [[ -n $failed ]] || agent_clusters_refit
+  # Level by level: each Map the session's windows are in (the top's when none is listed), its
+  # clusters laid out with its own cards.
+  local a x y g failed="" rows="" f level levels=()
+  mapfile -t levels < <(jq -c --argjson m "$(agent_session_groups "$AGENT_CARDS")" \
+    '[($m | [.[][]]) as $own | .[] | select(.address as $a | $own | index($a)) | .window_group] | unique | if . == [] then [null] else . end | .[]' \
+    <<<"$AGENT_CARDS")
+  for level in "${levels[@]}"; do
+    agent_clusters_layout all "" '{}' "$level"
+    while read -r a x y g; do
+      [[ -n $a ]] || continue
+      agent_card_place "$a" "$x" "$y" || { echo "tapestry: couldn't move $a ($g) to $x $y" >&2; failed=1; }
+    done <<<"$AGENT_PLACES"
+    [[ -n $failed ]] || agent_clusters_refit "$level"
+  done
   # Where each card is now, group by group, in the order they joined.
   agent_cards_read
   for f in "$AGENT_SESSION_DIR"/*; do

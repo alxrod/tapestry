@@ -46,10 +46,10 @@ key super+e
 sleep 2
 mouse drag 1470 470 760 950
 sleep 1.5
-mouse hold shift
+mouse hold ctrl
 mouse click 436 700
 mouse click 1128 700
-mouse release shift
+mouse release ctrl
 sleep 2
 key esc
 sleep 2
@@ -90,8 +90,8 @@ fails if that session isn't running the build it just installed. Windows open be
 ## Keys and facts worth knowing
 
 - `super+return` terminal, `super+l` cycles the layout (dwindle, scrolling, floating, tapestry),
-  `super+e` Map, `esc` leaves the Map, `super+1`..`super+9` workspaces, shift-click picks cards
-  in the Map (`mouse hold shift` ... `mouse release shift`).
+  `super+e` Map, `esc` leaves the Map, `super+1`..`super+9` workspaces, ctrl-click picks cards
+  in the Map (`mouse hold ctrl` ... `mouse release ctrl`).
 - `key` takes chords joined with `+`: `super+shift+return`, `ctrl+c`, `esc`, `f1`.
 - `type` types US-layout text; Enter is `key return`.
 - `sh` runs in the guest with the desktop session's environment, so `hyprctl`, `tapestry` and

@@ -4,8 +4,11 @@
 #pragma once
 
 #include "agent.hpp"
+#include "breadcrumb.hpp"
 #include "dot_ground.hpp"
 #include "edge_markers.hpp"
+#include "group_chrome.hpp"
+#include "title_edit.hpp"
 #include "tour_events.hpp"
 #include "working_row.hpp"
 #include "working_set.hpp"
@@ -55,6 +58,16 @@ struct MonitorMapFrame {
   holodesk::canvas::Presentation presentation;
   // The edge markers for windows off screen, from the same frame (kept while the Map fades out).
   std::vector<edge_markers::Marker> markers;
+  // The part of map_viewport UI may use: on the glasses, inside their safe area (the markers keep
+  // to it, and the breadcrumb keeps to its left edge and width); the whole view elsewhere.
+  holodesk::canvas::Bounds ui_area;
+  // The breadcrumb from the same frame (breadcrumb.hpp): shown while the workspace has a window
+  // group; the groups from the top down to the level viewed, each with its title as shown. Kept
+  // while the Map fades out. Its top is breadcrumb_top (breadcrumb::anchorTop): just under the
+  // bar, above the Map's band, not ui_area's top.
+  bool breadcrumb = false;
+  double breadcrumb_top = 0.0;
+  std::vector<std::pair<LevelId, std::string>> breadcrumb_path;
   double camera_x = 0.0;
   double camera_y = 0.0;
   bool drawn_this_frame = false;
@@ -119,6 +132,8 @@ class MapSession {
   // The window `w` stands for: for an agent dialog tapestry hid, its anchor, whose card
   // the Map draws it on and whose keys and damage it takes (on a card or out of view); else `w`.
   PHLWINDOW mapCardWindowFor(PHLWINDOW w) const noexcept;
+  // The Hyprland window with plugin id `id`; never one for a window group's card (isGroupCard),
+  // which is no window: nothing is drawn, closed, pruned, claimed or focused through it.
   PHLWINDOW findWindowById(WindowId id) const noexcept;
   WorkspaceCanvasState* activeMapStateForMonitor(PHLMONITOR mon) noexcept;
   const MonitorMapFrame* cachedFrame(PHLMONITOR mon) const noexcept;
@@ -126,10 +141,40 @@ class MapSession {
   // Map-mode interaction helpers called by input.cpp.
   double nowMs() const noexcept;
   void onMapInputMutated(PHLMONITOR mon, WorkspaceCanvasState& state, double now);
-  // Shift-click picks (input.cpp): whether any open Map holds one, and letting go of Shift,
-  // which sends each one to Working mode.
-  bool anyMapPick() const noexcept;
+  // Picks in the Map (input.cpp): whether any open Map holds one for `purpose`. Letting go of
+  // Ctrl sends each Ctrl pick to Working mode (commitMapPicks); letting go of Shift makes each
+  // Shift pick of two or more cards a window group and opens its title for typing
+  // (commitGroupPicks).
+  bool anyMapPick(PickPurpose purpose = PickPurpose::kFocusMode) const noexcept;
   void commitMapPicks();
+  void commitGroupPicks();
+  // The window group whose title is being typed in its card's title bar, on workspace `ws_id`'s
+  // Map: a new group's, named as it is made, or one whose pencil was clicked. Only one at a time:
+  // starting another keeps what was typed in the one before (endTitleEdit).
+  void beginTitleEdit(WorkspaceId ws_id, GroupId group);
+  struct GroupTitleEdit {
+    WorkspaceId workspace = 0;
+    GroupId group = 0;
+    TitleEdit text;
+  };
+  const std::optional<GroupTitleEdit>& titleEdit() const noexcept { return title_edit_; }
+  // A title is being typed on the Map open on `mon`, its group's card in the level shown: the
+  // Map's keys go to it (input.cpp).
+  bool titleEditOn(PHLMONITOR mon) const noexcept;
+  // A key for the title being typed (group_chrome.hpp's TitleKey; `text` what it types). Enter,
+  // and a SUPER or Alt chord, keep the title; Esc puts it back as it was. False, changing nothing,
+  // with no title being typed.
+  bool editTitle(TitleKey key, std::string_view text);
+  // The typing ends: `keep` names the group what was typed (trimmed; nothing typed leaves it
+  // untitled), else its title stays as it was.
+  void endTitleEdit(bool keep);
+  // Counts the title edits begun and ended, so a key repeating into one never types into the next
+  // (input.cpp's repeat checks it is unchanged).
+  uint64_t titleEditGeneration() const noexcept { return title_edit_generation_; }
+  // The cards `items` on `mon`'s Map are about to go into a window group (made of them, or joined
+  // by one): each is drawn shrinking from where it is now into its thumbnail on the group's card
+  // over kGroupBlendMs (GroupBlend).
+  void noteGroupBlend(PHLMONITOR mon, std::span<const WindowId> items);
   // The onboarding tour's events on Hyprland's event socket (tour_events.hpp): tapestry>>KIND,WS,...
   void postTourEvent(std::string_view kind, WorkspaceId ws, std::vector<std::string> extra = {});
   // A pan of the Map on this monitor ended (or, for a wheel, happened).
@@ -145,7 +190,19 @@ class MapSession {
   // `hyprctl tapestry-map arrive TITLE`: the next window with exactly this title, within a few
   // seconds, opens Map-only on its tapestry (tour::Arrivals). False when refused.
   bool expectMapOnly(std::string title);
-  void applyWorkingSetDiff(WorkspaceId ws_id, PHLMONITOR mon, const WorkingSetDiff& diff);
+  // `focus`: the first window selected takes the keyboard (not when it has it already).
+  void applyWorkingSetDiff(WorkspaceId ws_id, PHLMONITOR mon, const WorkingSetDiff& diff, bool focus = true);
+  // Moving between window groups' levels in the Map on `mon` (the keys, swipes and clicks of
+  // input.cpp; the omnibar's jump): `result` is what one of `st`'s navigator moves (up, down, enter,
+  // escape) returned, made on the Map open on `mon`; this does Hyprland's side of it. `st` must be
+  // activeMapStateForMonitor(mon); for any other state nothing is done but unfreezing its
+  // workspace's layout after a close or commit, and the call returns false. kSwitchedLevel
+  // (or any move that left another level viewed): the Map shows the level now viewed, sized to the
+  // work area with its cards at their windows' sizes. kCloseMap: the Map closes as Esc closes it.
+  // kCommitted: it leaves with the diff as with a pick, `how` saying how for the tour's events.
+  // kNone: nothing. True when the Map changed level or closed.
+  bool applyNavigation(PHLMONITOR mon, WorkspaceCanvasState& st, const NavResult& result,
+                       tour::Leave how = tour::Leave::kDismiss);
   void leaveMapWithOnly(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanvasState& st, WindowId wid,
                         tour::Leave how);
   void damageMapViewport(PHLMONITOR mon);
@@ -171,10 +228,41 @@ class MapSession {
 
  private:
   void onWindowOpenEarly(PHLWINDOW w);
+  // The Map on `mon` (showing `ws_id`, `st`) leaves with `diff`, a selection the model made
+  // (consumeMapSelectionIfReady, selectOnly, the navigator's kCommitted): it starts closing if it
+  // was open (`was_open`) and is closed now, and a committed diff is tiled and focused, the
+  // fullscreen window put back if it alone was picked. `how` is the tour's name for a committed
+  // leave; one with nothing committed is a dismiss. `focus` as applyWorkingSetDiff's.
+  void leaveMapWith(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanvasState& st, const WorkingSetDiff& diff,
+                    bool was_open, tour::Leave how, bool focus = true);
+  // Hyprland's side of the Map closing with nothing picked (the navigator's kCloseMap, which closed
+  // the model's Map already): `diff.to_hide` hidden, then focus back on the working set.
+  void finishMapClose(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanvasState& st, const WorkingSetDiff& diff);
+  // The Map on `mon` now views another level: its engine gets the work area and its cards their
+  // windows' sizes at once, rather than at the next frame, so a FrameWindow just after it lands.
+  void showViewedLevel(PHLMONITOR mon, WorkspaceId ws_id, WorkspaceCanvasState& st);
+  // A window left `ws_id`'s Map (closed, moved, floated, pruned): if it was the last of the window
+  // group the open Map showed, the Map shows the level that held it (showViewedLevel).
+  void followViewChange(WorkspaceId ws_id, WorkspaceCanvasState& st, const WindowRemoveOutcome& outcome);
   // Posts map-close with how it was left and the working set it left with.
   void postMapLeft(WorkspaceId ws, const WorkspaceCanvasState& st, tour::Leave how);
-  // True while commitMapPicks runs, so the Map's leave says it was a Shift pick.
+  // True while commitMapPicks runs, so the Map's leave says it was a Ctrl pick.
   bool committing_picks_ = false;
+  // beginTitleEdit's group: until its Map closes or the group goes (dropStaleTitleEdit).
+  std::optional<GroupTitleEdit> title_edit_;
+  // A title edit whose group is no longer shown (the Map closed or left its level, the group went)
+  // ends, keeping what was typed, as a click elsewhere would.
+  void dropStaleTitleEdit();
+  // Redraws the Map the title being typed is on.
+  void damageTitleEdit();
+  uint64_t title_edit_generation_ = 0;
+  // Per workspace, the cards on their way into a group's card (noteGroupBlend).
+  std::map<WorkspaceId, GroupBlend> group_blends_;
+  // What the group cards' drawing keeps between frames, for Maps that closed and groups that went:
+  // their title widths (render_chrome.cpp) and blends.
+  void pruneGroupChrome();
+  // A Map just closed (finishMapClose, leaveMapWith): what the open Map's input kept goes.
+  void mapClosed();
   // The tour's highlights, and per monitor the boxes they were drawn at last, so a highlight that
   // moves (or goes) is damaged where it was as well as where it is.
   std::vector<tour::Highlight> tour_highlights_;
@@ -208,6 +296,7 @@ class MapSession {
   void adoptWorkspaceWindows(WorkspaceId ws_id, PHLMONITOR mon, double now);
   void attachWorkspaceIdListener(PHLWORKSPACE ws);
   void handleWorkspaceIdChanged(PHLWORKSPACE ws, WorkspaceId old_id);
+  void renumberGroupChrome(WorkspaceId old_id, WorkspaceId new_id);
   void carryCanvasLayout(PHLWORKSPACE ws, WorkspaceId new_id);
   void addCarriedLayoutRule(PHLWORKSPACE ws, WorkspaceId id);
   void dropCarriedLayout(hc::Workspace* ws);
@@ -219,8 +308,9 @@ class MapSession {
   void drawWorkingGround(Render::CRenderContext& ctx, PHLMONITOR mon);
   void restoreFullscreen(WorkspaceId ws_id, const std::optional<std::vector<WindowId>>& picked);
   std::optional<TargetArrangement> resolveArrangement(const WorkingArrangement& a);
-  // Tell the workspace's CanvasEngine each window's real size, so every card takes its
-  // window's shape (canvas-core native windows). Republishes only when a size changed.
+  // Tell the Map viewed each window's real size, so every card takes its window's shape
+  // (canvas-core native windows), and hold window groups' cards at their fixed size
+  // (nativeCardConstraints). Republishes only when a size or the viewed level changed.
   void publishNativeSizes(WorkspaceId ws_id, WorkspaceCanvasState& state, double now);
   // Lay the working set's cards out the way dwindle tiles them (see arrangeMapLikeTiles).
   void arrangeWorkingSet(WorkspaceId ws_id, WorkspaceCanvasState& state, double now, bool force);

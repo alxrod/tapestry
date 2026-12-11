@@ -91,7 +91,7 @@ check("pass 2 pushes theme titlebar colors", cfg ~= nil and cfg.titlebar_bg ~= n
 check("pass 2 pushes the Map ground", cfg ~= nil and cfg.map_bg ~= nil and cfg.map_dot ~= nil)
 check("no glasses, no monitor rules", #second.monitors == 0)
 
-check("SUPER+E toggles the Map", second.binds["SUPER + E"] == "hyprctl tapestry-map toggle")
+check("SUPER+E opens the Map", second.binds["SUPER + E"] == "hyprctl tapestry-map open")
 check("SUPER+L uses the four-way cycle", second.rebinds["SUPER + L"] == "tapestry-layout-toggle")
 check("SUPER+ALT+L cycles back", second.rebinds["SUPER + ALT + L"] == "tapestry-layout-toggle back")
 local super_f = second.rebinds["SUPER + F"]

@@ -8,8 +8,15 @@
 // x runs along the band without limit, y from 0 to kBandHeight (2905) down it. A card's x, y is
 // its window's top-left (the title bar the Map draws above it isn't counted), w, h its size there.
 // They don't change with the screen the Map shows on, so they hold across glasses on and off.
+//
+// Window groups: every group is a Map of its own, its card one card in its parent's Map. A window's
+// x, y are in the Map of the level its card is in, and "window_group" names that level's group
+// ("g<n>", as tapestry-status lists them) or is null at the top: not "group", which the CLI's
+// `--group G` already uses for an agent's unlabelled clusters of cards. Groups' own cards aren't
+// listed: they are no windows, and the agent verbs that organize groups come later.
 
 #include "agent_claims.hpp"
+#include "group_report.hpp"
 #include "json_escape.hpp"
 #include "session.hpp"
 #include "session_internal.hpp"
@@ -24,18 +31,18 @@ namespace {
 
 // One card as `cards` and `place` print it.
 std::string cardJson(const PHLWINDOW& w, WorkspaceId ws_id, const WorkspaceCanvasState& st, WindowId wid) {
-  const auto* card = holodesk::canvas::WindowCard(st.engine().layout(), wid);
-  const auto bounds = card ? card->bounds : holodesk::canvas::Bounds{};
+  const auto bounds = st.itemBounds(wid).value_or(holodesk::canvas::Bounds{});
   const auto* claim = agentClaimOn(w);
   const std::string agent =
       claim && !claim->agent.empty() ? std::format("\"{}\"", jsonEscape(claim->agent)) : "null";
   return std::format(
       "{{\"address\":\"0x{:x}\",\"class\":\"{}\",\"title\":\"{}\",\"pid\":{},\"workspace\":{},"
-      "\"state\":\"{}\",\"claimed\":{},\"agent\":{},\"placed\":{},"
+      "\"state\":\"{}\",\"claimed\":{},\"agent\":{},\"placed\":{},\"window_group\":{},"
       "\"x\":{:.1f},\"y\":{:.1f},\"w\":{:.1f},\"h\":{:.1f}}}",
       windowAddress(w), jsonEscape(hc::appID(w)), jsonEscape(hc::title(w)), static_cast<int>(hc::pid(w)), ws_id,
       st.isHiddenWindow(wid) ? "map" : "working", claim ? "true" : "false", agent,
-      st.isPlaced(wid) ? "true" : "false", bounds.x, bounds.y, bounds.width, bounds.height);
+      st.isPlaced(wid) ? "true" : "false", windowGroupJson(st, wid), bounds.x, bounds.y, bounds.width,
+      bounds.height);
 }
 
 }  // namespace
@@ -44,15 +51,17 @@ std::string MapSession::agentCardsJson(WorkspaceId ws_id) const {
   const auto* st = manager_.findState(ws_id);
   if (!st) return "[]";
   std::string out = "[";
-  // In the Map's order, left to right, so a reader sees the clusters as they lie.
-  for (const auto& card : st->engine().layout().cards) {
+  // Every level's Map, the top's first, each in its own order, left to right, so a reader sees the
+  // clusters as they lie.
+  st->visitLevelCards([&](LevelId, const holodesk::canvas::Card& card) {
     for (const auto wid : card.windows) {
+      if (isGroupCard(wid)) continue;  // a group's card: no window
       const auto w = findWindowById(wid);
       if (!w || !st->ownsWindow(wid)) continue;
       if (out.size() > 1) out += ',';
       out += cardJson(w, ws_id, *st, wid);
     }
-  }
+  });
   return out + "]";
 }
 
@@ -89,6 +98,15 @@ std::string MapSession::agentPresent(const PHLWINDOW& w, const PHLWINDOW& beside
     return "the window to go beside isn't in that workspace's working set";
   const auto ws = findNumberedWorkspace(*ws_id);
   const auto mon = ws ? ws->m_monitor.lock() : nullptr;
+  // Focus mode shows one level's windows: one in another level's Map (a window group) joins the
+  // tiled level's first, its card beside the working set's there.
+  const LevelId viewed = st->viewedLevel();
+  if (!st->joinTiledLevel(wid, nowMs())) return "couldn't bring it out of its window group";
+  if (mon && isMapOpenOn(mon) && activeNumberedWorkspaceId(mon) == ws_id) {
+    // Its group emptied and went while the Map showed it: the Map shows the level above now.
+    if (st->viewedLevel() != viewed) showViewedLevel(mon, *ws_id, *st);
+    damageMapViewport(mon);
+  }
   if (st->isHiddenWindow(wid)) {
     auto* algo = canvasAlgorithmFor(ws);
     if (!algo || !w->layoutTarget()) return "not a window on a tapestry";

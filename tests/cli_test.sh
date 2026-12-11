@@ -3485,6 +3485,29 @@ jq --argjson o "$others" 'map(select(.address as $a | $o | index($a) | not))' "$
 for n in 1 2 3 4 5; do win "0xc2$n" map true; pl "0xc2$n" --map --group big; done
 check "  a group holds any number: a 5th window lays the groups out again, apart" \
   '[[ $rc == 0 && $(grep -c . "$clusters/big") == 5 && $(jq ".clusters.big.max" "$clusters/.layout.json") == 5 ]] && layout_ok'
+# A window in one of the user's window groups (`cards` says its window_group) is clustered in that
+# group's own Map, which has its own coordinates: only that level's cards anchor it and stand in
+# its way, the top's layout is left alone, and arrange puts it back there.
+win 0xc3ff working false
+win 0xc301 map true
+jq 'map(if .address == "0xc3ff" then .window_group = "g7" | .x = 100000 | .y = 900 | .w = 1100 | .h = 1000
+        elif .address == "0xc301" then .window_group = "g7" else . end)' "$optfix/cards.json" >"$optfix/cards.new" &&
+  mv "$optfix/cards.new" "$optfix/cards.json"
+cp "$clusters/.layout.json" "$tmp/layout.top"
+jq -c 'map(select(.window_group == null) | [.address, .x, .y])' "$optfix/cards.json" >"$tmp/cards.top"
+pl 0xc301 --map --group bars
+check "agent place --map --group in a window group: laid out in that group's Map, beside its own cards" \
+  '[[ $rc == 0 && -s $clusters/.layout-g7.json ]] && read -r x y < <(card_at 0xc301) && jq -en "$x > 101100 and $x < 110000" >/dev/null'
+check "  the top Map's cards and layout untouched" \
+  'cmp -s "$clusters/.layout.json" "$tmp/layout.top" && [[ $(jq -c "map(select(.window_group == null) | [.address, .x, .y])" "$optfix/cards.json") == "$(<"$tmp/cards.top")" ]]'
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc arrange
+cp "$optfix/cards.json" "$tmp/cards.arranged"
+jq 'map(if .address == "0xc301" then .x = 3000 else . end)' "$optfix/cards.json" >"$optfix/cards.new" && mv "$optfix/cards.new" "$optfix/cards.json"
+TAPESTRY_AGENT_WORKSPACE=3 agent_rc arrange
+check "  arrange lays each level out in its own Map: the grouped window goes back beside its group's cards" \
+  '[[ $rc == 0 && $(jq -c "map([.address, .x, .y])" "$optfix/cards.json") == "$(jq -c "map([.address, .x, .y])" "$tmp/cards.arranged")" ]] &&
+    read -r x y < <(card_at 0xc301) && jq -en "$x > 101100" >/dev/null'
+jq 'map(select(.window_group == null))' "$optfix/cards.json" >"$optfix/cards.new" && mv "$optfix/cards.new" "$optfix/cards.json"
 win 0xc110 working true
 jq 'map(if .address == "0xc110" then .hidden = false else . end)' "$fix/clients.json" >"$fix/clients.new" && mv "$fix/clients.new" "$fix/clients.json"
 : >"$log"

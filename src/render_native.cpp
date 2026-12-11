@@ -36,7 +36,8 @@ std::optional<CardFit> cardFitForWindow(PHLWINDOW w, const holodesk::canvas::Bou
 void renderNativeCardSurface(Render::CRenderContext& ctx, PHLMONITOR mon, PHLWINDOW w,
                              const holodesk::canvas::PresentedCard& card,
                              const holodesk::canvas::Bounds& draw_box_local,
-                             bool send_frame_callbacks, bool title_bar) {
+                             bool send_frame_callbacks, bool title_bar,
+                             std::optional<double> corner_radius) {
   if (!mon || !w || !w->wlSurface()) return;
   const auto root = w->wlSurface()->resource();
   if (!root || !root->good() || !root->m_current.texture) return;
@@ -67,7 +68,8 @@ void renderNativeCardSurface(Render::CRenderContext& ctx, PHLMONITOR mon, PHLWIN
   // The window's corners, as the card's (canvas_rounding.hpp). Only the main surface is rounded:
   // subsurfaces and popups sit inside it.
   static auto PROUNDINGPOWER = CConfigValue<Config::FLOAT>("decoration:rounding_power");
-  const double radius = std::min({canvasCornerRadius(), content.width / 2.0, content.height / 2.0});
+  const double radius =
+      std::min({std::max(0.0, corner_radius.value_or(canvasCornerRadius())), content.width / 2.0, content.height / 2.0});
   const int round_px = std::max(0, static_cast<int>(std::llround(radius * mon->m_scale)));
 
   // The card's title bar sits on the window, so only its bottom corners are the card's: rounding

@@ -16,14 +16,16 @@
 
 namespace omarchy::canvas::tour {
 
-// How the Map was left: one card clicked, a Shift pick, a marquee, a dismiss (swipe down, Esc,
-// SUPER+E), or an app launched from it.
-enum class Leave { kPick, kShiftPick, kMarquee, kDismiss, kLaunch };
+// How the Map was left: one card clicked, a Ctrl pick, a marquee, a dismiss, or an app launched
+// from it. A dismiss is every way out that picks nothing: Esc, and a swipe straight down or
+// SUPER+SHIFT+E at the level the Map opened on. The same two in a window group clicked into leave
+// with that group's windows, still a dismiss: the user went down a level rather than pick them.
+enum class Leave { kPick, kCtrlPick, kMarquee, kDismiss, kLaunch };
 
 inline std::string_view leaveName(Leave how) {
   switch (how) {
     case Leave::kPick: return "pick";
-    case Leave::kShiftPick: return "shift-pick";
+    case Leave::kCtrlPick: return "ctrl-pick";
     case Leave::kMarquee: return "marquee";
     case Leave::kDismiss: return "dismiss";
     case Leave::kLaunch: return "launch";

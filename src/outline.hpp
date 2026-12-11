@@ -88,6 +88,20 @@ inline Outline forCard(bool highlighted, const agent::Claim* claim) {
   return o;
 }
 
+// A member's thumbnail on a window group's card: a window an agent has claimed (`claim`) wears
+// its agent's ring there too, as on its own card, but thin enough for a thumbnail's size and with
+// no name tab, which would cover the thumbnail. Others have none: the group's card has the outline.
+inline constexpr double kThumbnailRingWidth = 1.5;
+inline std::optional<Outline> forThumbnail(const agent::Claim* claim) {
+  if (!claim) return std::nullopt;
+  Outline o;
+  o.paint = Paint::kWindow;
+  o.fallback = Paint::kInactive;
+  o.full = true;
+  o.width = kThumbnailRingWidth;
+  return o;
+}
+
 // A window's in focus mode, as tapestry overrides Hyprland's: an agent's window (`claim`) wears
 // its agent's ring and name; nullopt leaves the window's border to Hyprland (the active border
 // when focused).

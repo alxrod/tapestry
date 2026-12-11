@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <string>
 #include <vector>
 
 namespace omarchy::canvas::edge_markers {
@@ -25,6 +26,9 @@ struct Marker {
   holodesk::canvas::Bounds box;     // monitor-local logical px
   holodesk::canvas::Id window = 0;  // the card's top window; on "+N", the nearest it stands for
   std::size_t more = 0;             // "+N": how many windows; 0 on an app's own marker
+  // A window group's card has no app: the plugin sets its title's first letter here
+  // (groupMarkerLetter), which the marker shows instead of an icon.
+  std::string label;
 };
 
 // `samples` are a Map frame's (CanvasEngine::Present: one per card, its top window, in screen
@@ -60,12 +64,12 @@ inline std::vector<Marker> place(const std::vector<holodesk::canvas::MotionSampl
     std::vector<Marker> side;
     const std::size_t shown = std::min(side_off.size(), kMaxPerSide);
     for (std::size_t i = 0; i < shown; ++i)
-      side.push_back({left, {x, side_off[i].y - kHeight / 2, kWidth, kHeight}, side_off[i].window, 0});
+      side.push_back({left, {x, side_off[i].y - kHeight / 2, kWidth, kHeight}, side_off[i].window, 0, {}});
     std::stable_sort(side.begin(), side.end(),
                      [](const Marker& a, const Marker& b) { return a.box.y < b.box.y; });
     if (side_off.size() > shown)
       side.push_back({left, {x, area.bottom() - kHeight, kWidth, kHeight},
-                      side_off[shown].window, side_off.size() - shown});
+                      side_off[shown].window, side_off.size() - shown, {}});
     // Spread: top down, each at least kSpacing below the last and inside the view; then bottom
     // up, so the last fits too.
     for (std::size_t i = 0; i < side.size(); ++i)

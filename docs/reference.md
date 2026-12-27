@@ -177,6 +177,13 @@ the OpenSSL 4 the release's bridge links.
 `bash install.sh --source` always builds. It refuses, saying why, anything that isn't Omarchy, or a
 Hyprland older than 0.56.0.
 
+Its other options: `--no-enable` doesn't run `tapestry enable` afterwards, and `--update` updates an
+installed Tapestry. The piped form takes options after `bash -s --`:
+
+```sh
+curl -fsSL https://github.com/alxrod/tapestry/releases/latest/download/install.sh | bash -s -- --no-enable
+```
+
 The packages aren't signed. What you get is checked against the sha256 sums in the release's
 `manifest.json` (also in `SHA256SUMS`), downloaded over HTTPS from the same GitHub release.
 
@@ -1937,6 +1944,43 @@ Otherwise nothing is sent, and `type` goes on with the method above (a paste, by
 does when the text was sent but the field read back unchanged (a Qt web view's field takes none). If the field takes the
 text differently (a length limit, a filter), the helper puts back what it held and `type` exits 1
 rather than send it again; if the put-back doesn't hold, the error says to check the field.
+
+## How it fits together
+
+The packages, and what each one puts where:
+
+```mermaid
+flowchart LR
+  T["omarchy-tapestry"] -->|"depends on"| P["passkey-push"] -->|"depends on"| B["cable-uhid-bridge"]
+  T --> EN(["tapestry enable"])
+  EN --> hypr
+  EN --> omarchy
+  P --> PAIR(["passkey-push pair"]) --> PP["Chromium extension,<br/>user services, pairing panel"]
+  B --> KEY["virtual USB security key"]
+  subgraph hypr["Hyprland"]
+    direction TB
+    SO["plugin: tapestry layout, Map,<br/>glasses ground, XREAL"]
+    LUA["tapestry.lua: keys"]
+  end
+  subgraph omarchy["Omarchy shell"]
+    direction TB
+    SH["shell plugins: dock, notifications,<br/>omnibar, island, glasses-time, welcome"]
+    MENU["menu rows"]
+    HOOK["post-update hook"]
+  end
+```
+
+How a release reaches a machine:
+
+```mermaid
+flowchart LR
+  TAG["tag vX.Y.Z"] --> GHA["GitHub Actions<br/>x86_64, aarch64 × stable, rc, edge"]
+  WATCH["every 6 h: new Hyprland build?"] --> GHA
+  GHA --> REL["GitHub release<br/>packages, manifest.json, SHA256SUMS, install.sh"]
+  REL --> INST["install.sh<br/>first install"]
+  REL --> UPD["tapestry update<br/>run by omarchy update"]
+  INST & UPD --> PAC["package for this CPU and Hyprland build,<br/>sha256 checked, one sudo pacman -U"]
+```
 
 ## Layout
 

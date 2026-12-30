@@ -78,13 +78,40 @@ You need bash 4 or newer, `git`, `jq`, `curl`, the AWS CLI v2 with an admin prof
 can create CloudFormation stacks, IAM users and roles, and EC2 instances), and the Coder CLI
 (`coder`, any v2.38 build; https://coder.com/docs/install/cli).
 
+### Rebuild after teardown
+
+Use the same steps for first setup and after `server down`. If the server is only
+stopped, the next `up` wakes it. A rebuild creates a fresh Coder database and operator
+key from the checkout. No baked image is required. Old workspaces, build caches and
+recordings left on the machines are gone.
+
+From a full Tapestry checkout, choose the admin profile and verify the account.
+
 ```sh
-tools/omarchy-vm/omarchy-vm server up --profile <admin profile> --region us-east-2
+profile=default
+vm=tools/omarchy-vm/omarchy-vm
+aws sts get-caller-identity --profile "$profile" --query Account --output text
 ```
 
-This checks that the region offers `c7i-flex.xlarge` with nested virtualization and has a default
-VPC, deploys the stack, waits for Coder (3 to 5 minutes the first time) and pushes the workspace
-template. Run it again after pulling changes to `server/`; it updates the stack in place.
+**The next step starts AWS charges.** In the same shell, create the controller in
+Ohio with a one-hour idle timeout. Setup checks for nested virtualization on
+`c7i-flex.xlarge` and a default VPC, deploys the stack, waits for Coder (usually
+3 to 5 minutes) and pushes the workspace template.
+
+```sh
+"$vm" server up --profile "$profile" --region us-east-2 --stack omarchy-vm --idle-minutes 60
+"$vm" doctor
+```
+
+Check the server and vCPU quota results. Create only the machine you need.
+
+- For [a test run](#a-test-run), use `"$vm" up tap-test`. The first boot downloads
+  the guest image and builds from a cold cache.
+- For [the merge gate](#the-merge-gate-omarchy-vm-gate), the owner can run
+  `"$vm" gate --up --ref HEAD` to create the gate and check the committed revision.
+
+Run `server up` again after pulling changes to `server/` to update the stack.
+When you are finished, [remove the stack](#removing-everything) to end storage charges.
 
 ### Your admin profile is used only for setup
 
@@ -103,8 +130,8 @@ The operator user can only:
 It can't launch, terminate or delete anything. Test machines are launched by the server's own
 IAM role through Coder.
 
-`server rotate-key --profile <admin profile>` replaces the key; copies elsewhere stop working. To
-use the same server from a second computer, run `server up --profile <admin profile>` there with
+`server rotate-key --profile "$profile"` replaces the key; copies elsewhere stop working. To
+use the same server from a second computer, run `server up --profile "$profile"` there with
 the same region: it finds the stack and adds a key for that computer (AWS allows two per user;
 a third replaces the oldest).
 
@@ -148,7 +175,7 @@ machines (spot ones too) boot the newest image baked for the stack instead, when
 ```sh
 vm=tools/omarchy-vm/omarchy-vm
 $vm up tap-bake --channel stable     # an on-demand machine, one build done
-$vm image bake tap-bake --profile <admin profile>
+$vm image bake tap-bake --profile "$profile"
 $vm down tap-bake
 ```
 
@@ -286,16 +313,21 @@ machines. If the server has stopped itself, someone with the operator key runs
 
 ## Removing everything
 
+`down NAME` can park a machine in the pool. `server stop` stops only the controller.
+Both can leave billable disks. To end recurring costs, wait for jobs to finish,
+copy out any work and recordings, and confirm the stack and admin profile from setup.
+**The following command permanently deletes the Coder database and workspace disks.**
+
 ```sh
-tools/omarchy-vm/omarchy-vm server down --profile <admin profile>
+tools/omarchy-vm/omarchy-vm server down --profile "$profile"
 ```
 
 It deletes the workspaces, terminates any test machine still tagged
 `TapestryOmarchyVm=<stack>`, deletes their security groups, the baked images and their
 snapshots, the server's SSM parameters and the operator's keys, then deletes the stack (the server, its disk, IAM role, security group, the
-operator user and the budget). Your
-account is left as it was. `omarchy-vm server stop` only stops the server, if you'd rather keep
-it.
+operator user and any stack budget). Check that CloudFormation finished deleting the stack
+and that no project volumes or snapshots remain in the region. To start again,
+[rebuild from the checkout](#rebuild-after-teardown).
 
 ## Security
 
